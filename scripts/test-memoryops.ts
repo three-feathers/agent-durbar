@@ -563,7 +563,7 @@ section('officeadd', async () => {
     add('a2', '/work/example.invalid/proj2');
     eq(s.changed.length - pushed, 1, 'ctx throw: not pushed again while it lasts');
     const st = s.ops.status();
-    ok(st.state === 'refused' && st.reason === 'It could not be checked.', 'ctx throw: refused, "It could not be checked."');
+    ok(st.state === 'refused' && /^The folder .+ could not be checked\.$/.test(st.reason ?? ''), 'ctx throw: refused, the reason names the folder');
     s.boom.ctxThrows = false;
     add('a3', '/work/example.invalid/proj3');
     eq(s.changed.length - pushed, 2, 'ctx throw: back on is pushed');

@@ -30,6 +30,12 @@
     return typeof u==='string'?u.replace(/[\r\n\t]+/g,' '):'';
   }
 
+  /* D (T618): a path read aloud as "tilde slash notes slash brain" is noise; the readable form is built from the same cleaned text (the shown text stays `~/...`). */
+  function spokenPath(t){
+    const parts=clean(t).split(/[\\/]+/).filter(Boolean).map(x=>x==='~'?'home folder':x);
+    return parts.join(' \u203a ');
+  }
+
   /* FR-002: On / Off / Not found / Refused: reason. `cls` is the scr-note tone; the state is in the words, never only the colour (FR-070). */
   function statusLine(st){
     if(!st||typeof st!=='object'||!st.path)return {text:'Not set up. Choose a folder to start.',cls:''};
@@ -87,15 +93,15 @@
       const has=!!(st&&st.path), line=statusLine(st), on=!!(st&&st.state==='on'&&st.on);
       const canSwitch=has&&st.state!=='refused'&&!busy;
       box.innerHTML=`<p class="scr-note">${esc(WORDS.intro)}</p>
-        <p class="scr-note mem-path" id="memPath"><b>Folder:</b> ${has?`<code id="memPathText"></code>`:'<span>none chosen</span>'}</p>
+        <p class="scr-note mem-path" id="memPath"><b>Folder:</b> ${has?`<code id="memPathText" role="img"></code>`:'<span>none chosen</span>'}</p>
         <div class="scr-tools"><button class="btn" type="button" id="memChoose"${busy?' disabled':''}>Choose folder…</button><button class="btn" type="button" id="memStop"${has&&!busy?'':' disabled'} aria-label="Stop using this memory folder">Stop using</button>
-          <span class="swrow" style="display:flex;align-items:center;gap:10px"><b>Use office memory</b><button class="swt${on?' on':''}" type="button" id="memSw" role="switch" aria-checked="${on?'true':'false'}" aria-label="Use office memory"${canSwitch?'':' disabled'}><i></i></button></span></div>
-        <p class="scr-note ${line.cls}" id="memStatus" role="status"></p>
-        <p class="scr-note small" id="memNotice" role="status"></p>
+          <span class="swrow" style="display:flex;align-items:center;gap:10px"><b id="memSwLabel" aria-hidden="true">Use office memory</b><button class="swt${on?' on':''}" type="button" id="memSw" role="switch" aria-checked="${on?'true':'false'}" aria-labelledby="memSwLabel"${canSwitch||busy?'':' aria-describedby="memStatus"'}${canSwitch?'':' disabled'}><i></i></button></span></div>
+        <p class="scr-note ${line.cls}" id="memStatus"></p>
+        <p class="scr-note small" id="memNotice"></p>
         <p class="scr-note">${esc(WORDS.restart)}</p>
         <p class="scr-note">${esc(WORDS.allowAll)}</p>
         <p class="scr-note">${esc(WORDS.injection)}</p>`;
-      const pt=box.querySelector('#memPathText');if(pt)pt.textContent=clean(st.path);
+      const pt=box.querySelector('#memPathText');if(pt){pt.textContent=clean(st.path);pt.setAttribute('aria-label',spokenPath(st.path));}
       box.querySelector('#memStatus').textContent=line.text;
       box.querySelector('#memNotice').textContent=notice;
       box.querySelector('#memChoose').onclick=()=>void choose();
@@ -199,5 +205,5 @@
     if(!shown())return null;
     const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=NOTE_WORDS.sent;return d;
   }
-  return {WORDS,NOTE_WORDS,paintNotePreview,sentLine,sentLineBare,statusLine,remoteLine,confirmParts,failText,init,shown,mount};
+  return {WORDS,NOTE_WORDS,paintNotePreview,sentLine,sentLineBare,spokenPath,statusLine,remoteLine,confirmParts,failText,init,shown,mount};
 })());

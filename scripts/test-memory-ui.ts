@@ -20,8 +20,14 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   shownTrue: ['memory', 'function shown(){return !!(X&&X.sim);}', 'function shown(){return true;}'],
   refusedPickDialog: ['memory', "if(pk.ok===false){say(failText(pk));busy=false;paint('memChoose');return;}", ''],
   applyPath: ['memory', 'memoryApply(pk.token)', 'memoryApply(pk.path)'],
-  noRoleStatus: ['memory', 'id="memStatus" role="status"', 'id="memStatus"'],
-  noRoleNotice: ['memory', 'id="memNotice" role="status"', 'id="memNotice"'],
+  roleStatusBack: ['memory', 'id="memStatus"></p>', 'id="memStatus" role="status"></p>'],
+  roleNoticeBack: ['memory', 'id="memNotice"></p>', 'id="memNotice" role="status"></p>'],
+  twiceNamed: ['memory', 'aria-labelledby="memSwLabel"', 'aria-label="Use office memory"'],
+  labelRead: ['memory', '<b id="memSwLabel" aria-hidden="true">', '<b id="memSwLabel">'],
+  noDescribedby: ['memory', `\${canSwitch||busy?'':' aria-describedby="memStatus"'}`, ''],
+  noPathLabel: ['memory', "pt.setAttribute('aria-label',spokenPath(st.path));", ''],
+  tildeSpoken: ['memory', "x==='~'?'home folder':x", 'x'],
+  noSayAnnounce: ['memory', 'if(X.announce&&t)X.announce(t);', ''],
   chooseNoGuard: ['memory', 'async function choose(){\n      if(busy)return;', 'async function choose(){\n      '],
   stopNoGuard: ['memory', 'async function stop(){\n      if(busy)return;', 'async function stop(){\n      '],
   toggleNoGuard: ['memory', 'if(busy||!st||!st.path)return;', 'if(!st||!st.path)return;'],
@@ -111,7 +117,7 @@ ok(/Read-only stays read-only/.test(M.WORDS.injection) && /Running sessions keep
 ok(/expired/.test(M.failText({ error: 'invalid' })) && /Refused: It is X/.test(M.failText({ error: 'refused', reason: 'It is X.' })) && /did not work/.test(M.failText(null)), 'failure words');
 
 // the mounted section on a fake DOM
-type El = { id: string; innerHTML: string; textContent: string; disabled: boolean; onclick?: () => void; focused?: boolean; focus: () => void };
+type El = { id: string; innerHTML: string; textContent: string; disabled: boolean; attrs: Record<string, string>; setAttribute: (k: string, v: string) => void; onclick?: () => void; focused?: boolean; focus: () => void };
 function fakeBox(): { box: unknown; els: Record<string, El>; html: () => string } {
   const els: Record<string, El> = {};
   const doc = { activeElement: null as unknown };
@@ -122,7 +128,7 @@ function fakeBox(): { box: unknown; els: Record<string, El>; html: () => string 
     get innerHTML() { return html; },
     set innerHTML(v: string) {
       html = v; for (const k of Object.keys(els)) delete els[k];
-      for (const m of v.matchAll(/id="(mem[A-Za-z]+)"([^>]*)>/g)) { const id = m[1]; els[id] = { id, innerHTML: '', textContent: '', disabled: / disabled/.test(m[2]), focus() { this.focused = true; } }; }
+      for (const m of v.matchAll(/id="(mem[A-Za-z]+)"([^>]*)>/g)) { const id = m[1]; els[id] = { id, innerHTML: '', textContent: '', disabled: / disabled/.test(m[2]), attrs: {}, setAttribute(k: string, v: string) { this.attrs[k] = v; }, focus() { this.focused = true; } }; }
     },
     querySelector(sel: string) { return els[sel.replace('#', '')] || null; },
   };
@@ -158,15 +164,27 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   for (const id of ['memChoose', 'memStop', 'memSw', 'memStatus']) ok(r.els[id], id + ' is rendered');
   ok(/aria-checked="true"/.test(r.html()), 'the switch is on'); ok(!r.els.memStop.disabled, 'Stop using enabled with a folder');
   ok(r.html().includes('An agent in Allow all can also change files') && r.html().includes('Running sessions keep it until they restart') && r.html().includes('Read-only stays read-only'), 'the fixed sentences are in the section');
-  ok(/aria-label="Use office memory"/.test(r.html()) && /role="switch"/.test(r.html()), 'the switch is a named switch');
+  ok(/role="switch"/.test(r.html()), 'the switch is a switch');
+  // T618 A: one name source, the label (hidden from the tree, still visible)
+  ok(/id="memSw"[^>]*aria-labelledby="memSwLabel"/.test(r.html()) && !/id="memSw"[^>]*aria-label=/.test(r.html()), 'A: the switch is named by aria-labelledby only');
+  ok(/<b id="memSwLabel" aria-hidden="true">Use office memory<\/b>/.test(r.html()), 'A: the label is the one name and is not read a second time');
+  ok(!/id="memSw"[^>]*aria-describedby/.test(r.html()), 'C: an enabled switch has no description');
+  // T618 B: no role=status node is rebuilt on a repaint; the persistent #srAnnounce speaks
+  ok(!/role="status"/.test(r.html()), 'B: no role=status in the section');
+  // T618 D: the readable path name; the visible text is untouched
+  ok(r.els.memPathText.attrs['aria-label'] === 'home folder \u203a notes \u203a brain' && r.els.memPathText.textContent === '~/notes/brain' && /id="memPathText" role="img"/.test(r.html()), 'D: the path has a readable name, the text stays ~/notes/brain');
+  ok(M.spokenPath('~') === 'home folder' && M.spokenPath('~\\notes\\brain') === 'home folder \u203a notes \u203a brain', 'D: "~" and the Windows form are readable');
   // no folder: stop and switch are disabled
   r = await run({ on: false, state: 'off', keepInGit: false }, { kind: 'none' }, 'ok');
   ok(r.els.memStop.disabled && r.els.memSw.disabled && !r.els.memChoose.disabled, 'no folder: Stop and the switch disabled');
   // refused: the switch is disabled; the reason is in the status line
   r = await run({ on: false, path: '~/notes/brain', state: 'refused', reason: 'This is your home folder.', keepInGit: false }, null, null);
-  ok(r.els.memSw.disabled, 'refused: the switch is disabled'); ok(r.els.memStatus.textContent.startsWith('Refused: This is your home folder.'), 'refused status line');
+  ok(r.els.memSw.disabled, 'refused: the switch is disabled'); ok(/id="memSw"[^>]*aria-describedby="memStatus"/.test(r.html()) && r.els.memStatus, 'C: the disabled refused switch is described by the reason line'); ok(r.els.memStatus.textContent.startsWith('Refused: This is your home folder.'), 'refused status line');
   r = await run({ on: false, path: '~/notes/brain', state: 'notFound', keepInGit: false }, null, null);
   ok(r.els.memStatus.textContent.startsWith('Not found'), 'not-found status line');
+  // B: a say() goes through the page's announcer (#srAnnounce)
+  r = await run({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }, null, null);
+  r.els.memSw.onclick!(); await flush(); await flush(); await flush(); ok(r.rec.announced.includes('Office memory is off.'), 'B: the change is spoken through the announcer');
   // Choose folder: the dialog has Cancel first; a remote shows its line; Cancel applies nothing
   r = await run({ on: false, state: 'off', keepInGit: false }, { kind: 'remote', hosts: ['host.example.invalid'], rewritten: false }, null);
   r.els.memChoose.onclick!(); await flush(); await flush(); await flush();
@@ -193,7 +211,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   // the label has its separator; the live regions keep their role
   r = await run({ on: false, state: 'off', keepInGit: false }, null, null);
   ok(/Folder:<\/b> <span>none chosen/.test(r.html()), 'label: "Folder: none chosen"');
-  ok(/id="memStatus" role="status"/.test(r.html()) && /id="memNotice" role="status"/.test(r.html()), 'the status and notice regions are role=status');
+  ok(!/role="status"/.test(r.html()), 'B: no role=status nodes rebuilt on a repaint');
   r = await run({ on: false, path: '~/notes/brain', state: 'off', keepInGit: false }, null, null);
   ok(/Folder:<\/b> <code id="memPathText"/.test(r.html()), 'label with a path: "Folder: <path>"');
   // apply gets exactly the token, never a path
