@@ -27,6 +27,8 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   noDescribedby: ['memory', `\${canSwitch||busy?'':' aria-describedby="memStatus"'}`, ''],
   noPathLabel: ['memory', "pt.setAttribute('aria-label',spokenPath(st.path));", ''],
   tildeSpoken: ['memory', "x==='~'?'home folder':x", 'x'],
+  pathSpanOff: ['memory', `'<span role="img" aria-label="'+esc(spokenPath(hit))+'">'+esc(hit)+'</span>'`, 'esc(hit)'],
+  noticePathOff: ['memory', 'withPaths(notice,[noticePath,st&&st.path])', 'withPaths(notice,[])'],
   noSayAnnounce: ['memory', 'if(X.announce&&t)X.announce(t);', ''],
   chooseNoGuard: ['memory', 'async function choose(){\n      if(busy)return;', 'async function choose(){\n      '],
   stopNoGuard: ['memory', 'async function stop(){\n      if(busy)return;', 'async function stop(){\n      '],
@@ -117,7 +119,7 @@ ok(/Read-only stays read-only/.test(M.WORDS.injection) && /Running sessions keep
 ok(/expired/.test(M.failText({ error: 'invalid' })) && /Refused: It is X/.test(M.failText({ error: 'refused', reason: 'It is X.' })) && /did not work/.test(M.failText(null)), 'failure words');
 
 // the mounted section on a fake DOM
-type El = { id: string; innerHTML: string; textContent: string; disabled: boolean; attrs: Record<string, string>; setAttribute: (k: string, v: string) => void; onclick?: () => void; focused?: boolean; focus: () => void };
+type El = { id: string; _h: string; innerHTML: string; textContent: string; disabled: boolean; attrs: Record<string, string>; setAttribute: (k: string, v: string) => void; onclick?: () => void; focused?: boolean; focus: () => void };
 function fakeBox(): { box: unknown; els: Record<string, El>; html: () => string } {
   const els: Record<string, El> = {};
   const doc = { activeElement: null as unknown };
@@ -128,7 +130,7 @@ function fakeBox(): { box: unknown; els: Record<string, El>; html: () => string 
     get innerHTML() { return html; },
     set innerHTML(v: string) {
       html = v; for (const k of Object.keys(els)) delete els[k];
-      for (const m of v.matchAll(/id="(mem[A-Za-z]+)"([^>]*)>/g)) { const id = m[1]; els[id] = { id, innerHTML: '', textContent: '', disabled: / disabled/.test(m[2]), attrs: {}, setAttribute(k: string, v: string) { this.attrs[k] = v; }, focus() { this.focused = true; } }; }
+      for (const m of v.matchAll(/id="(mem[A-Za-z]+)"([^>]*)>/g)) { const id = m[1]; els[id] = { id, _h: '', get innerHTML() { return this._h; }, set innerHTML(h: string) { this._h = h; this.textContent = h.replace(/<[^>]*>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&'); }, textContent: '', disabled: / disabled/.test(m[2]), attrs: {}, setAttribute(k: string, v: string) { this.attrs[k] = v; }, focus() { this.focused = true; } }; }
     },
     querySelector(sel: string) { return els[sel.replace('#', '')] || null; },
   };
@@ -182,6 +184,15 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   ok(r.els.memSw.disabled, 'refused: the switch is disabled'); ok(/id="memSw"[^>]*aria-describedby="memStatus"/.test(r.html()) && r.els.memStatus, 'C: the disabled refused switch is described by the reason line'); ok(r.els.memStatus.textContent.startsWith('Refused: This is your home folder.'), 'refused status line');
   r = await run({ on: false, path: '~/notes/brain', state: 'notFound', keepInGit: false }, null, null);
   ok(r.els.memStatus.textContent.startsWith('Not found'), 'not-found status line');
+  // T618 D: every path shown in the status line and the notice carries the readable name; the visible text is unchanged
+  r = await run({ on: false, path: '~/notes/brain', state: 'refused', reason: 'This is your home folder.', keepInGit: false }, null, null);
+  ok(/\(<span role="img" aria-label="home folder \u203a notes \u203a brain">~\/notes\/brain<\/span>\) The memory is off\./.test(r.els.memStatus.innerHTML) && r.els.memStatus.textContent === 'Refused: This is your home folder. (~/notes/brain) The memory is off.', 'D: the status line path is read as a folder path, the text is unchanged');
+  r = await run({ on: false, path: '~/notes/brain', state: 'notFound', keepInGit: false }, null, null);
+  ok(/Not found: <span role="img" aria-label="home folder \u203a notes \u203a brain">~\/notes\/brain<\/span> is not there/.test(r.els.memStatus.innerHTML), 'D: the not-found path is read as a folder path');
+  ok(M.withPaths('a <b> ~/x&y', ['~/x&y']).includes('a &lt;b&gt; <span role="img" aria-label="home folder \u203a x&amp;y">~/x&amp;y</span>') && M.withPaths('t ~/x', []) === 't ~/x', 'D: withPaths escapes, and an empty path list leaves the text');
+  r = await run({ on: false, state: 'off', keepInGit: false }, null, 'ok', { ok: false, error: 'refused', reason: 'This is your home folder.', path: '~/notes/brain' });
+  r.els.memChoose.onclick!(); await flush(); await flush(); await flush();
+  ok(/<span role="img" aria-label="home folder \u203a notes \u203a brain">~\/notes\/brain<\/span>/.test(r.els.memNotice.innerHTML), 'D: the refused-pick path in the notice is read as a folder path');
   // B: a say() goes through the page's announcer (#srAnnounce)
   r = await run({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }, null, null);
   r.els.memSw.onclick!(); await flush(); await flush(); await flush(); ok(r.rec.announced.includes('Office memory is off.'), 'B: the change is spoken through the announcer');

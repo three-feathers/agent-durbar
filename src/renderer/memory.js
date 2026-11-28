@@ -36,6 +36,21 @@
     return parts.join(' \u203a ');
   }
 
+  /* T618 D: the HTML of a status or notice line with every shown path wrapped in a span that reads it ("home folder > notes"); the visible text is the same.
+     Built from the cleaned paths and escaped by the page's escaper; no `unhide` gives no path, so the text is shown plain (fails closed as `clean` does). */
+  function withPaths(text,paths){
+    let out='',rest=String(text==null?'':text);
+    const ps=[...new Set((paths||[]).map(clean).filter(Boolean))].sort((a,b)=>b.length-a.length);
+    for(let guard=0;guard<8&&rest;guard++){
+      let at=-1,hit='';
+      for(const q of ps){const i=rest.indexOf(q);if(i>=0&&(at<0||i<at)){at=i;hit=q;}}
+      if(at<0)break;
+      out+=esc(rest.slice(0,at))+'<span role="img" aria-label="'+esc(spokenPath(hit))+'">'+esc(hit)+'</span>';
+      rest=rest.slice(at+hit.length);
+    }
+    return out+esc(rest);
+  }
+
   /* FR-002: On / Off / Not found / Refused: reason. `cls` is the scr-note tone; the state is in the words, never only the colour (FR-070). */
   function statusLine(st){
     if(!st||typeof st!=='object'||!st.path)return {text:'Not set up. Choose a folder to start.',cls:''};
@@ -85,9 +100,9 @@
   /* box: an empty element inside the Settings section; ctx via init(). */
   function mount(box){
     if(!box||!X||!X.bridge||!X.bridge.memoryStatus)return {repaint(){}};
-    let st=null, notice='', busy=false;
+    let st=null, notice='', noticePath='', busy=false;
     const doc=box.ownerDocument;
-    const say=t=>{notice=t;if(X.announce&&t)X.announce(t);};
+    const say=(t,pth)=>{notice=t;noticePath=pth||'';if(X.announce&&t)X.announce(t);};
     function paint(focusId){
       const keep=focusId||(doc.activeElement&&box.contains(doc.activeElement)?doc.activeElement.id:'');
       const has=!!(st&&st.path), line=statusLine(st), on=!!(st&&st.state==='on'&&st.on);
@@ -102,8 +117,8 @@
         <p class="scr-note">${esc(WORDS.allowAll)}</p>
         <p class="scr-note">${esc(WORDS.injection)}</p>`;
       const pt=box.querySelector('#memPathText');if(pt){pt.textContent=clean(st.path);pt.setAttribute('aria-label',spokenPath(st.path));}
-      box.querySelector('#memStatus').textContent=line.text;
-      box.querySelector('#memNotice').textContent=notice;
+      box.querySelector('#memStatus').innerHTML=withPaths(line.text,[st&&st.path]);
+      box.querySelector('#memNotice').innerHTML=withPaths(notice,[noticePath,st&&st.path]);
       box.querySelector('#memChoose').onclick=()=>void choose();
       box.querySelector('#memStop').onclick=()=>void stop();
       box.querySelector('#memSw').onclick=()=>void toggle(!on);
@@ -119,12 +134,12 @@
       if(busy)return;busy=true;paint();
       let pk=null;try{pk=await X.bridge.memoryPick();}catch(e){pk=null;}
       if(!pk||pk.ok===false&&pk.error==='cancelled'){busy=false;paint('memChoose');return;}
-      if(pk.ok===false){say(failText(pk));busy=false;paint('memChoose');return;}
+      if(pk.ok===false){say(failText(pk),pk.path);busy=false;paint('memChoose');return;}
       const yes=await ask(pk.path,pk.remote);
       if(!yes){say('Nothing was changed.');busy=false;await load();paint('memChoose');return;}
       let ap=null;try{ap=await X.bridge.memoryApply(pk.token);}catch(e){ap=null;}
       busy=false;
-      if(ap&&ap.ok===true){say('Office memory is on.');}else say(failText(ap));
+      if(ap&&ap.ok===true){say('Office memory is on.');}else say(failText(ap),ap&&ap.path);
       await load();paint('memChoose');
     }
     async function toggle(want){
@@ -132,14 +147,14 @@
       if(want&&!(await ask(st.path,null))){busy=false;paint('memSw');return;}
       let r=null;try{r=await X.bridge.memorySetOn(want);}catch(e){r=null;}
       busy=false;
-      say(r&&r.ok===true?(want?'Office memory is on.':'Office memory is off.'):failText(r));
+      say(r&&r.ok===true?(want?'Office memory is on.':'Office memory is off.'):failText(r),r&&r.path);
       await load();paint('memSw');
     }
     async function stop(){
       if(busy)return;busy=true;paint();
       let r=null;try{r=await X.bridge.memoryStop();}catch(e){r=null;}
       busy=false;
-      say(r&&r.ok===true?'Stopped using the folder. Its files are untouched.':failText(r));
+      say(r&&r.ok===true?'Stopped using the folder. Its files are untouched.':failText(r),r&&r.path);
       await load();paint('memChoose');
     }
     if(stopListening){stopListening();stopListening=null;}
@@ -205,5 +220,5 @@
     if(!shown())return null;
     const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=NOTE_WORDS.sent;return d;
   }
-  return {WORDS,NOTE_WORDS,paintNotePreview,sentLine,sentLineBare,spokenPath,statusLine,remoteLine,confirmParts,failText,init,shown,mount};
+  return {WORDS,NOTE_WORDS,paintNotePreview,sentLine,sentLineBare,spokenPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
 })());
