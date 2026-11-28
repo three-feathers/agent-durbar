@@ -76,7 +76,7 @@
   function confirmParts(path, remote){
     const lines=['Every agent can read every file in it, in every mode.','Durbar writes only its own durbar/ folder in it.','Durbar never runs git, pushes or pulls.','The chat index holds names and dates, never chat text.'];
     const r=remoteLine(remote);if(r)lines.push(r);
-    return {title:'Use this folder as your office memory?',body:clean(path),lines,
+    return {title:'Use this folder as your office memory?',body:clean(path),bodyPath:{text:clean(path),label:spokenPath(path)},lines,
       buttons:[{label:'Cancel',value:null},{label:'Use this folder',value:'ok',cls:'primary warn'}]};
   }
 
@@ -127,7 +127,7 @@
     async function load(){let r=null;try{r=await X.bridge.memoryStatus();}catch(e){r=null;}st=r&&typeof r==='object'?r:{on:false,state:'off',keepInGit:false};}
     async function ask(path,remote){
       const p=confirmParts(path,remote);
-      const a=await X.askDialog({title:p.title,body:p.body,lines:p.lines,buttons:p.buttons,returnFocus:()=>box.querySelector('#memChoose')||null});
+      const a=await X.askDialog({title:p.title,body:p.body,bodyPath:p.bodyPath,lines:p.lines,buttons:p.buttons,returnFocus:()=>box.querySelector('#memChoose')||null});
       return !!a&&a.value==='ok';
     }
     async function choose(){

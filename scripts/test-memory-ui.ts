@@ -7,7 +7,7 @@ import * as path from 'path';
 import * as vm from 'vm';
 
 const ROOT = path.join(__dirname, '..', '..');
-const FILES = { memory: 'src/renderer/memory.js', screens: 'src/renderer/screens.js', app: 'src/renderer/app.js', css: 'src/renderer/screens.css' } as const;
+const FILES = { memory: 'src/renderer/memory.js', screens: 'src/renderer/screens.js', app: 'src/renderer/app.js', css: 'src/renderer/screens.css', dialog: 'src/renderer/dialog.js' } as const;
 type Which = keyof typeof FILES;
 // [file, anchor (must be found exactly once), replacement]
 const MUTANTS: Record<string, [Which, string, string]> = {
@@ -18,7 +18,7 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   refusedNoReason: ['memory', "'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off.'", "'Refused. The memory is off.'"],
   noAsk: ['memory', "if(want&&!(await ask(st.path,null))){busy=false;paint('memSw');return;}", ''],
   shownTrue: ['memory', 'function shown(){return !!(X&&X.sim);}', 'function shown(){return true;}'],
-  refusedPickDialog: ['memory', "if(pk.ok===false){say(failText(pk));busy=false;paint('memChoose');return;}", ''],
+  refusedPickDialog: ['memory', "if(pk.ok===false){say(failText(pk),pk.path);busy=false;paint('memChoose');return;}", ''],
   applyPath: ['memory', 'memoryApply(pk.token)', 'memoryApply(pk.path)'],
   roleStatusBack: ['memory', 'id="memStatus"></p>', 'id="memStatus" role="status"></p>'],
   roleNoticeBack: ['memory', 'id="memNotice"></p>', 'id="memNotice" role="status"></p>'],
@@ -29,6 +29,11 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   tildeSpoken: ['memory', "x==='~'?'home folder':x", 'x'],
   pathSpanOff: ['memory', `'<span role="img" aria-label="'+esc(spokenPath(hit))+'">'+esc(hit)+'</span>'`, 'esc(hit)'],
   noticePathOff: ['memory', 'withPaths(notice,[noticePath,st&&st.path])', 'withPaths(notice,[])'],
+  dialogPathOff: ['dialog', "sp.setAttribute('role','img');", ''],
+  dialogPathLabelOff: ['dialog', "sp.setAttribute('aria-label',String(bodyPath.label==null?'':bodyPath.label));", ''],
+  dialogOptionAlways: ['dialog', "if(bodyPath&&typeof bodyPath==='object'){", "if(true){bodyPath=bodyPath||{text:'',label:''};"],
+  confirmNoBodyPath: ['memory', 'bodyPath:{text:clean(path),label:spokenPath(path)},', ''],
+  askNoBodyPath: ['memory', 'body:p.body,bodyPath:p.bodyPath,', 'body:p.body,'],
   noSayAnnounce: ['memory', 'if(X.announce&&t)X.announce(t);', ''],
   chooseNoGuard: ['memory', 'async function choose(){\n      if(busy)return;', 'async function choose(){\n      '],
   stopNoGuard: ['memory', 'async function stop(){\n      if(busy)return;', 'async function stop(){\n      '],
@@ -139,14 +144,14 @@ function fakeBox(): { box: unknown; els: Record<string, El>; html: () => string 
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 type Rec = { pick: number; apply: unknown[][]; setOn: boolean[]; stop: number; announced: string[]; listeners: Set<(v: unknown) => void>; subscribed: number };
 async function run(status: unknown, remote: unknown, answer: string | null, pick?: unknown, o?: { slow?: boolean }) {
-  const asked: Array<{ title: string; buttons: Array<{ label: string }>; lines: string[]; body: string }> = [];
+  const asked: Array<{ title: string; buttons: Array<{ label: string }>; lines: string[]; body: string; bodyPath?: { label: string } }> = [];
   const calls: string[] = [];
   const rec: Rec = { pick: 0, apply: [], setOn: [], stop: 0, announced: [], listeners: new Set(), subscribed: 0 };
   const f = fakeBox();
   const wait = (): Promise<void> => (o && o.slow ? new Promise((r) => setTimeout(r, 15)) : Promise.resolve());
   M.init({
     ...BASE, announce: (t: string) => { rec.announced.push(t); },
-    askDialog: async (x: { title: string; buttons: Array<{ label: string }>; lines: string[]; body: string }) => { asked.push(x); return { value: answer }; },
+    askDialog: async (x: { title: string; buttons: Array<{ label: string }>; lines: string[]; body: string; bodyPath?: { label: string } }) => { asked.push(x); return { value: answer }; },
     bridge: {
       memoryStatus: async () => status,
       onMemoryChanged: (cb: (v: unknown) => void) => { rec.listeners.add(cb); rec.subscribed++; return () => { rec.listeners.delete(cb); }; },
@@ -160,6 +165,19 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   return { ...f, asked, calls, rec };
 }
 (async () => {
+  // T618 D: the confirmation dialog body (the shared askDialog, rendered in jsdom) reads the path as a folder path; text unchanged; no option = as before
+  {
+    // eslint-disable-next-line @typescript-eslint/no-var-requires
+    const { JSDOM } = require('jsdom') as { JSDOM: new (html: string) => { window: any } }; // eslint-disable-line @typescript-eslint/no-explicit-any
+    const mk = () => { const w = new JSDOM('<!doctype html><body><button id="o">o</button></body>').window; const m = { exports: {} as unknown }; vm.runInNewContext(SRC.dialog, { module: m, self: {}, console }); return { doc: w.document as Document, ask: (m.exports as (d: Document) => (o: unknown) => Promise<unknown>)(w.document as Document) }; };
+    const a = mk(); const cp = M.confirmParts('~/notes/brain', null);
+    void a.ask({ title: cp.title, body: cp.body, bodyPath: cp.bodyPath, lines: cp.lines, buttons: cp.buttons });
+    const sp = a.doc.querySelector('#mdB span');
+    ok(!!sp && sp.getAttribute('role') === 'img' && sp.getAttribute('aria-label') === 'home folder \u203a notes \u203a brain' && a.doc.getElementById('mdB')!.textContent === '~/notes/brain', 'D: the dialog body path has the readable name and the same visible text');
+    const b = mk(); void b.ask({ title: 'T', body: 'plain <b>text</b>', buttons: [{ label: 'OK', value: null }] });
+    ok(b.doc.getElementById('mdB')!.innerHTML === 'plain &lt;b&gt;text&lt;/b&gt;' && !b.doc.querySelector('#mdB span'), 'D: a call without bodyPath renders as before');
+    ok(cp.bodyPath.text === '~/notes/brain' && M.confirmParts('~/x', null).bodyPath.label === 'home folder \u203a x', 'D: confirmParts gives the path and its label');
+  }
   // renders every element
   let r = await run({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }, { kind: 'none' }, 'ok');
   ok(M.shown(), 'shown with sim');
@@ -201,7 +219,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   r.els.memChoose.onclick!(); await flush(); await flush(); await flush();
   eq(r.asked.length, 1, 'one confirmation'); eq(r.asked[0].buttons[0].label, 'Cancel', 'Cancel is first');
   ok(r.asked[0].lines.some((l) => /git remote \(host\.example\.invalid\)/.test(l)), 'the remote line is shown with a remote');
-  ok(r.asked[0].body === '~/notes/brain', 'the dialog shows the ~ path'); ok(!r.calls.includes('apply'), 'Cancel applies nothing');
+  ok(r.asked[0].body === '~/notes/brain', 'the dialog shows the ~ path'); ok(!!r.asked[0].bodyPath && r.asked[0].bodyPath.label === 'home folder \u203a notes \u203a brain', 'D: mount hands the dialog the readable path name'); ok(!r.calls.includes('apply'), 'Cancel applies nothing');
   r = await run({ on: false, state: 'off', keepInGit: false }, { kind: 'none' }, 'ok');
   r.els.memChoose.onclick!(); await flush(); await flush(); await flush();
   ok(!r.asked[0].lines.some((l) => /remote/i.test(l)), 'no remote line without a remote'); ok(r.calls.includes('apply'), 'confirming applies');
