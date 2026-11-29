@@ -108,6 +108,7 @@ ok(/^Off\./.test(sl({ on: false, path: '~/notes/brain', state: 'off' }).text), '
 ok(/^Not found: ~\/notes\/brain/.test(sl({ on: false, path: '~/notes/brain', state: 'notFound' }).text) && sl({ on: false, path: '~/n', state: 'notFound' }).cls === 'warn', 'not found names the folder');
 { const r = sl({ on: false, path: '~/notes/brain', state: 'refused', reason: 'This is your home folder.' });
   ok(r.text.startsWith('Refused: This is your home folder.') && r.text.includes('~/notes/brain') && r.cls === 'warn', 'refused names the reason and the folder'); }
+{ const r = M.statusLine({ on: false, path: '~/notes/brain', state: 'refused', reason: 'This is your home folder.', keepInGit: false } as never); ok(r.text.endsWith('The memory is off until that is fixed, then it comes back on by itself.'), 'Refused: says it comes back on by itself'); }
 
 // the confirmation
 { const none = M.confirmParts('~/notes/brain', { kind: 'none' });
@@ -311,7 +312,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     ok(rr.els.memStatus && /^On/.test(rr.els.memStatus.textContent), 'T619: the section mounts and shows On with sim false');
   }
   // T619: the composer note's gate is the same `shown()`, with no simulator check of its own: asked for and painted in a window with sim false
-  ok(/function refreshMemNote\(a\)\{[^]*?!M\.shown\(\)\|\|!a\|\|!a\.live\|\|!bridge\.memoryNotePreview\)/.test(SRC.app) && !/function refreshMemNote\(a\)\{[^}]*SIM/.test(SRC.app), 'app.js: refreshMemNote is gated by DurbarMemory.shown() alone');
+  ok(/function refreshMemNote\(a\)\{[^]*?!M\.shown\(\)\|\|!a\|\|!a\.live\|\|!bridge\.memoryNotePreview\)/.test(SRC.app) && !/function refreshMemNote\(a\)\{[^}]*SIM/.test(SRC.app), 'the composer note is gated by DurbarMemory.shown() alone (app.js refreshMemNote)');
   // a path with markup is text, never HTML
   r = await run({ on: false, path: '~/<img src=x onerror=y>', state: 'off', keepInGit: false }, null, null);
   ok(!r.html().includes('<img'), 'the path is set as text');
