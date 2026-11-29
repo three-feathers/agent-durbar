@@ -184,3 +184,8 @@
 
 - [x] T518 (FR-427, issue #2159) `rd` in `scripts/pr-gate.sh` and the fourteen reads on it (labels, three owner-hold lists, reviews for change requests, review threads, outside edits, my three lists, the three ask lists, trusted reviews), the 100-item limit of the two GraphQL reads (`totalCount`, `pageInfo`, `TRUNCATED`), the `repo-or-user` and empty `checks` refusals; the fake `gh` of `scripts/test-pr-gate-codeql.ts` with a per-read failure mode, one case per read and mode, the in-order read list, the shared `GUARD` text, twenty-eight mutants; changelog fragment.
 - **Constitution:** I (spec first, this PR); III (a failed read never opens the gate; no outside text is printed: only the read's name); IV (no credits: fixtures only); VI (bash only where the gate already is, `printf -v` is bash 3.1+, mutants and extraction safe for either line ending); VIII (limits written in the spec).
+
+## 2026-11-29: `gitRun` retries a timed-out git child once (FR-488)
+
+- [x] T643 (FR-488, issue #2212) `gitRun` retries an ETIMEDOUT git call once with a stderr line; `scripts/test-git-retry.js` (suite `test:gitretry`: retry succeeds, cap, non-timeout no retry, call counts, stdin resent, three mutants); registered in `package.json`, `scripts/test-suites.txt` and `scripts/test-suite-timings.json`.
+- **Constitution:** I (spec first); III (no secrets: the log line names the subcommand only); IV (no credits: stand-ins only); VI (no POSIX-only code, mutants CRLF-safe); VIII (limits written in the spec).

@@ -135,6 +135,7 @@
     "test:foldersetup": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-foldersetup.js",
     "test:force-blur": "node scripts/test-force-blur.js",
     "test:fragments": "node scripts/test-fragments.js && node scripts/fragments.js --check",
+    "test:gitretry": "node scripts/test-git-retry.js",
     "test:gitstatus": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-gitstatus.js",
     "test:globals": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-renderer-globals.js",
     "test:grantlabel": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-grant-label.js",
