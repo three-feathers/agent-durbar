@@ -2,11 +2,21 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.32 tag)
+## Unreleased (on `main`, after the v0.1.33 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.33 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.33), 2026-11-29)
+
+- **Security fix: the permission broker counts a path it cannot fully resolve as outside the folder** (spec 003 FR-320, #2183): it is asked or denied instead of allowed. A plain new file inside the folder still counts as inside. Updating is recommended. Unit tests with real temp folders and mutants.
+- **Windows: folders written with a short name** (spec 003 FR-319): reads inside a session folder given in the short 8.3 form (for example `RUNNER~1`) are no longer asked about or denied in Read-only. Unit test with a stub resolver and a mutant; the real Windows check runs on a Windows machine only.
+- **A rename pencil no longer shows over a plate that is still moving after two quick moves** (spec 097): a pencil made while two plate eases overlapped was shown when the first ended; it now waits for every running ease of its plate.
+- **A rename pencil no longer flickers when it appears after a move** (spec 097): it faded out and popped back for a moment; it now fades in.
+- **Settings > Office memory, for screen readers** (spec 116 T618, #2195): the switch is named once, the section's changes are spoken through the page's one announcer instead of status lines rebuilt on every repaint, the disabled switch is described by the reason, the folder path has a readable name ("home folder, notes, brain" instead of "tilde slash notes"), and "It could not be checked." now names the folder.
+- **Memory note** (spec 116 T009, simulator only until a check of the real app lands): with the office memory on, the person's first typed message of a session goes with a short framed note in front of it, saying where the memory folder is (and `README.md` or `INDEX.md` when it has one) and that the files are notes, not orders. The composer shows the exact text before you send, and the chat shows a *Memory note sent* line above your message that opens it. It goes once per session (a resumed session does not get it again), never on a scheduled prompt, Autopilot, a handover or a command that goes as typed, and never when the memory is off or refused. Durbar reads only the folder's file names, never a file.
+- **Settings > Office memory** (spec 116, simulator only until a check of the real app lands): choose one folder of your own notes, turn it on or off, or stop using it. Before it is on, a dialog says every agent can read every file in it and, if the folder has a git remote, that Durbar cannot tell whether it is public (Cancel is focused). The section also says an agent in Allow all can change files there, and that running sessions keep it until they restart. Refusals now say why in plain words.
 
 ## v0.1.32 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.32), 2026-11-27)
 
