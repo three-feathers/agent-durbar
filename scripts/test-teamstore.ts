@@ -66,6 +66,7 @@ class MemFs {
   }
   fsyncs: string[] = []; log: string[] = [];
   fsyncFile(file: string): void { this.fsyncs.push(file); this.log.push('fsync ' + file); }
+  flushDir(dir: string): void { this.log.push('flushdir ' + dir); }
   readdirSync(dir: string): string[] { this.deny(); return [...this.names(), ...this.dirs, ...this.dangling].filter((x) => path.dirname(x) === dir).map((x) => path.basename(x)); }
   renameSync(from: string, to: string): void {
     this.renames.push([from, to]); this.log.push('rename ' + from);
@@ -184,6 +185,13 @@ const sections: Record<string, Section> = {
     const i = m.log.findIndex((x) => x.startsWith('fsync')); const j = m.log.findIndex((x) => x.startsWith('rename'));
     ok(i >= 0 && j > i, 'the temp file is flushed before the rename'); eq(m.fsyncs[0], `${F}.4242.tmp`, 'the temp file');
     const m2 = new MemFs(); m2.fsyncFile = (): void => { throw new Error('no fsync here'); }; ok(make(m2, api).put(tpl()).ok, 'a failing fsync does not fail the save');
+  },
+  folderFlush(api) {
+    // spec 060 FR-482 (#1620): the folder is flushed after the rename (the old KNOWN GAP), and a failing flush does not fail the save
+    const m = new MemFs(); const s = make(m, api); s.put(tpl());
+    const j = m.log.findIndex((x) => x.startsWith('rename')); const k = m.log.findIndex((x) => x.startsWith('flushdir'));
+    ok(j >= 0 && k > j, 'the folder is flushed after the rename'); eq(m.log[k], 'flushdir ' + ROOT, 'the store folder');
+    const m2 = new MemFs(); m2.flushDir = (): void => { throw new Error('no folder flush'); }; ok(make(m2, api).put(tpl()).ok, 'a failing folder flush does not fail the save');
   },
   staleTemps(api) {
     const m = new MemFs(); const dead = `${F}.9001.tmp`, own = `${F}.4242.tmp`, live = `${F}.9002.tmp`, other = `${ROOT}${path.sep}other.9001.tmp`, odd = `${F}.abc.tmp`;
@@ -491,14 +499,14 @@ const sharedCompiled = fs.readFileSync(path.join(dir, '..', 'shared', 'teamtempl
 // `shared: true`: the anchor is in the compiled shared module (`copyName`, the one naming rule the store calls); the store's mutant file then requires the mutated copy
 const mutants: { name: string; from: string; to: string; breaks: string; shared?: true }[] = [
   { name: 'write straight to the file, no temp and no rename', from: 'const tmp = `${this.file}.${this.pid}.tmp`;', to: 'const tmp = this.file;', breaks: 'crashBetweenWriteAndRename' },
-  { name: 'file mode 0644', from: '{ mode: 0o600, flag: \'wx\' }', to: '{ mode: 0o644, flag: \'wx\' }', breaks: 'fileMode' },
+  { name: 'file mode 0644', from: '{ mode: m, flag: \'wx\' }', to: '{ mode: 0o644, flag: \'wx\' }', breaks: 'fileMode' },
   { name: 'bad file set aside without the toast flag', from: 'this.toast = true;', to: '', breaks: 'brokenSetAside' },
   { name: 'the cap of 50 off by one', from: '!cur && this.items.length >= teamtemplate_1.LIMITS.templates)', to: '!cur && this.items.length > teamtemplate_1.LIMITS.templates)', breaks: 'cap' },
   { name: 'duplicate name compared without nameKey', from: 'new Set(this.items.map((x) => (0, skeleton_1.nameKey)(x.name)))', to: 'new Set(this.items.map((x) => x.name))', breaks: 'duplicateNames' },
   { name: 'duplicate name tested without nameKey (candidate)', from: 'if (!takenKeys.has((0, skeleton_1.nameKey)(out)))', to: 'if (!takenKeys.has(out))', breaks: 'duplicateNames', shared: true },
   { name: 'put without validation', from: 'const r = (0, teamtemplate_1.checkTeamTemplate)(value, \'own\');', to: 'const r = { ok: true, template: value, ignored: 0 };', breaks: 'putInvalid' },
   { name: 'put takes the origin of the value', from: "origin: cur ? cur.origin : imported ? 'imported' : 'own'", to: "origin: cur ? cur.origin : (t.origin ?? (imported ? 'imported' : 'own'))", breaks: 'basics' },
-  { name: 'no fsync before the rename', from: 'this.fs.fsyncFile(tmp);', to: '', breaks: 'fsyncBeforeRename' },
+  { name: 'no fsync before the rename', from: 'f.fsyncFile(t);', to: '', breaks: 'fsyncBeforeRename' },
   { name: 'blocked check removed', from: 'if (!this.setAside())\n                return \'failed\';', to: '', breaks: 'brokenSetAside' },
   { name: 'old version key accepted (format not checked)', from: 'doc.format === FORMAT && ', to: '', breaks: 'brokenSetAside' },
   { name: 'a newer schemaVersion accepted', from: 'v <= exports.SCHEMA_VERSION', to: 'v <= 99', breaks: 'brokenSetAside' },
@@ -506,8 +514,8 @@ const mutants: { name: string; from: string; to: string; breaks: string; shared?
   { name: 'trailing joiners kept before the suffix', from: ".replace(TRAILING_JOINERS, '')", to: '', breaks: 'duplicateNames', shared: true },
   { name: 'a read error sets the file aside at once (no second read)', from: "if (!r.ok && (r.code === 'error' || r.code === 'changing'))", to: 'if (false)', breaks: 'readRetry' },
   { name: 'decoder not fatal (U+FFFD written in)', from: "{ fatal: true }", to: '{ fatal: false }', breaks: 'badUtf8' },
-  { name: 'no Windows rename retry', from: "this.platform === 'win32' && ", to: 'false && ', breaks: 'winRename' },
-  { name: 'Windows retry on every platform', from: "this.platform === 'win32' && ", to: '', breaks: 'winRename' },
+  { name: 'no Windows rename retry', from: 'platform: this.platform,', to: "platform: 'linux',", breaks: 'winRename' },
+  { name: 'Windows retry on every platform', from: 'platform: this.platform,', to: "platform: 'win32',", breaks: 'winRename' },
   { name: 'no fingerprint comparison before a save', from: 'now.kind !== \'hash\' || now.hash !== this.fp', to: 'false', breaks: 'twoInstances' },
   { name: 'old set-aside files not pruned', from: 'found.slice(0, Math.max(0, found.length - (exports.KEEP_BAD - 1)))', to: '[]', breaks: 'pruneBad' },
   { name: 'folder made with mode 0755', from: 'recursive: true, mode: 0o700', to: 'recursive: true, mode: 0o755', breaks: 'fileMode' },
@@ -530,6 +538,7 @@ const mutants: { name: string; from: string; to: string; breaks: string; shared?
   { name: 'a missing file (what Windows reads for a dangling link) is treated as a bad file', from: "r.code === 'missing'", to: "(r.code === 'missing' && !this.fs.lstatSync)", breaks: 'danglingLinkWindows' },
   { name: 'one huge grapheme leaves only the suffix', from: 'if (head.length === 0) {\n            head = Array.from(name);', to: 'if (false) {\n            head = Array.from(name);', breaks: 'longGrapheme', shared: true },
   { name: 'isBlocked always false', from: 'isBlocked() { return this.blocked; }', to: 'isBlocked() { return false; }', breaks: 'blockedFlag' },
+  { name: 'the folder is not flushed after the rename', from: 'flushDir: f.flushDir ?', to: 'flushDir: false ?', breaks: 'folderFlush' },
   { name: 'stale temps not removed', from: '(0, schedules_1.removeStaleTemps)(this.file,', to: '(() => undefined)(this.file,', breaks: 'staleTemps' },
   { name: 'load at level imported', from: '(0, teamtemplate_1.checkTeamTemplate)(raw, \'own\')', to: '(0, teamtemplate_1.checkTeamTemplate)(raw, \'imported\')', breaks: 'importedFileLoads' },
 ];

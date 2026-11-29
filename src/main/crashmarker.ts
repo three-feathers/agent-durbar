@@ -4,6 +4,7 @@
  * says which sessions were in the middle of a turn. Principle III: ids only, no prompt, reply, title, path or token; mode 0600.
  */
 import * as fs from 'fs';
+import { atomicWriteSync, pidAlive } from './atomicwrite';
 import * as os from 'os';
 import * as path from 'path';
 import { sessionIdOk } from '../shared/sessionid';
@@ -114,15 +115,7 @@ export function readMarkerFile(file: string): RunMarker | null | undefined {
   }
 }
 
-/** Whether a process with this id runs now (EPERM: it runs, as another user). Works on Windows, macOS and Linux. */
-export function pidAlive(pid: number, kill: (pid: number, sig: 0) => unknown = (p, sig) => process.kill(p, sig)): boolean {
-  try {
-    kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException)?.code === 'EPERM';
-  }
-}
+export { pidAlive }; // the one copy is in atomicwrite.ts (spec 060 FR-482, FR-031)
 
 export interface RestoredSession {
   id: string;
@@ -309,9 +302,7 @@ export class CrashMarker {
     const text = serializeMarker({ version: 1, startedAt: this.startedAt, pid: this.pid, up: Math.round(this.uptime()), busy: this.busy });
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, text, { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, text, undefined, { tmp: `${this.file}.tmp` }); // `TMP_RE` reads this name at the next start (spec 060 FR-482)
       this.writtenCore = core;
     } catch {
       /* read-only profile, disk full: keep working without it */
