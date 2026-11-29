@@ -314,3 +314,8 @@ T133 verification (2026-10-25, review on #698): typecheck, build and the offline
 ## Changes 2026-11-29 (issue #2097: growth ratios compare a warm full-size reading)
 
 - [x] T622 (2026-11-29, issue #2097) FR-080: the tokens part of `scripts/test-redact-growth.ts` masks the full input once untimed; `assertLinearGrowth` takes `fullMinOf` and the adversarial and masks workers use 2; every part prints `worst ratio N of 40`; a quadratic mutant and a `fullMinOf` self-test pin it; no change to `src/`.
+
+## Changes 2026-11-29 (issue #1926: the SDK transport's launch content through private files)
+
+- [x] T646 (2026-11-29, issue #1926) FR-491: `sdkLaunchOptions` and `sdkOptionsOf` in `src/adapters/claudeSdk.ts` pass the `CLAUDE.md` text, the settings JSON and the MCP config as private file paths in `extraArgs` (FR-179's `privateLaunchFiles`), never as values; `createSdkTransport` removes the folder when the stream ends or `query()` throws; `ClaudeAdapter.launch` applies the `CLAUDE.md` file gate to the SDK transport; the `FR-491` asserts in `scripts/test-claude-sdk.ts` and `scripts/test-claude-adapter.ts`; mutants listed in the spec delta.
+
