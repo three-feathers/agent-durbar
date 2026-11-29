@@ -7,7 +7,7 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { pidAlive } from './crashmarker';
-import { atomicWriteSync, nodeAtomicIo } from './atomicwrite';
+import { atomicWriteSync, nodeAtomicIo, pauseSync } from './atomicwrite';
 import { localTime, nextRuleRun, parseRule } from '../shared/schedrules';
 import type { CalendarRule } from '../shared/schedrules';
 import { LOOP_MAX_DELAY, LOOP_MAX_HOURS, LOOP_MAX_PASSES, LOOP_MIN_DELAY, clampPace, cleanReason, oneLine, parsePace } from '../shared/looppace';
@@ -1272,7 +1272,6 @@ export interface LoadIo {
   alive(pid: number): boolean;
   pid: number;
 }
-const pauseSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const realLoadIo: LoadIo = { fs, pause: pauseSync, alive: pidAlive, pid: process.pid };
 /** Files whose move to `.bad-<time>` failed: `saveSchedules` retries the move first and never writes over them (FR-038). */
 const pendingAside = new Set<string>();
@@ -1345,7 +1344,7 @@ export interface SaveIo {
   /** A short blocking pause (win32 retry). */
   pause(ms: number): void;
 }
-const realIo: SaveIo = { fs, platform: process.platform, pause: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } };
+const realIo: SaveIo = { fs, platform: process.platform, pause: pauseSync };
 
 /** Writes the file; true when it is on disk. A failure is reported, not thrown (the caller keeps the change and retries, FR-037). */
 export function saveSchedules(file: string, doc: SchedulesDoc, io: SaveIo = realIo): boolean {

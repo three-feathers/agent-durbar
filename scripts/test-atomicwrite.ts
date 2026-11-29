@@ -83,11 +83,99 @@ for (const platform of ['win32', 'linux', 'darwin'] as NodeJS.Platform[]) {
   eq(nodeAtomicIo(fs, 'win32').flushDir, undefined, 'Windows: no folder flush'); ok(typeof nodeAtomicIo(fs, 'linux').flushDir === 'function', 'POSIX: folder flush');
 }
 
+// helper pins, run on the real module and on mutant copies of its compiled file. A mutant must fail with the pin's own text: a throw from the
+// helper is turned into that text (a kill by an uncaught crash is not a kill).
+type Api = typeof import('../src/main/atomicwrite');
+const must = (text: string, fn: () => void): void => { try { fn(); } catch (e) { throw new Error(`${text} (threw ${(e as Error).message.split('\n')[0]})`); } };
+const pins = (api: Api, dir: string): void => {
+  const f = (name: string): string => path.join(dir, name);
+  const real = nodeAtomicIo();
+  // exclusive create: an existing file, or a planted link, is refused, never written through
+  fs.writeFileSync(f('exist.tmp'), 'old');
+  let code = ''; try { api.nodeAtomicIo().writeNew(f('exist.tmp'), 'new', 0o600); } catch (e) { code = (e as { code?: string }).code ?? ''; }
+  assert.strictEqual(code, 'EEXIST', 'exclusive create: an existing temp file is refused (EEXIST)');
+  assert.strictEqual(fs.readFileSync(f('exist.tmp'), 'utf8'), 'old', 'exclusive create: the existing file is untouched');
+  if (posix) {
+    fs.writeFileSync(f('victim'), 'keep'); fs.symlinkSync(f('victim'), f('planted.tmp'));
+    code = ''; try { api.nodeAtomicIo().writeNew(f('planted.tmp'), 'new', 0o600); } catch (e) { code = (e as { code?: string }).code ?? ''; }
+    assert.strictEqual(code, 'EEXIST', 'exclusive create: a planted link is refused (EEXIST)');
+    assert.strictEqual(fs.readFileSync(f('victim'), 'utf8'), 'keep', 'exclusive create: the link target is unchanged');
+  }
+  // a refused chmod (FAT, exFAT, SMB) does not fail the write
+  const noChmod = api.nodeAtomicIo({ ...fs, fchmodSync: () => { throw fail('EPERM'); } } as never, 'linux');
+  must('a failing fchmod does not fail the write', () => api.atomicWriteSync(f('chmod.json'), 'x', noChmod));
+  assert.strictEqual(fs.readFileSync(f('chmod.json'), 'utf8'), 'x', 'a failing fchmod: the file is written');
+  // default mode 0600 (POSIX)
+  if (posix) { api.atomicWriteSync(f('mode.json'), 'x'); assert.strictEqual(fs.statSync(f('mode.json')).mode & 0o777, 0o600, 'the default file mode is 0600'); }
+  // the Windows retry: once on EPERM there, never elsewhere
+  for (const platform of ['win32', 'linux'] as NodeJS.Platform[]) {
+    let tries = 0; const io = { ...real, platform, pause: () => undefined, renameSync: (a: string, b: string) => { if (++tries === 1) throw fail('EPERM'); fs.renameSync(a, b); } };
+    const t = f(`retry-${platform}.json`);
+    if (platform === 'win32') { must('win32: an EPERM rename is retried once', () => api.atomicWriteSync(t, 'x', io)); assert.strictEqual(tries, 2, 'win32: the rename ran twice'); }
+    else { assert.throws(() => api.atomicWriteSync(t, 'x', io), /EPERM/, 'linux: an EPERM rename is not retried'); assert.strictEqual(tries, 1, 'linux: one rename only'); }
+  }
+  // a failing folder flush does not fail the write
+  must('a failing folder flush does not fail the write', () => api.atomicWriteSync(f('flush.json'), 'x', { ...real, flushDir: () => { throw fail('EINVAL'); } }));
+  assert.ok(fs.existsSync(f('flush.json')), 'a failing folder flush: the file is written');
+  // the stale-temp sweep: only `<name>.<dead pid>.<12 hex>.tmp`, never a live or own pid, never another shape or another file's
+  const target = f('sweep.json'); const mk = (n: string): string => { fs.writeFileSync(f(n), 'brief'); return n; };
+  const deadT = mk('sweep.json.90000001.aaaaaaaaaaaa.tmp'), liveT = mk('sweep.json.90000002.bbbbbbbbbbbb.tmp'), ownT = mk('sweep.json.4242.cccccccccccc.tmp');
+  const oddT = mk('sweep.json.abc.tmp'), otherT = mk('other.json.90000001.dddddddddddd.tmp'), fixedT = mk('sweep.json.90000001.tmp');
+  const swIo = { ...real, readdirSync: (d: string) => fs.readdirSync(d), alive: (pid: number) => pid === 90000002 };
+  api.sweepStaleTemps(target, swIo, 4242);
+  const left = fs.readdirSync(dir);
+  assert.ok(!left.includes(deadT), 'the sweep removes a dead process\'s temp file');
+  assert.ok(left.includes(liveT), 'the sweep keeps a running process\'s temp file');
+  assert.ok(left.includes(ownT), 'the sweep keeps our own temp file');
+  assert.ok(left.includes(oddT) && left.includes(otherT) && left.includes(fixedT), 'the sweep touches only that exact name shape of that file');
+  const t2 = f('sweep2.json'); mk('sweep2.json.90000001.eeeeeeeeeeee.tmp'); api.sweepStaleTemps(t2, swIo, 4242);
+  assert.ok(!fs.existsSync(f('sweep2.json.90000001.eeeeeeeeeeee.tmp')), 'the sweep runs for each file');
+  mk('sweep2.json.90000001.ffffffffffff.tmp'); api.sweepStaleTemps(t2, swIo, 4242);
+  assert.ok(fs.existsSync(f('sweep2.json.90000001.ffffffffffff.tmp')), 'the sweep runs once per file per process');
+  // end to end: a write with the default (random) temp name sweeps a dead process's leftover beside it
+  const e2e = mk('e2e.json.90000001.aaaaaaaaaaaa.tmp'); const e2eFile = f('e2e.json');
+  must('a default-name write works', () => api.atomicWriteSync(e2eFile, 'x'));
+  assert.ok(!fs.existsSync(f(e2e)), 'a default-name write sweeps a dead process\'s leftover temp file');
+};
+{
+  const pd = path.join(root, 'pins'); fs.mkdirSync(pd);
+  pins(require('../src/main/atomicwrite') as Api, pd); n++;
+  const srcJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'atomicwrite.js'), 'utf8');
+  const mfile = path.join(__dirname, '..', 'src', 'main', 'atomicwrite.mutant.js');
+  const HM: { name: string; from: RegExp; to: string; says: string }[] = [
+    { name: 'exclusive create dropped', from: /openSync\(tmp, 'wx', mode\)/, to: "openSync(tmp, 'w', mode)", says: 'exclusive create: an existing temp file is refused' },
+    { name: 'fchmod error thrown', from: /catch \{ \/\* best effort: FAT[^\r\n]*?\*\/ \}/, to: 'catch (e) { throw e; }', says: 'a failing fchmod does not fail the write' },
+    { name: 'no Windows retry', from: /io\.platform === 'win32' &&/, to: 'false &&', says: 'win32: an EPERM rename is retried once' },
+    { name: 'Windows retry everywhere', from: /io\.platform === 'win32' &&/, to: '', says: 'linux: an EPERM rename is not retried' },
+    { name: 'folder flush error thrown', from: /catch \{ \/\* best effort: the file is renamed[^\r\n]*?\*\/ \}/, to: 'catch (e) { throw e; }', says: 'a failing folder flush does not fail the write' },
+    { name: 'the write never sweeps', from: /sweepStaleTemps\(file, io\);/, to: 'void 0;', says: 'a default-name write sweeps' },
+    { name: 'default mode 0644', from: /opts\.mode \?\? 0o600/, to: 'opts.mode ?? 0o644', says: 'the default file mode is 0600' },
+    { name: 'no sweep', from: /if \(!io\.readdirSync \|\| !io\.alive \|\| swept\.has\(file\)\)/, to: 'if (true)', says: 'the sweep removes a dead process' },
+    { name: 'sweep removes a live pid', from: /\|\| io\.alive\(pid\)\)/, to: ')', says: 'the sweep keeps a running process' },
+    { name: 'sweep removes our own pid', from: /pid === ownPid \|\| /, to: '', says: 'the sweep keeps our own temp file' },
+    { name: 'sweep runs on every call', from: /swept\.add\(file\);/, to: '', says: 'the sweep runs once per file per process' },
+  ];
+  for (const m of HM) {
+    const mutated = srcJs.replace(m.from, m.to);
+    if (mutated === srcJs) throw new Error(`mutation did not apply: ${m.name}`);
+    fs.writeFileSync(mfile, mutated);
+    try {
+      delete require.cache[mfile];
+      const md = path.join(root, 'pins-' + HM.indexOf(m)); fs.mkdirSync(md);
+      let msg = '';
+      try { pins(require(mfile) as Api, md); } catch (e) { msg = (e as Error).message; }
+      assert.ok(msg.includes(m.says), `mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'})`);
+      n++;
+    } finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+  }
+}
+
 // source mutants: each store must write through the helper. `usesHelper` is the check; the mutant stops using it and must be caught with the intended text.
 const STORES: string[] = ['schedules', 'teamstore', 'mcpglobalio', 'mcpstore', 'foldersetupstore', 'activitystore', 'crashmarker']; // grows with each store moved (T627-T631)
 const usesHelper = (name: string, src: string): void => {
   assert.ok(/from '\.\/atomicwrite'/.test(src) && /\batomicWriteSync\(/.test(src), `${name} no longer writes through atomicWriteSync`);
   assert.ok(!/\brenameSync\(\s*tmp\b/.test(src), `${name} still renames its own temp file`);
+  if (name === 'crashmarker') assert.ok(/tmp: `\$\{this\.file\}\.tmp`/.test(src), 'crashmarker no longer keeps its temp name (TMP_RE reads it)');
 };
 const mutate = (name: string, src: string, from: RegExp, to: string): string => {
   const out = src.replace(from, to);
@@ -101,6 +189,7 @@ for (const name of STORES) {
     usesHelper(name, text);
     const m1 = mutate(`${name}: call dropped`, text, /\batomicWriteSync\(/g, 'legacyWrite(');
     assert.throws(() => usesHelper(name, m1), new RegExp(`${name} no longer writes through atomicWriteSync`)); n++;
+    if (name === 'crashmarker') { const m3 = mutate('crashmarker: temp name dropped', text, /, \{ tmp: `\$\{this\.file\}\.tmp` \}/, ''); assert.throws(() => usesHelper(name, m3), /crashmarker no longer keeps its temp name/); n++; }
     const m2 = mutate(`${name}: own rename back`, text, /\batomicWriteSync\(/, 'fs.renameSync(tmp, file); atomicWriteSync(');
     assert.throws(() => usesHelper(name, m2), new RegExp(`${name} still renames its own temp file`)); n++;
   }

@@ -20,6 +20,10 @@ export interface AtomicIo {
   platform: NodeJS.Platform;
   /** A short blocking pause (the Windows rename retry); injected so a test does not wait. */
   pause(ms: number): void;
+  /** For the stale-temp sweep of default (random) temp names; absent: no sweep. */
+  readdirSync?(dir: string): string[];
+  /** Whether a process id is running; absent: no sweep. */
+  alive?(pid: number): boolean;
 }
 
 export interface AtomicOptions {
@@ -32,7 +36,11 @@ export interface AtomicOptions {
 }
 
 /** What `nodeAtomicIo` needs from `fs`; a store's own narrower fs fits. */
-export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { fchmodSync?: typeof nodeFs.fchmodSync };
+export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { fchmodSync?: typeof nodeFs.fchmodSync; readdirSync?: (dir: string) => string[] };
+
+const pidRunning = (pid: number): boolean => {
+  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException)?.code === 'EPERM'; }
+};
 
 export const pauseSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
@@ -41,6 +49,8 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
   return {
     platform,
     pause,
+    readdirSync: fs.readdirSync ? (d) => fs.readdirSync!(d) : undefined,
+    alive: pidRunning,
     renameSync: (a, b) => fs.renameSync(a, b),
     rmSync: (p, o) => fs.rmSync(p, o),
     writeNew(tmp, data, mode) {
@@ -49,7 +59,7 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
       try {
         let off = 0;
         while (off < buf.length) off += fs.writeSync(fd, buf, off, buf.length - off);
-        if (platform !== 'win32' && fs.fchmodSync) fs.fchmodSync(fd, mode);
+        if (platform !== 'win32' && fs.fchmodSync) { try { fs.fchmodSync(fd, mode); } catch { /* best effort: FAT, exFAT and some SMB mounts refuse chmod; the creation mode already applies */ } }
         try { fs.fsyncSync(fd); } catch { /* best effort */ }
       } finally {
         fs.closeSync(fd);
@@ -77,8 +87,29 @@ export function renameRetrying(io: Pick<AtomicIo, 'renameSync' | 'platform' | 'p
 
 export const tempNameFor = (file: string, pid: number = process.pid): string => `${file}.${pid}.${crypto.randomBytes(6).toString('hex')}.tmp`;
 
+const swept = new Set<string>();
+const MAX_SWEEP = 1000;
+/**
+ * Removes `<name>.<pid>.<12 hex>.tmp` files of dead processes beside `file` (a crash between create and rename leaves one; the MCP store's
+ * holds its document). Never our own pid or a running one, only that exact shape, at most MAX_SWEEP names read. Once per file per process.
+ */
+export function sweepStaleTemps(file: string, io: Pick<AtomicIo, 'readdirSync' | 'alive' | 'rmSync'>, ownPid: number = process.pid): void {
+  if (!io.readdirSync || !io.alive || swept.has(file)) return;
+  swept.add(file);
+  try {
+    const dir = path.dirname(file), base = path.basename(file) + '.';
+    for (const name of io.readdirSync(dir).slice(0, MAX_SWEEP)) {
+      const m = name.startsWith(base) && name.endsWith('.tmp') ? /^([1-9][0-9]{0,9})\.[0-9a-f]{12}$/.exec(name.slice(base.length, -4)) : null;
+      const pid = m ? Number(m[1]) : 0;
+      if (!m || pid === ownPid || io.alive(pid)) continue;
+      try { io.rmSync(path.join(dir, name), { force: true }); } catch { /* next start */ }
+    }
+  } catch { /* no folder yet */ }
+}
+
 /** Writes `data` to `file` through a temp file and a rename. Throws on failure (after removing the temp file); the old file is then as it was. */
 export function atomicWriteSync(file: string, data: string | Buffer, io: AtomicIo = nodeAtomicIo(), opts: AtomicOptions = {}): void {
+  if (opts.tmp === undefined) sweepStaleTemps(file, io);
   const tmp = opts.tmp ?? tempNameFor(file);
   try {
     if (opts.tmp !== undefined) io.rmSync(tmp, { force: true }); // a leftover keeps its own mode (or is a link): always create a new one
