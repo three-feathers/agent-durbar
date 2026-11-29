@@ -4,6 +4,8 @@
  * `npm run test:unc-credentials`.
  */
 import * as assert from 'assert';
+import * as nodePath from 'path';
+import { plainLinks } from '../src/adapters/vscodeChat';
 import { sanitizeActivityRow } from '../src/shared/activity';
 import { createReadToolHandlers } from '../src/main/mcp/readtools';
 import { grantScope } from '../src/adapters/permissions';
@@ -104,6 +106,29 @@ const pending: Array<Promise<void>> = [];
     noPiece(g.label, `permission label (${kind})`);
     assert.ok(g.label.includes('files.example.invalid'), `permission label (${kind}): the server stays`);
   }
+}
+
+// the VS Code chat's link text and the profile editor's folder name and tooltip (review round 2)
+{
+  const noPiece = (out: string, what: string): void => { for (let i = 0; i + 4 <= PW.length; i++) assert.ok(!out.includes(PW.slice(i, i + 4)), `${what}: no piece of the password shows`); };
+  for (const scheme of ['file', 'vscode-remote']) {
+    const out = plainLinks(`Read [](${scheme}://bob:${PW}@files.example.invalid/)`);
+    noPiece(out, `plainLinks ${scheme}`);
+    assert.ok(out.startsWith('Read ') && out.includes('files.example.invalid'), `plainLinks ${scheme}: the server stays`);
+  }
+  assert.strictEqual(plainLinks('Read [](file:///a/b.ts), lines 1 to 20'), 'Read b.ts, lines 1 to 20', 'plainLinks: a plain file link reads as before');
+  // eslint-disable-next-line @typescript-eslint/no-var-requires
+  const PE = require(nodePath.join(__dirname, '..', '..', 'src', 'renderer', 'profileeditor.js')) as { maskWith: (r: unknown, p: string) => string; baseName: (p: string) => string; placeText: (f: unknown) => string };
+  const root = `${BS}${BS}bob:${PW}@files.example.invalid`;
+  noPiece(PE.baseName(PE.maskWith({ redact }, root)), 'profile editor base name');
+  assert.ok(PE.baseName(PE.maskWith({ redact }, root)).includes('files.example.invalid'), 'profile editor: the server stays');
+  noPiece(PE.maskWith({ redact }, root), 'profile editor tooltip');
+  assert.strictEqual(PE.maskWith(null, root), '[not checked]', 'profile editor: without the redact module the path is not shown (fails closed)');
+  assert.strictEqual(PE.maskWith({}, root), '[not checked]', 'profile editor: a module without redact fails closed too');
+  assert.strictEqual(PE.maskWith({ redact }, ''), '', 'profile editor: an empty path stays empty');
+  // the page's own wiring is read from the source: each place that shows a path goes through maskPath
+  const src = require('fs').readFileSync(nodePath.join(__dirname, '..', '..', 'src', 'renderer', 'profileeditor.js'), 'utf8') as string;
+  assert.ok(/baseName\(maskPath\(f\.folder\)\)/.test(src) && /baseName\(maskPath\(f\.path\)\);o\.title=maskPath\(f\.path\)/.test(src) && /\$\('peSub'\)\.title=maskPath\(/.test(src), 'profile editor: folder name, option tooltip and header tooltip read the path through maskPath');
 }
 
 // an existing rule is untouched: the scheme form still hides user and password

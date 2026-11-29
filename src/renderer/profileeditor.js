@@ -108,7 +108,10 @@
   }
   function loadMode(store){try{const v=store&&store.getItem(MODE_KEY);return MODES.includes(v)?v:'split';}catch(e){return 'split';}}
   function saveMode(store,m){try{if(store&&MODES.includes(m))store.setItem(MODE_KEY,m);}catch(e){/* private window: not kept */}}
-  const placeText=(f)=>f.scope==='user'?'your user folder':'this folder'+(f.folder?' ('+baseName(f.folder)+')':'');
+  const placeText=(f)=>f.scope==='user'?'your user folder':'this folder'+(f.folder?' ('+baseName(maskPath(f.folder))+')':'');
+  /* FR-199 (issue #2120): a path is masked before its base name is taken or it is shown (a server-root path `\\user:password@host` holds a credential in its last part). window.DurbarRedact, as app.js reads it; missing in the page: '[not checked]' (fail closed); in Node (win is null, the tests) the path as written. */
+  const maskWith=(R,p)=>{const t=String(p==null?'':p);if(!t)return t;if(!R||typeof R.redact!=='function')return '[not checked]';try{const m=R.redact(t);return typeof m==='string'?m:'[not checked]';}catch(e){return '[not checked]';}};
+  const maskPath=(p)=>win?maskWith(win.DurbarRedact,p):String(p==null?'':p);
   function baseName(p){const s=String(p||'').replace(/[\\/]+$/,'');const i=Math.max(s.lastIndexOf('/'),s.lastIndexOf('\\'));return i>=0?s.slice(i+1):s;}
   /** The file a new profile gets (FR-013), for the form's hint; main decides the real one. */
   const newFileName=(app,name)=>app==='copilot'?name+'.agent.md':name+'.md';
@@ -128,7 +131,7 @@
     return platform==='win32'||platform==='darwin'?x.toLowerCase()===y.toLowerCase():x===y;
   }
 
-  const pure={samePath,parseFrontmatter,throttle,loadMode,saveMode,MODES,MODE_KEY,NAME_RE,RESERVED_RE,validName,newFileName,newDirHint,joinHint,placeText,baseName};
+  const pure={samePath,parseFrontmatter,throttle,loadMode,saveMode,MODES,MODE_KEY,NAME_RE,RESERVED_RE,validName,newFileName,newDirHint,joinHint,placeText,baseName,maskWith};
   if(!win)return pure;
 
   /* ---------------- the editor (page only) ---------------- */
@@ -250,7 +253,7 @@
     const f=st.info;
     setText($('peT'),f.name||f.fileName);
     setText($('peSub'),'Agent Success Profile · '+(APP_LABEL[f.app]||f.app)+' · '+placeText(f)+' · '+f.fileName+(st.draft?' · new file, not saved yet':'')); /* owner decision 2026-10-21 (FR-019) */
-    $('peSub').title=f.path||'';
+    $('peSub').title=maskPath(f.path||'');
     const ro=$('peRo');ro.hidden=st.writable;setText(ro,st.writable?'':'Read-only: '+(f.note||'you cannot write this file.'));
     const sv=$('peSave');if(sv)sv.hidden=!st.writable;
   }
@@ -333,7 +336,7 @@
     const DEF=(win.exports&&win.exports.DEFAULT_TEMPLATE)||'success';
     TPL.forEach(t=>{const l=doc.createElement('label');l.className='pe-tpl-opt';const r=doc.createElement('input');r.type='radio';r.name='peNTpl';r.value=t.id;r.checked=t.id===DEF;const b=doc.createElement('span');b.className='pe-tpl-t';setText(b,t.label+(t.id===DEF?' (default)':''));l.append(r,b);if(t.note){const n=doc.createElement('small');setText(n,t.note);l.appendChild(n);}ov.querySelector('#peNTpl').appendChild(l);});
     const sel=ov.querySelector('#peNPlace');
-    folders.forEach(f=>{if(!f||typeof f.id!=='string')return;const o=doc.createElement('option');o.value=f.id;o.textContent='This folder: '+baseName(f.path);o.title=f.path;sel.appendChild(o);}); /* main sends an id per folder and accepts only one still in the office */
+    folders.forEach(f=>{if(!f||typeof f.id!=='string')return;const o=doc.createElement('option');o.value=f.id;o.textContent='This folder: '+baseName(maskPath(f.path));o.title=maskPath(f.path);sel.appendChild(o);}); /* main sends an id per folder and accepts only one still in the office */
     const u=doc.createElement('option');u.value='user';u.textContent='Your user folder (all folders)';sel.appendChild(u);
     if(opts&&opts.app&&APP_LABEL[opts.app])ov.querySelector('#peNApp').value=opts.app;
     doc.body.appendChild(ov);
