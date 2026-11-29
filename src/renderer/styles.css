@@ -222,14 +222,14 @@ body.has-bridge #liveBar{display:flex}
 .lift-badge[hidden]{display:none}
 .lift-edge{flex:none;margin:0 1px;min-height:22px;padding:0 2px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--warn-bg);color:var(--amber-ink);font:inherit;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap}
 .lift-edge[hidden]{display:none}
-/* spec 097 FR-103 / FR-105 (issue 1892): the floor display after a change where no ride plays, and the All button's building preview. Text on opaque chips in the page's tokens (each world sets them); no picture, no motion. */
-.floor-disp{position:fixed;transform:translateX(-50%);z-index:45;padding:3px 14px;border-radius:6px;font-size:12px;font-weight:700;white-space:nowrap;background:var(--surface);color:var(--ink);border:1px solid var(--line-2,var(--line));pointer-events:none}
-.lift-preview{position:fixed;z-index:45;display:flex;flex-direction:column;gap:4px;max-width:min(320px,calc(100vw - 80px));pointer-events:none}
-.lift-preview .lp-row{display:flex;align-items:baseline;gap:8px;padding:3px 10px;border-radius:6px;font-size:11px;white-space:nowrap;background:var(--surface);color:var(--ink);border:1px solid var(--line-2,var(--line))}
-.lift-preview .lp-n{font-weight:800;min-width:1ch}
-.lift-preview .lp-name{font-weight:700;overflow:hidden;text-overflow:ellipsis}
-.lift-preview .lp-c{color:var(--ink-2);margin-left:auto;padding-left:6px}
-.lift-preview .lp-more{padding:2px 10px;font-size:10.5px;border-radius:6px;background:var(--surface);color:var(--ink-2);border:1px solid var(--line-2,var(--line))}
+/* spec 097 FR-103 / FR-105 (issue 1892): the floor display after a change where no ride plays, and the All button's building preview. Text on opaque chips in the page's tokens (each world sets them); no picture, no motion. Sizes are the type and space tokens (the ratchet of spec 070 FR-054). */
+.floor-disp{position:fixed;transform:translateX(-50%);z-index:45;padding:var(--s-1) var(--s-3);border-radius:var(--r-sm);font-size:var(--t4-size);font-weight:var(--t2-weight);white-space:nowrap;background:var(--surface);color:var(--ink);border:1px solid var(--line-2,var(--line));pointer-events:none}
+.lift-preview{position:fixed;z-index:45;display:flex;flex-direction:column;gap:var(--s-1);max-width:min(320px,calc(100vw - 80px));pointer-events:none}
+.lift-preview .lp-row{display:flex;align-items:baseline;gap:var(--s-2);padding:var(--s-1) var(--s-2);border-radius:var(--r-sm);font-size:var(--t5-size);white-space:nowrap;background:var(--surface);color:var(--ink);border:1px solid var(--line-2,var(--line))}
+.lift-preview .lp-n{font-weight:var(--t2-weight);min-width:1ch}
+.lift-preview .lp-name{font-weight:var(--t2-weight);overflow:hidden;text-overflow:ellipsis}
+.lift-preview .lp-c{color:var(--ink-2);margin-left:auto;padding-left:var(--s-1)}
+.lift-preview .lp-more{padding:var(--s-1) var(--s-2);font-size:var(--t5-size);border-radius:var(--r-sm);background:var(--surface);color:var(--ink-2);border:1px solid var(--line-2,var(--line))}
 @media (forced-colors:active){.floor-disp,.lift-preview .lp-row,.lift-preview .lp-more{border-color:CanvasText;background:Canvas;color:CanvasText}}
 .stage{display:flex;flex-wrap:wrap;gap:12px;align-content:flex-start;align-items:stretch}
 /* spec 001 FR-086, FR-087: spare height (spreadOffice sets --rx, padding-top and row-gap): a room row's extra height goes half under the header,
