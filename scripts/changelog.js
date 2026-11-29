@@ -14,7 +14,8 @@
  *
  * Fragment format: one or more top-level bullets ("- text"), each optionally followed by indented lines ("  more" or "  - sub");
  * blank lines between bullets are fine; nothing else (no headings, no unindented prose). Spec 008 FR-173: a fragment may end with
- * the indented field lines "  Highlight: <one line>" and "  Scene: <scene id>" (the release clip, scripts/release-video.js); they are
+ * the indented field lines "  Highlight: <one line>" and "  Scene: <scene id>" (the release clip, scripts/release-video.js) and, spec 008 FR-482, "  Security: yes" (the
+ * fragment is a security fix: its bullets lead the release notes and the CHANGELOG section); they are
  * metadata, dropped from the folded text, and a fragment without them is fine. File names are lower case
  * (`[a-z0-9][a-z0-9._-]*.md`) so two names never clash on a case-insensitive disk (Windows, macOS); changelog.d/README.md
  * explains the folder and is not a fragment.
@@ -61,7 +62,7 @@ function bulletBlocks(lines) {
 }
 
 /* Spec 008 FR-173: the fragment fields, the scene ids a `Scene:` may name (the clip's catalogue without its title and end cards). */
-const FIELD_RE = /^[ \t]+(Highlight|Scene):[ \t]*(.*)$/;
+const FIELD_RE = /^[ \t]+(Highlight|Scene|Security):[ \t]*(.*)$/;
 const HIGHLIGHT_MAX = 100;
 const HIGHLIGHTS_MAX = 5;
 function sceneIds() {
@@ -103,8 +104,9 @@ function parseFragment(text, { scenes = sceneIds() } = {}) {
       else if (!value) errors.push(`line ${n}: "${f[1]}:" needs a value`);
       else if (name === 'highlight' && value.length > HIGHLIGHT_MAX) errors.push(`line ${n}: "Highlight:" is ${value.length} characters (at most ${HIGHLIGHT_MAX})`);
       else if (name === 'highlight' && highlightProblem(value)) errors.push(`line ${n}: "Highlight:" ${highlightProblem(value)}`);
+      else if (name === 'security' && value !== 'yes') errors.push(`line ${n}: "Security:" takes the value "yes" (got "${value}")`);
       else if (name === 'scene' && !scenes.includes(value)) errors.push(`line ${n}: "Scene: ${value}" is not in the clip's scene catalogue (${scenes.join(', ') || 'none found'}; scripts/release-video.js)`);
-      else fields[name] = value;
+      else fields[name] = name === 'security' ? true : value;
       return;
     }
     if (fieldAt) { errors.push(`line ${n}: "Highlight:" and "Scene:" go at the end of the fragment (line ${fieldAt} is one)`); return; }
@@ -189,10 +191,20 @@ function check(root = ROOT, { strict = false, siteRules = true } = {}) {
   return { errors, warnings };
 }
 
+/*
+ * Spec 008 FR-482 (issue #2127): the order a release lists its fragments, shared by `build` (the CHANGELOG section) and `notes` (the
+ * release notes) through pending(): fragments marked `Security: yes` first, then the rest, each group in the order given (file name).
+ * A fragment without the marker keeps its place relative to the other unmarked ones, so an old fragment folds as before.
+ */
+function securityFirst(frs) {
+  const security = frs.filter((f) => f.fields && f.fields.security);
+  return [...security, ...frs.filter((f) => !(f.fields && f.fields.security))];
+}
+
 /* The bullets the next release gets: fragments first (newer), then the transition bullets still under Unreleased. */
 function pending(root = ROOT) {
   const parts = splitChangelog(fs.readFileSync(path.join(root, 'CHANGELOG.md'), 'utf8'));
-  const frs = readFragments(root);
+  const frs = securityFirst(readFragments(root));
   return { parts, frs, bullets: [...frs.flatMap((f) => f.bullets), ...(parts ? bulletBlocks(parts.body).bullets : [])] };
 }
 
@@ -271,7 +283,7 @@ function notes(root = ROOT, { release, previous, siteRules = true } = {}) {
   return { section: r.section, source: 'fragments' };
 }
 
-module.exports = { requirePrevious, highlightProblem, MARKER, INTRO, splitChangelog, bulletBlocks, parseFragment, readFragments, check, pending, build, notes, highlights, highlightsBlock, sceneIds, HIGHLIGHT_MAX };
+module.exports = { requirePrevious, highlightProblem, MARKER, INTRO, splitChangelog, bulletBlocks, parseFragment, readFragments, check, pending, build, notes, securityFirst, highlights, highlightsBlock, sceneIds, HIGHLIGHT_MAX };
 
 if (require.main === module) {
   const [cmd, ...args] = process.argv.slice(2);

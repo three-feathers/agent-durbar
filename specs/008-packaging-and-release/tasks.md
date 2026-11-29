@@ -275,3 +275,7 @@
 ## 2026-11-29: the memory-wait scenario no longer reads dist/ (issue #2164)
 
 - [x] T620 (delta 2026-11-29, issue #2164, FR-211, FR-125) `scripts/test-check-parallel.js`: the low-memory and worker-0 scenarios inject `build: () => ''` (they returned the job count when `dist/` was missing); a missing-build mutant is killed at "no job failed under low memory"
+
+## 2026-11-29: security fixes first in the release notes (issue #2127)
+
+- [x] T640 (delta 2026-11-29, issue #2127, FR-486) `scripts/changelog.js`: the `Security: yes` fragment field and `securityFirst` ordering in `pending()` (shared by `build` and `notes`); `scripts/test-changelog.js`: a mixed fixture proves the order and the fold equals the notes, old fragments keep their order, a text mutant (CRLF-safe, loud when not applied, require cache cleared) dies at "FAIL security-order"; `changelog.d/README.md` documents the field

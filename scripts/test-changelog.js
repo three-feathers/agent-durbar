@@ -837,4 +837,39 @@ assert.ok(cl.parseFragment('- x <!-- hidden -->\n').errors.some((e) => /HTML com
   assert.strictEqual(typeof site.landingBullet, 'function');
 }
 
+// spec 008 FR-482 (issue #2127): a fragment marked "Security: yes" leads the CHANGELOG section and the release notes; the rest keeps file-name order
+{
+  const sc = { scenes: ['crews'] };
+  const f = cl.parseFragment('- **Fix** (spec 120): masked.\n  Security: yes\n  Highlight: **Fix**.\n', sc);
+  assert.deepStrictEqual(f.errors, []);
+  assert.strictEqual(f.fields.security, true);
+  assert.ok(!f.bullets.join('\n').includes('Security:'), 'the marker is not part of the bullet');
+  assert.ok(cl.parseFragment('- A\n  Security: no\n', sc).errors.some((e) => /"Security:" takes the value "yes"/.test(e)), 'only "yes" marks a fragment');
+  assert.ok(cl.parseFragment('- A\n  Security: yes\n  Security: yes\n', sc).errors.some((e) => /a second "Security:"/.test(e)), 'one marker per fragment');
+  const files = { 'a-first.md': '- A first.\n', 'b-second.md': '- B second.\n', 'c-sec.md': '- C security one.\n  Security: yes\n', 'd-third.md': '- D third.\n', 'z-last-sec.md': '- Z security last by name.\n  Security: yes\n' };
+  const d = repo('', files);
+  const bullets = (text) => text.split('\n').filter((l) => /^- /.test(l)).map((l) => l.slice(2));
+  const want = ['C security one.', 'Z security last by name.', 'A first.', 'B second.', 'D third.'];
+  assert.deepStrictEqual(bullets(cl.build(d, { release: 'v0.1.1 (2026-11-29)', dryRun: true }).section), want, 'FAIL security-order: the fold lists Security: yes first, then file-name order');
+  assert.deepStrictEqual(bullets(cl.notes(d, { release: 'v0.1.1 (2026-11-29)' }).section), want, 'FAIL security-order: the release notes list the same order as the fold');
+  assert.strictEqual(cl.build(d, { release: 'v0.1.1 (2026-11-29)', dryRun: true }).section, cl.notes(d, { release: 'v0.1.1 (2026-11-29)' }).section, 'the CHANGELOG section and the notes are identical');
+  // old fragments (no marker): the order is untouched
+  const plain = repo('', { 'a.md': '- One.\n', 'b.md': '- Two.\n', 'c.md': '- Three.\n  Highlight: **Three**.\n' });
+  assert.deepStrictEqual(bullets(cl.notes(plain, { release: 'v0.1.1 (2026-11-29)' }).section), ['One.', 'Two.', 'Three.'], 'no marker: file-name order as before');
+  assert.deepStrictEqual(cl.securityFirst([{ file: 'b', fields: {} }, { file: 'a', fields: {} }]).map((x) => x.file), ['b', 'a'], 'unmarked fragments keep the order given');
+  // the text mutant: the sort dropped (rules 20 and 21: CRLF-safe match, loud when it does not apply, require.cache cleared per load)
+  const src = fs.readFileSync(path.join(__dirname, 'changelog.js'), 'utf8');
+  const from = /return \[\.\.\.security, \.\.\.frs\.filter\(\(f\) => !\(f\.fields && f\.fields\.security\)\)\];/;
+  const mutated = src.replace(from, 'return [...frs];');
+  assert.notStrictEqual(mutated, src, 'mutation did not apply: security-first sort dropped');
+  const mdir = mkTmp('changelog-mutant-');
+  const mpath = path.join(mdir, 'changelog.js');
+  fs.writeFileSync(mpath, mutated);
+  delete require.cache[require.resolve(mpath)];
+  const mut = require(mpath);
+  assert.notDeepStrictEqual(bullets(mut.notes(d, { release: 'v0.1.1 (2026-11-29)', siteRules: false }).section), want, 'mutant survived');
+  assert.throws(() => assert.deepStrictEqual(bullets(mut.build(d, { release: 'v0.1.1 (2026-11-29)', dryRun: true, siteRules: false }).section), want, 'FAIL security-order: the fold lists Security: yes first, then file-name order'), /FAIL security-order/, 'the mutant dies at the security-order assert');
+  delete require.cache[require.resolve(mpath)];
+}
+
 console.log('test-changelog: ok');

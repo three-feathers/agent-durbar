@@ -167,6 +167,10 @@ Retired spec numbers, never to be reused for a new spec (`specs:check` and `--ad
 
 ## Changes
 
+### 2026-11-29: FR-486, security fixes lead the release notes and the CHANGELOG section (issue #2127)
+
+A fragment may carry the field line `  Security: yes` (the field family of FR-173: indented, after the last bullet, dropped from the text, one per fragment, only the value `yes`). `scripts/changelog.js` orders the fragments of a release in one function, `securityFirst`, called from `pending()`, which both `build` (the CHANGELOG section) and `notes` (the release notes) use, so the two stay identical: fragments marked `Security: yes` first, then the others, each group in file-name order. A fragment without the field folds exactly as before. `test:changelog` has a mixed fixture (a security fragment whose name sorts last) and a text mutant that drops the sort and dies at "FAIL security-order". Until now the release manager moved the security bullet up by hand (v0.1.29, v0.1.30).
+
 ### 2026-11-29: FR-211 and FR-125, the memory-wait scenario of `test:checkparallel` no longer reads `dist/` (issue #2164)
 
 The scenario "4 workers under low memory" and the worker-0 scenario of `scripts/test-check-parallel.js` called `main()` without the `build` input, so `main()` ran the real `buildProblem()` (FR-211) and returned the job count (6, and 1 for the solo job) whenever `dist/main/main.js` or `dist/renderer/index.html` was missing at that moment (another agent's build rewriting `dist/` on the shared box); the assert read `6 !== 0`. Nothing in the memory wait was involved. Both calls now inject `build: () => ''`, so the scenario asserts the property (no failure, every job ran, one at a time, a warning with the measured memory) and reads neither the machine's memory nor its build folder. A mutant in the test runs the same scenario with a missing-build `build` and must fail at "no job failed under low memory (main returned 6". `[IMPLEMENTED]` `test:` `scripts/test-check-parallel.js`. Reproduced by running it in a checkout with no `dist/` (fails `6 !== 0`); 40 runs with the fix pass, with and without `dist/`.
