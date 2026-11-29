@@ -53,7 +53,7 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   gateRemoved: ['screens', 'window.DurbarMemory&&window.DurbarMemory.shown()&&X.bridge.memoryStatus?', 'window.DurbarMemory&&X.bridge.memoryStatus?'],
   simFlag: ['app', 'DurbarMemory.init({bridge,sim:!!SIM,', 'DurbarMemory.init({bridge,sim:true,'],
   noUnhideWired: ['app', 'unhide:t=>window.DurbarRedact.unhide(t),', ''],
-  retroSwitch: ['css', 'html[data-world="retro"] .swt:not(.on){border-color:var(--line-ctl)}', ''],
+  retroSwitch: ['css', '.swt:not(.on){border-color:var(--line-ctl)}', ''],
 };
 const mutant = process.env.MEMORY_UI_MUTANT || '';
 const SRC = {} as Record<Which, string>;
@@ -302,7 +302,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   ok(/const memSec=window\.DurbarMemory&&window\.DurbarMemory\.shown\(\)&&X\.bridge\.memoryStatus\?/.test(SRC.screens), 'screens.js: the section needs DurbarMemory.shown()');
   ok(/DurbarMemory\.init\(\{bridge,sim:!!SIM,/.test(SRC.app), 'app.js: sim is !!SIM');
   ok(/unhide:t=>window\.DurbarRedact\.unhide\(t\)/.test(SRC.app), 'app.js: the shared unhide is passed in');
-  ok(/html\[data-world="retro"\] \.swt:not\(\.on\)\{border-color:var\(--line-ctl\)\}/.test(SRC.css), 'screens.css: the Retro off switch has the 3:1 edge');
+  ok(/(^|\r?\n)\.swt:not\(\.on\)\{border-color:var\(--line-ctl\)\}/.test(SRC.css), 'screens.css: the Retro off switch has the 3:1 edge (one rule for every world since spec 070 T623)');
   // T619: the gate is "initialised", not "simulator": the real app shows the section too
   M.init({ bridge: {}, sim: false, esc: String }); ok(M.shown(), 'T619: shown without the simulator (the real app)');
   M.init({ bridge: {}, sim: true, esc: String }); ok(M.shown(), 'T619: shown with the simulator');
