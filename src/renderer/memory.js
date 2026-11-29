@@ -32,8 +32,13 @@
 
   /* D (T618): a path read aloud as "tilde slash notes slash brain" is noise; the readable form is built from the same cleaned text (the shown text stays `~/...`). */
   function spokenPath(t){
-    const parts=clean(t).split(/[\\/]+/).filter(Boolean).map(x=>x==='~'?'home folder':x);
+    const parts=clean(t).split(/[\\/]+/).filter(Boolean).map((x,i)=>i===0&&x==='~'?'home folder':x); /* only a LEADING ~ is the home folder */
     return parts.join(' \u203a ');
+  }
+  /* the office folder main names at the end of a clash refusal ("... The folder: ~/work", memoryops.said): the path after the last marker, or '' */
+  function clashPath(reason){
+    const r=clean(reason), k=r.lastIndexOf(' The folder: ');
+    return k<0?'':r.slice(k+13);
   }
 
   /* T618 D: the HTML of a status or notice line with every shown path wrapped in a span that reads it ("home folder > notes"); the visible text is the same.
@@ -100,9 +105,9 @@
   /* box: an empty element inside the Settings section; ctx via init(). */
   function mount(box){
     if(!box||!X||!X.bridge||!X.bridge.memoryStatus)return {repaint(){}};
-    let st=null, notice='', noticePath='', busy=false;
+    let st=null, notice='', noticePaths=[], busy=false;
     const doc=box.ownerDocument;
-    const say=(t,pth)=>{notice=t;noticePath=pth||'';if(X.announce&&t)X.announce(t);};
+    const say=(t,res)=>{notice=t;noticePaths=res&&typeof res==='object'?[res.path,clashPath(res.reason)]:[];if(X.announce&&t)X.announce(t);};
     function paint(focusId){
       const keep=focusId||(doc.activeElement&&box.contains(doc.activeElement)?doc.activeElement.id:'');
       const has=!!(st&&st.path), line=statusLine(st), on=!!(st&&st.state==='on'&&st.on);
@@ -117,8 +122,8 @@
         <p class="scr-note">${esc(WORDS.allowAll)}</p>
         <p class="scr-note">${esc(WORDS.injection)}</p>`;
       const pt=box.querySelector('#memPathText');if(pt){pt.textContent=clean(st.path);pt.setAttribute('aria-label',spokenPath(st.path));}
-      box.querySelector('#memStatus').innerHTML=withPaths(line.text,[st&&st.path]);
-      box.querySelector('#memNotice').innerHTML=withPaths(notice,[noticePath,st&&st.path]);
+      box.querySelector('#memStatus').innerHTML=withPaths(line.text,[st&&st.path,st&&clashPath(st.reason)]);
+      box.querySelector('#memNotice').innerHTML=withPaths(notice,[...noticePaths,st&&st.path]);
       box.querySelector('#memChoose').onclick=()=>void choose();
       box.querySelector('#memStop').onclick=()=>void stop();
       box.querySelector('#memSw').onclick=()=>void toggle(!on);
@@ -134,12 +139,12 @@
       if(busy)return;busy=true;paint();
       let pk=null;try{pk=await X.bridge.memoryPick();}catch(e){pk=null;}
       if(!pk||pk.ok===false&&pk.error==='cancelled'){busy=false;paint('memChoose');return;}
-      if(pk.ok===false){say(failText(pk),pk.path);busy=false;paint('memChoose');return;}
+      if(pk.ok===false){say(failText(pk),pk);busy=false;paint('memChoose');return;}
       const yes=await ask(pk.path,pk.remote);
       if(!yes){say('Nothing was changed.');busy=false;await load();paint('memChoose');return;}
       let ap=null;try{ap=await X.bridge.memoryApply(pk.token);}catch(e){ap=null;}
       busy=false;
-      if(ap&&ap.ok===true){say('Office memory is on.');}else say(failText(ap),ap&&ap.path);
+      if(ap&&ap.ok===true){say('Office memory is on.');}else say(failText(ap),ap);
       await load();paint('memChoose');
     }
     async function toggle(want){
@@ -147,14 +152,14 @@
       if(want&&!(await ask(st.path,null))){busy=false;paint('memSw');return;}
       let r=null;try{r=await X.bridge.memorySetOn(want);}catch(e){r=null;}
       busy=false;
-      say(r&&r.ok===true?(want?'Office memory is on.':'Office memory is off.'):failText(r),r&&r.path);
+      say(r&&r.ok===true?(want?'Office memory is on.':'Office memory is off.'):failText(r),r);
       await load();paint('memSw');
     }
     async function stop(){
       if(busy)return;busy=true;paint();
       let r=null;try{r=await X.bridge.memoryStop();}catch(e){r=null;}
       busy=false;
-      say(r&&r.ok===true?'Stopped using the folder. Its files are untouched.':failText(r),r&&r.path);
+      say(r&&r.ok===true?'Stopped using the folder. Its files are untouched.':failText(r),r);
       await load();paint('memChoose');
     }
     if(stopListening){stopListening();stopListening=null;}
@@ -220,5 +225,5 @@
     if(!shown())return null;
     const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=NOTE_WORDS.sent;return d;
   }
-  return {WORDS,NOTE_WORDS,paintNotePreview,sentLine,sentLineBare,spokenPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
+  return {WORDS,NOTE_WORDS,paintNotePreview,sentLine,sentLineBare,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
 })());
