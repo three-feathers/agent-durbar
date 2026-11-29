@@ -331,6 +331,7 @@
     "test:truth": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-truth.js",
     "test:uievents": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-ui-platforms-events.js",
     "test:uisuite": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-ui-suite.js",
+    "test:unc-credentials": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-unc-credentials.js",
     "test:unread": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-unread.js",
     "test:updatecheck": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-updatecheck.js",
     "test:url": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-url.js",
