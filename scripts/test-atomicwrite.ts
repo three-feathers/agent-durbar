@@ -156,6 +156,7 @@ const pins = (api: Api, dir: string): void => {
     { name: 'sweep runs on every call', from: /swept\.add\(file\);/, to: '', says: 'the sweep runs once per file per process' },
   ];
   for (const m of HM) {
+    if (!posix && m.name === 'default mode 0644') continue; // file modes are POSIX only: the pin is skipped there
     const mutated = srcJs.replace(m.from, m.to);
     if (mutated === srcJs) throw new Error(`mutation did not apply: ${m.name}`);
     fs.writeFileSync(mfile, mutated);
