@@ -15,6 +15,7 @@
  */
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { redact } from '../shared/redact';
 import { MAX_SERVERS, MCP_TOOL_OFF_RE, NAME_RE, trustHash, validateInput } from '../shared/mcp';
@@ -312,9 +313,7 @@ export class McpStore {
     for (const [k, m] of this.toolsOff) if (Object.keys(m).length) toolsOff[k] = m;
     const doc = { version: 3, folders, ...this.oldLists, disabledAmbient: [...this.disabledAmbient], ...(Object.keys(toolsOff).length ? { toolsOff } : {}), ...(vault !== undefined ? { vault } : {}) };
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(doc, null, 1), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    atomicWriteSync(this.file, JSON.stringify(doc, null, 1)); // spec 060 FR-482: temp file, flush, rename, owner-only
   }
 
   private isTrusted(r: Rec): boolean {
