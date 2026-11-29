@@ -104,17 +104,19 @@ async function main(): Promise<void> {
       }
       await ad.stop(sid);
     }
-    // the SDK transport does not use the files, so it is not gated (review of PR #1492)
-    {
+    // FR-491 (issue #1926): the SDK transport passes the CLAUDE.md text as the same prompt file, so that gate applies to it too
+    for (const [claudeMd, refused] of [['MD', true], [undefined, false]] as Array<[string | undefined, boolean]>) {
       let made = 0;
-      const ad = new ClaudeAdapter({ autopilot: { wired: false }, sdkTransport: true, sandboxFacts: async () => ({ platform: 'linux', version: '2.1.68', haveBwrap: true, haveSocat: true }), claudePath: async () => '/usr/bin/claude', makeTransport: () => { made++; throw new Error('fake SDK transport'); }, sessionExists: () => false, claudeMd: () => 'MD', env: () => ({}) });
+      const ad = new ClaudeAdapter({ autopilot: { wired: false }, sdkTransport: true, sandboxFacts: async () => ({ platform: 'linux', version: '2.1.68', haveBwrap: true, haveSocat: true }), claudePath: async () => '/usr/bin/claude', makeTransport: () => { made++; throw new Error('fake SDK transport'); }, sessionExists: () => false, claudeMd: () => claudeMd, env: () => ({}) });
       const ev: AgentEvent[] = [];
       ad.onEvent((e) => ev.push(e));
       const sid = await ad.start({ workspace: WS, permissionMode: 'allow', quiet: true });
       await ad.send(sid, { text: 'hi' });
-      await until('FR-179: SDK transport launch', () => (made ? true : ev.find((e) => e.type === 'status' && (e as { status: string }).status === 'error')));
-      assert.strictEqual(made, 1, 'FR-179: SDK transport on 2.1.68 with a CLAUDE.md is not refused (the transport is made)');
-      assert.ok(!ev.some((e) => /needs Claude Code/.test(String((e as { intent?: string }).intent ?? ''))), 'FR-179: SDK transport: no version refusal');
+      const label = `FR-491: SDK transport on 2.1.68, CLAUDE.md ${String(claudeMd)}`;
+      await until(label, () => (made ? true : ev.find((e) => e.type === 'status' && (e as { status: string }).status === 'error')));
+      const refusal = ev.some((e) => /needs Claude Code 2\.1\.69 or newer/.test(String((e as { intent?: string }).intent ?? '')));
+      assert.strictEqual(refusal, refused, `${label}: refused ${String(refused)}`);
+      assert.strictEqual(made, refused ? 0 : 1, `${label}: transport made ${String(!refused)}`);
       await ad.stop(sid);
     }
   }

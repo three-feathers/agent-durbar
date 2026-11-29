@@ -1636,9 +1636,9 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(claudeNameOk(s.pendingName) ? { name: s.pendingName } : {}),
       ...(claudeForwardsSubagentText((await this.sandboxFactsNow()).version) ? { forwardSubagentText: true } : {}), // spec 015 FR-016
     };
-    // spec 012 FR-179: content that needs a file flag this Claude Code lacks is never sent on the command line instead (CLI transport
-    // only: the SDK transport does not use these files)
-    const refusal = this.deps.sdkTransport ? undefined : claudeLaunchFilesRefusal((await this.sandboxFactsNow()).version, launch);
+    // spec 012 FR-179: content that needs a file flag this Claude Code lacks is never sent on the command line instead; FR-491: the SDK
+    // transport passes the CLAUDE.md text as the same prompt file (it passes no agent profile, so only that gate applies to it)
+    const refusal = claudeLaunchFilesRefusal((await this.sandboxFactsNow()).version, this.deps.sdkTransport ? { appendSystemPrompt: launch.appendSystemPrompt } : launch);
     if (refusal) throw new ShownError(refusal);
     const handlers: TransportHandlers = {
       message: (m) => this.onMessage(s, m),
