@@ -66,7 +66,7 @@ function capResult(r: ToolResult): ToolResult {
 }
 
 const json = (v: unknown): ToolResult => ({ content: [{ type: 'text', text: JSON.stringify(v, null, 2) }] });
-const baseName = (p: string): string => p.split(/[\\/]/).filter(Boolean).pop() ?? p;
+const baseName = (p: string): string => { const m = redact(p); return m.split(/[\\/]/).filter(Boolean).pop() ?? m; }; // masked first (FR-199: a server-root path holds its credential in the last part)
 const nanoToAiu = (n: number): number => Math.round(n / 1e4) / 1e5; // 5 decimals of AIU
 const numbers = (n: UsageNumbers) => ({ calls: n.calls, inTokens: n.inTokens, outTokens: n.outTokens, aiu: nanoToAiu(n.nano), nano: n.nano, unreportedCalls: n.unreported });
 const folderKeyOf = (a: AgentInfo): string => a.workspaceFile ?? a.cwd;

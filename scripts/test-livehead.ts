@@ -16,7 +16,7 @@ import { windowsOf } from './livehead-walk';
 /** A distinctive piece of the rule's source, the `LIVE_HEAD` alternative's own keyword, and a text only that alternative matches. */
 const COVERED: Array<{ key: string; alt: string; what: string; sample: string }> = [
   { key: '[^\\s/:@"]{0,200}', alt: ':\\/\\/', what: 'url credential', sample: 'https://user:pw@host/' },
-  { key: '[^\\s\\\\/:@"\']{1,200}', alt: '\\\\{2}', what: 'network path user (FR-199)', sample: '\\\\bob:pw@host' },
+  { key: '[^\\s\\\\/:@"\']{0,200}', alt: '\\\\{2}', what: 'network path user (FR-199)', sample: '\\\\bob:pw@host' },
   { key: '[^\\s\\\\/"\']{1,200}', alt: '\\\\{2}', what: 'network path password (FR-199)', sample: '\\\\bob:pw@host' },
   { key: '[^\\s=;,"\'\\\\]{1,128}', alt: 'cookie', what: 'cookie', sample: 'Cookie: a=b' },
   { key: '\\bmachine\\s{1,8}', alt: 'machine', what: 'netrc', sample: 'machine h login u password p' },

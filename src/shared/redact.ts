@@ -625,8 +625,8 @@ const HELD_PATTERNS: RegExp[] = [
   shape(String.raw`[Bb][Ee][Aa][Rr][Ee][Rr]\s{1,8}(?=[A-Za-z0-9_~+/=-]{1,7}[.,;:!?)-]\s{0,8}["']?(?=[A-Za-z0-9._~+/=-]{0,64}[0-9])[A-Za-z0-9._~+/=-]{12})[A-Za-z0-9_~+/=-]{1,7}[.,;:!?)-]\s{0,8}["']?[A-Za-z0-9._~+/=-]+`),
   shape(String.raw`(authorization\s{0,8}[:=]\s{0,8})(?:(?:bearer|basic|token)\s{1,8}){0,8}(?!'?\[(?:redacted|secret hidden)\]'?\}*(?:[\s",;]|$))[^\s",;]+`, 'gi'), // a value R12 already hid, whole, inside single quotes (`Authorization='[redacted]'}`) stays as it is; `[redacted]TOKEN` is not a hidden value
   shape(String.raw`([a-z][a-z0-9+.-]{1,20}:\/\/)[^\s/:@"]{0,200}:[^\s/@"]{1,200}(?=@)`, 'gi'),
-  // spec 012 FR-199 (issue #2120): `\\user:password@host\share`, a Windows network path with a credential in its server part, the same job for a path as the rule above for a URL: the lead (two to eight backslashes, a longer run matches at its last eight, a JSON-doubled lead too, or two slashes) and the user stay, the password (up to the last `@` of its run, so one holding `@` goes whole) is hidden; the server, share and folders stay (owner decision 2026-11-23). No colon, no password.
-  shape(String.raw`((?:\\{2,8}|\/\/)[^\s\\/:@"']{1,200}:)[^\s\\/"']{1,200}(?=@[^\s\\/@"'])`),
+  // spec 012 FR-199 (issue #2120): `\\user:password@host\share`, a Windows network path with a credential in its server part, the same job for a path as the rule above for a URL: the lead (two to eight separators of either kind, so `\\`, `//`, `\/`, `/\`, a JSON-doubled lead and a JSON-escaped `\/\/` are read; the long form `\\?\UNC\` too) and the user (empty too, as in the URL rule) stay, the password (up to the last `@` of its run, so one holding `@` goes whole, and an `@` at the end or before a blank, quote or slash still counts) is hidden; the server, share and folders stay (owner decision 2026-11-23). No colon, no password. Known gaps are listed under FR-199.
+  shape(String.raw`((?:[\\/]{2}\?[\\/][Uu][Nn][Cc][\\/]|[\\/]{2,8})[^\s\\/:@"']{0,200}:)[^\s\\/"']{1,200}(?=@)`),
   /(?<![A-Za-z0-9_-])tid=[0-9a-f]{8,64};[^\s"|<>`&]*/g,
   // OAuth and signed-URL values in a URL's query or fragment (an authorization address, a loopback callback, a presigned link), also percent-encoded inside
   // another URL; the names are not secret-looking, so the token shapes miss them (review on #635: a CLI's stderr reaches the debug sink).
@@ -2500,7 +2500,7 @@ const LIVE_HEADS: readonly string[] = [
   String.raw`\bcurl\b`,
   String.raw`\b(?:mysql|mariadb)`, // `-p` after the client name: a 200-character window (FR-170 item 1)
   String.raw`:\/\/`,
-  String.raw`\\{2}|(?<!:)\/\/`, // a network path's credential (FR-199): the lead of `\\user:password@host`, two backslashes or two slashes
+  String.raw`\\{2}|\\\/|\/\\|(?<!:)\/\/`, // a network path's credential (FR-199): the lead of `\\user:password@host`, two separators of either kind (`\\`, `\/`, `/\`, `//` not after a colon)
 ];
 const LIVE_HEAD = new RegExp(LIVE_HEADS.join('|'), 'i');
 /** The alternatives of `LIVE_HEAD`, one regex each (`scripts/test-livehead.ts` checks each against its own sample). */

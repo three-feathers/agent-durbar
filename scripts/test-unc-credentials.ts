@@ -4,6 +4,9 @@
  * `npm run test:unc-credentials`.
  */
 import * as assert from 'assert';
+import { sanitizeActivityRow } from '../src/shared/activity';
+import { createReadToolHandlers } from '../src/main/mcp/readtools';
+import { grantScope } from '../src/adapters/permissions';
 import { MASK_INPUT_MAX, _maskSourcesForTest, maskNoteText, maskOutgoing, maskSecretUrl, redact } from '../src/shared/redact';
 
 const PW = 'pa' + 'ss' + 'W0rd' + '-x9Q'; // the made-up password; every piece of it is looked for in every output
@@ -24,6 +27,16 @@ const rows: Row[] = [
   { name: 'mid-text', text: (p) => `mounted at ${BS}${BS}bob:${p}@files.example.invalid${BS}share ok`, want: () => `mounted at ${BS}${BS}bob:${H}@files.example.invalid${BS}share ok` },
   { name: 'host only after the password', text: (p) => `${BS}${BS}bob:${p}@files.example.invalid`, want: () => `${BS}${BS}bob:${H}@files.example.invalid` },
   { name: 'password holding an at sign', text: () => `${BS}${BS}bob:${PW2}@files.example.invalid${BS}share`, want: () => `${BS}${BS}bob:${H}@files.example.invalid${BS}share` },
+  { name: 'at sign at the end', text: (p) => `${BS}${BS}bob:${p}@`, want: () => `${BS}${BS}bob:${H}@` },
+  { name: 'at sign then a blank', text: (p) => `${BS}${BS}bob:${p}@ next`, want: () => `${BS}${BS}bob:${H}@ next` },
+  { name: 'at sign then a quote', text: (p) => `${BS}${BS}bob:${p}@"h"`, want: () => `${BS}${BS}bob:${H}@"h"` },
+  { name: 'at sign then a backslash', text: (p) => `${BS}${BS}bob:${p}@${BS}share`, want: () => `${BS}${BS}bob:${H}@${BS}share` },
+  { name: 'at sign then a slash', text: (p) => `//bob:${p}@/share`, want: () => `//bob:${H}@/share` },
+  { name: 'empty user', text: (p) => `${BS}${BS}:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}:${H}@files.example.invalid${BS}share` },
+  { name: 'mixed lead backslash-slash', text: (p) => `${BS}/bob:${p}@files.example.invalid/share`, want: () => `${BS}/bob:${H}@files.example.invalid/share` },
+  { name: 'mixed lead slash-backslash', text: (p) => `/${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `/${BS}bob:${H}@files.example.invalid${BS}share` },
+  { name: 'long form UNC', text: (p) => `${BS}${BS}?${BS}UNC${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}?${BS}UNC${BS}bob:${H}@files.example.invalid${BS}share` },
+  { name: 'JSON-escaped slash lead', text: (p) => `"${BS}/${BS}/bob:${p}@files.example.invalid${BS}/share"`, want: () => `"${BS}/${BS}/bob:${H}@files.example.invalid${BS}/share"` },
   { name: 'three-backslash lead', text: (p) => `${BS}${BS}${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}${BS}bob:${H}@files.example.invalid${BS}share` },
 ];
 const negatives: string[] = [
@@ -37,8 +50,7 @@ const negatives: string[] = [
 ];
 
 /** The shipped rule, found by its own source and run alone (the mutants are copies of this with one change). */
-const shipped = _maskSourcesForTest().find((s) => s.includes('{2,8}|') && s.includes('[^\\s\\\\/:@"\']{1,200}:)'));
-assert.ok(shipped, 'the FR-199 rule is in HELD_PATTERNS (found by its source)');
+const shipped = _maskSourcesForTest().find((s) => s.includes('[Uu][Nn][Cc]') && s.includes('[^\\s\\\\/:@"\']{0,200}:)'));
 const alone = (src: string, keepUser = true) => (t: string): string => t.replace(new RegExp(src, 'g'), (_m: string, keep: string) => (keepUser ? keep : '') + H);
 
 /** Every check, each with its own message; `fn` is a mask under test. A mutant must fail one of them by name. */
@@ -48,7 +60,7 @@ function suite(fn: (t: string) => string, label: string): void {
   for (const n of negatives) assert.strictEqual(fn(n), n, at(`negative stays as written: ${n}`));
   // differential: no piece of the password (3 or more characters, any window) shows in any output
   for (const r of rows) {
-    const pw = r.name.includes('at sign') ? PW2 : PW;
+    const pw = r.name.startsWith('password holding') ? PW2 : PW;
     const out = fn(r.text(pw));
     for (let i = 0; i + 3 <= pw.length; i++) for (let j = i + 3; j <= pw.length; j++) assert.ok(!out.includes(pw.slice(i, j)), at(`differential "${r.name}": no piece of the secret shows (${pw.slice(i, j).length} chars)`));
   }
@@ -58,18 +70,40 @@ function suite(fn: (t: string) => string, label: string): void {
   assert.ok(!fn(`//bob:${PW}@files.example.invalid/share`).includes('pa' + 'ss'), at('the forward-slash lead is read'));
 }
 
-suite(redact, 'redact');
+// every behaviour check first, on every sink: deleting the rule fails a table row here, before the source finder below
+const SINKS: Array<[string, (t: string) => string]> = [
+  ['redact', redact],
+  ['maskOutgoing', (t) => maskOutgoing(t).text],
+  ['maskNoteText', (t) => maskNoteText(t).text],
+  ['maskSecretUrl', (t) => maskSecretUrl(t)],
+];
+for (const [name, f] of SINKS) suite(f, name);
+assert.ok(shipped, 'the FR-199 rule is in HELD_PATTERNS (found by its source)');
 suite(alone(shipped as string), 'the rule alone'); // the rule alone gives what redact gives on the table
 
-// the other surfaces that call the same masks
-for (const [name, f] of [
-  ['maskOutgoing', (t: string) => maskOutgoing(t).text],
-  ['maskNoteText', (t: string) => maskNoteText(t).text],
-  ['maskSecretUrl', (t: string) => maskSecretUrl(t)],
-] as Array<[string, (t: string) => string]>) {
-  const out = f(`share ${BS}${BS}bob:${PW}@files.example.invalid${BS}share`);
-  for (let i = 0; i + 4 <= PW.length; i++) assert.ok(!out.includes(PW.slice(i, i + 4)), `${name}: no piece of the password shows`);
-  assert.ok(out.includes(`files.example.invalid${BS}share`), `${name}: the server and share stay`);
+// the base-name helpers take the base name after the mask (issue #2120, review round 1): a server-root path holds its credential in its last part
+const pending: Array<Promise<void>> = [];
+{
+  const roots = [`${BS}${BS}bob:${PW}@files.example.invalid`, `${BS}${BS}bob:${PW}@files.example.invalid${BS}`, `//bob:${PW}@files.example.invalid/`];
+  const noPiece = (out: string, what: string): void => { for (let i = 0; i + 4 <= PW.length; i++) assert.ok(!out.includes(PW.slice(i, i + 4)), `${what}: no piece of the password shows`); };
+  for (const root of roots) {
+    const row = sanitizeActivityRow({ t: '2026-11-29T10:00:00Z', decision: 'denied', folder: root, path: root }, {});
+    assert.ok(row, 'activity row is kept');
+    noPiece(row!.folder, 'activity folder (base name)');
+    assert.ok(row!.folder.includes('files.example.invalid'), 'activity folder: the server stays');
+    noPiece(row!.path, 'activity path');
+    const h = createReadToolHandlers({ folders: () => [{ workspace: root }], agents: () => [], floors: () => ({ floors: [] }), windowSim: () => false } as never);
+    pending.push((h as unknown as Record<string, () => Promise<{ content: Array<{ text: string }> }>>).durbar_list_folders().then((r) => {
+      const name = (JSON.parse(r.content[0].text).folders[0].name as string) ?? '';
+      assert.ok(name.includes('files.example.invalid'), 'list_folders: the name is the base name');
+      noPiece(name, 'list_folders name');
+    }));
+  }
+  for (const [kind, req] of [['write', { kind: 'write', fileName: `${BS}${BS}bob:${PW}@files.example.invalid${BS}f.txt` }], ['read', { kind: 'read', path: `//bob:${PW}@files.example.invalid/f.txt` }]] as Array<[string, never]>) {
+    const g = grantScope(req, { dirname: (f: string) => f.replace(/[\\/][^\\/]*$/, '') } as never);
+    noPiece(g.label, `permission label (${kind})`);
+    assert.ok(g.label.includes('files.example.invalid'), `permission label (${kind}): the server stays`);
+  }
 }
 
 // an existing rule is untouched: the scheme form still hides user and password
@@ -86,11 +120,15 @@ const MUTANTS: Array<[string, (src: string) => (t: string) => string, RegExp]> =
   ['rule not applied', () => (t) => t, /table "user and password"/],
   ['user hidden too', (s) => alone(s, false), /table "user and password"|the user stays/],
   ['stops at the first at sign', mut('/"\']{1,200}(?=@', '/@"\']{1,200}(?=@'), /password holding an at sign/],
-  ['no forward-slash lead', mut('|\\/\\/)', ')'), /forward-slash lead|table "forward-slash lead"/],
-  ['a lead of three backslashes needed', mut('\\\\{2,8}', '\\\\{3,8}'), /table "user and password"/],
+  ['old look-ahead (a host character must follow the at sign)', mut('(?=@)', '(?=@[^\\s\\\\/@"\'])'), /table "at sign at the end"/],
+  ['user needs a character', mut('{0,200}:)', '{1,200}:)'), /table "empty user"/],
+  ['lead of backslashes or two slashes only', mut('|[\\\\/]{2,8})', '|\\\\{2,8})'), /table "mixed lead|table "forward-slash lead"|table "JSON-escaped slash lead"/],
+  ['lead of two backslashes or two slashes (no mixed)', mut('|[\\\\/]{2,8})', '|\\\\{2,8}|\\/\\/)'), /table "mixed lead backslash-slash"/],
+  ['no long form UNC', mut('[\\\\/]{2}\\?[\\\\/][Uu][Nn][Cc][\\\\/]|', ''), /table "long form UNC"/],
+  ['a lead of three needed', mut('|[\\\\/]{2,8})', '|[\\\\/]{3,8})'), /table "user and password"/],
   ['colon not needed', mut(':)[^', ':?)[^'), /negative stays as written|a user without a password/],
   ['password cut short', mut('{1,200}(?=@', '{1,3}(?=@'), /table "user and password"/],
-  ['port form read as a password', mut('(?=@[^', '(?=[@:][^'), /negative stays as written|with a port|table/],
+  ['port form read as a password', mut('(?=@)', '(?=[@:])'), /negative stays as written|table/],
 ];
 for (const [name, make, expect] of MUTANTS) {
   assert.notStrictEqual(make(shipped as string).toString(), '', name);
@@ -100,4 +138,4 @@ for (const [name, make, expect] of MUTANTS) {
   assert.ok(expect.test(died), `mutant "${name}" dies at its own assert, not elsewhere (got: ${died.slice(0, 160)})`);
 }
 
-console.log('unc credentials: ok');
+void Promise.all(pending).then(() => console.log('unc credentials: ok'));
