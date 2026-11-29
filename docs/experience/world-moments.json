@@ -425,9 +425,9 @@
     {
       "id": "floor-indicator",
       "name": "Floor display during a ride",
-      "spec": "new (097 delta)",
-      "where": "none",
-      "code": "planned",
+      "spec": "097 FR-103 (issue 1892)",
+      "where": "goToFloor(), showFloorDisp() (.floor-disp), rideFloor() (.rr-disp)",
+      "code": "present",
       "blocks": [
         "lift"
       ],
@@ -435,11 +435,19 @@
         "photo": "designed",
         "cave": "designed",
         "loft": "designed",
-        "retro": "fallback-flat"
+        "retro": "built"
       },
       "nonNegotiables": "TKC",
-      "gap": {
-        "retro": "Not applicable to the flip: no world has this surface; a backlog feature for all worlds, tracked in #1892 (owner decision, Vikram, 2026-11-19)."
+      "evidence": {
+        "retro": {
+          "steps": [
+            "jumps"
+          ],
+          "pictures": [
+            "jump-f1",
+            "jump-f2"
+          ]
+        }
       }
     },
     {
@@ -474,9 +482,9 @@
     {
       "id": "building-preview",
       "name": "All button hover: building preview",
-      "spec": "new (097 delta)",
-      "where": "none",
-      "code": "planned",
+      "spec": "097 FR-105 (issue 1892)",
+      "where": "showLiftPreview() (.lift-preview), renderLift()",
+      "code": "present",
       "blocks": [
         "lift"
       ],
@@ -484,11 +492,18 @@
         "photo": "designed",
         "cave": "designed",
         "loft": "designed",
-        "retro": "fallback-flat"
+        "retro": "built"
       },
       "nonNegotiables": "TK",
-      "gap": {
-        "retro": "Not applicable to the flip: no world has this surface; a backlog feature for all worlds, tracked in #1892 (owner decision, Vikram, 2026-11-19)."
+      "evidence": {
+        "retro": {
+          "steps": [
+            "cells"
+          ],
+          "pictures": [
+            "cell-preview"
+          ]
+        }
       }
     },
     {

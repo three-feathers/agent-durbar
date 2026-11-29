@@ -22,6 +22,7 @@
  *   FR-085         the empty floor shows "<floor>, floor n of m" (one floor screen; in All, the floor under the pointer); lift tooltips carry the number, (you are here) on the current floor only.
  * Issue #2093 (spec 001 FR-270): after the Tab to a room head the tip shows; a window blur hides it and a window focus brings it back (the keyboard still on the head); nothing focused shows none. A failure of the tip step prints
  *   the window's focus state and, when the window lost the OS focus, says so. Mutant (edit src/renderer/tooltip.js, `npm run build`, run, `git checkout -- src`): drop its `window.addEventListener('focus',` line => "the tip comes back when the window gets its focus back".
+ * Issue 1892 (spec 097 FR-103, FR-105): the floor display after a floor change and the All button's building preview (steps dispStep, previewStep; mutants in their comments); pictures 092-lift-{disp,preview}-<w>x<h>.png.
  * Screenshots: 092-lift-{one,all,hint-one,hint-all}-<w>x<h>.png
  *
  * Developer aids (issue 2167): LIFT_BLUR=0 turns off the blur before the room-head tip step; LIFT_MUTANT=nofocus does not ask for the focus after it (must fail at the tip assert).
@@ -167,6 +168,48 @@ module.exports = async (ctx) => {
     document.querySelectorAll('#stage .room').forEach(room=>{const f=(room.querySelector('.room-head .floor-tag')||{}).textContent;
       room.querySelectorAll('.desk[data-id]').forEach(d=>{if(d.closest('.helpers'))return;const a=ag.get(d.dataset.id);if(!a||a.parent)return;
         const need=d.dataset.state==='waiting'||d.dataset.state==='error'||!!a.limit||!!a.coffee||d.classList.contains('is-unread');if(need&&f)out[f.trim()]=(out[f.trim()]||0)+1;});});return out;})()`);
+  /* spec 097 FR-103 (issue 1892): after a floor change with no ride (the Flat office) the display says where the lift went: "▼ 2 · Client A" (+ the needs-you words), text at least 10.5 px, aria-hidden, no tab stop, no pointer, for about 1 s.
+     Mutant (edit src/renderer/app.js, `npm run build`, run, `git checkout -- src`): drop `showFloorDisp(from,f.id,counts)` from goToFloor => "the floor display shows after a change". */
+  const dispStep = async (tag, w, h) => {
+    assert.ok(await until(`!!document.querySelector('.floor-disp')`, 1500), `${tag}: the floor display shows after a change (097 FR-103)`);
+    const d = await js(`(()=>{const e=document.querySelector('.floor-disp'),r=e.getBoundingClientRect(),f=document.getElementById('floor').getBoundingClientRect(),lf=document.getElementById('lift').getBoundingClientRect(),cs=getComputedStyle(e);
+      return {t:e.textContent,font:parseFloat(cs.fontSize),hidden:e.getAttribute('aria-hidden'),tabs:e.querySelectorAll('button,a,[tabindex]').length,tab:e.hasAttribute('tabindex'),pe:cs.pointerEvents,bg:cs.backgroundColor,
+        inFloor:r.left>=f.left&&r.right<=f.right&&r.top>=f.top&&r.bottom<=f.bottom,overLift:r.right>lf.left&&r.left<lf.right&&r.bottom>lf.top&&r.top<lf.bottom};})()`);
+    assert.ok(d.t.startsWith('\u25BC 2 \u00B7 Client A'), `${tag}: the display says the arrow, the floor number and its name: ${JSON.stringify(d.t)}`);
+    assert.ok(d.font >= 10.5 && d.hidden === 'true' && !d.tabs && !d.tab && d.pe === 'none', `${tag}: the display is at least 10.5 px, aria-hidden, no tab stop, no pointer: ${JSON.stringify(d)}`);
+    assert.ok(d.bg !== 'rgba(0, 0, 0, 0)' && d.inFloor && !d.overLift, `${tag}: the display is opaque, inside the office area and not over the lift: ${JSON.stringify(d)}`);
+    await shot('disp', w, h);
+    assert.ok(await until(`!document.querySelector('.floor-disp')`, 2500), `${tag}: the display is gone after about a second`);
+  };
+  /* spec 097 FR-105 (issue 1892): hovering All (a real mouse) shows the building from the top down, one opaque chip per floor with the agent and needs-you counts as text, aria-hidden, no tab stop; closes on pointer leave and on Esc; the counts are in All's name.
+     Mutant (edit src/renderer/app.js, `npm run build`, run, `git checkout -- src`): drop `d.setAttribute('aria-hidden','true');` of showLiftPreview => "the preview is aria-hidden with no tab stop". */
+  const previewStep = async (tag, w, h) => {
+    const pt = await js(`(()=>{const r=document.querySelector('#lift .lift-all').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
+    H.wc().sendInputEvent({ type: 'mouseMove', x: 5, y: 5 }); await settle();
+    assert.ok(!(await js(`!!document.querySelector('.lift-preview')`)), `${tag}: no preview before the hover`);
+    H.wc().sendInputEvent({ type: 'mouseMove', x: pt.x, y: pt.y });
+    assert.ok(await until(`!!document.querySelector('.lift-preview')`, 3000), `${tag}: hovering All shows the building preview (097 FR-105)`);
+    const p = await js(`(()=>{const e=document.querySelector('.lift-preview'),r=e.getBoundingClientRect(),lf=document.getElementById('lift').getBoundingClientRect(),cs=getComputedStyle(e),de=document.documentElement,rows=[...e.querySelectorAll('.lp-row')];
+      const rr=rows.map(x=>x.getBoundingClientRect());
+      return {rows:rows.map(x=>x.querySelector('.lp-n').textContent+' \u00B7 '+x.querySelector('.lp-name').textContent),counts:rows.map(x=>x.querySelector('.lp-c').textContent),hidden:e.getAttribute('aria-hidden'),tabs:e.querySelectorAll('button,a,[tabindex]').length,pe:cs.pointerEvents,
+        font:Math.min(...[...e.querySelectorAll('*')].filter(x=>x.textContent.trim()&&!x.children.length).map(x=>parseFloat(getComputedStyle(x).fontSize))),bgs:rows.map(x=>getComputedStyle(x).backgroundColor),
+        inWin:r.left>=0&&r.top>=0&&r.right<=de.clientWidth&&r.bottom<=de.clientHeight,overLift:r.right>lf.left&&r.left<lf.right&&r.bottom>lf.top&&r.top<lf.bottom,rowOverlap:rr.some((a,i)=>rr.some((b,j)=>j>i&&a.bottom>b.top+0.5&&a.top<b.bottom-0.5&&a.right>b.left&&a.left<b.right)),
+        clipped:rows.some(x=>x.scrollWidth>x.clientWidth+1||[...x.children].some(c=>c.scrollWidth>c.clientWidth+1)),name:document.querySelector('#lift .lift-all').getAttribute('aria-label')};})()`);
+    assert.deepStrictEqual(p.rows, [...NAMES].reverse().map((n, i) => `${3 - i} \u00B7 ${n}`), `${tag}: one chip per floor, the top floor first: ${JSON.stringify(p.rows)}`);
+    assert.ok(p.counts.every((c) => /^\d+ agents?(, \d+ needs? you)?$/.test(c)), `${tag}: each chip has its agent count and, when there are any, its needs-you count: ${JSON.stringify(p.counts)}`);
+    assert.strictEqual(p.counts.reduce((n, c) => n + parseInt(c, 10), 0), 15, `${tag}: the agent counts add up to the 15 agents of the building: ${JSON.stringify(p.counts)}`);
+    assert.ok(p.counts.some((c) => /need/.test(c)), `${tag}: the simulator has agents that need the user: ${JSON.stringify(p.counts)}`);
+    assert.ok(p.hidden === 'true' && !p.tabs && p.pe === 'none', `${tag}: the preview is aria-hidden with no tab stop and no pointer: ${JSON.stringify(p)}`);
+    assert.ok(p.font >= 10.5 && p.bgs.every((b) => b !== 'rgba(0, 0, 0, 0)'), `${tag}: the preview text is at least 10.5 px on opaque chips: ${JSON.stringify([p.font, p.bgs])}`);
+    assert.ok(p.inWin && !p.overLift && !p.rowOverlap && !p.clipped, `${tag}: the preview is inside the window, beside the lift, no chip overlaps another or is clipped: ${JSON.stringify(p)}`);
+    for (let i = 0; i < p.rows.length; i++) assert.ok(p.name.includes(`${NAMES[2 - i]}, ${p.counts[i]}`), `${tag}: the counts of ${NAMES[2 - i]} are in All's name: ${p.name}`);
+    await shot('preview', w, h);
+    H.wc().sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
+    assert.ok(await until(`!document.querySelector('.lift-preview')`, 3000), `${tag}: the preview closes when the pointer leaves All (097 FR-105)`);
+    H.wc().sendInputEvent({ type: 'mouseMove', x: pt.x, y: pt.y }); assert.ok(await until(`!!document.querySelector('.lift-preview')`, 3000), `${tag}: the preview opens again`);
+    await key('Escape'); assert.ok(await until(`!document.querySelector('.lift-preview')`, 3000), `${tag}: Esc closes the preview (097 FR-105)`);
+    H.wc().sendInputEvent({ type: 'mouseMove', x: 5, y: 5 }); await settle();
+  };
   const reset = async (w, h, query, all) => {
     await js(`localStorage.removeItem('durbar.floor');if(${jsLiteral(!!all)})localStorage.setItem('durbar.floorView','all');else localStorage.removeItem('durbar.floorView');`);
     await H.load({ w, h, query, focus: true });
@@ -190,10 +233,11 @@ module.exports = async (ctx) => {
     for (const b of L.b) assert.ok(b.w >= 28 && b.h >= 28 && b.font >= 10.5 && b.bfont >= 10.5, `${tag}: button ${b.text} ${b.w}x${b.h}, text ${b.font}px, badge ${b.bfont}px`);
     assert.deepStrictEqual(L.b.slice(1).map((b) => b.name.split(':')[0]), NAMES.map((n, i) => `${n}, floor ${i + 1} of 3`).reverse(), `${tag}: accessible names are unchanged, in the new order`);
     assert.deepStrictEqual(L.b.slice(1).map((b) => b.title.split(', floor ')[0]), [...NAMES].reverse(), `${tag}: the tooltip names the floor`);
-    assert.strictEqual(L.b[0].name, 'All floors, 3 floors', `${tag}: All's name`);
+    assert.ok(L.b[0].name.startsWith('All floors, 3 floors: ') && NAMES.every((n) => L.b[0].name.includes(n + ', ')), `${tag}: All's name starts as before and carries every floor's counts (097 FR-105): ${L.b[0].name}`);
     assert.deepStrictEqual(L.b.map((b) => b.cur), [null, null, null, 'true'], `${tag}: aria-current on the floor shown`);
     assert.deepStrictEqual(L.b.map((b) => b.tab), ['-1', '-1', '-1', '0'], `${tag}: one tab stop, on the floor shown (FR-013)`);
     assert.deepStrictEqual(L.b.slice(1).map((b) => b.title.split('\n')[0]), NAMES.map((n, i) => `${n}, floor ${i + 1} of 3${i === 0 ? ' (you are here)' : ''}`).reverse(), `${tag}: lift tooltips: name, floor n of m, (you are here) on the current floor only (FR-085 b)`);
+    await previewStep(tag, w, h);
     { const sp = await emptySpot(); assert.ok(sp, `${tag}: an empty spot of the floor`);
       assert.strictEqual(await hoverHint(sp), `${NAMES[0]}, floor 1 of 3`, `${tag}: the empty floor says which floor it is (FR-085 a)`);
       await shot('hint-one', w, h); }
@@ -231,6 +275,7 @@ module.exports = async (ctx) => {
     await clickBtn('ground'); assert.ok(await onFloor('Ground floor'), `${tag}: a floor button leaves All for that floor`);
     await checkBadges('Ground floor', 'on Ground');
     await clickBtn('f-clienta0'); assert.ok(await onFloor('Client A'), `${tag}: button 2 shows Client A`);
+    await dispStep(tag, w, h);
     await checkBadges('Client A', 'on Client A');
     L = await lift();
     assert.strictEqual(L.focus, 'f-clienta0', `${tag}: focus stays on the button used (US1 2)`);
@@ -262,6 +307,8 @@ module.exports = async (ctx) => {
     await key('End'); assert.ok(await until(`document.activeElement.dataset.lift==='ground'`), `${tag}: End goes to floor 1, the bottom button`);
     await key('Down'); assert.ok(await until(`document.activeElement.dataset.lift==='ground'`), `${tag}: Down at the bottom stays`);
     await key('Home'); assert.ok(await until(`document.activeElement.dataset.lift==='*all'`), `${tag}: Home goes to All (FR-032)`);
+    assert.ok(await until(`!!document.querySelector('.lift-preview')`, 3000), `${tag}: keyboard focus on All shows the building preview (097 FR-105)`);
+    await key('Escape'); assert.ok(await until(`!document.querySelector('.lift-preview')`, 3000), `${tag}: Esc closes the building preview (097 FR-105)`);
     await key('Up'); assert.ok(await until(`document.activeElement.dataset.lift==='*all'`), `${tag}: Up at the top stays`);
     assert.ok(await onFloor('Ground floor'), `${tag}: moving the focus changes nothing`);
     await press('Return', [], {}); assert.ok(await isAll(), `${tag}: Enter on All shows All floors`);
