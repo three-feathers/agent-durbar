@@ -262,6 +262,8 @@ async function main(): Promise<void> {
     let loads = 0;
     const f = claudeTransportFor({ DURBAR_CLAUDE_TRANSPORT: 'sdk' }, async () => (loads++, undefined));
     const input: TransportInput = { file: '/nonexistent/claude', cwd: WS, env: {}, launch: { mode: 'read-only', sessionId: 's', resume: false }, handlers: { message: () => undefined, control: async () => ({ response: {} }), exit: () => undefined } };
+    assert.strictEqual(await f.kindFor?.(), 'cli', 'FR-491: no SDK package: the factory says it builds the CLI');
+    assert.strictEqual(cliTransportFactory.kindFor, undefined, 'FR-491: the CLI factory needs no kindFor (a launch without one is a CLI launch)');
     const t1 = await f(input);
     assert.strictEqual(t1.kind, 'cli', 'no SDK package: the CLI');
     await t1.close();
@@ -270,6 +272,7 @@ async function main(): Promise<void> {
     assert.strictEqual(loads, 1, 'the SDK is looked for once');
     const { sdk } = fakeSdk(() => undefined);
     const g = claudeTransportFor({ DURBAR_CLAUDE_TRANSPORT: 'sdk' }, async () => sdk);
+    assert.strictEqual(await g.kindFor?.(), 'sdk', 'FR-491: SDK package loaded: the factory says it builds the SDK transport');
     const t3 = await g(input);
     assert.strictEqual(t3.kind, 'sdk');
     await t3.close();

@@ -9,6 +9,8 @@ import * as os from 'os';
 import * as path from 'path';
 import { CLAUDE_AGENTS_FILE_MIN_VERSION, CLAUDE_PROMPT_FILE_MIN_VERSION, claudeLaunchFilesRefusal, CLAUDE_ENTRYPOINT, ClaudeAdapter, PRE_TOOL_USE_HOOK, budgetText, claudeArgs, claudeForwardsSubagentText, CLAUDE_FORWARD_SUBAGENT_MIN_VERSION, handoffArgs, oneShotArgs, parseHandoffOutput, claudeMdNodeIo, claudeMdPrompt, claudeModelFlag, claudeModelOptions, cliLaunchArgs, mcpConfigOf, permissionLikeOf, userContentOf } from '../src/adapters/claude';
 import { createCliTransport } from '../src/adapters/claudeTransport';
+import type { TransportFactory } from '../src/adapters/claude';
+import { claudeTransportFor } from '../src/adapters/experimental';
 import { failText } from '../src/main/ipcerror';
 import { ShownError } from '../src/shared/shownerror';
 import type { AgentEvent } from '../src/adapters/types';
@@ -104,21 +106,55 @@ async function main(): Promise<void> {
       }
       await ad.stop(sid);
     }
-    // FR-491 (issue #1926): the SDK transport passes the CLAUDE.md text as the same prompt file, so that gate applies to it too
-    for (const [claudeMd, refused] of [['MD', true], [undefined, false]] as Array<[string | undefined, boolean]>) {
-      let made = 0;
-      const ad = new ClaudeAdapter({ autopilot: { wired: false }, sdkTransport: true, sandboxFacts: async () => ({ platform: 'linux', version: '2.1.68', haveBwrap: true, haveSocat: true }), claudePath: async () => '/usr/bin/claude', makeTransport: () => { made++; throw new Error('fake SDK transport'); }, sessionExists: () => false, claudeMd: () => claudeMd, env: () => ({}) });
+    // FR-491 (issue #1926): the SDK transport passes the CLAUDE.md text as the same prompt file, so that gate applies to it too; it passes
+    // no agent profile, so a profile alone does not refuse it. Which transport is the one the factory says it builds (`kindFor`), not the
+    // developer flag (review of PR 2214): with the flag set and the SDK missing, the CLI fallback keeps every FR-179 gate
+    const agentWs = tmpDir('durbar-fr491-ws-');
+    fs.mkdirSync(path.join(agentWs, '.claude', 'agents'), { recursive: true });
+    const pirateFile = path.join(agentWs, '.claude', 'agents', 'pirate.md');
+    fs.writeFileSync(pirateFile, '---\nname: pirate\ndescription: Arr\n---\nYou are a pirate.');
+    const fakeSdkFactory = (): { f: TransportFactory; made: () => number } => {
+      let n = 0;
+      const f: TransportFactory = () => { n++; throw new Error('fake SDK transport'); };
+      f.kindFor = async () => 'sdk';
+      return { f, made: () => n };
+    };
+    type Row = [label: string, factory: () => { f: TransportFactory; made: () => number }, version: string, claudeMd: string | undefined, profile: boolean, refusal: RegExp | undefined];
+    const rows: Row[] = [
+      ['SDK transport, CLAUDE.md', fakeSdkFactory, '2.1.68', 'MD', false, /needs Claude Code 2\.1\.69 or newer/],
+      ['SDK transport, no CLAUDE.md', fakeSdkFactory, '2.1.68', undefined, false, undefined],
+      ['SDK transport, profile only', fakeSdkFactory, '2.1.280', undefined, true, undefined],
+      // the developer flag is set (sdkTransport) but the SDK package is missing: the factory builds the CLI, so the profile gate holds
+      ['flag set, SDK missing, profile', () => ({ f: claudeTransportFor({ DURBAR_CLAUDE_TRANSPORT: 'sdk' }, async () => undefined), made: () => 0 }), '2.1.280', undefined, true, /needs Claude Code 2\.1\.281 or newer to use an agent profile/],
+      ['flag set, SDK missing, CLAUDE.md', () => ({ f: claudeTransportFor({ DURBAR_CLAUDE_TRANSPORT: 'sdk' }, async () => undefined), made: () => 0 }), '2.1.68', 'MD', false, /needs Claude Code 2\.1\.69 or newer/],
+      // the flag set and the SDK package loaded: the SDK transport, so a profile alone is not refused (its query() is a fake that throws)
+      ['flag set, SDK loaded, profile only', () => {
+        let n = 0;
+        const sdk = { query: () => { n++; throw new Error('fake SDK query'); } };
+        return { f: claudeTransportFor({ DURBAR_CLAUDE_TRANSPORT: 'sdk' }, async () => sdk), made: () => n };
+      }, '2.1.280', undefined, true, undefined],
+    ];
+    for (const [what, factory, version, claudeMd, profile, refusal] of rows) {
+      const { f, made } = factory();
+      // claudePath names no real file: should a refusal be missed on the CLI fallback, the spawn fails (ENOENT) and no real Claude runs
+      const ad = new ClaudeAdapter({ autopilot: { wired: false }, sdkTransport: true, sandboxFacts: async () => ({ platform: 'linux', version, haveBwrap: true, haveSocat: true }), claudePath: async () => path.join(agentWs, 'no-such-claude'), makeTransport: f, sessionExists: () => false, claudeMd: () => claudeMd, env: () => ({}) });
       const ev: AgentEvent[] = [];
       ad.onEvent((e) => ev.push(e));
-      const sid = await ad.start({ workspace: WS, permissionMode: 'allow', quiet: true });
+      const sid = await ad.start({ workspace: agentWs, permissionMode: 'allow', quiet: true });
+      if (profile) await ad.selectAgentProfile(sid, 'pirate', { path: pirateFile, bytes: fs.readFileSync(pirateFile) });
       await ad.send(sid, { text: 'hi' });
-      const label = `FR-491: SDK transport on 2.1.68, CLAUDE.md ${String(claudeMd)}`;
-      await until(label, () => (made ? true : ev.find((e) => e.type === 'status' && (e as { status: string }).status === 'error')));
-      const refusal = ev.some((e) => /needs Claude Code 2\.1\.69 or newer/.test(String((e as { intent?: string }).intent ?? '')));
-      assert.strictEqual(refusal, refused, `${label}: refused ${String(refused)}`);
-      assert.strictEqual(made, refused ? 0 : 1, `${label}: transport made ${String(!refused)}`);
+      const label = `FR-491: ${what} on ${version}`;
+      const err = await until(label, () => (made() ? { intent: '' } : (ev.find((e) => e.type === 'status' && (e as { status: string }).status === 'error') as { intent: string } | undefined)));
+      if (refusal) {
+        assert.match(err.intent, refusal, `${label}: refused before any transport`);
+        assert.strictEqual(made(), 0, `${label}: no transport made`);
+      } else {
+        assert.ok(!/needs Claude Code/.test(err.intent), `${label}: not refused`);
+        assert.strictEqual(made(), 1, `${label}: the transport is made`);
+      }
       await ad.stop(sid);
     }
+    fs.rmSync(agentWs, { recursive: true, force: true });
   }
   // ---- spec 015 FR-016: the flag follows the version the host reports (old and unreadable: never passed) ----
   for (const [version, want] of [['2.1.210', false], [undefined, false], ['2.1.211', true]] as Array<[string | undefined, boolean]>) {
