@@ -4,6 +4,7 @@
  * says which sessions were in the middle of a turn. Principle III: ids only, no prompt, reply, title, path or token; mode 0600.
  */
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import * as os from 'os';
 import * as path from 'path';
 import { sessionIdOk } from '../shared/sessionid';
@@ -309,9 +310,7 @@ export class CrashMarker {
     const text = serializeMarker({ version: 1, startedAt: this.startedAt, pid: this.pid, up: Math.round(this.uptime()), busy: this.busy });
     try {
       fs.mkdirSync(this.dir, { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, text, { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, text, undefined, { tmp: `${this.file}.tmp` }); // `TMP_RE` reads this name at the next start (spec 060 FR-482)
       this.writtenCore = core;
     } catch {
       /* read-only profile, disk full: keep working without it */
