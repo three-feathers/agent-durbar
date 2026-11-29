@@ -30,6 +30,32 @@
     return typeof u==='string'?u.replace(/[\r\n\t]+/g,' '):'';
   }
 
+  /* D (T618): a path read aloud as "tilde slash notes slash brain" is noise; the readable form is built from the same cleaned text (the shown text stays `~/...`). */
+  function spokenPath(t){
+    const parts=clean(t).split(/[\\/]+/).filter(Boolean).map((x,i)=>i===0&&x==='~'?'home folder':x); /* only a LEADING ~ is the home folder */
+    return parts.join(' \u203a ');
+  }
+  /* the office folder main names at the end of a clash refusal ("... The folder: ~/work", memoryops.said): the path after the last marker, or '' */
+  function clashPath(reason){
+    const r=clean(reason), k=r.lastIndexOf(' The folder: ');
+    return k<0?'':r.slice(k+13);
+  }
+
+  /* T618 D: the HTML of a status or notice line with every shown path wrapped in a span that reads it ("home folder > notes"); the visible text is the same.
+     Built from the cleaned paths and escaped by the page's escaper; no `unhide` gives no path, so the text is shown plain (fails closed as `clean` does). */
+  function withPaths(text,paths){
+    let out='',rest=String(text==null?'':text);
+    const ps=[...new Set((paths||[]).map(clean).filter(Boolean))].sort((a,b)=>b.length-a.length);
+    for(let guard=0;guard<8&&rest;guard++){
+      let at=-1,hit='';
+      for(const q of ps){const i=rest.indexOf(q);if(i>=0&&(at<0||i<at)){at=i;hit=q;}}
+      if(at<0)break;
+      out+=esc(rest.slice(0,at))+'<span role="img" aria-label="'+esc(spokenPath(hit))+'">'+esc(hit)+'</span>';
+      rest=rest.slice(at+hit.length);
+    }
+    return out+esc(rest);
+  }
+
   /* FR-002: On / Off / Not found / Refused: reason. `cls` is the scr-note tone; the state is in the words, never only the colour (FR-070). */
   function statusLine(st){
     if(!st||typeof st!=='object'||!st.path)return {text:'Not set up. Choose a folder to start.',cls:''};
@@ -55,7 +81,7 @@
   function confirmParts(path, remote){
     const lines=['Every agent can read every file in it, in every mode.','Durbar writes only its own durbar/ folder in it.','Durbar never runs git, pushes or pulls.','The chat index holds names and dates, never chat text.'];
     const r=remoteLine(remote);if(r)lines.push(r);
-    return {title:'Use this folder as your office memory?',body:clean(path),lines,
+    return {title:'Use this folder as your office memory?',body:clean(path),bodyPath:{text:clean(path),label:spokenPath(path)},lines,
       buttons:[{label:'Cancel',value:null},{label:'Use this folder',value:'ok',cls:'primary warn'}]};
   }
 
@@ -79,25 +105,25 @@
   /* box: an empty element inside the Settings section; ctx via init(). */
   function mount(box){
     if(!box||!X||!X.bridge||!X.bridge.memoryStatus)return {repaint(){}};
-    let st=null, notice='', busy=false;
+    let st=null, notice='', noticePaths=[], busy=false;
     const doc=box.ownerDocument;
-    const say=t=>{notice=t;if(X.announce&&t)X.announce(t);};
+    const say=(t,res)=>{notice=t;noticePaths=res&&typeof res==='object'?[res.path,clashPath(res.reason)]:[];if(X.announce&&t)X.announce(t);};
     function paint(focusId){
       const keep=focusId||(doc.activeElement&&box.contains(doc.activeElement)?doc.activeElement.id:'');
       const has=!!(st&&st.path), line=statusLine(st), on=!!(st&&st.state==='on'&&st.on);
       const canSwitch=has&&st.state!=='refused'&&!busy;
       box.innerHTML=`<p class="scr-note">${esc(WORDS.intro)}</p>
-        <p class="scr-note mem-path" id="memPath"><b>Folder:</b> ${has?`<code id="memPathText"></code>`:'<span>none chosen</span>'}</p>
+        <p class="scr-note mem-path" id="memPath"><b>Folder:</b> ${has?`<code id="memPathText" role="img"></code>`:'<span>none chosen</span>'}</p>
         <div class="scr-tools"><button class="btn" type="button" id="memChoose"${busy?' disabled':''}>Choose folder…</button><button class="btn" type="button" id="memStop"${has&&!busy?'':' disabled'} aria-label="Stop using this memory folder">Stop using</button>
-          <span class="swrow" style="display:flex;align-items:center;gap:10px"><b>Use office memory</b><button class="swt${on?' on':''}" type="button" id="memSw" role="switch" aria-checked="${on?'true':'false'}" aria-label="Use office memory"${canSwitch?'':' disabled'}><i></i></button></span></div>
-        <p class="scr-note ${line.cls}" id="memStatus" role="status"></p>
-        <p class="scr-note small" id="memNotice" role="status"></p>
+          <span class="swrow" style="display:flex;align-items:center;gap:10px"><b id="memSwLabel" aria-hidden="true">Use office memory</b><button class="swt${on?' on':''}" type="button" id="memSw" role="switch" aria-checked="${on?'true':'false'}" aria-labelledby="memSwLabel"${canSwitch||busy?'':' aria-describedby="memStatus"'}${canSwitch?'':' disabled'}><i></i></button></span></div>
+        <p class="scr-note ${line.cls}" id="memStatus"></p>
+        <p class="scr-note small" id="memNotice"></p>
         <p class="scr-note">${esc(WORDS.restart)}</p>
         <p class="scr-note">${esc(WORDS.allowAll)}</p>
         <p class="scr-note">${esc(WORDS.injection)}</p>`;
-      const pt=box.querySelector('#memPathText');if(pt)pt.textContent=clean(st.path);
-      box.querySelector('#memStatus').textContent=line.text;
-      box.querySelector('#memNotice').textContent=notice;
+      const pt=box.querySelector('#memPathText');if(pt){pt.textContent=clean(st.path);pt.setAttribute('aria-label',spokenPath(st.path));}
+      box.querySelector('#memStatus').innerHTML=withPaths(line.text,[st&&st.path,st&&clashPath(st.reason)]);
+      box.querySelector('#memNotice').innerHTML=withPaths(notice,[...noticePaths,st&&st.path]);
       box.querySelector('#memChoose').onclick=()=>void choose();
       box.querySelector('#memStop').onclick=()=>void stop();
       box.querySelector('#memSw').onclick=()=>void toggle(!on);
@@ -106,19 +132,19 @@
     async function load(){let r=null;try{r=await X.bridge.memoryStatus();}catch(e){r=null;}st=r&&typeof r==='object'?r:{on:false,state:'off',keepInGit:false};}
     async function ask(path,remote){
       const p=confirmParts(path,remote);
-      const a=await X.askDialog({title:p.title,body:p.body,lines:p.lines,buttons:p.buttons,returnFocus:()=>box.querySelector('#memChoose')||null});
+      const a=await X.askDialog({title:p.title,body:p.body,bodyPath:p.bodyPath,lines:p.lines,buttons:p.buttons,returnFocus:()=>box.querySelector('#memChoose')||null});
       return !!a&&a.value==='ok';
     }
     async function choose(){
       if(busy)return;busy=true;paint();
       let pk=null;try{pk=await X.bridge.memoryPick();}catch(e){pk=null;}
       if(!pk||pk.ok===false&&pk.error==='cancelled'){busy=false;paint('memChoose');return;}
-      if(pk.ok===false){say(failText(pk));busy=false;paint('memChoose');return;}
+      if(pk.ok===false){say(failText(pk),pk);busy=false;paint('memChoose');return;}
       const yes=await ask(pk.path,pk.remote);
       if(!yes){say('Nothing was changed.');busy=false;await load();paint('memChoose');return;}
       let ap=null;try{ap=await X.bridge.memoryApply(pk.token);}catch(e){ap=null;}
       busy=false;
-      if(ap&&ap.ok===true){say('Office memory is on.');}else say(failText(ap));
+      if(ap&&ap.ok===true){say('Office memory is on.');}else say(failText(ap),ap);
       await load();paint('memChoose');
     }
     async function toggle(want){
@@ -126,14 +152,14 @@
       if(want&&!(await ask(st.path,null))){busy=false;paint('memSw');return;}
       let r=null;try{r=await X.bridge.memorySetOn(want);}catch(e){r=null;}
       busy=false;
-      say(r&&r.ok===true?(want?'Office memory is on.':'Office memory is off.'):failText(r));
+      say(r&&r.ok===true?(want?'Office memory is on.':'Office memory is off.'):failText(r),r);
       await load();paint('memSw');
     }
     async function stop(){
       if(busy)return;busy=true;paint();
       let r=null;try{r=await X.bridge.memoryStop();}catch(e){r=null;}
       busy=false;
-      say(r&&r.ok===true?'Stopped using the folder. Its files are untouched.':failText(r));
+      say(r&&r.ok===true?'Stopped using the folder. Its files are untouched.':failText(r),r);
       await load();paint('memChoose');
     }
     if(stopListening){stopListening();stopListening=null;}
@@ -199,5 +225,5 @@
     if(!shown())return null;
     const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=NOTE_WORDS.sent;return d;
   }
-  return {WORDS,NOTE_WORDS,paintNotePreview,sentLine,sentLineBare,statusLine,remoteLine,confirmParts,failText,init,shown,mount};
+  return {WORDS,NOTE_WORDS,paintNotePreview,sentLine,sentLineBare,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
 })());

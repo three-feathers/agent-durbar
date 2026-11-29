@@ -1,6 +1,6 @@
 /* Small confirmation dialog (spec 003 FR-033, spec 018). Plain script: in the page it defines window.DurbarDialog;
    in Node (tests) `require` gives the same factory. DurbarDialog(document) returns askDialog(opts).
-   askDialog({title,body,lines:[text],input:{label,placeholder,max,value,focus,select,error,submitOnEnter,check,multiline},buttons:[{label,value,cls}],check:{label,checked},returnFocus}) resolves {value,checked,text[,picked]} for a
+   askDialog({title,body,bodyPath:{text,label},lines:[text],input:{label,placeholder,max,value,focus,select,error,submitOnEnter,check,multiline},buttons:[{label,value,cls}],check:{label,checked},returnFocus}) resolves {value,checked,text[,picked]} for a
    button (`text` = the optional input's value, `lines` = a short list under the body; `size` 'm' or 'l' picks the wider dialog widths, default S (spec 052 FR-167); all set with textContent, never HTML), or null when dismissed (Cancel button with value null, Escape, click on the backdrop).
    Spec 099: `custom` {node, value(), valid(), onChange}: a form of its own above the buttons; the primary button follows `valid`; the result carries `custom`: its value. `custom.dismiss()` (spec 111 T009) runs before Escape, the backdrop or a Cancel button closes it: false keeps it open. `custom.confirm(value)` runs before a confirming button closes the dialog: false or a promise of false keeps it open.
    Spec 064: `input.multiline` (a textarea), `picks:[{label,note,value,checked,disabled}]` (a checkbox list, result `picked`: the chosen values),
@@ -62,7 +62,7 @@ const DURBAR_PRESS=(function(){
   'use strict';
   const focusIn=(el,o)=>{if(typeof window!=='undefined'&&window.DurbarScroll)window.DurbarScroll.focus(el,o);else if(el&&typeof el.focus==='function')el.focus({preventScroll:true});}; /* spec 052 FR-176: focus never scrolls the page (innerscroll.js, looked up at call time: this file may load first, or run in Node tests) */
   const FOCUSABLE='button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])';
-  return function askDialog({title,body,lines,input,buttons,check,picks,need,returnFocus,size,custom,overlayClass,role,label,auto}){
+  return function askDialog({title,body,bodyPath,lines,input,buttons,check,picks,need,returnFocus,size,custom,overlayClass,role,label,auto}){
     return new Promise(resolve=>{
       const old=doc.getElementById('modeDlg');if(old)old.remove();
       const opener=returnFocus||(doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null);
@@ -73,6 +73,8 @@ const DURBAR_PRESS=(function(){
       if(overlayClass)String(overlayClass).split(/\s+/).filter(Boolean).forEach(c=>d.classList.add(c));
       if(role==='dialog'){const b=d.querySelector('.dlg');b.setAttribute('role','dialog');b.removeAttribute('aria-describedby');if(label){b.removeAttribute('aria-labelledby');b.setAttribute('aria-label',String(label));}}
       d.querySelector('#mdT').textContent=title;d.querySelector('#mdB').textContent=body;
+      /* spec 116 T618: `bodyPath:{text,label}` shows a folder path as the body, read by `label` ("home folder > notes") instead of "tilde slash"; text and label set with textContent and setAttribute, never HTML; without it nothing changes */
+      if(bodyPath&&typeof bodyPath==='object'){const sp=doc.createElement('span');sp.setAttribute('role','img');sp.setAttribute('aria-label',String(bodyPath.label==null?'':bodyPath.label));sp.textContent=String(bodyPath.text==null?'':bodyPath.text);const mb=d.querySelector('#mdB');mb.textContent='';mb.appendChild(sp);}
       if(lines&&lines.length)lines.forEach(t=>{const li=doc.createElement('li');li.textContent=t;d.querySelector('#mdL').appendChild(li);});
       if(input){d.querySelector('.dinput span').textContent=input.label||'';if(input.hint){d.querySelector('#mdH').textContent=input.hint;d.querySelector('#mdIn').setAttribute('aria-describedby','mdH');}const inp=d.querySelector('#mdIn');inp.placeholder=input.placeholder||'';inp.maxLength=input.max||200;inp.value=input.value||'';}
       if(check){d.querySelector('.chk span').textContent=check.label;d.querySelector('#mdChk').checked=!!check.checked;}
