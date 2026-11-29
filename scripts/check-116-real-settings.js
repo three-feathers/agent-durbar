@@ -138,15 +138,22 @@ async function driver(ctx) {
     assert.ok(await until(`/^Not set up/.test(document.getElementById('memStatus').textContent)&&!document.getElementById('memPathText')`, 8000), 'stopped (the state, not the notice: a pushed change clears the notice line by design)');
     const e = await evidence('stopped (end)'); assert.strictEqual(e.m.on, false); assert.ok(!e.m.path);
   });
-  await step('no agent app was started', async () => {
-    if (process.platform !== 'linux') return log('skipped: Linux only');
+  /* What this proves is "no agent SESSION started": the office still holds only the restored folders (one after the removal), each "not started" (`lazy`), and no agent id appeared. It does NOT prove that no
+     agent app's own program ran: the app runs the version and detection probes of the agent apps at startup (src/adapters/detect.ts), which may write state into the temp HOME (a real macOS run
+     saw .copilot logs, .claude.json and a .codex tmp there), and they can end before this driver loads. The process list below is one sample, taken now, for the log only. */
+  await step('no agent session was started', async () => {
+    const now = await js(`window.agentDurbar.listAgents()`);
+    const list = now.agents || now;
+    log(`agents in the office: ${list.length}, started (not lazy): ${list.filter((x) => x.lazy !== true).length}`);
+    assert.strictEqual(list.length, 1, 'only the one restored folder left (the other was removed) is in the office');
+    assert.ok(list.every((x) => x.lazy === true), 'every agent is still "not started"');
+    if (process.platform !== 'linux') return log('process sample skipped: Linux only');
     const out = require('child_process').execFileSync('ps', ['-eo', 'pid=,ppid=,args='], { encoding: 'utf8' }).split('\n');
     const kids = new Set([process.pid]); let grew = true;
     while (grew) { grew = false; for (const l of out) { const m = /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l); if (m && kids.has(+m[2]) && !kids.has(+m[1])) { kids.add(+m[1]); grew = true; } } }
     const names = out.map((l) => /^\s*(\d+)\s+(\d+)\s+(.*)$/.exec(l)).filter((m) => m && kids.has(+m[1]) && +m[1] !== process.pid).map((m) => m[3]);
     const agentApp = names.filter((a) => /(^|[\\/ ])(copilot|claude|codex)([\\/ .]|$)/i.test(a.split(' ')[0] + ' ' + a.split(' ')[1]));
-    log(`descendant processes of the app: ${names.length}, agent apps among them: ${agentApp.length}`);
-    assert.strictEqual(agentApp.length, 0, 'no agent app process');
+    log(`one sample of the app's descendant processes, now: ${names.length}, agent apps among them: ${agentApp.length} (startup probes may have ended before this sample)`);
   });
   log('PASS');
 }
