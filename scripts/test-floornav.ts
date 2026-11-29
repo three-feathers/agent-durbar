@@ -7,6 +7,7 @@
 import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
+import os from 'os';
 
 const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
@@ -38,6 +39,9 @@ const N = require(path.join(R, 'floornav.js')) as {
   arriveEdge(go: string): string;
   topDown(floors: unknown): { f: { id: string }; n: number }[];
   storeysTopDown(rooms: unknown, rank: (r: string) => number): string[];
+  dispText(f: unknown, from: string, to: string, c?: Counts | null, arrived?: boolean): string;
+  previewRows(f: unknown, per: unknown, max?: number): { rows: { n: number; name: string; agents: number; needs: number; text: string; counts: string }[]; more: number; name: string };
+  PREVIEW_MAX: number;
 };
 let n = 0;
 const eq = (a: unknown, b: unknown, m: string): void => { assert.deepStrictEqual(a, b, m); n++; };
@@ -229,5 +233,49 @@ ok(!/floornav|curFloor|durbar\.floor\b/i.test(shared), 'src/shared/floors.ts is 
 
 ok(/FN\.floorHint\(FLOORS\.floors,f\.id,!all&&f\.id===cur,/.test(app), 'the lift button tooltip is floorHint, (you are here) only when not in the All view (FR-085 b)');
 ok(/selector:'#stage \.room\[data-room\]'[^\n]*at:'pointer'/.test(app) && /selector:'#floor'[^\n]*at:'pointer'/.test(app), 'the two floor-hint binds exist and anchor the tip at the pointer; what they show and hide is checked by shots-092-lift');
+
+// ---- spec 097 FR-103 / FR-105 (issue 1892): the floor display and the All button's building preview ----
+{
+  const f3 = fl('a b c'); // floor 1 = A (bottom), floor 3 = C (top)
+  eq(N.dispText(f3, 'a', 'c', null, false), '\u25BC 3 \u00B7 C', 'going up the building the display says the floor number, a dot and the name');
+  eq(N.dispText(f3, 'c', 'b', null, false), '\u25B2 2 \u00B7 B', 'the arrow follows the direction of the list (FR-103)');
+  const cs: Counts = { n: 3, waiting: 2, error: 0, limit: 0, reply: 1, hidden: 0 };
+  eq(N.dispText(f3, 'a', 'b', cs, true), '2 waiting, 1 new reply here', 'once there the display says the floor\'s needs-you words and here');
+  eq(N.dispText(f3, 'a', 'b', null, true), '\u25BC 2 \u00B7 B', 'once there with nothing to say the arrow line stays');
+  eq(N.dispText(f3, 'a', 'zz', null, false), '', 'an unknown floor has no display');
+  eq(N.dispText(fl('a !b c'), 'a', 'c', null, false), '\u25BC 2 \u00B7 C', 'a floor that is off is not counted in the number (the number on the lift button)');
+  const P = N.previewRows(f3, { a: { agents: 1, needs: 0 }, b: { agents: 4, needs: 1 }, c: { agents: 2, needs: 2 } });
+  eq(P.rows.map((r) => r.text), ['3 \u00B7 C', '2 \u00B7 B', '1 \u00B7 A'], 'the preview lists the building from the top down');
+  eq(P.rows.map((r) => r.counts), ['2 agents, 2 need you', '4 agents, 1 needs you', '1 agent'], 'each row has its agent count and its needs-you count in words');
+  eq(P.name, 'All floors, 3 floors: C, 2 agents, 2 need you; B, 4 agents, 1 needs you; A, 1 agent', 'the counts are in the All button\'s name (FR-105)');
+  eq(P.more, 0, 'nothing left out');
+  const big = N.previewRows(fl('a b c d e f g h i j'), {});
+  eq([big.rows.length, big.more, big.rows[0].text], [N.PREVIEW_MAX, 10 - N.PREVIEW_MAX, '10 \u00B7 J'], 'a tall building shows the top floors and counts the rest');
+  ok(big.name.includes('; A, 0 agents'), 'the name still lists every floor');
+  eq(N.previewRows(f3, { constructor: { agents: 9, needs: 9 } }).rows[0].agents, 0, 'a floor id is looked up as an own key only');
+  eq(N.previewRows(null, null).name, 'All floors, 0 floors', 'no floors: the plain announcement');
+  // mutants (rule 20, 21): each loads its own copy of floornav.js (the require cache is cleared before every load) and must be caught
+  const src = fs.readFileSync(path.join(R, 'floornav.js'), 'utf8');
+  const mutants: [string, RegExp, string, string][] = [
+    ['arrow-flip', /j<i\?'\\u25B2 ':'\\u25BC '/, "j<i?'\\u25BC ':'\\u25B2 '", 'the arrow follows the direction of the list'],
+    ['top-down-lost', /const td=topDown\(onList\(floors\)\)/, 'const td=topDown(onList(floors)).reverse()', 'the preview lists the building from the top down'],
+    ['needs-dropped', /\(k\?', '\+needsWord\(k\):''\)/, "''", 'each row has its agent count and its needs-you count in words'],
+  ];
+  for (const [name, re, to, want] of mutants) {
+    const mut = src.replace(re, to);
+    assert.notStrictEqual(mut, src, `mutation did not apply: ${name}`);
+    const file = path.join(os.tmpdir(), `floornav-mut-${process.pid}-${name}.js`);
+    fs.writeFileSync(file, mut);
+    delete require.cache[require.resolve(file)];
+    const M = require(file) as typeof N;
+    let msg = '';
+    try {
+      assert.deepStrictEqual(M.dispText(f3, 'c', 'b', null, false), N.dispText(f3, 'c', 'b', null, false), 'the arrow follows the direction of the list');
+      assert.deepStrictEqual(M.previewRows(f3, { a: { agents: 1, needs: 0 }, b: { agents: 4, needs: 1 }, c: { agents: 2, needs: 2 } }).rows.map((r) => r.text + '|' + r.counts), P.rows.map((r) => r.text + '|' + r.counts), want);
+    } catch (e) { msg = String((e as Error).message); }
+    fs.unlinkSync(file);
+    ok(msg.includes(want), `mutant ${name} is caught with "${want}", got: ${msg.slice(0, 80)}`);
+  }
+}
 
 console.log(`floornav tests: ${n} checks ok`);

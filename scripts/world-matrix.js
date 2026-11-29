@@ -47,6 +47,9 @@ const SCENES = {
   walk: { query: { sim: '15' } },
   'lift-panel': { query: { sim: '15', simfloors: '1' } },
   'all-floors': { query: { sim: '15', simfloors: '1' } },
+  /* spec 097 FR-483, FR-484 (issue 1892): the floor display shows 1 s after a floor change where no ride plays (the Flat office, as here), so the act clicks a lift button and keeps the display for the check (the page's 1 s removal timer is swallowed during the click; app.js is a closure, its timer is not reachable); the preview opens on the All button's mouseover */
+  'floor-indicator': { query: { sim: '15', simfloors: '1' }, act: `const st=window.setTimeout;window.setTimeout=(f,ms,...r)=>ms===1000?0:st(f,ms,...r);document.querySelector('#lift .lift-b:not(.lift-all):not([aria-current="true"])').click();window.setTimeout=st;0` },
+  'building-preview': { query: { sim: '15', simfloors: '1', officeview: 'real' }, act: `document.querySelector('#lift .lift-all').dispatchEvent(new MouseEvent('mouseover',{bubbles:true}))` },
   /* spec 097 FR-118..FR-124 (the nine world moments): Real office on, the simulator's own requests, asleep agents, break and floors */
   lounge: { query: { sim: '15', officeview: 'real' }, act: `window.__durbarSimUi.agents().filter(a=>!a.parent&&a.state==='done').forEach(a=>{a.lastEventAt=Date.now()-34*60000});window.__durbarSimUi.crew.renderAll()` }, /* a finished agent that finished 34 minutes ago sleeps in the lounge row (spec 097 FR-246) */
   'empty-office': { query: { sim: '15', officeview: 'real', simfloors: 'ground' }, act: `document.dispatchEvent(new KeyboardEvent('keydown',{key:'PageUp',bubbles:true}))` }, /* the second floor is empty */
