@@ -757,8 +757,8 @@ export interface AgentMcpEntry {
   error?: string;
   /** Spec 058 FR-011/FR-020: what kind of failure the adapter said it was (only when the vendor said so). */
   errorClass?: McpServerStatus['errorClass'];
-  /** Spec 058 FR-187 (issue #779 A): a Running server whose last tool call failed with a refused sign-in (`auth`) or an organization access policy (`policy`). The class only, never the text. */
-  lastCall?: 'auth' | 'policy';
+  /** Spec 058 FR-187 (issue #779 A): a Running server whose last tool call failed with a refused sign-in (`auth`) or an organization access policy (`policy`). The class only, never the text. FR-490 (issue #1638): `token` = the last call was refused with a 403 on a token server (a header or `${NAME}`, no OAuth, no sign-in Durbar knows of): not a sign-in. */
+  lastCall?: 'auth' | 'policy' | 'token';
   /** Spec 058 FR-092: when Agent Durbar first saw this state (epoch ms); only for a reported state. */
   since?: number;
   /** Spec 058 FR-092: a failed or needs-sign-in state that came after the server was Running in this session. */

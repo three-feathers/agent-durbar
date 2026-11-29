@@ -5,9 +5,13 @@
  */
 import type { AgentEvent } from '../adapters/types';
 import { classifyMcpCall, type McpCallClass } from '../shared/mcpcall';
+import { isTokenRefusal } from './mcptoken';
+
+/** What is kept of one server's last failed call: its class and, FR-490, whether it read as a 403 (a word each, never the text). */
+interface Kept { cls?: McpCallClass; forbidden?: true }
 
 export class McpCallTracker {
-  private readonly bySession = new Map<string, Map<string, McpCallClass>>();
+  private readonly bySession = new Map<string, Map<string, Kept>>();
   /** The state each server had in the session's last report, to see a server come back to `connected` (FR-188). */
   private readonly states = new Map<string, Map<string, string>>();
 
@@ -43,10 +47,12 @@ export class McpCallTracker {
       if (m?.delete(e.mcpServer) && !m.size) this.bySession.delete(e.sessionId);
     } else if (e.phase === 'failed') {
       const cls = classifyMcpCall(e.output, e.mcpAuth === true);
-      const m = this.bySession.get(e.sessionId) ?? new Map<string, McpCallClass>();
-      if (cls) {
+      // FR-490 (issue #1638): a 403 that is not an organization policy is remembered as that word, so main can tell a refused token from a sign-in
+      const forbidden = cls !== 'policy' && isTokenRefusal(e.output);
+      const m = this.bySession.get(e.sessionId) ?? new Map<string, Kept>();
+      if (cls || forbidden) {
         if (m.size >= 200 && !m.has(e.mcpServer)) return; // never grows without bound
-        m.set(e.mcpServer, cls);
+        m.set(e.mcpServer, { ...(cls ? { cls } : {}), ...(forbidden ? { forbidden: true as const } : {}) });
         this.bySession.set(e.sessionId, m);
       } else if (m.delete(e.mcpServer) && !m.size) this.bySession.delete(e.sessionId); // another kind of failure is the newest outcome
     }
@@ -54,6 +60,11 @@ export class McpCallTracker {
 
   /** The class of this server's last call, or undefined. */
   get(sessionId: string, name: string): McpCallClass | undefined {
-    return this.bySession.get(sessionId)?.get(name);
+    return this.bySession.get(sessionId)?.get(name)?.cls;
+  }
+
+  /** FR-490: the last failed call of this server read as a 403 / "forbidden" (and not as a 401). */
+  forbidden(sessionId: string, name: string): boolean {
+    return this.bySession.get(sessionId)?.get(name)?.forbidden === true;
   }
 }

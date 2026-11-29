@@ -69,6 +69,8 @@ export interface McpReplyInput {
   orgBlocked?(name: string): OrgVerdict | undefined;
   /** Spec 058 FR-187 (issue #779 A): the class of this server's last failed tool call (`auth` / `policy`), a word only. */
   lastCall?(name: string): McpCallClass | undefined;
+  /** Spec 058 FR-490 (issue #1638): the server's last failed call read as a 403 / "forbidden" (a flag only). */
+  lastCallForbidden?(name: string): boolean;
   /** Spec 058 FR-232 (issue #1621): what Durbar knows of this server's entry in the lists the chat's app uses (main only, values never sent). */
   tokenEntry?(name: string): TokenEntry | undefined;
   /** Spec 058 FR-232: whether a variable is set (and not empty) in Durbar's own environment; presence only. */
@@ -143,8 +145,18 @@ export function agentMcpReply(i: McpReplyInput): AgentMcpReply {
     // FR-176/FR-181: Restart ends a sign-in made outside Durbar (Claude Code), so a needs-sign-in row keeps it where the app says so
     const signRestart = needs && canRestart && !!ad?.capabilities.mcpSignInRestart && !!steps;
     // FR-188: only a Running (connected) row, on, in a running session says its last call failed; a word only, never the text
-    const lastCall = isLive && on && st?.status === 'connected' ? i.lastCall?.(name) : undefined;
-    entries.push({ name, origin, status: st?.status, error, ...(st?.errorClass ? { errorClass: st.errorClass } : {}), ...(lastCall ? { lastCall } : {}), ...(mark ? { since: mark.since } : {}), ...(st?.status === 'connected' && typeof renewed === 'number' ? { renewedAt: renewed } : {}), ...(st?.status === 'connected' && isLive && on && i.checkUnknown?.(name) === true ? { checkUnknown: true as const } : {}), ...(mark?.afterRunning ? { afterRunning: true } : {}), ...(st?.transport ? { transport: st.transport } : {}), defaultOn, off: off.has(name), ...(canRestart ? { canRestart: true } : {}), ...(canSignIn ? { canSignIn: true } : {}), ...wantSignIn, ...(canSignInAgain ? { canSignInAgain: true } : {}), ...(tokenRefused ? { tokenRefused: true as const, ...(tokenVars.length ? { tokenVars } : {}) } : {}), ...(open ? { signIn: open } : {}), ...(steps ? { signInSteps: steps, ...(stepsHaveCommand(steps) ? { signInHasCommand: true } : {}) } : {}), ...(end ? { signInEnd: end } : {}), ...(note ? { signInNote: note } : {}), ...(signRestart ? { signInRestart: true } : {}), ...(i.launchedOff?.has(name) ? { launchedOff: true } : {}), ...(i.switchedHere?.has(name) ? { switchedHere: true } : {}) });
+    const running = isLive && on && st?.status === 'connected';
+    let lastCall: AgentMcpEntry['lastCall'] = running ? i.lastCall?.(name) : undefined;
+    // FR-490 (issue #1638): the last call was refused with a 403 on a token server with no sign-in Durbar knows of: the token was refused
+    let callVars: string[] = [];
+    if (running && !needs && !open && i.lastCallForbidden?.(name) === true) {
+      const te = i.tokenEntry?.(name);
+      if (isTokenServer(te)) {
+        lastCall = 'token';
+        callVars = te && i.envSet ? unsetVars(te, i.envSet, secrets) : [];
+      }
+    }
+    entries.push({ name, origin, status: st?.status, error, ...(st?.errorClass ? { errorClass: st.errorClass } : {}), ...(lastCall ? { lastCall } : {}), ...(lastCall === 'token' && callVars.length ? { tokenVars: callVars } : {}), ...(mark ? { since: mark.since } : {}), ...(st?.status === 'connected' && typeof renewed === 'number' ? { renewedAt: renewed } : {}), ...(st?.status === 'connected' && isLive && on && i.checkUnknown?.(name) === true ? { checkUnknown: true as const } : {}), ...(mark?.afterRunning ? { afterRunning: true } : {}), ...(st?.transport ? { transport: st.transport } : {}), defaultOn, off: off.has(name), ...(canRestart ? { canRestart: true } : {}), ...(canSignIn ? { canSignIn: true } : {}), ...wantSignIn, ...(canSignInAgain ? { canSignInAgain: true } : {}), ...(tokenRefused ? { tokenRefused: true as const, ...(tokenVars.length ? { tokenVars } : {}) } : {}), ...(open ? { signIn: open } : {}), ...(steps ? { signInSteps: steps, ...(stepsHaveCommand(steps) ? { signInHasCommand: true } : {}) } : {}), ...(end ? { signInEnd: end } : {}), ...(note ? { signInNote: note } : {}), ...(signRestart ? { signInRestart: true } : {}), ...(i.launchedOff?.has(name) ? { launchedOff: true } : {}), ...(i.switchedHere?.has(name) ? { switchedHere: true } : {}) });
   };
   const cli = i.app === 'claude' || i.app === 'codex' ? [] : i.cli;
   const own = i.app === 'claude' ? (i.claudeList ?? []) : [];

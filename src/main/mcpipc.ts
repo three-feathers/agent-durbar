@@ -74,6 +74,8 @@ export function registerMcpIpc(deps: {
   globalNames?(): Partial<Record<GlobalApp, string[]>>;
   /** Spec 058 FR-185: the addresses of Codex's own `config.toml` servers (the values-free view), for the "different site" line of a Codex agent. */
   codexServers?(): Record<string, { url?: string }>;
+  /** Spec 058 FR-489 (issue #1638): the token fields of one Codex `config.toml` entry (`bearer_token_env_var`, `env_http_headers`, `http_headers`), main only. */
+  codexEntry?(name: string): TokenEntry | undefined;
   /**
    * Spec 058 (2026-11-14 delta): where one chat's switched-off server NAMES are kept across closing the chat and an app restart
    * (main: the folder store, keyed by the folder and the session's resume id). Names only.
@@ -527,6 +529,7 @@ export function registerMcpIpc(deps: {
       toolsOff: s.toolsOffFor(keyOf(a)),
       health: health.get(a.id),
       lastCall: (n) => calls.get(a.id, n),
+      lastCallForbidden: (n) => calls.forbidden(a.id, n), // spec 058 FR-490
       signIn: (n) => signIns.view(a.id, n),
       renewedAt: (n) => refresher.renewedAt(a.id, n), // spec 058 FR-221
       signInBlocked: (n) => signInBlockedOf(a.id, n), // spec 058 FR-229
@@ -577,7 +580,7 @@ export function registerMcpIpc(deps: {
   };
   /**
    * Spec 058 FR-232 (issue #1621): the entry of a server in the lists this agent's app uses, in `serverUrlFor`'s order (this folder's
-   * extra, then the Copilot CLI list for Copilot, Durbar's Claude Code list for Claude Code; Codex is not read). Read only for a failed
+   * extra, then the Copilot CLI list for Copilot, Durbar's Claude Code list for Claude Code; Codex: its own `config.toml`, FR-489). Read only for a failed
    * row with a 403; the values stay in main.
    */
   const tokenEntryOf = (agentId: string, name: string): TokenEntry | undefined => {
@@ -592,6 +595,7 @@ export function registerMcpIpc(deps: {
         const g = deps.globalFor?.(agentId) ?? {};
         return Object.prototype.hasOwnProperty.call(g, name) ? tokenEntryOfSpec(g[name]) : undefined;
       }
+      if (app === 'codex') return deps.codexEntry?.(name);
       return undefined;
     } catch {
       return undefined;

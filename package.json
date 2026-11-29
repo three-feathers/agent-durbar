@@ -170,7 +170,7 @@
     "test:mcpglobal": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-global.js",
     "test:mcphealth": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcphealth.js && node dist-scripts/scripts/test-mcp-cmdcheck.js && node dist-scripts/scripts/test-mcp-globalwiring.js",
     "test:mcpservertools": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-servertools.js",
-    "test:mcpsession": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-session.js && node dist-scripts/scripts/test-mcp-token.js",
+    "test:mcpsession": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-session.js && node dist-scripts/scripts/test-mcp-token.js && node dist-scripts/scripts/test-mcp-token-1638.js",
     "test:mcpsignin": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-signin.js",
     "test:mcpsigninrefresh": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-signinrefresh.js && node dist-scripts/scripts/test-mcp-signinwiring.js && node dist-scripts/scripts/test-mcp-renew.js && node dist-scripts/scripts/test-mcp-presend.js",
     "test:mcpswitchpersist": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-switchpersist.js",

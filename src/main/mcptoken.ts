@@ -94,6 +94,19 @@ export function tokenEntryOfSpec(s: Pick<McpServerSpec, 'headers' | 'url' | 'oau
   return { headers: Object.entries(h).map(([k, v]) => [k, typeof v === 'string' ? v : undefined] as const), texts: [...Object.values(h).filter((v): v is string => typeof v === 'string'), ...(typeof s.url === 'string' ? [s.url] : [])], ...(s.oauth ? { oauth: true } : {}) };
 }
 
+/**
+ * FR-489 (issue #1638): a Codex `config.toml` entry as `readGlobal` keeps it (values included; main only). `bearer_token_env_var = "X"`
+ * is the header `Authorization: Bearer ${X}`; `env_http_headers = { "Header" = "X" }` is that header with the value `${X}`; `http_headers`
+ * are written values. Codex has no OAuth field here, so only the headers decide.
+ */
+export function tokenEntryOfCodex(raw: Record<string, unknown> | undefined): TokenEntry | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const map = (v: unknown): Array<[string, string]> => (v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string') : []);
+  const headers: Array<[string, string]> = [...map(raw.http_headers), ...map(raw.env_http_headers).map(([k, name]): [string, string] => [k, '${' + name + '}'])];
+  if (typeof raw.bearer_token_env_var === 'string') headers.push(['Authorization', 'Bearer ${' + raw.bearer_token_env_var + '}']);
+  return { headers, texts: [...headers.map(([, v]) => v), ...(typeof raw.url === 'string' ? [raw.url] : [])] };
+}
+
 /** Durbar's own environment: set and not empty. `process.env` is case-insensitive on Windows by itself. */
 export const envIsSet = (env: NodeJS.ProcessEnv = process.env) => (name: string): boolean => {
   const v = env[name];
