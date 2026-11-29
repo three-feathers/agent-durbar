@@ -6113,22 +6113,37 @@ function noWalkNow(){NO_WALK_ONCE=true;[...walkers.keys()].forEach(dropWalker);}
 /* spec 097 FR-125 (phase 5 of the plan, the part that needs no lift art): the ride covers only the desk area (never the lobby band) with two doors, 350 ms closing over
    the old floor, the new floor drawn behind them, 640 ms opening; a display says where, the target floor's button glows. aria-hidden and without a tab stop: the
    floor change is still announced once (announceFloor) and the lift button keeps focus. A second jump during a ride restarts it toward the new floor. */
+/* spec 097 FR-103 (issue 1892): where no ride plays (Flat office, reduced motion, Motion off, a hidden window) the same display (.rr-disp's look, class floor-disp) says where the lift went for 1 s: the
+   words of DurbarFloorNav.dispText, the target's needs-you words after the arrow. aria-hidden, no tab stop, no pointer; announceFloor is the accessible copy. A second change replaces it. */
+let FDISP_T=0;
+function hideFloorDisp(){clearTimeout(FDISP_T); document.querySelectorAll('.floor-disp').forEach(x=>x.remove());}
+function showFloorDisp(from,to,c){
+  hideFloorDisp();
+  const fl=$('floor'); if(!fl||!document.body||document.hidden||!fl.getClientRects().length)return false;
+  const FN=window.DurbarFloorNav, t=FN.dispText(FLOORS.floors,from,to,null,false); if(!t)return false;
+  const w=c&&c.n?FN.badgeText(c)+' here':'', d=document.createElement('div'); d.className='floor-disp'; d.dataset.surface='floor-indicator'; d.setAttribute('aria-hidden','true');
+  d.textContent=w?t+' \u00B7 '+w:t;
+  const r=fl.getBoundingClientRect(); d.style.left=Math.round(r.left+r.width/2)+'px'; d.style.top=Math.round(r.top+10)+'px';
+  document.body.appendChild(d);
+  FDISP_T=setTimeout(hideFloorDisp,1000);
+  return true;
+}
 let RIDE_T=0;
 function rideFloor(from,to,swap){
-  clearTimeout(RIDE_T); document.querySelectorAll('.ro-ride').forEach(x=>x.remove()); document.querySelectorAll('#lift .ride-to').forEach(x=>x.classList.remove('ride-to'));
+  hideFloorDisp(); clearTimeout(RIDE_T); document.querySelectorAll('.ro-ride').forEach(x=>x.remove()); document.querySelectorAll('#lift .ride-to').forEach(x=>x.classList.remove('ride-to'));
   const ro=document.querySelector('#stage .ro');
   if(officeView()!=='real'||REDUCED||!MOTION||reducedMotion()||!ro||!RO_LAST||!document.body||document.hidden)return false;
   const FN=window.DurbarFloorNav, list=floorsOnList(), i=list.findIndex(x=>x.id===from), j=list.findIndex(x=>x.id===to), f=floorById(to), c=LIFT_COUNTS&&LIFT_COUNTS[to];
   const r=document.createElement('div'); r.className='ro-ride closing'; r.dataset.surface='floor-jumps'; r.setAttribute('aria-hidden','true');
   r.style.top=RO_LAST.lobbyH+'px'; r.style.height=Math.max(0,RO_LAST.height-RO_LAST.lobbyH)+'px';
   r.innerHTML='<div class="rr-door l"></div><div class="rr-door r"></div><div class="rr-disp"></div>';
-  r.querySelector('.rr-disp').textContent=(j<i?'▲ ':'▼ ')+(j+1)+' · '+(f?f.name:'');
+  r.querySelector('.rr-disp').textContent=FN.dispText(FLOORS.floors,from,to,c,false);
   ro.appendChild(r);
   const b=document.querySelector('#lift [data-lift="'+CSS.escape(to)+'"]'); if(b)b.classList.add('ride-to');
   RIDE_T=setTimeout(()=>{
     swap();
     const r2=document.querySelector('#stage .ro-ride'); if(!r2)return; /* the floor was drawn again: the ride's cover went with the old picture */
-    const d=r2.querySelector('.rr-disp'); if(c&&FN&&FN.badgeText&&c.n)d.textContent=FN.badgeText(c)+' here';
+    const d=r2.querySelector('.rr-disp'); if(c&&c.n)d.textContent=FN.dispText(FLOORS.floors,from,to,c,true);
     r2.classList.remove('closing'); r2.classList.add('opening');
     RIDE_T=setTimeout(()=>{r2.remove(); if(b)b.classList.remove('ride-to');},1000);
   },350);
@@ -6138,10 +6153,10 @@ function goToFloor(id,o){
   o=o||{};
   const f=oneFloorView()&&floorsOnList().find(x=>x.id===id);
   if(!f||f.id===curFloorId())return false;
-  const from=curFloorId();
+  const from=curFloorId(), counts=LIFT_COUNTS&&LIFT_COUNTS[f.id]; /* the target's words are read before the floor is drawn (it is then the floor shown: no badge) */
   curFloor=f.id; saveCurFloor(); noWalkNow();
   const after=()=>{renderAll();const fl=$('floor'); if(fl)fl.scrollTop=o.edge==='bottom'?fl.scrollHeight:0;};
-  if(!rideFloor(from,f.id,after))after(); /* spec 097 FR-125: in Real office the jump rides the lift (the cover closes over the old floor, the new one is drawn behind it, the cover opens); instant under reduced motion, with Motion off and in the flat office */
+  if(!rideFloor(from,f.id,after)){after();showFloorDisp(from,f.id,counts);} /* issue 1892, spec 097 FR-103: no ride (Flat office, reduced motion, Motion off): the same display for 1 s */ /* spec 097 FR-125: in Real office the jump rides the lift (the cover closes over the old floor, the new one is drawn behind it, the cover opens); instant under reduced motion, with Motion off and in the flat office */
   if(o.announce!==false)announceFloor(f.id);
   return true;
 }
@@ -6204,7 +6219,8 @@ function renderLift(){
   }
   const counts=LIFT_COUNTS=liftCounts();
   const ab=el.querySelector('[data-lift="*all"]');
-  ab.setAttribute('aria-label','All floors, '+m+' floor'+(m===1?'':'s')); ab.title='Show all floors on one screen';
+  const PV=previewData(); if(ab.getAttribute('aria-label')!==PV.name)ab.setAttribute('aria-label',PV.name); ab.title='Show all floors on one screen'; /* FR-105: the counts are in the button's name */
+  if(document.querySelector('.lift-preview'))showLiftPreview();
   if(all)ab.setAttribute('aria-current','true'); else ab.removeAttribute('aria-current');
   on.forEach((f,i)=>{
     const b=el.querySelector(`[data-lift="${CSS.escape(f.id)}"]`); if(!b)return;
@@ -6226,6 +6242,37 @@ function renderLift(){
   if(el.dataset.shown!==shown){el.dataset.shown=shown;const cb=el.querySelector('.lift-b[aria-current="true"]');if(cb&&!focused)SCROLL.reveal(cb,{block:'nearest'});}
   updateLiftEdges();
 }
+/* spec 097 FR-105 (issue 1892): hovering or focusing All shows the building from the top down, one opaque chip per floor with its agent count and needs-you count as text. Text and CSS only (no picture), the same in
+   every world, in the page's tokens. aria-hidden, no tab stop, no pointer; the counts are also in All's name (renderLift). Closes on pointer leave, blur, Esc or a click. */
+function previewData(){
+  const per={}, FN=window.DurbarFloorNav;
+  for(const a of agents){if(a.parent)continue;const r=roomOf(a),f=r&&floorById(r.floor);if(!f)continue;const c=per[f.id]||(per[f.id]={agents:0,needs:0});c.agents++;const k=liftKind(a);if(k&&k!=='reply')c.needs++;}
+  return FN.previewRows(FLOORS.floors,per);
+}
+let PV_T=0;
+function hideLiftPreview(){clearTimeout(PV_T); document.querySelectorAll('.lift-preview').forEach(x=>x.remove());}
+/* WCAG 1.4.13 (hoverable, persistent, dismissable): the preview stays open while the pointer is on All or on the preview, closes about 150 ms after it leaves both (the gap between them), on blur, Esc or a click */
+function lingerLiftPreview(){
+  clearTimeout(PV_T);
+  PV_T=setTimeout(()=>{const a=document.querySelector('#lift .lift-all'); if(document.querySelector('.lift-preview:hover')||(a&&(a.matches(':hover')||a.matches(':focus-visible'))))return; hideLiftPreview();},150);
+}
+function showLiftPreview(){
+  clearTimeout(PV_T);
+  const el=$('lift'), ab=el&&el.querySelector('.lift-all'); if(!ab||el.hidden||!floorScreens()||!document.body){hideLiftPreview();return false;}
+  const P=previewData(), d=document.querySelector('.lift-preview')||document.createElement('div'); d.className='lift-preview'; d.dataset.surface='building-preview'; d.setAttribute('aria-hidden','true'); /* aria-hidden: the same counts are in All's name */
+  d.innerHTML=P.rows.map(r=>'<div class="lp-row"><span class="lp-n">'+r.n+'</span><span class="lp-name">'+esc(r.name)+'</span><span class="lp-c">'+esc(r.counts)+'</span></div>').join('')+(P.more?'<div class="lp-more">+'+P.more+' more floor'+(P.more===1?'':'s')+'</div>':'');
+  if(!d.parentNode)document.body.appendChild(d);
+  const lr=el.getBoundingClientRect(), br=ab.getBoundingClientRect(), h=d.offsetHeight;
+  d.style.right=Math.round(innerWidth-lr.left)+'px'; d.style.top=Math.round(Math.max(8,Math.min(br.top,innerHeight-h-8)))+'px';
+  return true;
+}
+const onPv=t=>t&&t.closest&&(t.closest('#lift .lift-all')||t.closest('.lift-preview'));
+document.addEventListener('mouseover',e=>{if(!onPv(e.target))return; if(e.target.closest('.lift-preview'))clearTimeout(PV_T); else showLiftPreview();});
+document.addEventListener('mouseout',e=>{if(!onPv(e.target)||onPv(e.relatedTarget))return; lingerLiftPreview();});
+document.addEventListener('focusin',e=>{const t=e.target&&e.target.closest&&e.target.closest('#lift .lift-all'); if(t&&t.matches(':focus-visible'))showLiftPreview();});
+document.addEventListener('focusout',e=>{const t=e.target&&e.target.closest&&e.target.closest('#lift .lift-all'); if(t)lingerLiftPreview();});
+document.addEventListener('click',e=>{if(e.target&&e.target.closest&&e.target.closest('#lift .lift-all'))hideLiftPreview();},true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.lift-preview'))hideLiftPreview();},true);
 /* FR-028: badged buttons scrolled out of the lift are summed at its top or bottom edge ("▲ 2", the words in its name and tooltip) */
 function updateLiftEdges(){
   const el=$('lift'); if(!el||el.hidden)return;
