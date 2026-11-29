@@ -134,17 +134,6 @@ export function agentMcpReply(i: McpReplyInput): AgentMcpReply {
     const tokenEntry = st?.status === 'failed' && !st.errorClass && !needs && !open && isTokenRefusal(error) ? i.tokenEntry?.(name) : undefined;
     const tokenRefused = isTokenServer(tokenEntry);
     const tokenVars = tokenRefused && tokenEntry && i.envSet ? unsetVars(tokenEntry, i.envSet, secrets) : [];
-    // FR-164: Sign in again, where the agent app can redo the sign-in itself (Copilot), for an on server the running session reports
-    const canSignInAgain = !tokenRefused && isLive && on && !needs && !!ad?.capabilities.mcpSignInAgain && typeof ad?.startMcpSignIn === 'function' && !i.builtin?.has(name) && canSignInAgainStatus(st, i.serverUrl?.(name));
-    // FR-180: the steps come from the adapter's own text alone (also without an in-app call: Claude's SDK transport, an older app)
-    // (a folder extra is known only to Durbar: its line points at Sign in, so it shows only where Sign in is offered)
-    const steps = needs && ad?.capabilities.mcpSignInSteps && (origin !== 'folder' || canSignIn) ? signInStepsFor(ad.capabilities.mcpSignInSteps, name, origin) : undefined;
-    // FR-180: how the adapter says a sign-in it started ended (only the two normalized values); the app's note where the row offers Sign in
-    const end = st && validSignInEnd(st.signInEnd) ? st.signInEnd : undefined;
-    const note = (canSignIn || open) && ad?.capabilities.mcpSignInNote ? ad.capabilities.mcpSignInNote : undefined;
-    // FR-176/FR-181: Restart ends a sign-in made outside Durbar (Claude Code), so a needs-sign-in row keeps it where the app says so
-    const signRestart = needs && canRestart && !!ad?.capabilities.mcpSignInRestart && !!steps;
-    // FR-188: only a Running (connected) row, on, in a running session says its last call failed; a word only, never the text
     const running = isLive && on && st?.status === 'connected';
     let lastCall: AgentMcpEntry['lastCall'] = running ? i.lastCall?.(name) : undefined;
     // FR-490 (issue #1638): the last call was refused with a 403 on a token server with no sign-in Durbar knows of: the token was refused
@@ -156,6 +145,17 @@ export function agentMcpReply(i: McpReplyInput): AgentMcpReply {
         callVars = te && i.envSet ? unsetVars(te, i.envSet, secrets) : [];
       }
     }
+    // FR-164: Sign in again, where the agent app can redo the sign-in itself (Copilot), for an on server the running session reports
+    const canSignInAgain = !tokenRefused && lastCall !== 'token' && isLive && on && !needs && !!ad?.capabilities.mcpSignInAgain && typeof ad?.startMcpSignIn === 'function' && !i.builtin?.has(name) && canSignInAgainStatus(st, i.serverUrl?.(name));
+    // FR-180: the steps come from the adapter's own text alone (also without an in-app call: Claude's SDK transport, an older app)
+    // (a folder extra is known only to Durbar: its line points at Sign in, so it shows only where Sign in is offered)
+    const steps = needs && ad?.capabilities.mcpSignInSteps && (origin !== 'folder' || canSignIn) ? signInStepsFor(ad.capabilities.mcpSignInSteps, name, origin) : undefined;
+    // FR-180: how the adapter says a sign-in it started ended (only the two normalized values); the app's note where the row offers Sign in
+    const end = st && validSignInEnd(st.signInEnd) ? st.signInEnd : undefined;
+    const note = (canSignIn || open) && ad?.capabilities.mcpSignInNote ? ad.capabilities.mcpSignInNote : undefined;
+    // FR-176/FR-181: Restart ends a sign-in made outside Durbar (Claude Code), so a needs-sign-in row keeps it where the app says so
+    const signRestart = needs && canRestart && !!ad?.capabilities.mcpSignInRestart && !!steps;
+    // FR-188: only a Running (connected) row, on, in a running session says its last call failed; a word only, never the text
     entries.push({ name, origin, status: st?.status, error, ...(st?.errorClass ? { errorClass: st.errorClass } : {}), ...(lastCall ? { lastCall } : {}), ...(lastCall === 'token' && callVars.length ? { tokenVars: callVars } : {}), ...(mark ? { since: mark.since } : {}), ...(st?.status === 'connected' && typeof renewed === 'number' ? { renewedAt: renewed } : {}), ...(st?.status === 'connected' && isLive && on && i.checkUnknown?.(name) === true ? { checkUnknown: true as const } : {}), ...(mark?.afterRunning ? { afterRunning: true } : {}), ...(st?.transport ? { transport: st.transport } : {}), defaultOn, off: off.has(name), ...(canRestart ? { canRestart: true } : {}), ...(canSignIn ? { canSignIn: true } : {}), ...wantSignIn, ...(canSignInAgain ? { canSignInAgain: true } : {}), ...(tokenRefused ? { tokenRefused: true as const, ...(tokenVars.length ? { tokenVars } : {}) } : {}), ...(open ? { signIn: open } : {}), ...(steps ? { signInSteps: steps, ...(stepsHaveCommand(steps) ? { signInHasCommand: true } : {}) } : {}), ...(end ? { signInEnd: end } : {}), ...(note ? { signInNote: note } : {}), ...(signRestart ? { signInRestart: true } : {}), ...(i.launchedOff?.has(name) ? { launchedOff: true } : {}), ...(i.switchedHere?.has(name) ? { switchedHere: true } : {}) });
   };
   const cli = i.app === 'claude' || i.app === 'codex' ? [] : i.cli;

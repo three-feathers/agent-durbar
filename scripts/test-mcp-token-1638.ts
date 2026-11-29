@@ -19,7 +19,7 @@ import type { AgentInfo, AgentMcpEntry } from '../src/shared/api';
 import { McpCallTracker } from '../src/main/mcpcall';
 import { agentMcpReply } from '../src/main/mcpsession';
 import type { McpReplyInput } from '../src/main/mcpsession';
-import { isTokenServer, refNames, tokenEntryOfCodex } from '../src/main/mcptoken';
+import { isForbiddenCall, isTokenServer, refNames, tokenEntryOfCodex, unsetVars } from '../src/main/mcptoken';
 import type { TokenEntry } from '../src/main/mcptoken';
 import * as shared from '../src/shared/redact';
 
@@ -55,15 +55,32 @@ function codexPure(): void {
   assert.strictEqual(isTokenServer(tokenEntryOfCodex({ url: 'https://x.example/mcp' })), false, 'FR-489: no token field, no token server');
   assert.strictEqual(isTokenServer(tokenEntryOfCodex({ command: 'npx', env_vars: ['A_TOKEN'] })), false, 'FR-489: a local server is not a token server');
   assert.strictEqual(tokenEntryOfCodex(undefined), undefined, 'FR-489: no entry');
+  for (const hostile of ['FOO}${BAR', 'A B', '${X}', 'X'.repeat(70)]) {
+    const e = tokenEntryOfCodex({ url: 'https://x.example/mcp', env_http_headers: { 'X-Key': hostile }, bearer_token_env_var: hostile })!;
+    assert.deepStrictEqual(refNames(e.texts), [], `FR-489: a hostile Codex variable name is never named (${hostile.slice(0, 8)})`);
+    assert.strictEqual(isTokenServer(e), true, 'FR-489: a hostile name still leaves a credential header');
+    assert.deepStrictEqual(unsetVars(e, () => false), [], 'FR-489: and no variable is said');
+  }
   assert.strictEqual(isTokenServer(tokenEntryOfCodex({ url: 'https://x.example/mcp', bearer_token_env_var: 5 as never })), false, 'FR-489: a non-text field is ignored');
 }
 
 function tracker(): void {
   const t = new McpCallTracker();
-  const ev = (output: string, phase: 'failed' | 'complete' = 'failed', server = 'x'): AgentEvent => ({ type: 'toolCall', sessionId: 's1', timestamp: 1, callId: 'c', tool: 'x', phase, mcpServer: server, output }) as AgentEvent;
+  const ev = (output: string, phase: 'failed' | 'complete' = 'failed', server = 'x', mcpAuth?: boolean): AgentEvent => ({ type: 'toolCall', sessionId: 's1', timestamp: 1, callId: 'c', tool: 'x', phase, mcpServer: server, output, ...(mcpAuth ? { mcpAuth } : {}) }) as AgentEvent;
   t.onEvent(ev(ERR403));
   assert.strictEqual(t.forbidden('s1', 'x'), true, 'FR-490: a 403 call is remembered as forbidden');
   assert.strictEqual(t.get('s1', 'x'), undefined, 'FR-490: a bare 403 gets no sign-in class (FR-187 unchanged)');
+  t.onEvent(ev(ERR403));
+  for (const txt of ['Page 403 of 900', 'operation is forbidden by repository rules', '403 forbidden city tours', 'line 403 of input.csv']) {
+    t.onEvent(ev(ERR403));
+    t.onEvent(ev(txt));
+    assert.strictEqual(t.forbidden('s1', 'x'), false, `FR-490: ${txt} is not a refused token`);
+    assert.strictEqual(isForbiddenCall(txt), false, `FR-490: isForbiddenCall of ${txt}`);
+  }
+  assert.strictEqual(isForbiddenCall('status code: 403'), true, 'FR-490: status code 403 is HTTP-shaped');
+  t.onEvent(ev(ERR403, 'failed', 'x', true));
+  assert.strictEqual(t.forbidden('s1', 'x'), false, "FR-490: an adapter's own sign-in class is not re-read");
+  assert.strictEqual(t.get('s1', 'x'), 'auth', "FR-490: an adapter's own sign-in class stays auth");
   t.onEvent(ev(ERR401));
   assert.strictEqual(t.forbidden('s1', 'x'), false, 'FR-490: the newest outcome wins: a 401 is not forbidden');
   assert.strictEqual(t.get('s1', 'x'), 'auth', 'FR-490: a 401 stays a sign-in');
@@ -101,8 +118,9 @@ function reply(): void {
     tok, tokset: { headers: [['Authorization', undefined]], texts: ['Bearer ${SET_VAR}'] }, written: { headers: [['X-Api-Key', undefined]], texts: [TOKEN_HDR] },
     oauth: { ...tok, oauth: true }, plain: { headers: [], texts: ['https://plain.example/mcp'] }, tok401: tok, blocked: tok, opened: tok, off: tok, policy: tok,
   };
+  entries.again = tok;
   const names = [...Object.keys(entries), 'nolist', 'nocall'];
-  const forbidden = new Set(['tok', 'tokset', 'written', 'oauth', 'plain', 'nolist', 'blocked', 'opened', 'off']);
+  const forbidden = new Set(['again', 'tok', 'tokset', 'written', 'oauth', 'plain', 'nolist', 'blocked', 'opened', 'off']);
   const calls: Record<string, 'auth' | 'policy'> = { tok401: 'auth', policy: 'policy', oauth: 'auth', nolist: 'auth' };
   const base: McpReplyInput = {
     a, ad, off: new Set(['off']), secrets: [], ambientDisabled: new Set(), extras: [],
@@ -121,6 +139,9 @@ function reply(): void {
   assert.strictEqual(by('tok').lastCall, 'token', 'FR-490: a 403 call on a token server reads token, not sign-in');
   assert.deepStrictEqual(by('tok').tokenVars, ['MISSING_VAR'], 'FR-490: the unset variable by name');
   assert.strictEqual(by('tok').tokenRefused, undefined, 'FR-490: a Running row is not a failed token row');
+  assert.strictEqual(by('again').lastCall, 'token', 'FR-490: a remote token row');
+  assert.strictEqual(by('again').canSignInAgain, undefined, 'FR-490: no Sign in again on a refused-token Running row');
+  assert.strictEqual(by('plain').canSignInAgain, true, 'FR-490: a Running remote row with no token keeps Sign in again (control)');
   assert.strictEqual(by('tokset').lastCall, 'token', 'FR-490: a set variable still reads token');
   assert.strictEqual(by('tokset').tokenVars, undefined, 'FR-490: a set variable is not named');
   assert.strictEqual(by('written').lastCall, 'token', 'FR-490: a written header reads token');
@@ -228,7 +249,12 @@ async function wiring(): Promise<void> {
 
 function simCopy(): void {
   const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'sim.ts'), 'utf8');
-  assert.ok(/simTokenRefusal\(e\.output\) \? 'token'/.test(src), 'SIM: a 403 call on a known token server is the word token');
+  assert.ok(/simForbiddenCall\(e\.output\) \? 'token'/.test(src) && /e\.mcpAuth !== true && simForbiddenCall/.test(src), 'SIM: a 403 call on a known token server is the word token');
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const ts = require('typescript') as typeof import('typescript');
+  const block = src.slice(src.indexOf('/* mcptoken:begin */'), src.indexOf('/* mcptoken:end */'));
+  const sim = new Function(ts.transpileModule(block, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText + '\nreturn simForbiddenCall;')() as (t: unknown) => boolean;
+  for (const t of [ERR403, ERR401, 'Page 403 of 900', 'forbidden by repository rules', '403 forbidden city tours', 'status code: 403', 'HTTP 403 then 401', '', undefined, 7]) assert.strictEqual(sim(t), isForbiddenCall(t), `SIM: the copy answers as main for ${String(JSON.stringify(t)).slice(0, 30)}`);
   assert.ok(/c === 'token' && SIM_TOKEN_ENTRIES\[x\.name\]/.test(src), 'SIM: the reply carries the unset variable for a token call');
 }
 

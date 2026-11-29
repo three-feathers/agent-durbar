@@ -109,7 +109,9 @@ module.exports = async (ctx) => {
     const mf = await minFont();
     assert.ok(mf.min >= 10.5, `${w}: dialog text >= 10.5px ${JSON.stringify(mf)}`);
     await js(`document.querySelectorAll('#toasts .toast').forEach(x=>x.remove());document.activeElement&&document.activeElement.blur();true`);
-    await js(`document.querySelector('#agMcp li.srv[data-n="team-api"]').scrollIntoView({block:'end'});true`); // the shot shows the last rows, the refused-token one included
+    // the shot shows the last rows, the refused-token one included: scroll after the last settle, then assert it is in view above the buttons (review of PR 2216)
+    await js(`document.querySelector('#agMcp li.srv[data-n="team-api"]').scrollIntoView({block:'end'});true`);
+    assert.ok(await until(`(()=>{const li=document.querySelector('#agMcp li.srv[data-n="team-api"]');const b=document.querySelector('#scrDlg .dbtn');const d=document.querySelector('#scrDlg .dlg');if(!li||!b||!d)return false;const r=li.getBoundingClientRect(),bt=b.getBoundingClientRect().top,dr=d.getBoundingClientRect();return r.top>=dr.top&&r.bottom<=bt+1&&r.height>0;})()`), `${w}: FR-490 the team-api row is fully in view above the buttons for the picture`);
     await shot(`058-mcp-lastcall-${w}x${h}.png`);
 
     // ---- B: Refresh is a button, in the tab order, and reads the list again ----

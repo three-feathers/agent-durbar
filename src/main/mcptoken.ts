@@ -22,6 +22,8 @@ const NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 /** `${NAME}`, `${env:NAME}`, `${NAME:-default}`; the body is cut at 200 characters (linear on hostile input). */
 const REF = /\$\{(?:env:)?([^}:]{1,200})(:-[^}]{0,2000})?\}/g;
 const MAX_NAMES = 3;
+/** FR-489: what a Codex variable name must look like before it is wrapped in `${...}`. */
+const VAR_NAME = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 
 /** FR-232 (c): the `${NAME}` references without a fallback, in order, once each (names only). */
 export function refNames(texts: readonly string[]): string[] {
@@ -59,6 +61,17 @@ export function isTokenRefusal(text: unknown): boolean {
   if (typeof text !== 'string') return false;
   const s = text.slice(0, 2000);
   return /\b403\b|forbidden/i.test(s) && !/\b401\b|unauthori[sz]ed/i.test(s);
+}
+
+/**
+ * FR-490 (review of PR 2216): a refused CALL's text is written by the server, so only an HTTP-shaped 403 counts (the way FR-187's 401 rule
+ * reads it): "HTTP 403 Forbidden", "status 403", "error: 403". A bare "Page 403 of 900", "forbidden by repository rules" or "403 forbidden
+ * city tours" is not one. Never with a 401 or "unauthorized".
+ */
+export function isForbiddenCall(text: unknown): boolean {
+  if (typeof text !== 'string') return false;
+  const s = text.slice(0, 2000);
+  return /\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?|code|error|response)[\s:=(-]{0,4}403\b/i.test(s) && !/\b401\b|unauthori[sz]ed/i.test(s);
 }
 
 /**
@@ -102,8 +115,10 @@ export function tokenEntryOfSpec(s: Pick<McpServerSpec, 'headers' | 'url' | 'oau
 export function tokenEntryOfCodex(raw: Record<string, unknown> | undefined): TokenEntry | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const map = (v: unknown): Array<[string, string]> => (v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string') : []);
-  const headers: Array<[string, string]> = [...map(raw.http_headers), ...map(raw.env_http_headers).map(([k, name]): [string, string] => [k, '${' + name + '}'])];
-  if (typeof raw.bearer_token_env_var === 'string') headers.push(['Authorization', 'Bearer ${' + raw.bearer_token_env_var + '}']);
+  // review of PR 2216: only a plain variable name is wrapped in `${...}`; any other text (`FOO}${BAR`) stays a credential header with no name
+  const ref = (n: string): string => (VAR_NAME.test(n) ? '${' + n + '}' : 'Bearer <variable>');
+  const headers: Array<[string, string]> = [...map(raw.http_headers), ...map(raw.env_http_headers).map(([k, name]): [string, string] => [k, ref(name)])];
+  if (typeof raw.bearer_token_env_var === 'string') headers.push(['Authorization', VAR_NAME.test(raw.bearer_token_env_var) ? 'Bearer ${' + raw.bearer_token_env_var + '}' : 'Bearer <variable>']);
   return { headers, texts: [...headers.map(([, v]) => v), ...(typeof raw.url === 'string' ? [raw.url] : [])] };
 }
 

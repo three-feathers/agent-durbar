@@ -1388,6 +1388,8 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
       const t = text.slice(0, 2000);
       return /\b403\b|forbidden/i.test(t) && !/\b401\b|unauthori[sz]ed/i.test(t);
     };
+    /* FR-490: src/main/mcptoken.ts `isForbiddenCall` (an HTTP-shaped 403 in a call's text), copied */
+    const simForbiddenCall = (text: unknown): boolean => typeof text === 'string' && /\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?|code|error|response)[\s:=(-]{0,4}403\b/i.test(text.slice(0, 2000)) && !/\b401\b|unauthori[sz]ed/i.test(text.slice(0, 2000));
     /* spec 058 FR-232: what main would know of a driver's servers' entries (fixed, names only): `team-api` sends `Authorization: Bearer
        ${TEAM_API_TOKEN}` and the variable is not in Durbar's environment; `docs-api` sends a written `X-Api-Key`; `paste-api` has a (fake)
        key pasted inside `${...}`, sent as if main had named it, so the window's own re-check (`envVarName`) is what hides it (review of PR
@@ -1446,7 +1448,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
       if (e.type === 'toolCall' && e.mcpServer) {
         const q = sims.find((x) => x.info.id === e.sessionId);
         if (q && e.phase === 'complete') q.mcpCalls?.delete(e.mcpServer);
-        else if (q && e.phase === 'failed') { /* FR-490: a 403 on a known token server is the word `token` (main: `lastCallForbidden` + a token entry) */ const c = Object.prototype.hasOwnProperty.call(SIM_TOKEN_ENTRIES, e.mcpServer) && simCallClass(e.output) !== 'policy' && simTokenRefusal(e.output) ? 'token' as const : simCallClass(e.output, e.mcpAuth === true); if (c) (q.mcpCalls ??= new Map()).set(e.mcpServer, c); else q.mcpCalls?.delete(e.mcpServer); }
+        else if (q && e.phase === 'failed') { /* FR-490: a 403 on a known token server is the word `token` (main: `lastCallForbidden` + a token entry) */ const c = Object.prototype.hasOwnProperty.call(SIM_TOKEN_ENTRIES, e.mcpServer) && simCallClass(e.output) !== 'policy' && e.mcpAuth !== true && simForbiddenCall(e.output) ? 'token' as const : simCallClass(e.output, e.mcpAuth === true); if (c) (q.mcpCalls ??= new Map()).set(e.mcpServer, c); else q.mcpCalls?.delete(e.mcpServer); }
       }
       if (e.type === 'status' && e.status === 'stopped') { const q = sims.find((x) => x.info.id === e.sessionId); if (q) q.mcpCalls = undefined; }
       if (e.type === 'toolCall' && e.phase === 'failed' && e.mcpServer && simCallClass(e.output) === 'policy') e = { ...e, mcpCall: 'policy' }; // FR-193: like maskMcpEvent, the word only

@@ -5,7 +5,7 @@
  */
 import type { AgentEvent } from '../adapters/types';
 import { classifyMcpCall, type McpCallClass } from '../shared/mcpcall';
-import { isTokenRefusal } from './mcptoken';
+import { isForbiddenCall } from './mcptoken';
 
 /** What is kept of one server's last failed call: its class and, FR-490, whether it read as a 403 (a word each, never the text). */
 interface Kept { cls?: McpCallClass; forbidden?: true }
@@ -48,7 +48,7 @@ export class McpCallTracker {
     } else if (e.phase === 'failed') {
       const cls = classifyMcpCall(e.output, e.mcpAuth === true);
       // FR-490 (issue #1638): a 403 that is not an organization policy is remembered as that word, so main can tell a refused token from a sign-in
-      const forbidden = cls !== 'policy' && isTokenRefusal(e.output);
+      const forbidden = cls !== 'policy' && e.mcpAuth !== true && isForbiddenCall(e.output);
       const m = this.bySession.get(e.sessionId) ?? new Map<string, Kept>();
       if (cls || forbidden) {
         if (m.size >= 200 && !m.has(e.mcpServer)) return; // never grows without bound
