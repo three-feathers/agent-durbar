@@ -127,6 +127,12 @@ async function main(): Promise<void> {
       // the developer flag is set (sdkTransport) but the SDK package is missing: the factory builds the CLI, so the profile gate holds
       ['flag set, SDK missing, profile', () => ({ f: claudeTransportFor({ DURBAR_CLAUDE_TRANSPORT: 'sdk' }, async () => undefined), made: () => 0 }), '2.1.280', undefined, true, /needs Claude Code 2\.1\.281 or newer to use an agent profile/],
       ['flag set, SDK missing, CLAUDE.md', () => ({ f: claudeTransportFor({ DURBAR_CLAUDE_TRANSPORT: 'sdk' }, async () => undefined), made: () => 0 }), '2.1.68', 'MD', false, /needs Claude Code 2\.1\.69 or newer/],
+      // a factory WITHOUT kindFor (every normal session's) with the flag set: a CLI launch (fail closed), so the profile gate holds
+      ['no kindFor, flag set, profile', () => {
+        let n = 0;
+        const f: TransportFactory = () => { n++; throw new Error('fake transport'); };
+        return { f, made: () => n };
+      }, '2.1.280', undefined, true, /needs Claude Code 2\.1\.281 or newer to use an agent profile/],
       // the flag set and the SDK package loaded: the SDK transport, so a profile alone is not refused (its query() is a fake that throws)
       ['flag set, SDK loaded, profile only', () => {
         let n = 0;
