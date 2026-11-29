@@ -196,6 +196,45 @@ const run = async (ctx, reqs) => {
     }
     return r;
   };
+  /* spec 102 FR-312, delta 2026-11-29 (issue 2206): every status word the plate can show, in the room the plate gives it. The table is the words of app.js's `stWord` (LABELS, the three overlays, "Paused", "Coffee break" and "Limit reached"); a word added there and not here fails at STATUS_WORDS. Each is drawn on every desk plate in the state the app gives it (or, for a word that only the lounge shows, in the tightest desk state: a waiting plate has the 1.5 px border): [word, state, set as the label]. */
+  const WORDS = [['Working', 'working'], ['Thinking', 'thinking'], ['Waiting', 'waiting'], ['Error', 'error'], ['Limit reached', 'limit'], ['Retrying', 'working', 1], ['Compacting', 'working', 1], ['Failing', 'working', 1], ['Coffee break', 'waiting', 1], ['Paused', 'waiting', 1], ['Idle', 'waiting', 1], ['Done', 'waiting', 1], ['Asleep', 'waiting', 1]];
+  const statusWordsOfSource = () => { /* the words the renderer can put on a plate, read from app.js (a regex, so CRLF is no matter) */
+    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+    const lab = src.match(/const LABELS=\{([^}]*)\}/), st = src.match(/const stWord = [^\r\n]*/), cof = src.match(/const coffeeWord=\(\)=>'([^']+)'/), lim = src.match(/const LIMIT_WORD='([^']+)'/);
+    assert.ok(lab && st && cof && lim, 'issue 2206: the status word table of app.js (LABELS, stWord, coffeeWord, LIMIT_WORD) is where the driver reads it; it moved');
+    return [...new Set([...lab[1].matchAll(/:'([^']+)'/g)].map((m) => m[1]).concat([...st[0].matchAll(/\?'([A-Z][a-z]+)'/g)].map((m) => m[1]), [cof[1], lim[1]], /'Paused'/.test(src.match(/const label = [^\r\n]*/)[0]) ? ['Paused'] : []))].sort();
+  };
+  /* ARCADE_MUTANT=longword (test only, a text mutant: no file is patched, so no CRLF case): the word "Coffee break" is drawn as "Coffee break until Friday"; the narrow plate must fail at the label "the status word ... is whole and inside the content box" */
+  const wordRooms = async (tag, w, h, n, helpers, { narrow }) => {
+    await loadArcade(w, h, n, { simfreeze: '1', simhelpers: String(helpers) });
+    if (WIDE) await wideFont();
+    if (WIDE) await js(`(()=>{const s=document.createElement('style');s.textContent=${jsLiteral(WIDE_CSS)};document.head.appendChild(s);})();0`);
+    const rows = [];
+    for (const [word0, state, lab] of WORDS) {
+      const word = MUT === 'longword' && word0 === 'Coffee break' ? 'Coffee break until Friday' : word0;
+      await js(`(()=>{const U=window.__durbarSimUi;U.agents().filter(a=>!a.parent).forEach((a)=>{a.state=${jsLiteral(state)};${jsLiteral(!!(lab || word !== word0))}?a.label=${jsLiteral(word)}:delete a.label;});U.render();})();0`);
+      await must(`(()=>{const P=[...document.querySelectorAll('#stage .ro-plate[data-id]:not(.lounge)')];return P.filter(p=>p.classList.contains('st-' + ${jsLiteral(state)})&&p.textContent.includes(${jsLiteral(word)})).length>=${jsLiteral(Math.min(8, n))};})()`, 'at least ' + Math.min(8, n) + ' desk plates drawn ' + state + ' with the word ' + word, 8000);
+      const r = await js(PLATES(false));
+      const m = r.seen.filter((x) => !/\blounge\b/.test(x.pc) && x.word === word && !!x.narrow === narrow);
+      assert.ok(m.length >= 1, 'issue 2206: ' + tag + ': a ' + (narrow ? 'narrow' : 'wide') + ' desk plate with the word "' + word + '" is drawn (the case under test), saw ' + JSON.stringify(r.seen.map((x) => x.word + ' ' + x.plateW)));
+      assert.deepStrictEqual(r.out.filter((o) => o.includes('"' + word + '"')), [], 'issue 2206: ' + tag + ': the status word "' + word + '" is whole and inside the content box');
+      if (!MUT && narrow && helpers === 3 && word0 === 'Coffee break') await H.shot(path.join(OUT, `102-arcade-narrow-coffee-break-${w}x${h}.png`), { prep: 'calm', settle: true, tag: '102-arcade', what: 'narrow-coffee-break' }); /* a picture of the case, looked at in the PR */
+      rows.push({ word, plates: [...new Set(m.map((x) => x.plateW))].join('/'), cbox: Math.min(...m.map((x) => x.cbox)), room: Math.min(...m.map((x) => x.room)), helped: m.some((x) => x.helped) });
+    }
+    console.log('[102-arcade] word rooms', tag, JSON.stringify(rows));
+    const tight = rows.filter((x) => x.room < NARROW_ROOM);
+    assert.deepStrictEqual(tight, [], 'issue 2206: ' + tag + ': every status word keeps at least ' + NARROW_ROOM + ' px of room to the content box (measured [word, plate width, content box, room]): ' + JSON.stringify(rows.map((x) => [x.word, x.plates, x.cbox, x.room])));
+    return rows;
+  };
+  const wordCases = async (w, h) => {
+    const listed = WORDS.map((x) => x[0]).sort();
+    assert.deepStrictEqual(statusWordsOfSource(), listed, 'issue 2206: STATUS_WORDS: the words app.js can put on a plate are exactly the ones this driver measures (a word added there needs a row in WORDS, so its room is measured)');
+    if (w < 1280) return; /* a window of 1100 px is the narrow cabinet's numbers again (every plate 122 px): measured at the two sizes of the matrix */
+    await wordRooms(w + 'x' + h + ' narrow 122 px, pencil, a failed helper (+3!)', w, h, 24, 3, { narrow: true });
+    await wordRooms(w + 'x' + h + ' narrow 122 px, pencil, no helpers', w, h, 24, 0, { narrow: true });
+    await wordRooms(w + 'x' + h + ' wide plates, 15 agents', w, h, 15, 3, { narrow: false });
+    await wordRooms(w + 'x' + h + ' wider plates, 3 agents', w, h, 3, 3, { narrow: false }); /* fewer agents, bigger cabinets: the widest plate the layout draws here */
+  };
   /* the narrow cases at one window size (the narrow cabinet: 24 agents, no strip, plate 122 px) */
   const narrowCases = async (w, h) => {
     /* the narrow cabinet's plate (122 px, a pencil: 20+ agents have no strip): the longest word, with a failed helper (simhelpers 3) and with none (simhelpers 2) */
@@ -251,6 +290,7 @@ const run = async (ctx, reqs) => {
     await loadArcade(w, h, 24, { simfreeze: '1', simhelpers: '0' });
     await markCheck(w + 'x' + h + ' narrow limit no helpers', {}, { states: 'limit', nohelp: true });
   }
+  await wordCases(w, h); /* issue 2206: every status word, narrow and wide plates */
   };
 
   /* the narrow cases that are not per window size: a small window, a resize, and the gate (the other worlds' plates) */
