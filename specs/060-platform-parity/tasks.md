@@ -16,7 +16,7 @@
 - [x] T626 (2026-11-29, #1620) `src/main/atomicwrite.ts` and `scripts/test-atomicwrite.ts` (helper pins, one source mutant per store) [FR-482]
 - [x] T627 `schedules.ts` `saveSchedules` writes through the helper [FR-482]
 - [x] T628 `teamstore.ts` commit and rename go through the helper; the folder-flush KNOWN GAP in spec 111 is closed [FR-482]
-- [ ] T629 `mcpglobalio.ts` `backupAndWrite` writes through the helper (`beforeRename` keeps the changed-while-writing check) [FR-482]
+- [x] T629 `mcpglobalio.ts` `backupAndWrite` writes through the helper (`beforeRename` keeps the changed-while-writing check) [FR-482]
 - [ ] T630 `mcpstore.ts`, `foldersetupstore.ts` write through the helper [FR-482]
 - [ ] T631 `activitystore.ts`, `crashmarker.ts` write through the helper [FR-482]
 - [ ] T632 Docs: `docs/agent-notes.md` line, spec 111 KNOWN GAP text updated [FR-482]
