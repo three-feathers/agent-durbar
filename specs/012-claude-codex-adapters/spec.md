@@ -1647,6 +1647,7 @@ Found by the Mac session's independent review of PR #1933 (2026-11-19), already 
   - `[KNOWN GAP]` (2026-11-29): a user or a password over 200 characters is not read: the whole password shows.
   - `[KNOWN GAP]` (2026-11-29): a cut at `REDACT_MAX_CHARS` inside the password: the part before the cut shows (not the whole password); the scheme rule has the same limit.
   - `[KNOWN GAP]` (2026-11-29): a JSON-escaped `\"` or `\\` inside the password is not read (the rule stops at a backslash or quote): the whole password shows.
-  - `[KNOWN GAP]` (2026-11-29, review round 2): a line break inside the credential (`\\bob:pa<LF>ss@h`) is not read: the part of the password after the break, or all of it when the break comes right after the colon, shows.
+  - `[KNOWN GAP]` (2026-11-29, review round 2): a line break inside the credential (`\\bob:pa<LF>ss@h`) is not read: the whole password shows.
   - `[KNOWN GAP]` (2026-11-29, review round 2): a percent-encoded lead (`%5C%5Cbob:pw@h`) is not read: the whole password shows.
+  - Over-masking, not a gap (2026-11-29, review round 3): a parent folder holding a `name=value` secret shape (`password=...`, `token=...`) makes a base name show as `password=[redacted]` instead of the file name, because the path is masked before its base name is taken. It hides more, never less.
   - Not a gap (the rule reads any `//` lead): `x//u:p@h` is masked too, more hiding than needed, never less.

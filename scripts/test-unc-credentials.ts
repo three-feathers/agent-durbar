@@ -126,9 +126,24 @@ const pending: Array<Promise<void>> = [];
   assert.strictEqual(PE.maskWith(null, root), '[not checked]', 'profile editor: without the redact module the path is not shown (fails closed)');
   assert.strictEqual(PE.maskWith({}, root), '[not checked]', 'profile editor: a module without redact fails closed too');
   assert.strictEqual(PE.maskWith({ redact }, ''), '', 'profile editor: an empty path stays empty');
+  // behaviour in the page: the file run with a stub window that holds the real shared mask (what exports-shim.js gives the page); every place that shows a path
+  {
+    const peSrc = require('fs').readFileSync(nodePath.join(__dirname, '..', '..', 'src', 'renderer', 'profileeditor.js'), 'utf8') as string;
+    const load = (win: Record<string, unknown>): Record<string, (...a: unknown[]) => unknown> => { win.document = {}; const ctx: Record<string, unknown> = { self: win }; require('vm').runInNewContext(peSrc, ctx); return (win.DurbarProfileEditor as Record<string, (...a: unknown[]) => unknown>); };
+    const page = load({ DurbarRedact: { redact } });
+    const f = { scope: 'folder', folder: root, path: root, id: 'f1' };
+    const shows = (what: string, out: string): void => { noPiece(out, what); assert.ok(out.includes('files.example.invalid'), `${what}: the server stays`); };
+    shows('page: placeText (the header line)', String(page.placeText(f)));
+    const o = page.folderOption(f) as { text: string; title: string };
+    shows('page: the folder option text', o.text);
+    shows('page: the folder option tooltip', o.title);
+    shows('page: the header tooltip (peSub.title)', String(page.headTitle(f)));
+    const gone = load({});
+    for (const out of [String(gone.placeText(f)), (gone.folderOption(f) as { text: string }).text, (gone.folderOption(f) as { title: string }).title, String(gone.headTitle(f))]) assert.ok(!out.includes('files.example.invalid') && !out.includes(PW), 'page: without the redact module no path is shown');
+  }
   // the page's own wiring is read from the source: each place that shows a path goes through maskPath
   const src = require('fs').readFileSync(nodePath.join(__dirname, '..', '..', 'src', 'renderer', 'profileeditor.js'), 'utf8') as string;
-  assert.ok(/baseName\(maskPath\(f\.folder\)\)/.test(src) && /baseName\(maskPath\(f\.path\)\);o\.title=maskPath\(f\.path\)/.test(src) && /\$\('peSub'\)\.title=maskPath\(/.test(src), 'profile editor: folder name, option tooltip and header tooltip read the path through maskPath');
+  assert.ok(!/title=f\.path|baseName\(f\.(?:path|folder)\)/.test(src), 'profile editor: no place shows a path as written');
 }
 
 // an existing rule is untouched: the scheme form still hides user and password
