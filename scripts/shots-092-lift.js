@@ -199,13 +199,22 @@ module.exports = async (ctx) => {
     assert.ok(p.counts.every((c) => /^\d+ agents?(, \d+ needs? you)?$/.test(c)), `${tag}: each chip has its agent count and, when there are any, its needs-you count: ${JSON.stringify(p.counts)}`);
     assert.strictEqual(p.counts.reduce((n, c) => n + parseInt(c, 10), 0), 15, `${tag}: the agent counts add up to the 15 agents of the building: ${JSON.stringify(p.counts)}`);
     assert.ok(p.counts.some((c) => /need/.test(c)), `${tag}: the simulator has agents that need the user: ${JSON.stringify(p.counts)}`);
-    assert.ok(p.hidden === 'true' && !p.tabs && p.pe === 'none', `${tag}: the preview is aria-hidden with no tab stop and no pointer: ${JSON.stringify(p)}`);
+    assert.ok(p.hidden === 'true' && !p.tabs && p.pe === 'auto', `${tag}: the preview is aria-hidden with no tab stop and can be hovered (WCAG 1.4.13): ${JSON.stringify(p)}`);
     assert.ok(p.font >= 10.5 && p.bgs.every((b) => b !== 'rgba(0, 0, 0, 0)'), `${tag}: the preview text is at least 10.5 px on opaque chips: ${JSON.stringify([p.font, p.bgs])}`);
     assert.ok(p.inWin && !p.overLift && !p.rowOverlap && !p.clipped, `${tag}: the preview is inside the window, beside the lift, no chip overlaps another or is clipped: ${JSON.stringify(p)}`);
     for (let i = 0; i < p.rows.length; i++) assert.ok(p.name.includes(`${NAMES[2 - i]}, ${p.counts[i]}`), `${tag}: the counts of ${NAMES[2 - i]} are in All's name: ${p.name}`);
     await shot('preview', w, h);
+    /* WCAG 1.4.13 (hoverable, persistent): the pointer moves from All onto the preview and rests there: it stays open past the close delay (about 150 ms); off both it closes.
+       Mutant (edit src/renderer/styles.css, `npm run build`, run, `git checkout -- src`): `.lift-preview{...pointer-events:auto}` back to `none` => "the preview is aria-hidden with no tab stop and can be hovered". */
+    const rc = await js(`(()=>{const r=document.querySelector('.lift-preview .lp-row').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()`);
+    H.wc().sendInputEvent({ type: 'mouseMove', x: Math.round((pt.x + rc.x) / 2), y: Math.round((pt.y + rc.y) / 2) });
+    H.wc().sendInputEvent({ type: 'mouseMove', x: rc.x, y: rc.y });
+    assert.ok(await until(`!!document.querySelector('.lift-preview:hover')`, 3000), `${tag}: the pointer rests on the preview`);
+    await new Promise((r) => setTimeout(r, 600)); /* a negative check: longer than the close delay, the preview must still be there */
+    assert.ok(await js(`!!document.querySelector('.lift-preview:hover')`), `${tag}: the preview stays open while the pointer rests on it (WCAG 1.4.13)`);
+    await shot('preview-held', w, h);
     H.wc().sendInputEvent({ type: 'mouseMove', x: 5, y: 5 });
-    assert.ok(await until(`!document.querySelector('.lift-preview')`, 3000), `${tag}: the preview closes when the pointer leaves All (097 FR-105)`);
+    assert.ok(await until(`!document.querySelector('.lift-preview')`, 3000), `${tag}: the preview closes when the pointer leaves both All and the preview (097 FR-105)`);
     H.wc().sendInputEvent({ type: 'mouseMove', x: pt.x, y: pt.y }); assert.ok(await until(`!!document.querySelector('.lift-preview')`, 3000), `${tag}: the preview opens again`);
     await key('Escape'); assert.ok(await until(`!document.querySelector('.lift-preview')`, 3000), `${tag}: Esc closes the preview (097 FR-105)`);
     H.wc().sendInputEvent({ type: 'mouseMove', x: 5, y: 5 }); await settle();

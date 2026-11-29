@@ -731,6 +731,15 @@ module.exports = async (ctx) => {
           overlap:rr.some((a,i)=>rr.some((c,j)=>j>i&&a.bottom>c.top+0.5&&a.top<c.bottom-0.5)),clipped:rows.some(x=>x.scrollWidth>x.clientWidth+1)}})()`);
       assert.ok(pv.n === 3 && pv.hidden === 'true' && !pv.tabs && !pv.small && !pv.low && pv.opaque && pv.inWin && !pv.overLift && !pv.overlap && !pv.clipped, `${tag}: building-preview: three opaque chips, aria-hidden, no tab stop, text 10.5px or more at 4.5:1, inside the window, beside the lift, none over another or clipped: ${JSON.stringify(pv)}`);
       await shot(world, 'cell-preview', w, h, { keepHover: true }); /* the pointer stays on All: the picture shows the preview */
+      /* WCAG 1.4.13 (hoverable, persistent): the pointer moves onto the preview and rests there; it stays open past its close delay in every world.
+         Mutant (edit src/renderer/styles.css, `npm run build`, run, `git checkout -- src`): `.lift-preview{...pointer-events:auto}` back to `none` => "building-preview: the pointer rests on the preview". */
+      const pr = await js(`(()=>{const r=document.querySelector('.lift-preview .lp-row').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+      ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round((bp.x + pr.x) / 2), y: Math.round((bp.y + pr.y) / 2) });
+      ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: pr.x, y: pr.y });
+      await must(`!!document.querySelector('.lift-preview:hover')`, 'building-preview: the pointer rests on the preview');
+      await new Promise((r) => setTimeout(r, 600)); /* a negative check: longer than the close delay */
+      assert.ok(await js(`!!document.querySelector('.lift-preview:hover')`), `${tag}: building-preview: the preview stays open while the pointer rests on it`);
+      await shot(world, 'cell-preview-held', w, h, { keepHover: true });
       ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: 0, y: 0 });
       await must(`!document.querySelector('#lift [data-lift="*all"]').matches(':hover')`, 'the pointer off the All button');
       await js(`document.querySelector('#lift [data-lift="*all"]').click()`);

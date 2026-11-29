@@ -6249,21 +6249,28 @@ function previewData(){
   for(const a of agents){if(a.parent)continue;const r=roomOf(a),f=r&&floorById(r.floor);if(!f)continue;const c=per[f.id]||(per[f.id]={agents:0,needs:0});c.agents++;const k=liftKind(a);if(k&&k!=='reply')c.needs++;}
   return FN.previewRows(FLOORS.floors,per);
 }
-function hideLiftPreview(){document.querySelectorAll('.lift-preview').forEach(x=>x.remove());}
+let PV_T=0;
+function hideLiftPreview(){clearTimeout(PV_T); document.querySelectorAll('.lift-preview').forEach(x=>x.remove());}
+/* WCAG 1.4.13 (hoverable, persistent, dismissable): the preview stays open while the pointer is on All or on the preview, closes about 150 ms after it leaves both (the gap between them), on blur, Esc or a click */
+function lingerLiftPreview(){
+  clearTimeout(PV_T);
+  PV_T=setTimeout(()=>{const a=document.querySelector('#lift .lift-all'); if(document.querySelector('.lift-preview:hover')||(a&&(a.matches(':hover')||a.matches(':focus-visible'))))return; hideLiftPreview();},150);
+}
 function showLiftPreview(){
-  hideLiftPreview();
-  const el=$('lift'), ab=el&&el.querySelector('.lift-all'); if(!ab||el.hidden||!floorScreens()||!document.body)return false;
-  const P=previewData(), d=document.createElement('div'); d.className='lift-preview'; d.dataset.surface='building-preview'; d.setAttribute('aria-hidden','true');
+  clearTimeout(PV_T);
+  const el=$('lift'), ab=el&&el.querySelector('.lift-all'); if(!ab||el.hidden||!floorScreens()||!document.body){hideLiftPreview();return false;}
+  const P=previewData(), d=document.querySelector('.lift-preview')||document.createElement('div'); d.className='lift-preview'; d.dataset.surface='building-preview'; d.setAttribute('aria-hidden','true'); /* aria-hidden: the same counts are in All's name */
   d.innerHTML=P.rows.map(r=>'<div class="lp-row"><span class="lp-n">'+r.n+'</span><span class="lp-name">'+esc(r.name)+'</span><span class="lp-c">'+esc(r.counts)+'</span></div>').join('')+(P.more?'<div class="lp-more">+'+P.more+' more floor'+(P.more===1?'':'s')+'</div>':'');
-  document.body.appendChild(d);
+  if(!d.parentNode)document.body.appendChild(d);
   const lr=el.getBoundingClientRect(), br=ab.getBoundingClientRect(), h=d.offsetHeight;
-  d.style.right=Math.round(innerWidth-lr.left+6)+'px'; d.style.top=Math.round(Math.max(8,Math.min(br.top,innerHeight-h-8)))+'px';
+  d.style.right=Math.round(innerWidth-lr.left)+'px'; d.style.top=Math.round(Math.max(8,Math.min(br.top,innerHeight-h-8)))+'px';
   return true;
 }
-document.addEventListener('mouseover',e=>{const t=e.target&&e.target.closest&&e.target.closest('#lift .lift-all'); if(t)showLiftPreview();});
-document.addEventListener('mouseout',e=>{const t=e.target&&e.target.closest&&e.target.closest('#lift .lift-all'); if(t&&!(e.relatedTarget&&t.contains(e.relatedTarget)))hideLiftPreview();});
+const onPv=t=>t&&t.closest&&(t.closest('#lift .lift-all')||t.closest('.lift-preview'));
+document.addEventListener('mouseover',e=>{if(!onPv(e.target))return; if(e.target.closest('.lift-preview'))clearTimeout(PV_T); else showLiftPreview();});
+document.addEventListener('mouseout',e=>{if(!onPv(e.target)||onPv(e.relatedTarget))return; lingerLiftPreview();});
 document.addEventListener('focusin',e=>{const t=e.target&&e.target.closest&&e.target.closest('#lift .lift-all'); if(t&&t.matches(':focus-visible'))showLiftPreview();});
-document.addEventListener('focusout',e=>{const t=e.target&&e.target.closest&&e.target.closest('#lift .lift-all'); if(t)hideLiftPreview();});
+document.addEventListener('focusout',e=>{const t=e.target&&e.target.closest&&e.target.closest('#lift .lift-all'); if(t)lingerLiftPreview();});
 document.addEventListener('click',e=>{if(e.target&&e.target.closest&&e.target.closest('#lift .lift-all'))hideLiftPreview();},true);
 document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.lift-preview'))hideLiftPreview();},true);
 /* FR-028: badged buttons scrolled out of the lift are summed at its top or bottom edge ("▲ 2", the words in its name and tooltip) */
