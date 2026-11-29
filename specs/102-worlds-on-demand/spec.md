@@ -2699,3 +2699,37 @@ The room is above the 3 px floor in every font, and the word is whole (no ellips
 **Still `[KNOWN GAP]`, owned by issue #1625 (kept open):** a screen reader on the strip bar (the markup is read only; the accessibility tree was walked on a Mac in #1906, VoiceOver itself not run: the owner's walk, decided 2026-11-19), and the Windows hand check the owner asked for. **Still open from #1626:** the other status words on the narrow plate ("Coffee break" is not drawn there) and a plate wider than 146 px were not measured by anyone; the issue's own question (Segoe UI and the Linux CI font, is the room at least 3 px) is answered above. macOS was not rerun for this delta (its numbers are in the 2026-11-14 and 2026-11-23 entries).
 
 **Numbers:** T625 only; no new FR or Q.
+
+## Changes 2026-11-29 (second): every status word on the narrow plate and on wider plates, measured; one driver assert (T647, issue #2206; no new FR)
+
+Measurement and one driver assert: no product change, because no word is under the 3 px floor ([FR-312](spec.md)) in any font measured. This answers what the delta above left open from #1626 (the words other than "Limit reached"; a plate wider than 146 px). **Words:** the ones the renderer can put on a plate, read from `app.js` (`LABELS`, `stWord`'s three overlays, "Paused", `coffeeWord`, `LIMIT_WORD`): Working, Thinking, Waiting, Error, Limit reached, Retrying, Compacting, Failing, Coffee break, Paused, Idle, Done, Asleep (13). The driver (`shots-102-arcade`, case `wordCases`) draws each on every desk plate in the state the app gives it (Retrying, Compacting and Failing are overlays on working; Coffee break is a waiting plate) and, for Paused, Idle, Done and Asleep (words that the lounge shows: a finished or idle agent rolls into the lounge, 097 FR-246), on a waiting plate, the tightest desk state (1.5 px border), so the number is the least a desk could give. Room = what the page measures for the word in its own line: the content box less the `+N!` (with helpers) less the word, less the ellipsis when the line runs on. Simulator, Retro arcade, one Electron, both sizes 1440x900 and 1280x800 (the narrow numbers are the same at 1100x800); the same figures at both sizes unless a row says so. Re-derived from the raw driver log lines of the run with a pattern, not from memory.
+
+**Plate widths the layout draws:** 122 px (the narrow cabinet, 24 agents at both sizes, and every plate at 1100x800), 146 px (15 agents at both sizes; 8 agents also), 219 px (3 agents at 1280x800) and 244 px (3 agents at 1440x900). No plate is drawn between or beyond these in the simulator scenes of the driver.
+
+**Room, px (Noto Sans = what `system-ui` resolves to on this Linux box; DejaVu Sans = forced with `ARCADE_FONT=wide`, the Linux CI font):**
+
+| Word | 122 px, failed helper (`+3!`), Noto | same, DejaVu | 122 px, no helpers, Noto | same, DejaVu | 146 px, Noto | 146 px, DejaVu |
+|---|---|---|---|---|---|---|
+| Working | 42.641 | 36.469 | 49.179 | 45.672 | 50.469 | 44.672 |
+| Thinking | 41.359 | 34.328 | 47.898 | 43.531 | 49.188 | 42.547 |
+| Waiting | 46.547 | 39.875 | 53.085 | 49.078 | 51.188 | 43.000 |
+| Error | 57.156 | 51.703 | 63.695 | 60.906 | 64.984 | 60.922 |
+| **Limit reached** | **17.047** | **7.391** | 23.585 | 16.594 | 19.797 | **7.281** |
+| Retrying | 42.563 | 35.125 | 49.101 | 44.328 | 50.391 | 43.000 |
+| Compacting | 24.516 | 16.078 | 31.054 | 25.281 | 32.344 | 23.547 |
+| Failing | 51.734 | 45.703 | 56.273 | 52.906 | 59.563 | 54.406 |
+| Coffee break | 21.359 | 12.313 | 27.898 | 21.516 | 25.266 | 13.297 |
+| Paused | 48.000 | 41.750 | 54.538 | 50.953 | 54.078 | 45.641 |
+| Idle | 65.500 | 60.156 | 72.038 | 69.359 | 71.844 | 66.359 |
+| Done | 57.719 | 51.672 | 64.257 | 60.875 | 64.609 | 57.984 |
+| Asleep | 51.406 | 44.141 | 57.945 | 53.344 | 57.250 | 48.781 |
+
+The 146 px columns are the plate with helpers at 1280x800 (a strip-less fallback plate with `+3`, no mark); at 1440x900 the 146 px plate has a strip, so no `+N` takes room there and its numbers are the larger "no helpers" ones (Noto: Limit reached 24.101, Coffee break 29.569; DejaVu: 12.609 and 18.625). Plates of 219 and 244 px: the least room is "Limit reached", 97.101 px (219, Noto) and 122.101 px (244, Noto); in DejaVu 85.609 and 110.609 px. Every word is whole, with no ellipsis, in every cell.
+
+**Result:** the least room of any word on any plate is "Limit reached" on the narrow plate with a failed helper: 17.047 px (Noto) and 7.391 px (DejaVu), the numbers of the delta above; the next is "Coffee break" at 21.359 px (Noto) and 12.313 px (DejaVu) on the same plate, and 7.281 px for "Limit reached" on the 146 px plate with `+3` (DejaVu, 1280x800). All are above the 3 px floor, so the floor and the geometry of FR-312 hold for every word and for the wider plates: nothing to fix. A wider plate gives more room, as the table shows (the 244 px plate more than 100 px).
+
+**Change (driver only):** `shots-102-arcade` now measures all 13 words at the narrow plate (with and without helpers) and at the 146 px and widest plates at both sizes, asserts at least 3 px of room and a whole word ("issue 2206: ... every status word keeps at least 3 px of room to the content box"), logs `[102-arcade] word rooms <case> [...]` per case so the Windows and macOS runs carry their numbers in the `ui-shots` logs, and fails when `app.js` gains a status word the driver does not list ("issue 2206: STATUS_WORDS: ..."; the source is read with patterns that need no line ending, so CRLF checkouts match). Mutant `ARCADE_MUTANT=longword` (a text mutant at run time: "Coffee break" drawn as "Coffee break until Friday"; no file is patched, so there is no CRLF no-op) fails at "the status word "Coffee break until Friday" is whole and inside the content box"; adding a word to `LABELS` fails at "STATUS_WORDS" (tried once by hand). `sim:` Linux, both sizes, default and forced DejaVu, pass. Pictures read at 1440x900 and 1280x800: the narrow plates drawn "Coffee break" with `+3!` hold the word whole beside the count, no ellipsis, no overlap (those pictures have 24 agents on purpose and scroll: they are the plates' case, not the no-scroll scene).
+
+**Still open, `[KNOWN GAP]`, owned by issue #2206:** Segoe UI (Windows) and macOS numbers for the new words: they come from the `[102-arcade] word rooms` lines of the first green `UI on three OSes` Windows run of this change (the driver asserts the 3 px floor there, so a word under it fails the run); until read, none is claimed. The Segoe UI "Limit reached" number (20.703 px) is in the delta above.
+
+**Numbers:** T647 only; no new FR or Q.
