@@ -167,6 +167,10 @@ Retired spec numbers, never to be reused for a new spec (`specs:check` and `--ad
 
 ## Changes
 
+### 2026-11-29: FR-211 and FR-125, the memory-wait scenario of `test:checkparallel` no longer reads `dist/` (issue #2164)
+
+The scenario "4 workers under low memory" and the worker-0 scenario of `scripts/test-check-parallel.js` called `main()` without the `build` input, so `main()` ran the real `buildProblem()` (FR-211) and returned the job count (6, and 1 for the solo job) whenever `dist/main/main.js` or `dist/renderer/index.html` was missing at that moment (another agent's build rewriting `dist/` on the shared box); the assert read `6 !== 0`. Nothing in the memory wait was involved. Both calls now inject `build: () => ''`, so the scenario asserts the property (no failure, every job ran, one at a time, a warning with the measured memory) and reads neither the machine's memory nor its build folder. A mutant in the test runs the same scenario with a missing-build `build` and must fail at "no job failed under low memory (main returned 6". `[IMPLEMENTED]` `test:` `scripts/test-check-parallel.js`. Reproduced by running it in a checkout with no `dist/` (fails `6 !== 0`); 40 runs with the fix pass, with and without `dist/`.
+
 ### 2026-11-23: FR-119 and FR-179, the version PR also adds the `releases.json` entry (spec 118 FR-026)
 
 The version PR of FR-119 changes `package.json`, `package-lock.json` and `releases.json`: it adds the new version's entry (`breaking`, `notes`, `action`; spec 118 FR-026). `npm test` (`test:releases-json`) fails while the file has no entry for the version in `package.json` (a `-test.M` pre-release is exempt), so the version PR cannot land without it. FR-179's "a release bump edits only `package.json` and `package-lock.json`" reads with this file added. The tag-time check in `verify` comes with spec 118 T076 (after #2038). The steps are in `changelog.d/README.md` and the `durbar-release` skill.
