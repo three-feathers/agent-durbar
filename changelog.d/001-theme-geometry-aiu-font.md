@@ -1,0 +1,1 @@
+- **Theme geometry check** (spec 001, issue 1979): the check now fits every theme page in a hostile wide font and then measures, so a header part hidden by a late display font cannot make a theme "differ" unseen. Check only, no change for users; mutant-checked (Linux).

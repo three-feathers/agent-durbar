@@ -143,6 +143,13 @@ Animations are subtle, CSS-only in compact densities and stop under reduced-moti
 
 ## Changes
 
+### 2026-11-29: theme geometry fits the theme page in a hostile font first, so a stale header fit is caught (issue #1979, T621, driver only, no new FR)
+
+*Report* (issue #1979, PR #1957 at b4a973a11, UI shard ubuntu 3/4): `check-theme-geometry` failed once in the dark theme's Flat room heads (`button.room-aiu: missing in the theme`, 600 to 750 differences at 1280x800); the next head passed.
+- **Cause (mechanism reproduced, the CI event itself not):** which parts of a room header give way (`no-aiu`, `no-path`, FR-179) is decided when the header is fitted, in the font the page has then. A theme's display font loads late on a runner, so the theme page could be fitted in it and measured in the forced neutral font with the `no-aiu` class left over, while Clean Office was fitted in its narrow font. Spec 035 FR-414's relayout (delta 2026-11-24, after that run) already refits in the forced font before measuring, but nothing exercised it: the checks passed with or without it unless the race came.
+- **Fix (driver only):** every theme page is first fitted in a hostile wide font on purpose (`staleFit`: monospace, wide letter spacing, `paint`, `settleNow`, `DurbarFit`), the font is taken away without a refit, and only then measured; the step stops with a named message when the hostile font hid no part (sim 15 and 12). With the refit in `measure()` removed, the run fails like the issue (8 of 19 checks, `div.room-head` and `button.room-aiu` differences); with it, 19 of 19. `test:uisuite` pins the refit and the stale step and runs two text mutants (CRLF-safe, a no-op mutation stops the test).
+- `[KNOWN GAP]` the original runner timing is not reproduced; whether the late font really was the trigger is read from the signature, not seen. The issue stays open until a recurrence or a clean month.
+
 ### 2026-11-28: `check-status-tooltip` copes with a window that loses the focus while the pointer rests on a pill (issue #2167, T609, driver only, no new FR)
 
 *Report* (issue #2167, Windows shards run three drivers on one desktop): first try failed twice with `hovering working shows the tooltip (no window blur, resize or scroll came)` and `a pointer event on a floor with no hint leaves the pill's tooltip shown`; the retry passed.

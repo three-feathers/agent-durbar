@@ -100,7 +100,16 @@ async function driver(ctx) {
     if (packs[theme]) { q.theme = packs[theme].id; q.usertheme = JSON.stringify(packs[theme]); } else q.theme = theme;
     return q;
   };
-  const snap = async (theme, sim, w, h) => {
+  /* issue 1979: a header's parts that give way (the cost, the path) are chosen when it is fitted, in whatever font the page had then. A theme's display font loads late
+     on a runner, so a page could be fitted in it and measured in the forced font, and "room-aiu: missing in the theme" followed once. So a theme page is first fitted in a hostile
+     wide font on purpose and the font is taken away WITHOUT a refit: measure() must refit in the forced font itself, or the leftover no-aiu / no-path classes make every theme "differ" */
+  const staleFit = async (label) => {
+    const hidden = await ctx.js(`(()=>{const st=document.createElement('style');st.textContent='#stage *{font-family:monospace!important;letter-spacing:.35em!important}';document.head.appendChild(st);
+      window.__durbarSimUi.paint();window.__durbarSimUi.settleNow();if(window.DurbarFit)window.DurbarFit();
+      const n=document.querySelectorAll('#stage .room-head.no-aiu,#stage .room-head.no-path').length;st.remove();return n})()`);
+    if (!hidden && !/simhx/.test(label)) throw new Error(`${label}: the hostile font hid no header part, so the stale-fit step proves nothing (issue 1979)`);
+  };
+  const snap = async (theme, sim, w, h, stale) => {
     await H.load({ w, h, query: query(theme, sim), ready: 'fit', settle: false });
     const want = packs[theme] ? packs[theme].id : theme;
     await ctx.waitFor(`window.THEME&&window.THEME.current().id===${jsLiteral(want)}`, 5000);
@@ -124,6 +133,7 @@ async function driver(ctx) {
     await ctx.sleep(300);
     // a settled layout: measure until two snapshots 300 ms apart agree (a slow runner, macOS in CI, once caught the reference
     // mid-change: every theme then "differed" from it the same way)
+    if (stale) await staleFit(`${theme} sim${sim}-${w}x${h}`);
     let base = await ctx.js(`(${measure.toString()})()`);
     for (let i = 0; i < 10; i++) {
       await ctx.sleep(300);
@@ -158,7 +168,7 @@ async function driver(ctx) {
   for (const base of new Set(THEMES.map(refOf))) for (const sim of SIMS) for (const [w, h] of SIZES) ref[`${base} ${sim}-${w}`] = await snap(base, sim, w, h);
   for (const theme of THEMES) {
     for (const sim of SIMS) for (const [w, h] of SIZES) {
-      const r = ref[`${refOf(theme)} ${sim}-${w}`], t = await snap(theme, sim, w, h);
+      const r = ref[`${refOf(theme)} ${sim}-${w}`], t = await snap(theme, sim, w, h, true);
       total++;
       if (t.real.length) { failed++; console.log(`FAIL ${theme} sim${sim}-${w}x${h} real fonts: ${t.real.slice(0, 6).join('; ')}`); }
       else console.log(`  ok   ${theme} sim${sim}-${w}x${h} real fonts: office checks pass`);
