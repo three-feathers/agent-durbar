@@ -78,6 +78,8 @@ function tracker(): void {
     assert.strictEqual(isForbiddenCall(txt), false, `FR-490: isForbiddenCall of ${txt}`);
   }
   assert.strictEqual(isForbiddenCall('status code: 403'), true, 'FR-490: status code 403 is HTTP-shaped');
+  for (const yes of ['Error 403: quota', 'error: 403', 'response 403', 'code 403', 'HTTP/1.1 403 Forbidden']) assert.strictEqual(isForbiddenCall(yes), true, `FR-490: ${yes} is HTTP-shaped`);
+  assert.strictEqual(isForbiddenCall('error at line 403'), false, 'FR-490: error at line 403 is not HTTP-shaped');
   t.onEvent(ev(ERR403, 'failed', 'x', true));
   assert.strictEqual(t.forbidden('s1', 'x'), false, "FR-490: an adapter's own sign-in class is not re-read");
   assert.strictEqual(t.get('s1', 'x'), 'auth', "FR-490: an adapter's own sign-in class stays auth");
@@ -254,7 +256,7 @@ function simCopy(): void {
   const ts = require('typescript') as typeof import('typescript');
   const block = src.slice(src.indexOf('/* mcptoken:begin */'), src.indexOf('/* mcptoken:end */'));
   const sim = new Function(ts.transpileModule(block, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText + '\nreturn simForbiddenCall;')() as (t: unknown) => boolean;
-  for (const t of [ERR403, ERR401, 'Page 403 of 900', 'forbidden by repository rules', '403 forbidden city tours', 'status code: 403', 'HTTP 403 then 401', '', undefined, 7]) assert.strictEqual(sim(t), isForbiddenCall(t), `SIM: the copy answers as main for ${String(JSON.stringify(t)).slice(0, 30)}`);
+  for (const t of [ERR403, ERR401, 'Page 403 of 900', 'forbidden by repository rules', '403 forbidden city tours', 'status code: 403', 'Error 403: quota', 'error: 403', 'response 403', 'code 403', 'HTTP/1.1 403 Forbidden', 'error at line 403', 'HTTP 403 then 401', '', undefined, 7]) assert.strictEqual(sim(t), isForbiddenCall(t), `SIM: the copy answers as main for ${String(JSON.stringify(t)).slice(0, 30)}`);
   assert.ok(/c === 'token' && SIM_TOKEN_ENTRIES\[x\.name\]/.test(src), 'SIM: the reply carries the unset variable for a token call');
 }
 
