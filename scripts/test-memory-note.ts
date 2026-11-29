@@ -46,7 +46,7 @@ const MUTANTS: Record<string, Mut> = {
   ipcTypedNoGate: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'const typed = fromApp(e) && ', to: 'const typed = ', section: 'wiring' },
   rendererHandoverCarries: { kind: 'src', file: 'src/renderer/app.js', from: 'opts&&opts.typed===true&&fromComposer&&memNoteFor===a.id', to: 'memNoteFor===a.id', section: 'wiring' },
   mainReadsAFile: { kind: 'src', file: 'src/main/main.ts', from: 'names: (dir) => fs.readdirSync(dir),', to: "names: (dir) => [fs.readFileSync(path.join(dir, 'README.md'), 'utf8')],", section: 'wiring' },
-  uiGateRemoved: { kind: 'src', file: 'src/renderer/memory.js', from: 'const ok=shown()&&p&&', to: 'const ok=p&&', section: 'ui' },
+  // T619: no `uiGateRemoved` mutant any more: `shown()` is `!!X` since the gate lifted, and everything else here already fails closed without X (no unhide, nothing shown), so removing it is equivalent; the 'before init' asserts below keep that
   readerFollowsLinks: { kind: 'js', mod: 'main/notesent', from: '(0, memorygit_1.memoryGitFlags)(this.fs.constants)', to: '{ O_RDONLY: 0 }', posixOnly: true, section: 'links' },
   capRemoved: { kind: 'js', mod: 'main/notesent', from: 'file, exports.MAX_FILE)', to: 'file, Infinity)', section: 'restart' },
   hexFilterRemoved: { kind: 'js', mod: 'main/notesent', from: "typeof x === 'string' && /^[0-9a-f]{32}$/.test(x)", to: "typeof x === 'string'", section: 'restart' },
@@ -600,7 +600,7 @@ section('wiring', () => {
   const typedLines = app.split('\n').filter((l) => /typed:true/.test(l));
   ok(typedLines.every((l) => /sendLive\(text,forId,typed\?\{typed:true\}:undefined\)|Object\.assign\(\{\},planFirst/.test(l)), 'typed:true appears in no other call');
   for (const re of [/sendLive\(COFFEE\.RESUME_TEXT[^)]*\)/, /sendLive\(text,id,\{fromComposer:false[^)]*\}\)/, /sendLive\(first,r\.agent\.id\)/, /sendLive\(p\.text,a\.id\)/]) { const m = app.match(re); ok(m && !/typed/.test(m[0]), 'no note on ' + String(re)); }
-  ok(/function refreshMemNote\(a\)\{[\s\S]*?!M\.shown\(\)/.test(app), 'the preview is asked only while the memory UI is shown (simulator gate, until T010)');
+  ok(/function refreshMemNote\(a\)\{[\s\S]*?!M\.shown\(\)/.test(app), 'the preview is asked only while the memory UI is shown (T619: after init, simulator or not)');
   // the channel is window-only
   const memIpc = source('src/main/ipc/memory.ts');
   ok(/'memory:notePreview', \(e, agentId: unknown\) => \(!fromApp\(e\) \? NO/.test(memIpc), 'memory:notePreview is checked with fromApp');
@@ -658,12 +658,17 @@ section('ui', () => {
   btn.click(); eq(btn.getAttribute('aria-expanded'), 'true', 'a click opens it'); eq(btn.children[0].textContent, '\u25be ', 'the chevron points down'); eq(body.hidden, false, 'and shows the text');
   btn.click(); eq(btn.getAttribute('aria-expanded'), 'false', 'a second click closes it'); eq(body.hidden, true, 'and hides it');
   eq(on.sentLine(doc, ''), null, 'no text, no line'); eq(on.sentLine(doc, 5), null, 'not a string, no line');
-  // the gate: outside the simulator (until T010) nothing is painted or shown
-  const off = make(false);
+  // T619: the gate is "after init", not "simulator": the same with sim false (the real window), and nothing before init
+  const real = make(false);
   const h2 = doc.createElement('div');
-  eq(off.paintNotePreview(h2, { id: 'abc', text: TEXT }), null, 'gate closed: no preview');
-  ok(h2.hidden === true && h2.children.length === 0, 'gate closed: the box stays empty');
-  eq(off.sentLine(doc, TEXT), null, 'gate closed: no sent line');
+  eq(real.paintNotePreview(h2, { id: 'abc', text: TEXT }), 'abc', 'real window (sim false): the preview is painted');
+  ok(h2.hidden === false && h2.children.length > 0, 'real window: the box shows');
+  ok(real.sentLine(doc, TEXT) !== null, 'real window: the sent line is made');
+  const early = make(false); early.init(null);
+  const h3 = doc.createElement('div');
+  eq(early.paintNotePreview(h3, { id: 'abc', text: TEXT }), null, 'before init: no preview');
+  ok(h3.hidden === true && h3.children.length === 0, 'before init: the box stays empty');
+  eq(early.sentLine(doc, TEXT), null, 'before init: no sent line');
   // the simulator's copy of the fixed words is the real one
   const sim = source('src/renderer/sim.ts');
   ok(sim.includes('const SIM_NOTE_SENTENCE = ' + JSON.stringify(shared.NOTE_SENTENCE)), 'sim.ts has the real sentence word for word');

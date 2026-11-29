@@ -15,9 +15,12 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   notWarn: ['memory', "cls:'primary warn'", "cls:'primary'"],
   remoteAlways: ['memory', "if(remote.kind==='remote'){", "if(remote.kind==='remote'||remote.kind==='none'){"],
   noAllowAll: ['memory', "<p class=\"scr-note\">${esc(WORDS.allowAll)}</p>", ''],
-  refusedNoReason: ['memory', "'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off.'", "'Refused. The memory is off.'"],
+  refusedNoReason: ['memory', "'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off until that is fixed, then it comes back on by itself.'", "'Refused. The memory is off.'"],
+  refusedStaysOff: ['memory', "The memory is off until that is fixed, then it comes back on by itself.", "The memory is off."],
+  noteGateSim: ['app', "if(!host||!M||!M.shown()||!a||!a.live||", "if(!host||!M||!M.shown()||!SIM||!a||!a.live||"],
   noAsk: ['memory', "if(want&&!(await ask(st.path,null))){busy=false;paint('memSw');return;}", ''],
-  shownTrue: ['memory', 'function shown(){return !!(X&&X.sim);}', 'function shown(){return true;}'],
+  shownSimOnly: ['memory', 'function shown(){return !!X;}', 'function shown(){return !!(X&&X.sim);}'],
+  shownBeforeInit: ['memory', 'function shown(){return !!X;}', 'function shown(){return true;}'],
   refusedPickDialog: ['memory', "if(pk.ok===false){say(failText(pk),pk);busy=false;paint('memChoose');return;}", ''],
   applyPath: ['memory', 'memoryApply(pk.token)', 'memoryApply(pk.path)'],
   roleStatusBack: ['memory', 'id="memStatus"></p>', 'id="memStatus" role="status"></p>'],
@@ -105,6 +108,7 @@ ok(/^Off\./.test(sl({ on: false, path: '~/notes/brain', state: 'off' }).text), '
 ok(/^Not found: ~\/notes\/brain/.test(sl({ on: false, path: '~/notes/brain', state: 'notFound' }).text) && sl({ on: false, path: '~/n', state: 'notFound' }).cls === 'warn', 'not found names the folder');
 { const r = sl({ on: false, path: '~/notes/brain', state: 'refused', reason: 'This is your home folder.' });
   ok(r.text.startsWith('Refused: This is your home folder.') && r.text.includes('~/notes/brain') && r.cls === 'warn', 'refused names the reason and the folder'); }
+{ const r = M.statusLine({ on: false, path: '~/notes/brain', state: 'refused', reason: 'This is your home folder.', keepInGit: false } as never); ok(r.text.endsWith('The memory is off until that is fixed, then it comes back on by itself.'), 'Refused: says it comes back on by itself'); }
 
 // the confirmation
 { const none = M.confirmParts('~/notes/brain', { kind: 'none' });
@@ -151,14 +155,14 @@ function fakeBox(): { box: unknown; els: Record<string, El>; html: () => string 
 }
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 type Rec = { pick: number; apply: unknown[][]; setOn: boolean[]; stop: number; announced: string[]; listeners: Set<(v: unknown) => void>; subscribed: number };
-async function run(status: unknown, remote: unknown, answer: string | null, pick?: unknown, o?: { slow?: boolean }) {
+async function run(status: unknown, remote: unknown, answer: string | null, pick?: unknown, o?: { slow?: boolean; sim?: boolean }) {
   const asked: Array<{ title: string; buttons: Array<{ label: string }>; lines: string[]; body: string; bodyPath?: { label: string } }> = [];
   const calls: string[] = [];
   const rec: Rec = { pick: 0, apply: [], setOn: [], stop: 0, announced: [], listeners: new Set(), subscribed: 0 };
   const f = fakeBox();
   const wait = (): Promise<void> => (o && o.slow ? new Promise((r) => setTimeout(r, 15)) : Promise.resolve());
   M.init({
-    ...BASE, announce: (t: string) => { rec.announced.push(t); },
+    ...BASE, sim: o && o.sim !== undefined ? o.sim : BASE.sim, announce: (t: string) => { rec.announced.push(t); },
     askDialog: async (x: { title: string; buttons: Array<{ label: string }>; lines: string[]; body: string; bodyPath?: { label: string } }) => { asked.push(x); return { value: answer }; },
     bridge: {
       memoryStatus: async () => status,
@@ -188,7 +192,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   }
   // renders every element
   let r = await run({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }, { kind: 'none' }, 'ok');
-  ok(M.shown(), 'shown with sim');
+  ok(M.shown(), 'shown with the simulator');
   for (const id of ['memChoose', 'memStop', 'memSw', 'memStatus']) ok(r.els[id], id + ' is rendered');
   ok(/aria-checked="true"/.test(r.html()), 'the switch is on'); ok(!r.els.memStop.disabled, 'Stop using enabled with a folder');
   ok(r.html().includes('An agent in Allow all can also change files') && r.html().includes('Running sessions keep it until they restart') && r.html().includes('Read-only stays read-only'), 'the fixed sentences are in the section');
@@ -212,7 +216,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   ok(r.els.memStatus.textContent.startsWith('Not found'), 'not-found status line');
   // T618 D: every path shown in the status line and the notice carries the readable name; the visible text is unchanged
   r = await run({ on: false, path: '~/notes/brain', state: 'refused', reason: 'This is your home folder.', keepInGit: false }, null, null);
-  ok(/\(<span role="img" aria-label="home folder \u203a notes \u203a brain">~\/notes\/brain<\/span>\) The memory is off\./.test(r.els.memStatus.innerHTML) && r.els.memStatus.textContent === 'Refused: This is your home folder. (~/notes/brain) The memory is off.', 'D: the status line path is read as a folder path, the text is unchanged');
+  ok(/\(<span role="img" aria-label="home folder \u203a notes \u203a brain">~\/notes\/brain<\/span>\) The memory is off until that is fixed, then it comes back on by itself\./.test(r.els.memStatus.innerHTML) && r.els.memStatus.textContent === 'Refused: This is your home folder. (~/notes/brain) The memory is off until that is fixed, then it comes back on by itself.', 'D: the status line path is read as a folder path, the text is unchanged');
   r = await run({ on: false, path: '~/notes/brain', state: 'notFound', keepInGit: false }, null, null);
   ok(/Not found: <span role="img" aria-label="home folder \u203a notes \u203a brain">~\/notes\/brain<\/span> is not there/.test(r.els.memStatus.innerHTML), 'D: the not-found path is read as a folder path');
   ok(M.withPaths('a <b> ~/x&y', ['~/x&y']).includes('a &lt;b&gt; <span role="img" aria-label="home folder \u203a x&amp;y">~/x&amp;y</span>') && M.withPaths('t ~/x', []) === 't ~/x', 'D: withPaths escapes, and an empty path list leaves the text');
@@ -299,9 +303,16 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   ok(/DurbarMemory\.init\(\{bridge,sim:!!SIM,/.test(SRC.app), 'app.js: sim is !!SIM');
   ok(/unhide:t=>window\.DurbarRedact\.unhide\(t\)/.test(SRC.app), 'app.js: the shared unhide is passed in');
   ok(/html\[data-world="retro"\] \.swt:not\(\.on\)\{border-color:var\(--line-ctl\)\}/.test(SRC.css), 'screens.css: the Retro off switch has the 3:1 edge');
-  // the simulator gate
-  M.init({ bridge: {}, sim: false, esc: String }); ok(!M.shown(), 'not shown without the simulator');
+  // T619: the gate is "initialised", not "simulator": the real app shows the section too
+  M.init({ bridge: {}, sim: false, esc: String }); ok(M.shown(), 'T619: shown without the simulator (the real app)');
+  M.init({ bridge: {}, sim: true, esc: String }); ok(M.shown(), 'T619: shown with the simulator');
   M.init(null); ok(!M.shown(), 'not shown before init');
+  { // the real window's setting: `run` inits the page with sim false; the bridge has memoryStatus, so the mounted section paints
+    const rr = await run({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }, { kind: 'none' }, 'ok', { sim: false });
+    ok(rr.els.memStatus && /^On/.test(rr.els.memStatus.textContent), 'T619: the section mounts and shows On with sim false');
+  }
+  // T619: the composer note's gate is the same `shown()`, with no simulator check of its own: asked for and painted in a window with sim false
+  ok(/function refreshMemNote\(a\)\{[^]*?!M\.shown\(\)\|\|!a\|\|!a\.live\|\|!bridge\.memoryNotePreview\)/.test(SRC.app) && !/function refreshMemNote\(a\)\{[^}]*SIM/.test(SRC.app), 'the composer note is gated by DurbarMemory.shown() alone (app.js refreshMemNote)');
   // a path with markup is text, never HTML
   r = await run({ on: false, path: '~/<img src=x onerror=y>', state: 'off', keepInGit: false }, null, null);
   ok(!r.html().includes('<img'), 'the path is set as text');

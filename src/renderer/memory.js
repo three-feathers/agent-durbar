@@ -60,7 +60,7 @@
   function statusLine(st){
     if(!st||typeof st!=='object'||!st.path)return {text:'Not set up. Choose a folder to start.',cls:''};
     const where=clean(st.path), why=clean(st.reason);
-    if(st.state==='refused')return {text:'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off.',cls:'warn'};
+    if(st.state==='refused')return {text:'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off until that is fixed, then it comes back on by itself.',cls:'warn'};
     if(st.state==='notFound')return {text:'Not found: '+where+' is not there or cannot be read. New sessions get nothing from it until it is back.',cls:'warn'};
     if(st.state==='on'&&st.on)return {text:'On. New sessions can read this folder.',cls:'ok'};
     return {text:'Off. New sessions get nothing from this folder.',cls:''};
@@ -98,9 +98,9 @@
   const esc=s=>X.esc(s);
   /* the one `memory:changed` listener of this window: a new mount drops the old one first (12 Settings opens = 1 listener) */
   let stopListening=null;
-  /* only under the simulator until T008 (the re-check when an office folder changes: today an office folder that overlaps the memory folder leaves "On" over a
-     folder the sessions silently do not get), T009 (the memory note that tells the agents) and T010 (the docs) have all landed; lifting it is this one line (decided 2026-11-28) */
-  function shown(){return !!(X&&X.sim);}
+  /* shown everywhere once the window has called `init` (spec 116 T619, 2026-11-29): the gate that kept it to the simulator lifted after one run of the real app drove
+     Settings > Office memory through the real `memory:*` main side (scripts/check-116-real-settings.js). A bridge without `memoryStatus` still shows no section (screens.js). */
+  function shown(){return !!X;}
 
   /* box: an empty element inside the Settings section; ctx via init(). */
   function mount(box){
@@ -194,7 +194,7 @@
     const pre=doc.createElement('pre');pre.className='mem-note-text';pre.textContent=t;
     d.appendChild(s);d.appendChild(p);d.appendChild(pre);return d;
   }
-  /* T009 US1.2: the preview above the composer. `p` is main's {id,text} or anything else (nothing to send: the box is empty and hidden). Only under the simulator's gate. */
+  /* T009 US1.2: the preview above the composer. `p` is main's {id,text} or anything else (nothing to send: the box is empty and hidden). Only after `init` (`shown`). */
   function paintNotePreview(host,p){
     if(!host)return null;
     host.textContent='';

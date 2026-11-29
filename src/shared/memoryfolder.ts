@@ -42,13 +42,16 @@ const TEXT: Record<MemoryRefusal, string> = {
   home: 'This is your home folder.',
   'app-data': "This folder is, contains or sits inside Durbar's own data folder.",
   'agent-folder': "This folder is, contains or sits inside an agent app's own folder (.copilot, .claude or .codex).",
-  system: 'This folder belongs to the operating system (for example /proc, /sys, /dev, /etc, /usr, Windows or Program Files).',
+  system: 'This folder belongs to the operating system.', // the sentence with examples is `systemText` (they follow the platform)
   'office-folder': 'This folder is, contains or sits inside a folder of your office, so the agents there could write to it.',
   'secret-location': 'This folder is, contains or sits inside a place where programs keep passwords and settings (.ssh, .config, AppData, Library and similar).',
   'not-folder': 'This is not a folder.',
   unreadable: 'This folder cannot be read.',
 };
-const refuse = (reason: MemoryRefusal): MemoryFolderCheck => ({ ok: false, reason, text: TEXT[reason] });
+/** The system-folder sentence names examples of THIS platform (spec 116 T619, a real macOS run: a /tmp or /System pick read with Linux examples): still one plain sentence. */
+export const systemText = (platform: string): string => 'This folder belongs to the operating system (for example '
+  + (platform === 'darwin' ? '/System, /Library, /private, /var, /tmp' : platform === 'win32' ? 'Windows, Program Files' : '/proc, /sys, /dev, /etc, /usr') + ').';
+const refuse = (reason: MemoryRefusal, platform?: string): MemoryFolderCheck => ({ ok: false, reason, text: reason === 'system' && platform ? systemText(platform) : TEXT[reason] });
 
 /** Under the home folder, on every OS: the shared credential list (`homesecrets.ts`, also the OS sandbox's) and all of `.config`. */
 const SECRET_NAMES: readonly string[] = [...HOME_SECRETS, '.config'];
@@ -140,7 +143,7 @@ export function checkMemoryFolder(candidate: string, ctx: MemoryFolderCtx, flavo
     const kx = key(x.p);
     return under(kReal, kx) || under(kx, kReal);
   };
-  if (sysList.some(sysHit)) return refuse('system');
+  if (sysList.some(sysHit)) return refuse('system', flavor.platform);
   if (hits([...AGENT_APPS.map((n) => p.join(ctx.home, n)), ...(ctx.agentHomes ?? [])])) return refuse('agent-folder');
   const clash = ctx.officeFolders.find((x) => hits([x]));
   if (clash !== undefined) return { ok: false, reason: 'office-folder', text: TEXT['office-folder'], clash };

@@ -246,6 +246,14 @@ section('system', () => {
   table('D3 win32 from env', env, [['D:\\WinNT\\x', 'system'], ['D:\\PD', 'system'], ['D:\\PF\\a', 'system'], ['D:\\PF86', 'system'], ['D:\\Users\\ana\\notes', 'ok'], ['C:\\Windows', 'system']].slice(0, 5) as Array<[string, MemoryRefusal | 'ok']>);
   const r = run(lin, '/proc');
   assert.ok(!r.ok && r.reason === 'system' && /operating system/.test(r.text), 'a fixed sentence');
+  // T619 (a real macOS run): the examples in the sentence follow the platform; still one sentence
+  const macSys = world('darwin', '/Users/ana', '/Users/ana/Library/Application Support/D', []);
+  const rm = run(macSys, '/System'), rw = run(win, 'C:\\Windows'), rl = run(lin, '/etc');
+  assert.ok(!rm.ok && rm.reason === 'system' && rm.text === 'This folder belongs to the operating system (for example /System, /Library, /private, /var, /tmp).', 'macOS examples');
+  assert.ok(!rw.ok && rw.text === 'This folder belongs to the operating system (for example Windows, Program Files).', 'Windows examples');
+  assert.ok(!rl.ok && rl.text === 'This folder belongs to the operating system (for example /proc, /sys, /dev, /etc, /usr).', 'Linux examples');
+  for (const x of [rm, rw, rl]) assert.ok(!x.ok && (x.text.match(/\./g) || []).length === 1, 'one plain sentence');
+  assert.ok(!run(macSys, '/tmp').ok && (run(macSys, '/tmp') as { text: string }).text.includes('/tmp'), 'a macOS /tmp pick names /tmp');
 });
 
 for (const [name, fn] of sectionsRun) {
@@ -257,7 +265,7 @@ if (!IS_COPY) {
   const mutants: Array<{ name: string; from: string; to: string; section: string }> = [
     { name: 'the old local secret list (no shared one)', from: 'const SECRET_NAMES = [...homesecrets_1.HOME_SECRETS, \'.config\'];', to: "const SECRET_NAMES = ['.ssh', '.aws', '.gnupg', '.kube', '.docker', '.config', '.npmrc'];", section: 'secrets' },
     { name: 'agent homes ignored', from: '...(ctx.agentHomes ?? [])', to: '', section: 'agenthomes' },
-    { name: 'system folders ignored', from: "return refuse('system');", to: 'void 0;', section: 'system' },
+    { name: 'system folders ignored', from: "return refuse('system', flavor.platform);", to: 'void 0;', section: 'system' },
     { name: 'pseudo folders dropped', from: "'/proc', '/sys', '/boot'", to: "'/boot'", section: 'system' },
     { name: 'the whole of /var is refused', from: "['lib', 'log',", to: "['', 'log',", section: 'system' },
     { name: 'the /run exception is dropped', from: 'if (x.except && under(kReal, key(x.except)))\n            return false;', to: '', section: 'system' },
@@ -269,6 +277,8 @@ if (!IS_COPY) {
     { name: 'the home is not resolved (forms dropped)', from: 'const realHome = forms(ctx.home).slice(-1)[0];', to: 'const realHome = ctx.home;', section: 'system' },
     { name: 'inside is a string prefix', from: '&& inside(real, realHome);', to: '&& key(real).startsWith(key(realHome));', section: 'system' },
     { name: 'the tmp folder is accepted', from: "'/boot', '/tmp'", to: "'/boot'", section: 'system' },
+    { name: 'the system sentence ignores the platform (Linux examples everywhere)', from: "(platform === 'darwin' ? '/System, /Library, /private, /var, /tmp'", to: "(false ? ''", section: 'system' },
+    { name: 'the system sentence is not given the platform', from: "return refuse('system', flavor.platform);", to: "return refuse('system');", section: 'system' },
     { name: 'windows defaults ignore the env', from: 'e.programFiles ||', to: '', section: 'system' },
   ];
   assert.deepStrictEqual(mutants.filter((m) => !orig.includes(m.from)).map((m) => m.name), [], 'mutant anchors not found');
