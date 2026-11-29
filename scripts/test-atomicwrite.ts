@@ -84,7 +84,7 @@ for (const platform of ['win32', 'linux', 'darwin'] as NodeJS.Platform[]) {
 }
 
 // source mutants: each store must write through the helper. `usesHelper` is the check; the mutant stops using it and must be caught with the intended text.
-const STORES: string[] = ['schedules', 'teamstore', 'mcpglobalio', 'mcpstore', 'foldersetupstore']; // grows with each store moved (T627-T631)
+const STORES: string[] = ['schedules', 'teamstore', 'mcpglobalio', 'mcpstore', 'foldersetupstore', 'activitystore']; // grows with each store moved (T627-T631)
 const usesHelper = (name: string, src: string): void => {
   assert.ok(/from '\.\/atomicwrite'/.test(src) && /\batomicWriteSync\(/.test(src), `${name} no longer writes through atomicWriteSync`);
   assert.ok(!/\brenameSync\(\s*tmp\b/.test(src), `${name} still renames its own temp file`);
