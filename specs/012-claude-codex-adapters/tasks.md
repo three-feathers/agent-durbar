@@ -313,4 +313,4 @@ T133 verification (2026-10-25, review on #698): typecheck, build and the offline
 
 ## Changes 2026-11-29 (issue #2097: growth ratios compare a warm full-size reading)
 
-- [x] T621 (2026-11-29, issue #2097) FR-080: the tokens part of `scripts/test-redact-growth.ts` masks the full input once untimed; `assertLinearGrowth` takes `fullMinOf` and the adversarial and masks workers use 2; every part prints `worst ratio N of 40`; a quadratic mutant and a `fullMinOf` self-test pin it; no change to `src/`.
+- [x] T622 (2026-11-29, issue #2097) FR-080: the tokens part of `scripts/test-redact-growth.ts` masks the full input once untimed; `assertLinearGrowth` takes `fullMinOf` and the adversarial and masks workers use 2; every part prints `worst ratio N of 40`; a quadratic mutant and a `fullMinOf` self-test pin it; no change to `src/`.
