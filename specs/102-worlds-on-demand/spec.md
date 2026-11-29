@@ -2699,3 +2699,7 @@ The room is above the 3 px floor in every font, and the word is whole (no ellips
 **Still `[KNOWN GAP]`, owned by issue #1625 (kept open):** a screen reader on the strip bar (the markup is read only; the accessibility tree was walked on a Mac in #1906, VoiceOver itself not run: the owner's walk, decided 2026-11-19), and the Windows hand check the owner asked for. **Still open from #1626:** the other status words on the narrow plate ("Coffee break" is not drawn there) and a plate wider than 146 px were not measured by anyone; the issue's own question (Segoe UI and the Linux CI font, is the room at least 3 px) is answered above. macOS was not rerun for this delta (its numbers are in the 2026-11-14 and 2026-11-23 entries).
 
 **Numbers:** T625 only; no new FR or Q.
+
+## Changes 2026-11-29: `floor-indicator` and `building-preview` are built in the arcade (issue #1892; no new FR, no new task; spec 097 FR-483..FR-485, T634..T639)
+
+Both cells were `fallback-flat`, deferred by the owner on 2026-11-19. Spec 097's 2026-11-29 delta builds them as text and CSS, the same in every world (owner option A, #1892, 2026-11-29), so in the arcade `floor-indicator` is `built` (evidence `jumps`, `jump-f1`, `jump-f2`) and `building-preview` is `built` (evidence `cells`, `cell-preview`); `test:momentsregistry` has no deferred cell. The lines above that call them not applicable to the flip are the record of 2026-11-19. The drawn building stays a later art change.
