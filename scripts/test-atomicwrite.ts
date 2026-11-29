@@ -102,7 +102,7 @@ const pins = (api: Api, dir: string): void => {
     assert.strictEqual(fs.readFileSync(f('victim'), 'utf8'), 'keep', 'exclusive create: the link target is unchanged');
   }
   // a refused chmod (FAT, exFAT, SMB) does not fail the write
-  const noChmod = api.nodeAtomicIo({ ...fs, fchmodSync: () => { throw fail('EPERM'); } } as never, 'linux');
+  const noChmod = { ...api.nodeAtomicIo({ ...fs, fchmodSync: () => { throw fail('EPERM'); } } as never, 'linux'), flushDir: undefined }; // no folder flush: a Windows runner cannot open a folder, and this pin is about chmod only
   must('a failing fchmod does not fail the write', () => api.atomicWriteSync(f('chmod.json'), 'x', noChmod));
   assert.strictEqual(fs.readFileSync(f('chmod.json'), 'utf8'), 'x', 'a failing fchmod: the file is written');
   // default mode 0600 (POSIX)
