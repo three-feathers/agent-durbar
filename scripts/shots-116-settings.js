@@ -45,12 +45,17 @@ module.exports = async (ctx) => {
       const shot = (state) => H.shot(path.join(OUT, `116-settings-${tag.replace('%S', state)}.png`), { prep: 'calm', blur: false, delay: 300 });
       // none: the default (off, no folder)
       await open(w, h, { ...base }, world);
-      // the gate (Paco's review of PR 2173): with DurbarMemory.shown() false (no simulator flag) Settings has no Office memory section and no nav entry
-      await js(`window.DurbarMemory.init({bridge:window.__durbarSimUi.bridge(),sim:false,esc:s=>String(s),unhide:s=>String(s),askDialog:async()=>({value:null}),announce:()=>{}});document.getElementById('settingsBtn').click();true`);
-      assert.ok(await until(`!!document.querySelector('#scrNav')`), 'the gate: Settings repainted');
-      await js(`(()=>{const c=[...document.querySelectorAll('button')].find(b=>/^Close$/.test(b.textContent));if(c)c.click();document.getElementById('settingsBtn').click();return true})()`);
-      assert.ok(await until(`!!document.querySelector('#scrNav')`), 'the gate: Settings open again');
-      assert.ok(await js(`!document.getElementById('memBox')&&![...document.querySelectorAll('#scrNav a,#scrNav button')].some(x=>/Office memory/.test(x.textContent))`), `${world} ${w}: with shown() false there is no Office memory section`);
+      // the gate (T619, replacing Paco's review of PR 2173): shown() is true once init ran, simulator or not. Initialised with sim:false (as the real window does) the section and its nav entry are there; before init (init(null)) they are not
+      const repaint = async (why) => { await js(`document.getElementById('settingsBtn').click();true`); assert.ok(await until(`!!document.querySelector('#scrNav')`), `the gate: Settings open (${why})`); };
+      const reopen = () => js(`(()=>{const c=[...document.querySelectorAll('button')].find(b=>/^Close$/.test(b.textContent));if(c)c.click();return true})()`);
+      const hasNav = () => js(`[...document.querySelectorAll('#scrNav a,#scrNav button')].some(x=>/Office memory/.test(x.textContent))`);
+      await js(`window.DurbarMemory.init(null);true`);
+      await repaint('before init'); await reopen(); await repaint('before init, again');
+      assert.ok(await js(`!document.getElementById('memBox')`) && !(await hasNav()), `${world} ${w}: before init there is no Office memory section and no nav entry`);
+      await reopen();
+      await js(`window.DurbarMemory.init({bridge:window.__durbarSimUi.bridge(),sim:false,esc:s=>String(s),unhide:s=>String(s),askDialog:async()=>({value:null}),announce:()=>{}});true`);
+      await repaint('init with sim false');
+      assert.ok(await js(`!!document.getElementById('memBox')`) && (await hasNav()), `${world} ${w}: with sim false (the real window) the section and its nav entry are there`);
       await open(w, h, { ...base }, world);
       assert.ok(await js(`[...document.querySelectorAll('#scrNav a,#scrNav button')].some(x=>/Office memory/.test(x.textContent))`), `${world} ${w}: in the Settings list`);
       assert.ok(/^Not set up/.test(await memText('#memStatus')), 'none: not set up');

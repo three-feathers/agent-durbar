@@ -60,7 +60,7 @@
   function statusLine(st){
     if(!st||typeof st!=='object'||!st.path)return {text:'Not set up. Choose a folder to start.',cls:''};
     const where=clean(st.path), why=clean(st.reason);
-    if(st.state==='refused')return {text:'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off.',cls:'warn'};
+    if(st.state==='refused')return {text:'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off until that is fixed, then it comes back on by itself.',cls:'warn'};
     if(st.state==='notFound')return {text:'Not found: '+where+' is not there or cannot be read. New sessions get nothing from it until it is back.',cls:'warn'};
     if(st.state==='on'&&st.on)return {text:'On. New sessions can read this folder.',cls:'ok'};
     return {text:'Off. New sessions get nothing from this folder.',cls:''};

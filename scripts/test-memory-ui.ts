@@ -15,7 +15,9 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   notWarn: ['memory', "cls:'primary warn'", "cls:'primary'"],
   remoteAlways: ['memory', "if(remote.kind==='remote'){", "if(remote.kind==='remote'||remote.kind==='none'){"],
   noAllowAll: ['memory', "<p class=\"scr-note\">${esc(WORDS.allowAll)}</p>", ''],
-  refusedNoReason: ['memory', "'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off.'", "'Refused. The memory is off.'"],
+  refusedNoReason: ['memory', "'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off until that is fixed, then it comes back on by itself.'", "'Refused. The memory is off.'"],
+  refusedStaysOff: ['memory', "The memory is off until that is fixed, then it comes back on by itself.", "The memory is off."],
+  noteGateSim: ['app', "if(!host||!M||!M.shown()||!a||!a.live||", "if(!host||!M||!M.shown()||!SIM||!a||!a.live||"],
   noAsk: ['memory', "if(want&&!(await ask(st.path,null))){busy=false;paint('memSw');return;}", ''],
   shownSimOnly: ['memory', 'function shown(){return !!X;}', 'function shown(){return !!(X&&X.sim);}'],
   shownBeforeInit: ['memory', 'function shown(){return !!X;}', 'function shown(){return true;}'],
@@ -213,7 +215,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   ok(r.els.memStatus.textContent.startsWith('Not found'), 'not-found status line');
   // T618 D: every path shown in the status line and the notice carries the readable name; the visible text is unchanged
   r = await run({ on: false, path: '~/notes/brain', state: 'refused', reason: 'This is your home folder.', keepInGit: false }, null, null);
-  ok(/\(<span role="img" aria-label="home folder \u203a notes \u203a brain">~\/notes\/brain<\/span>\) The memory is off\./.test(r.els.memStatus.innerHTML) && r.els.memStatus.textContent === 'Refused: This is your home folder. (~/notes/brain) The memory is off.', 'D: the status line path is read as a folder path, the text is unchanged');
+  ok(/\(<span role="img" aria-label="home folder \u203a notes \u203a brain">~\/notes\/brain<\/span>\) The memory is off until that is fixed, then it comes back on by itself\./.test(r.els.memStatus.innerHTML) && r.els.memStatus.textContent === 'Refused: This is your home folder. (~/notes/brain) The memory is off until that is fixed, then it comes back on by itself.', 'D: the status line path is read as a folder path, the text is unchanged');
   r = await run({ on: false, path: '~/notes/brain', state: 'notFound', keepInGit: false }, null, null);
   ok(/Not found: <span role="img" aria-label="home folder \u203a notes \u203a brain">~\/notes\/brain<\/span> is not there/.test(r.els.memStatus.innerHTML), 'D: the not-found path is read as a folder path');
   ok(M.withPaths('a <b> ~/x&y', ['~/x&y']).includes('a &lt;b&gt; <span role="img" aria-label="home folder \u203a x&amp;y">~/x&amp;y</span>') && M.withPaths('t ~/x', []) === 't ~/x', 'D: withPaths escapes, and an empty path list leaves the text');
@@ -304,11 +306,12 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   M.init({ bridge: {}, sim: false, esc: String }); ok(M.shown(), 'T619: shown without the simulator (the real app)');
   M.init({ bridge: {}, sim: true, esc: String }); ok(M.shown(), 'T619: shown with the simulator');
   M.init(null); ok(!M.shown(), 'not shown before init');
-  { // the real window's wiring: no `sim` flag at all, the bridge has memoryStatus -> the mounted section paints
-    M.init({ bridge: { memoryStatus: async () => ({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }) }, esc: String });
+  { // the real window's setting: `run` inits the page with sim false; the bridge has memoryStatus, so the mounted section paints
     const rr = await run({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }, { kind: 'none' }, 'ok', { sim: false });
     ok(rr.els.memStatus && /^On/.test(rr.els.memStatus.textContent), 'T619: the section mounts and shows On with sim false');
   }
+  // T619: the composer note's gate is the same `shown()`, with no simulator check of its own: asked for and painted in a window with sim false
+  ok(/function refreshMemNote\(a\)\{[^]*?!M\.shown\(\)\|\|!a\|\|!a\.live\|\|!bridge\.memoryNotePreview\)/.test(SRC.app) && !/function refreshMemNote\(a\)\{[^}]*SIM/.test(SRC.app), 'app.js: refreshMemNote is gated by DurbarMemory.shown() alone');
   // a path with markup is text, never HTML
   r = await run({ on: false, path: '~/<img src=x onerror=y>', state: 'off', keepInGit: false }, null, null);
   ok(!r.html().includes('<img'), 'the path is set as text');
