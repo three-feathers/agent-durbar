@@ -313,4 +313,4 @@ T133 verification (2026-10-25, review on #698): typecheck, build and the offline
 
 ## Changes 2026-11-29 (a Windows network path's password: issue #2120)
 
-- [x] T623 (2026-11-29, issue #2120) FR-199: one `shape` in `HELD_PATTERNS` of `src/shared/redact.ts` hides the password of `\\user:password@host\share` (and `//`, `\\\\`); `scripts/test-unc-credentials.ts` in `test:runtime`.
+- [x] T624 (2026-11-29, issue #2120) FR-199: one `shape` in `HELD_PATTERNS` of `src/shared/redact.ts` hides the password of `\\user:password@host\share` (and `//`, `\\\\`); `scripts/test-unc-credentials.ts` in `test:runtime`.

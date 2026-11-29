@@ -1,5 +1,5 @@
 /**
- * Spec 012 FR-199 (T623, issue #2120): the password in the server part of a Windows network path (`\\user:password@host\share`) is hidden;
+ * Spec 012 FR-199 (T624, issue #2120): the password in the server part of a Windows network path (`\\user:password@host\share`) is hidden;
  * the lead, the user, the server, the share and the folders stay. The password is built at run time (no secret-looking literal here).
  * `npm run test:unc-credentials`.
  */
