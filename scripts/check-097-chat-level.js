@@ -1,5 +1,5 @@
 /*
- * Spec 097 FR-482 (issue #1424, T626): the chat-level rows of the feature inventory, run in the PHOTO Real office with the looks #1172 did not
+ * Spec 097 FR-487 (issue #1424, T641): the chat-level rows of the feature inventory, run in the PHOTO Real office with the looks #1172 did not
  * run: dark theme (the dark fixture user theme), compact density, and (UI_SUITE_DPR=2, a Retina screen on any OS) a device pixel ratio of 2.
  * Simulator only (no AI credits, no real session, no network).
  *
