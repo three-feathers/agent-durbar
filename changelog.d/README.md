@@ -26,6 +26,8 @@ Rules (checked by `npm run changelog:check`, part of `npm test`):
     Scene: crews
   ```
 
+- optional, at the end of the fragment (spec 008 FR-486): `  Security: yes` marks a security fix. `changelog:build` and the release notes (`build --stdout`, `scripts/release-notes.js`) share one ordering: marked fragments first, then the rest, each group by file name. A fragment without the line keeps its place among the unmarked ones; the only accepted value is `yes`, one line per fragment, among the fields after the last bullet (dropped from the text like `Highlight:`).
+
 A follow-up PR on the same branch edits its own file. `npm run changelog:preview` prints what the next release will list.
 
 ## At release time: fold at tag time (spec 008 FR-117..FR-120)
