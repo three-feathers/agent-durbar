@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.33": {
+      "breaking": false,
+      "notes": "Daily release: the permission broker counts a path it cannot fully resolve as outside the session folder, reads in a Windows folder given by its short name are no longer asked about in Read-only, and the rename pencil no longer flickers after a move. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
     "0.1.32": {
       "breaking": false,
       "notes": "Daily release: visitors at the Bank hold a letter instead of a coffee cup in seven worlds, and an Ask first option for Copilot's reviewer is built (shown only in the simulator until checked on real sessions). Nothing to do before or after you update; Durbar keeps its data where it did.",
