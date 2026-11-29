@@ -4,7 +4,7 @@
  * says which sessions were in the middle of a turn. Principle III: ids only, no prompt, reply, title, path or token; mode 0600.
  */
 import * as fs from 'fs';
-import { atomicWriteSync } from './atomicwrite';
+import { atomicWriteSync, pidAlive } from './atomicwrite';
 import * as os from 'os';
 import * as path from 'path';
 import { sessionIdOk } from '../shared/sessionid';
@@ -115,15 +115,7 @@ export function readMarkerFile(file: string): RunMarker | null | undefined {
   }
 }
 
-/** Whether a process with this id runs now (EPERM: it runs, as another user). Works on Windows, macOS and Linux. */
-export function pidAlive(pid: number, kill: (pid: number, sig: 0) => unknown = (p, sig) => process.kill(p, sig)): boolean {
-  try {
-    kill(pid, 0);
-    return true;
-  } catch (e) {
-    return (e as NodeJS.ErrnoException)?.code === 'EPERM';
-  }
-}
+export { pidAlive }; // the one copy is in atomicwrite.ts (spec 060 FR-482, FR-031)
 
 export interface RestoredSession {
   id: string;

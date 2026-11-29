@@ -38,9 +38,15 @@ export interface AtomicOptions {
 /** What `nodeAtomicIo` needs from `fs`; a store's own narrower fs fits. */
 export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { fchmodSync?: typeof nodeFs.fchmodSync; readdirSync?: (dir: string) => string[] };
 
-const pidRunning = (pid: number): boolean => {
-  try { process.kill(pid, 0); return true; } catch (e) { return (e as NodeJS.ErrnoException)?.code === 'EPERM'; }
-};
+/** Whether a process with this id runs now (EPERM: it runs, as another user). Works on Windows, macOS and Linux. The one copy (crashmarker re-exports it). */
+export function pidAlive(pid: number, kill: (pid: number, sig: 0) => unknown = (p, sig) => process.kill(p, sig)): boolean {
+  try {
+    kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException)?.code === 'EPERM';
+  }
+}
 
 export const pauseSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 
@@ -50,7 +56,7 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
     platform,
     pause,
     readdirSync: fs.readdirSync ? (d) => fs.readdirSync!(d) : undefined,
-    alive: pidRunning,
+    alive: (pid) => pidAlive(pid),
     renameSync: (a, b) => fs.renameSync(a, b),
     rmSync: (p, o) => fs.rmSync(p, o),
     writeNew(tmp, data, mode) {
@@ -91,18 +97,20 @@ const swept = new Set<string>();
 const MAX_SWEEP = 1000;
 /**
  * Removes `<name>.<pid>.<12 hex>.tmp` files of dead processes beside `file` (a crash between create and rename leaves one; the MCP store's
- * holds its document). Never our own pid or a running one, only that exact shape, at most MAX_SWEEP names read. Once per file per process.
+ * holds its document). Never our own pid or a running one, only that exact shape, only a file or link (never a folder). The whole folder listing is looked at, and at most MAX_SWEEP matching leftovers are removed per call (the rest at the next start). Once per file per process.
  */
 export function sweepStaleTemps(file: string, io: Pick<AtomicIo, 'readdirSync' | 'alive' | 'rmSync'>, ownPid: number = process.pid): void {
   if (!io.readdirSync || !io.alive || swept.has(file)) return;
   swept.add(file);
   try {
     const dir = path.dirname(file), base = path.basename(file) + '.';
-    for (const name of io.readdirSync(dir).slice(0, MAX_SWEEP)) {
+    let removed = 0;
+    for (const name of io.readdirSync(dir)) {
       const m = name.startsWith(base) && name.endsWith('.tmp') ? /^([1-9][0-9]{0,9})\.[0-9a-f]{12}$/.exec(name.slice(base.length, -4)) : null;
       const pid = m ? Number(m[1]) : 0;
       if (!m || pid === ownPid || io.alive(pid)) continue;
-      try { io.rmSync(path.join(dir, name), { force: true }); } catch { /* next start */ }
+      try { io.rmSync(path.join(dir, name), { force: true }); } catch { /* a folder or a held file: kept */ }
+      if (++removed >= MAX_SWEEP) break;
     }
   } catch { /* no folder yet */ }
 }

@@ -15,6 +15,8 @@ let n = 0;
 const ok = (c: unknown, m: string): void => { assert.ok(c, m); n++; };
 const eq = (a: unknown, b: unknown, m: string): void => { assert.deepStrictEqual(a, b, m); n++; };
 const listing = (d: string): string[] => fs.readdirSync(d).sort();
+// a throw from the helper is turned into the check's own text (a kill by an uncaught crash is not a kill)
+const must = (text: string, fn: () => void): void => { try { fn(); } catch (e) { throw new Error(`${text} (threw ${(e as Error).message.split('\n')[0]})`); } };
 const fail = (code: string): Error => Object.assign(new Error(code), { code });
 
 // success: a new file, then over an existing one; nothing else is left in the folder
@@ -68,7 +70,7 @@ for (const platform of ['win32', 'linux', 'darwin'] as NodeJS.Platform[]) {
     const io = failing({ platform, pause: (ms) => { pauses.push(ms); }, renameSync: (a, b) => { if (++tries === 1) throw fail(code); fs.renameSync(a, b); } });
     const f = path.join(root, `r-${platform}-${code}.json`);
     const retried = platform === 'win32' && code !== 'EXDEV';
-    if (retried) { atomicWriteSync(f, 'ok', io); eq(pauses, [200], `${platform} ${code}: one pause of 200 ms`); eq(tries, 2, `${platform} ${code}: renamed again`); eq(fs.readFileSync(f, 'utf8'), 'ok', `${platform} ${code}: written`); }
+    if (retried) { must(`${platform} ${code}: the rename is retried`, () => atomicWriteSync(f, 'ok', io)); eq(pauses, [200], `${platform} ${code}: one pause of 200 ms`); eq(tries, 2, `${platform} ${code}: renamed again`); eq(fs.readFileSync(f, 'utf8'), 'ok', `${platform} ${code}: written`); }
     else { assert.throws(() => atomicWriteSync(f, 'no', io), new RegExp(code)); n++; eq(pauses, [], `${platform} ${code}: no pause`); eq(tries, 1, `${platform} ${code}: no retry`); ok(!fs.existsSync(f), `${platform} ${code}: nothing written`); }
   }
 }
@@ -79,14 +81,13 @@ for (const platform of ['win32', 'linux', 'darwin'] as NodeJS.Platform[]) {
   const calls: string[] = [];
   const io = failing({ platform: 'linux', flushDir: (d) => { calls.push('flush ' + d); }, renameSync: (a, b) => { calls.push('rename'); fs.renameSync(a, b); } });
   atomicWriteSync(path.join(root, 'fl.json'), 'x', io); eq(calls, ['rename', 'flush ' + root], 'flush after the rename');
-  atomicWriteSync(path.join(root, 'fl2.json'), 'x', failing({ flushDir: () => { throw fail('EINVAL'); } })); ok(fs.existsSync(path.join(root, 'fl2.json')), 'a failing folder flush does not fail the write');
+  must('a failing folder flush does not fail the write', () => atomicWriteSync(path.join(root, 'fl2.json'), 'x', failing({ flushDir: () => { throw fail('EINVAL'); } }))); ok(fs.existsSync(path.join(root, 'fl2.json')), 'a failing folder flush does not fail the write');
   eq(nodeAtomicIo(fs, 'win32').flushDir, undefined, 'Windows: no folder flush'); ok(typeof nodeAtomicIo(fs, 'linux').flushDir === 'function', 'POSIX: folder flush');
 }
 
 // helper pins, run on the real module and on mutant copies of its compiled file. A mutant must fail with the pin's own text: a throw from the
 // helper is turned into that text (a kill by an uncaught crash is not a kill).
 type Api = typeof import('../src/main/atomicwrite');
-const must = (text: string, fn: () => void): void => { try { fn(); } catch (e) { throw new Error(`${text} (threw ${(e as Error).message.split('\n')[0]})`); } };
 const pins = (api: Api, dir: string): void => {
   const f = (name: string): string => path.join(dir, name);
   const real = nodeAtomicIo();
@@ -128,6 +129,27 @@ const pins = (api: Api, dir: string): void => {
   assert.ok(left.includes(liveT), 'the sweep keeps a running process\'s temp file');
   assert.ok(left.includes(ownT), 'the sweep keeps our own temp file');
   assert.ok(left.includes(oddT) && left.includes(otherT) && left.includes(fixedT), 'the sweep touches only that exact name shape of that file');
+  // near-miss names are kept (the exact shape only), a matching folder with contents is kept, a matching link goes and its target stays
+  const near = ['sweep3.json.90000001.AAAAAAAAAAAA.tmp', 'sweep3.json.90000001.aaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaaa.tmp', 'sweep3.json.090000001.aaaaaaaaaaaa.tmp',
+    'sweep3.json.90000001000.aaaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaa.bak', 'sweep3.json.-5.aaaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaa.tmp.x', 'xsweep3.json.90000001.aaaaaaaaaaaa.tmp'];
+  for (const nm of near) fs.writeFileSync(f(nm), 'keep');
+  const dirT = 'sweep3.json.90000001.bbbbbbbbbbbb.tmp'; fs.mkdirSync(f(dirT)); fs.writeFileSync(path.join(f(dirT), 'inside.txt'), 'keep');
+  const linkT = 'sweep3.json.90000001.cccccccccccc.tmp';
+  if (posix) { fs.writeFileSync(f('outside.txt'), 'keep'); fs.symlinkSync(f('outside.txt'), f(linkT)); }
+  api.sweepStaleTemps(f('sweep3.json'), swIo, 4242);
+  for (const nm of near) assert.ok(fs.existsSync(f(nm)), 'the sweep keeps a near-miss name: ' + nm);
+  assert.ok(fs.existsSync(path.join(f(dirT), 'inside.txt')), 'the sweep keeps a matching folder and what is in it');
+  if (posix) { assert.ok(!fs.existsSync(f(linkT)) && fs.readdirSync(dir).every((x) => x !== linkT), 'the sweep removes a matching link'); assert.strictEqual(fs.readFileSync(f('outside.txt'), 'utf8'), 'keep', 'the sweep never touches a link\'s target'); }
+  // the cap counts matching leftovers, not names looked at: a leftover after 1500 other names is still found, and at most 1000 are removed in one call
+  const removedNames: string[] = [];
+  const capIo = { ...real, alive: () => false, rmSync: (x: string) => { removedNames.push(path.basename(x)); } };
+  const junk = Array.from({ length: 1500 }, (_, i) => `junk-${i}.txt`);
+  api.sweepStaleTemps(f('cap.json'), { ...capIo, readdirSync: () => [...junk, 'cap.json.90000001.aaaaaaaaaaaa.tmp'] }, 4242);
+  assert.deepStrictEqual(removedNames, ['cap.json.90000001.aaaaaaaaaaaa.tmp'], 'a leftover past the 1000th name is still found');
+  removedNames.length = 0;
+  const many = Array.from({ length: 1100 }, (_, i) => `cap2.json.${90000001 + i}.${String(i).padStart(12, 'a')}.tmp`);
+  api.sweepStaleTemps(f('cap2.json'), { ...capIo, readdirSync: () => many }, 4242);
+  assert.strictEqual(removedNames.length, 1000, 'at most 1000 matching leftovers are removed in one call');
   const t2 = f('sweep2.json'); mk('sweep2.json.90000001.eeeeeeeeeeee.tmp'); api.sweepStaleTemps(t2, swIo, 4242);
   assert.ok(!fs.existsSync(f('sweep2.json.90000001.eeeeeeeeeeee.tmp')), 'the sweep runs for each file');
   mk('sweep2.json.90000001.ffffffffffff.tmp'); api.sweepStaleTemps(t2, swIo, 4242);
@@ -148,6 +170,12 @@ const pins = (api: Api, dir: string): void => {
     { name: 'no Windows retry', from: /io\.platform === 'win32' &&/, to: 'false &&', says: 'win32: an EPERM rename is retried once' },
     { name: 'Windows retry everywhere', from: /io\.platform === 'win32' &&/, to: '', says: 'linux: an EPERM rename is not retried' },
     { name: 'folder flush error thrown', from: /catch \{ \/\* best effort: the file is renamed[^\r\n]*?\*\/ \}/, to: 'catch (e) { throw e; }', says: 'a failing folder flush does not fail the write' },
+    { name: 'name pattern loosened (any hex length)', from: /\[0-9a-f\]\{12\}\$\//, to: '[0-9a-f]+$/', says: 'the sweep keeps a near-miss name' },
+    { name: 'name pattern loosened (any pid digits)', from: /\[1-9\]\[0-9\]\{0,9\}/, to: '[0-9]+', says: 'the sweep keeps a near-miss name' },
+    { name: 'sweep ignores the .tmp ending', from: /name\.endsWith\('\.tmp'\)/, to: 'true', says: 'the sweep keeps a near-miss name' },
+    { name: 'sweep removes folders recursively', from: /io\.rmSync\(path\.join\(dir, name\), \{ force: true \}\);/, to: 'io.rmSync(path.join(dir, name), { force: true, recursive: true });', says: 'the sweep keeps a matching folder' },
+    { name: 'sweep looks at the first 1000 names only', from: /io\.readdirSync\(dir\)\)/, to: 'io.readdirSync(dir).slice(0, 1000))', says: 'a leftover past the 1000th name is still found' },
+    { name: 'sweep has no cap', from: /if \(\+\+removed >= MAX_SWEEP\)\r?\n\s*break;/, to: '', says: 'at most 1000 matching leftovers' },
     { name: 'the write never sweeps', from: /sweepStaleTemps\(file, io\);/, to: 'void 0;', says: 'a default-name write sweeps' },
     { name: 'default mode 0644', from: /opts\.mode \?\? 0o600/, to: 'opts.mode ?? 0o644', says: 'the default file mode is 0600' },
     { name: 'no sweep', from: /if \(!io\.readdirSync \|\| !io\.alive \|\| swept\.has\(file\)\)/, to: 'if (true)', says: 'the sweep removes a dead process' },

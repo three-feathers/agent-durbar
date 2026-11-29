@@ -6,8 +6,7 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { pidAlive } from './crashmarker';
-import { atomicWriteSync, nodeAtomicIo, pauseSync } from './atomicwrite';
+import { atomicWriteSync, nodeAtomicIo, pauseSync, pidAlive } from './atomicwrite';
 import { localTime, nextRuleRun, parseRule } from '../shared/schedrules';
 import type { CalendarRule } from '../shared/schedrules';
 import { LOOP_MAX_DELAY, LOOP_MAX_HOURS, LOOP_MAX_PASSES, LOOP_MIN_DELAY, clampPace, cleanReason, oneLine, parsePace } from '../shared/looppace';

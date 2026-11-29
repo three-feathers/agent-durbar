@@ -13,7 +13,7 @@
  * Not run on Windows or macOS here (the paths use `path.join`/`path.extname` only).
  */
 import * as nodeFs from 'fs';
-import { atomicWriteSync, pauseSync, renameRetrying } from './atomicwrite';
+import { atomicWriteSync, pauseSync, pidAlive, renameRetrying } from './atomicwrite';
 import type { AtomicIo } from './atomicwrite';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -21,7 +21,6 @@ import { readCapped, type CappedFs, type CappedFlags } from '../shared/cappedrea
 import { checkTeamTemplate, copyName, LIMITS, type TeamMember, type TeamTemplate } from '../shared/teamtemplate';
 import { nameKey } from '../shared/skeleton';
 import { removeStaleTemps } from './schedules';
-import { pidAlive } from './crashmarker';
 
 /** 50 templates of 8 members of 4,000 characters (up to 4 bytes each) stay far below this; a bigger file is not ours. */
 export const MAX_STORE_BYTES = 16 * 1024 * 1024;
