@@ -1,0 +1,1 @@
+- **Steadier test run** (spec 008, issue #2164): `test:checkparallel` no longer fails with `6 !== 0` when another build has `dist/` missing for a moment: its memory-wait scenario now ignores the build folder (it asserts the wait, not the machine). Test only, no change for users; checked with 40 local runs and a mutant (Linux).

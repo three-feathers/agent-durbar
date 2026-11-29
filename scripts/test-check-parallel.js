@@ -78,21 +78,28 @@ assert.strictEqual(makeAvailable({ ...base, platform: 'win32', readMeminfo: () =
 
   stage = 'main, 4 workers';
   // main: 4 workers under low memory: past the bound nobody starts a second job while one runs, and every job still runs
-  const ran = [], logs = [];
-  let now = 0, peak = 0;
-  const jobs = [1, 2, 3, 4, 5, 6].map((n) => ({ label: `job ${n}` }));
-  const failed = await main({ ensure: () => true, runJob: async (j) => { ran.push(j.label); now++; peak = Math.max(peak, now); await new Promise((r) => setTimeout(r, 20)); now--; return 'ok'; },
-    available: () => 100 * 1024 * 1024, jobs, workers: 4, log: (l) => logs.push(l), waitMaxMs: 0 });
-  assert.strictEqual(failed, 0);
-  assert.deepStrictEqual(ran.slice().sort(), jobs.map((j) => j.label), 'every job ran');
-  assert.strictEqual(peak, 1, `never more than one job at a time under low memory (peak ${peak})`);
-  assert.ok(logs.some((l) => /warn .*100 MB/.test(l)), `a warning with the measured memory (${logs.join(' | ')})`);
+  // issue #2164: main() reads dist/ (FR-211) unless `build` is injected; without it this scenario returned the job count (6) when another
+  // run had no dist/ for a moment, so the scenario passes `build: () => ''` and never reads the machine
+  const lowMemory = async (build) => {
+    const ran = [], logs = [];
+    let now = 0, peak = 0;
+    const jobs = [1, 2, 3, 4, 5, 6].map((n) => ({ label: `job ${n}` }));
+    const failed = await main({ build, ensure: () => true, runJob: async (j) => { ran.push(j.label); now++; peak = Math.max(peak, now); await new Promise((r) => setTimeout(r, 20)); now--; return 'ok'; },
+      available: () => 100 * 1024 * 1024, jobs, workers: 4, log: (l) => logs.push(l), waitMaxMs: 0 });
+    assert.strictEqual(failed, 0, `no job failed under low memory (main returned ${failed}: ${logs.join(' | ')})`);
+    assert.deepStrictEqual(ran.slice().sort(), jobs.map((j) => j.label), 'every job ran');
+    assert.strictEqual(peak, 1, `never more than one job at a time under low memory (peak ${peak})`);
+    assert.ok(logs.some((l) => /warn .*100 MB/.test(l)), `a warning with the measured memory (${logs.join(' | ')})`);
+  };
+  await lowMemory(() => '');
+  // mutant (#2164): the scenario with a missing build, as on a box where dist/ is gone for a moment, is killed by the "no job failed" assert
+  await assert.rejects(lowMemory(() => 'the build is missing: dist/main/main.js does not exist'), /no job failed under low memory \(main returned 6/, 'mutant: a scenario that reads the build state is killed by its assert');
   // worker 0 never waits for memory, however large the bound: one worker, low memory, a one-hour bound, the job runs at once
   stage = 'main, worker 0';
   const ran0 = [];
   let asked0 = 0; // worker 0 never looks at memory, so it never waits for it: counted by the memory reads, not by elapsed time (#1853)
   // a hang is ended by this file's own 10 s watchdog (stage 'main, worker 0'); the property is `asked0 === 0`
-  const failed0 = await main({ ensure: () => true, runJob: async (j) => { ran0.push(j.label); return 'ok'; }, available: () => { asked0++; return 1; }, jobs: [{ label: 'solo' }], workers: 1, log: () => {}, waitMaxMs: 3600 * 1000 });
+  const failed0 = await main({ build: () => '', ensure: () => true, runJob: async (j) => { ran0.push(j.label); return 'ok'; }, available: () => { asked0++; return 1; }, jobs: [{ label: 'solo' }], workers: 1, log: () => {}, waitMaxMs: 3600 * 1000 });
   assert.ok(failed0 === 0 && ran0.join() === 'solo' && asked0 === 0, `worker 0 ran at once without reading the memory (${asked0} reads)`);
   console.log('check-parallel: vm_stat parse (4 KB and 16 KB pages, malformed, empty) and the bounded memory wait (spec 008 FR-125)');
 })().catch((e) => { console.error(e); process.exit(1); });
