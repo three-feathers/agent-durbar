@@ -197,12 +197,16 @@ const run = async (ctx, reqs) => {
     return r;
   };
   /* spec 102 FR-312, delta 2026-11-29 (issue 2206): every status word the plate can show, in the room the plate gives it. The table is the words of app.js's `stWord` (LABELS, the three overlays, "Paused", "Coffee break" and "Limit reached"); a word added there and not here fails at STATUS_WORDS. Each is drawn on every desk plate in the state the app gives it (or, for a word that only the lounge shows, in the tightest desk state: a waiting plate has the 1.5 px border): [word, state, set as the label]. */
-  const WORDS = [['Working', 'working'], ['Thinking', 'thinking'], ['Waiting', 'waiting'], ['Error', 'error'], ['Limit reached', 'limit'], ['Retrying', 'working', 1], ['Compacting', 'working', 1], ['Failing', 'working', 1], ['Coffee break', 'waiting', 1], ['Paused', 'waiting', 1], ['Idle', 'waiting', 1], ['Done', 'waiting', 1], ['Asleep', 'waiting', 1]];
-  const statusWordsOfSource = () => { /* the words the renderer can put on a plate, read from app.js (a regex, so CRLF is no matter) */
-    const src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
-    const lab = src.match(/const LABELS=\{([^}]*)\}/), st = src.match(/const stWord = [^\r\n]*/), cof = src.match(/const coffeeWord=\(\)=>'([^']+)'/), lim = src.match(/const LIMIT_WORD='([^']+)'/);
-    assert.ok(lab && st && cof && lim, 'issue 2206: the status word table of app.js (LABELS, stWord, coffeeWord, LIMIT_WORD) is where the driver reads it; it moved');
-    return [...new Set([...lab[1].matchAll(/:'([^']+)'/g)].map((m) => m[1]).concat([...st[0].matchAll(/\?'([A-Z][a-z]+)'/g)].map((m) => m[1]), [cof[1], lim[1]], /'Paused'/.test(src.match(/const label = [^\r\n]*/)[0]) ? ['Paused'] : []))].sort();
+  const WORDS = [['Working', 'working'], ['Thinking', 'thinking'], ['Waiting', 'waiting'], ['Error', 'error'], ['Limit reached', 'limit'], ['Retrying', 'working', 1], ['Compacting', 'working', 1], ['Failing', 'working', 1], ['Coffee break', 'waiting', 1], ['Paused', 'waiting', 1], ['Idle', 'waiting', 1], ['Done', 'waiting', 1], ['Asleep', 'waiting', 1], ['Starting', 'working', 1], ['Ended', 'waiting', 1], ['Not started', 'waiting', 1]];
+  const statusWordsOfSource = () => { /* the words the renderer can put on a plate, read from app.js (patterns that need no line ending, so CRLF is no matter). ARCADE_MUTANT=newword (test only): the text read gains an overlay with a space and a literal setState label, so the check must fail at STATUS_WORDS */
+    let src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+    if (MUT === 'newword') src = src.replace(/const stWord = ([^\r\n]*?)\?\s*'Retrying'/, "const stWord = $1? 'Rate limited'") + "\nsetState(a,'waiting','Asking',null)";
+    const lab = src.match(/const LABELS=\{([^}]*)\}/), st = src.match(/const stWord = [^\r\n]*/), cof = src.match(/const coffeeWord=\(\)=>['"]([^'"]+)['"]/), lim = src.match(/const LIMIT_WORD=['"]([^'"]+)['"]/), lbl = src.match(/const label = [^\r\n]*/);
+    assert.ok(lab && st && cof && lim && lbl, 'issue 2206: STATUS_WORDS: the status word table of app.js (LABELS, stWord, label, coffeeWord, LIMIT_WORD) is where the driver reads it; it moved');
+    const over = [...st[0].split('=>').slice(1).join('=>').matchAll(/\?\s*['"]([^'"]+)['"]/g)].map((m) => m[1]), qn = (st[0].split('=>').slice(1).join('=>').match(/\?/g) || []).length;
+    assert.strictEqual(over.length, qn, 'issue 2206: STATUS_WORDS: every "?" of stWord is an overlay with a literal word the driver can read (found ' + JSON.stringify(over) + ' for ' + qn + ' "?")');
+    const lit = [...src.matchAll(/setState\(\s*[\w.]+\s*,\s*['"][a-z]+['"]\s*,\s*['"]([^'"]+)['"]/g)].map((m) => m[1]); /* a label given to setState reaches the plate through a.label */
+    return [...new Set([...lab[1].matchAll(/:\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).concat(over, lit, [cof[1], lim[1]], /['"]Paused['"]/.test(lbl[0]) ? ['Paused'] : []))].sort();
   };
   /* ARCADE_MUTANT=longword (test only, a text mutant: no file is patched, so no CRLF case): the word "Coffee break" is drawn as "Coffee break until Friday"; the narrow plate must fail at the label "the status word ... is whole and inside the content box" */
   const wordRooms = async (tag, w, h, n, helpers, { narrow }) => {
@@ -219,21 +223,22 @@ const run = async (ctx, reqs) => {
       assert.ok(m.length >= 1, 'issue 2206: ' + tag + ': a ' + (narrow ? 'narrow' : 'wide') + ' desk plate with the word "' + word + '" is drawn (the case under test), saw ' + JSON.stringify(r.seen.map((x) => x.word + ' ' + x.plateW)));
       assert.deepStrictEqual(r.out.filter((o) => o.includes('"' + word + '"')), [], 'issue 2206: ' + tag + ': the status word "' + word + '" is whole and inside the content box');
       if (!MUT && narrow && helpers === 3 && word0 === 'Coffee break') await H.shot(path.join(OUT, `102-arcade-narrow-coffee-break-${w}x${h}.png`), { prep: 'calm', settle: true, tag: '102-arcade', what: 'narrow-coffee-break' }); /* a picture of the case, looked at in the PR */
-      rows.push({ word, plates: [...new Set(m.map((x) => x.plateW))].join('/'), cbox: Math.min(...m.map((x) => x.cbox)), room: Math.min(...m.map((x) => x.room)), helped: m.some((x) => x.helped) });
+      const rooms = m.map((x, i) => (MUT === 'nanroom' && word0 === 'Working' && i === 0 ? NaN : x.room)); /* ARCADE_MUTANT=nanroom (test only): one plate's room is NaN; must fail at "a finite number" */
+      rows.push({ word, plates: [...new Set(m.map((x) => x.plateW))].join('/'), cbox: Math.min(...m.map((x) => x.cbox)), room: Math.min(...rooms), finite: rooms.every(Number.isFinite), helped: m.some((x) => x.helped) });
     }
     console.log('[102-arcade] word rooms', tag, JSON.stringify(rows));
-    const tight = rows.filter((x) => x.room < NARROW_ROOM);
+    assert.deepStrictEqual(rows.filter((x) => !x.finite), [], 'issue 2206: ' + tag + ': every plate\'s room is a finite number for every word (a NaN or a missing room must not pass the floor)');
+    const tight = rows.filter((x) => !(Number.isFinite(x.room) && x.room >= NARROW_ROOM));
     assert.deepStrictEqual(tight, [], 'issue 2206: ' + tag + ': every status word keeps at least ' + NARROW_ROOM + ' px of room to the content box (measured [word, plate width, content box, room]): ' + JSON.stringify(rows.map((x) => [x.word, x.plates, x.cbox, x.room])));
     return rows;
   };
   const wordCases = async (w, h) => {
     const listed = WORDS.map((x) => x[0]).sort();
     assert.deepStrictEqual(statusWordsOfSource(), listed, 'issue 2206: STATUS_WORDS: the words app.js can put on a plate are exactly the ones this driver measures (a word added there needs a row in WORDS, so its room is measured)');
-    if (w < 1280) return; /* a window of 1100 px is the narrow cabinet's numbers again (every plate 122 px): measured at the two sizes of the matrix */
     await wordRooms(w + 'x' + h + ' narrow 122 px, pencil, a failed helper (+3!)', w, h, 24, 3, { narrow: true });
+    if (w < 1280) return; /* a window of 1100 px has the one narrow case above (every plate 122 px, no wide plate) */
     await wordRooms(w + 'x' + h + ' narrow 122 px, pencil, no helpers', w, h, 24, 0, { narrow: true });
-    await wordRooms(w + 'x' + h + ' wide plates, 15 agents', w, h, 15, 3, { narrow: false });
-    await wordRooms(w + 'x' + h + ' wider plates, 3 agents', w, h, 3, 3, { narrow: false }); /* fewer agents, bigger cabinets: the widest plate the layout draws here */
+    for (const n of [15, 8, 4, 3]) await wordRooms(w + 'x' + h + ' wide plates, ' + n + ' agents', w, h, n, 3, { narrow: false }); /* every scene the layout draws between the narrow cabinet and the fewest agents */
   };
   /* the narrow cases at one window size (the narrow cabinet: 24 agents, no strip, plate 122 px) */
   const narrowCases = async (w, h) => {
