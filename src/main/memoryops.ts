@@ -186,7 +186,7 @@ export class MemoryOps {
     try { path = this.shown(folder); } catch { path = folder; } // a throwing `ctx()` must not escape: the status says it could not be checked (T008 round 3)
     if (!st.memoryOn) return { on: false, path, state: 'off', keepInGit }; // off: the folder is not looked at (FR-001)
     let r;
-    try { r = this.check(folder); } catch { return { on: false, path, state: 'refused', reason: 'It could not be checked.', keepInGit }; }
+    try { r = this.check(folder); } catch { return { on: false, path, state: 'refused', reason: `The folder ${path} could not be checked.`, keepInGit }; }
     if (r.ok) return { on: true, path, state: 'on', keepInGit };
     const notFound: MemoryRefusal[] = ['unreadable', 'not-folder'];
     return { on: false, path, state: notFound.includes(r.reason) ? 'notFound' : 'refused', reason: this.said(r), keepInGit };
