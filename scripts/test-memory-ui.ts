@@ -17,7 +17,8 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   noAllowAll: ['memory', "<p class=\"scr-note\">${esc(WORDS.allowAll)}</p>", ''],
   refusedNoReason: ['memory', "'Refused: '+(why||'this folder cannot be used')+' ('+where+') The memory is off.'", "'Refused. The memory is off.'"],
   noAsk: ['memory', "if(want&&!(await ask(st.path,null))){busy=false;paint('memSw');return;}", ''],
-  shownTrue: ['memory', 'function shown(){return !!(X&&X.sim);}', 'function shown(){return true;}'],
+  shownSimOnly: ['memory', 'function shown(){return !!X;}', 'function shown(){return !!(X&&X.sim);}'],
+  shownBeforeInit: ['memory', 'function shown(){return !!X;}', 'function shown(){return true;}'],
   refusedPickDialog: ['memory', "if(pk.ok===false){say(failText(pk),pk);busy=false;paint('memChoose');return;}", ''],
   applyPath: ['memory', 'memoryApply(pk.token)', 'memoryApply(pk.path)'],
   roleStatusBack: ['memory', 'id="memStatus"></p>', 'id="memStatus" role="status"></p>'],
@@ -151,14 +152,14 @@ function fakeBox(): { box: unknown; els: Record<string, El>; html: () => string 
 }
 const flush = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 type Rec = { pick: number; apply: unknown[][]; setOn: boolean[]; stop: number; announced: string[]; listeners: Set<(v: unknown) => void>; subscribed: number };
-async function run(status: unknown, remote: unknown, answer: string | null, pick?: unknown, o?: { slow?: boolean }) {
+async function run(status: unknown, remote: unknown, answer: string | null, pick?: unknown, o?: { slow?: boolean; sim?: boolean }) {
   const asked: Array<{ title: string; buttons: Array<{ label: string }>; lines: string[]; body: string; bodyPath?: { label: string } }> = [];
   const calls: string[] = [];
   const rec: Rec = { pick: 0, apply: [], setOn: [], stop: 0, announced: [], listeners: new Set(), subscribed: 0 };
   const f = fakeBox();
   const wait = (): Promise<void> => (o && o.slow ? new Promise((r) => setTimeout(r, 15)) : Promise.resolve());
   M.init({
-    ...BASE, announce: (t: string) => { rec.announced.push(t); },
+    ...BASE, sim: o && o.sim !== undefined ? o.sim : BASE.sim, announce: (t: string) => { rec.announced.push(t); },
     askDialog: async (x: { title: string; buttons: Array<{ label: string }>; lines: string[]; body: string; bodyPath?: { label: string } }) => { asked.push(x); return { value: answer }; },
     bridge: {
       memoryStatus: async () => status,
@@ -188,7 +189,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   }
   // renders every element
   let r = await run({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }, { kind: 'none' }, 'ok');
-  ok(M.shown(), 'shown with sim');
+  ok(M.shown(), 'shown with the simulator');
   for (const id of ['memChoose', 'memStop', 'memSw', 'memStatus']) ok(r.els[id], id + ' is rendered');
   ok(/aria-checked="true"/.test(r.html()), 'the switch is on'); ok(!r.els.memStop.disabled, 'Stop using enabled with a folder');
   ok(r.html().includes('An agent in Allow all can also change files') && r.html().includes('Running sessions keep it until they restart') && r.html().includes('Read-only stays read-only'), 'the fixed sentences are in the section');
@@ -299,9 +300,15 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   ok(/DurbarMemory\.init\(\{bridge,sim:!!SIM,/.test(SRC.app), 'app.js: sim is !!SIM');
   ok(/unhide:t=>window\.DurbarRedact\.unhide\(t\)/.test(SRC.app), 'app.js: the shared unhide is passed in');
   ok(/html\[data-world="retro"\] \.swt:not\(\.on\)\{border-color:var\(--line-ctl\)\}/.test(SRC.css), 'screens.css: the Retro off switch has the 3:1 edge');
-  // the simulator gate
-  M.init({ bridge: {}, sim: false, esc: String }); ok(!M.shown(), 'not shown without the simulator');
+  // T619: the gate is "initialised", not "simulator": the real app shows the section too
+  M.init({ bridge: {}, sim: false, esc: String }); ok(M.shown(), 'T619: shown without the simulator (the real app)');
+  M.init({ bridge: {}, sim: true, esc: String }); ok(M.shown(), 'T619: shown with the simulator');
   M.init(null); ok(!M.shown(), 'not shown before init');
+  { // the real window's wiring: no `sim` flag at all, the bridge has memoryStatus -> the mounted section paints
+    M.init({ bridge: { memoryStatus: async () => ({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }) }, esc: String });
+    const rr = await run({ on: true, path: '~/notes/brain', state: 'on', keepInGit: false }, { kind: 'none' }, 'ok', { sim: false });
+    ok(rr.els.memStatus && /^On/.test(rr.els.memStatus.textContent), 'T619: the section mounts and shows On with sim false');
+  }
   // a path with markup is text, never HTML
   r = await run({ on: false, path: '~/<img src=x onerror=y>', state: 'off', keepInGit: false }, null, null);
   ok(!r.html().includes('<img'), 'the path is set as text');

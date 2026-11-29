@@ -324,6 +324,7 @@ const NOT_IN_SUITE = {
   'check-rename': 'npm run check:rename, about 140 s (spec 059, issue #372: rename a session, every kind and level, both sizes); check-rename-inline in DRIVERS covers the in-place rename on every surface',
   'check-office-overlap': 'run by `npm run check:office` and by check-parallel.js (the Office layout job and its Real office and arcade variants, OFFICE_VIEW/OFFICE_WORLD): it needs those environment variables and measures every layout, so it is not a one-driver suite entry (spec 102 issue #1632 added a tooltip assert)',
   'check-118-update-session': 'not a window driver: a bare Electron main process (no app window, no simulator) with a recording proxy, Linux only, proving spec 118 T507 (the update session); run by hand through el.sh as its header says',
+  'check-116-real-settings': 'spec 116 T619: Linux under xvfb only, its own launcher (`npm run check:116-real`, `-- --mutants`): it seeds the temp userData the real app reads at startup, picks its own display and HOME and runs two dist-copy mutants, so it is not a one-driver suite entry (the app is the real one, no simulator)',
   'check-perf': 'npm run check:perf measures frame times and DOM growth under load; its limits depend on the machine, so it is a local check, not a gate on shared runners',
 };
 
