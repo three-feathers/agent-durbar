@@ -110,11 +110,11 @@ module.exports = async (ctx) => {
           assert.ok(await until(`/^On\\./.test(document.getElementById('memStatus').textContent)`), `${world} ${w} ${seed}: after Choose and confirm the status is On, not the seed`);
         }
       }
-      // the off switch's edge against its card (WCAG 1.4.11, 3:1): Retro asserted (the fix of this review), every world printed
+      // the off switch's edge against its card (WCAG 1.4.11, 3:1): asserted in every world (spec 070 delta 2026-11-29, issue 2175)
       await open(w, h, { ...base }, world);
       const cr = await js(`(()=>{const c=document.createElement('canvas').getContext('2d');const rgb=s=>{c.fillStyle='#000';c.fillStyle=s;c.fillRect(0,0,1,1);const d=c.getImageData(0,0,1,1).data;return [d[0],d[1],d[2]];};const L=a=>{const f=v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)};return 0.2126*f(a[0])+0.7152*f(a[1])+0.0722*f(a[2]);};const k=(a,b)=>{const x=L(a),y=L(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);};const sw=document.getElementById('memSw');let card=sw.parentElement;while(card&&/rgba\\(0, 0, 0, 0\\)|transparent/.test(getComputedStyle(card).backgroundColor))card=card.parentElement;return {edge:k(rgb(getComputedStyle(sw).borderTopColor),rgb(getComputedStyle(card).backgroundColor)),knob:k(rgb(getComputedStyle(sw.querySelector('i')).backgroundColor),rgb(getComputedStyle(sw).backgroundColor))};})()`);
       console.log(`[116] off switch ${world} ${w}x${h}: edge vs card ${cr.edge.toFixed(2)}:1, knob vs track ${cr.knob.toFixed(2)}:1`);
-      if (world === 'retro') assert.ok(cr.edge >= 3 && cr.knob >= 3, `retro: the off switch needs 3:1 (edge ${cr.edge}, knob ${cr.knob})`);
+      assert.ok(cr.edge >= 3 && cr.knob >= 3, `${world}: the off switch needs 3:1 (edge ${cr.edge}, knob ${cr.knob})`);
       // a remote: the line is in the confirmation
       await open(w, h, { ...base, simmemory: 'remote' }, world);
       await js(`document.getElementById('memChoose').focus();true`); await H.key('Enter');
