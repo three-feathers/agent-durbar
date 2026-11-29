@@ -1,1 +1,1 @@
-- **A password in a network path is hidden** (spec 012, issue #2120): `\\\\user:password@host\\share` now shows `[redacted]` in place of the password, on screen and in outbound text; the server and folders stay readable. A password holding a quote or a backslash can still show in part.
+- **A password in a network path is hidden** (spec 012, issue #2120): `\\user:password@host\share` now shows `[redacted]` in place of the password, on screen and in outbound text; the server and folders stay readable. A password holding a quote or a backslash can still show in part.
