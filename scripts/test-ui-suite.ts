@@ -426,9 +426,23 @@ const GEO_PINS: Array<[RegExp, string]> = [
   [/typeof window\.__durbarSimUi\.paint==='function'/, 'the driver hook check reads the paint hook (spec 035 FR-414 (b))'],
   [/document\.head\.appendChild\(st\);\r?\n  \}\r?\n  redraw\(\);[^\r\n]*\r?\n  const out = \{\};/, 'measure lays the page out again in the neutral font before it measures (spec 035 FR-414 (b))'],
   [/await ctx\.js\(`\(\$\{measure\.toString\(\)\}\)\(null, true\)`\);\r?\n    const more = /, 'the +N more chip is looked for in the neutral font (spec 035 FR-414 (b))'],
+  /* issue 1979: the refit and the stale-fit step that proves it (a late display font once left the cost hidden on the theme page only) */
+  [/u\.paint\(\); u\.settleNow\(\);\r?\n    if \(window\.DurbarFit\) window\.DurbarFit\(\);/, 'the relayout in the neutral font refits every room header (issue 1979)'],
+  [/t = await snap\(theme, sim, w, h, true\)/, 'the theme page is fitted in a hostile font before it is measured (issue 1979)'],
+  [/if \(stale\) await staleFit\([^\r\n]*\);\r?\n    let base = /, 'the stale fit comes right before the first measure (issue 1979)'],
 ];
 for (const [ends, src] of [['as checked out', geo], ['LF', geo.replace(/\r\n/g, '\n')], ['CRLF', geo.replace(/\r?\n/g, '\r\n')]] as const) {
   for (const [re, what] of GEO_PINS) assert.ok(re.test(src), `check-theme-geometry: ${what} [${ends} line ends]`);
+}
+// issue 1979, mutants: a driver that no longer refits (or no longer goes stale first) must be refused by the pins, with their assert text; a mutation that changes nothing stops the test
+for (const [name, from, to, pin] of [
+  ['no refit in measure', /\r?\n    if \(window\.DurbarFit\) window\.DurbarFit\(\);/, '', 'refits every room header'],
+  ['no stale fit', /snap\(theme, sim, w, h, true\)/, 'snap(theme, sim, w, h)', 'hostile font'],
+] as const) {
+  const mutated = geo.replace(from, to);
+  assert.notStrictEqual(mutated, geo, `mutation did not apply: ${name}`);
+  const refused = GEO_PINS.filter(([re]) => !re.test(mutated)).map(([, what]) => what);
+  assert.ok(refused.some((w) => w.includes(pin)), `check-theme-geometry mutant "${name}" was not refused: ${pin}`);
 }
 // review of FR-414: every "spec 035 FR-n (delta d)" pointer in the check names an FR that delta d of spec 035 really holds
 {
