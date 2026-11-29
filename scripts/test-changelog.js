@@ -837,7 +837,7 @@ assert.ok(cl.parseFragment('- x <!-- hidden -->\n').errors.some((e) => /HTML com
   assert.strictEqual(typeof site.landingBullet, 'function');
 }
 
-// spec 008 FR-482 (issue #2127): a fragment marked "Security: yes" leads the CHANGELOG section and the release notes; the rest keeps file-name order
+// spec 008 FR-486 (issue #2127): a fragment marked "Security: yes" leads the CHANGELOG section and the release notes; the rest keeps file-name order
 {
   const sc = { scenes: ['crews'] };
   const f = cl.parseFragment('- **Fix** (spec 120): masked.\n  Security: yes\n  Highlight: **Fix**.\n', sc);
