@@ -84,7 +84,7 @@ for (const platform of ['win32', 'linux', 'darwin'] as NodeJS.Platform[]) {
 }
 
 // source mutants: each store must write through the helper. `usesHelper` is the check; the mutant stops using it and must be caught with the intended text.
-const STORES: string[] = []; // grows with each store moved (T627-T631)
+const STORES: string[] = ['schedules']; // grows with each store moved (T627-T631)
 const usesHelper = (name: string, src: string): void => {
   assert.ok(/from '\.\/atomicwrite'/.test(src) && /\batomicWriteSync\(/.test(src), `${name} no longer writes through atomicWriteSync`);
   assert.ok(!/\brenameSync\(\s*tmp\b/.test(src), `${name} still renames its own temp file`);
@@ -101,7 +101,7 @@ for (const name of STORES) {
     usesHelper(name, text);
     const m1 = mutate(`${name}: call dropped`, text, /\batomicWriteSync\(/g, 'legacyWrite(');
     assert.throws(() => usesHelper(name, m1), new RegExp(`${name} no longer writes through atomicWriteSync`)); n++;
-    const m2 = mutate(`${name}: own rename back`, text, /\batomicWriteSync\(/, 'fs.renameSync(tmp, file); void(');
+    const m2 = mutate(`${name}: own rename back`, text, /\batomicWriteSync\(/, 'fs.renameSync(tmp, file); atomicWriteSync(');
     assert.throws(() => usesHelper(name, m2), new RegExp(`${name} still renames its own temp file`)); n++;
   }
 }

@@ -539,8 +539,8 @@ async function main(): Promise<void> {
     const spy: SaveIo = { platform: 'linux', pause: () => undefined, fs: { existsSync: fs.existsSync, openSync: ((f: string, ...r: unknown[]) => { seen.push(f); return (fs.openSync as (...a: unknown[]) => number)(f, ...r); }) as typeof fs.openSync, writeSync: fs.writeSync, closeSync: fs.closeSync, rmSync: fs.rmSync,
       fsyncSync: ((fd: number) => { order.push('fsync'); fs.fsyncSync(fd); }) as typeof fs.fsyncSync, renameSync: ((a: string, b: string) => { order.push('rename'); fs.renameSync(a, b); }) as typeof fs.renameSync } };
     assert.strictEqual(saveSchedules(file, doc, spy), true);
-    assert.deepStrictEqual(order, ['fsync', 'rename'], 'fsync before the rename');
-    assert.deepStrictEqual(seen, [TMP(file)], 'the temp file is named with the process id');
+    assert.deepStrictEqual(order, ['fsync', 'rename', 'fsync'], 'fsync before the rename, then the folder is flushed (spec 060 FR-482, #1620)');
+    assert.deepStrictEqual(seen, [TMP(file), dir], 'the temp file is named with the process id; the folder is opened to flush it');
     assert.ok(TMP(file).includes(`.${process.pid}.`));
     // an fsync that fails is only best effort
     const noSync: SaveIo = { ...spy, fs: { ...spy.fs, fsyncSync: (() => { throw new Error('EINVAL'); }) as typeof fs.fsyncSync } };
