@@ -568,7 +568,11 @@ export interface TransportInput {
   handlers: TransportHandlers;
 }
 /** May be async (the SDK transport loads its package first). */
-export type TransportFactory = (o: TransportInput) => ClaudeTransport | Promise<ClaudeTransport>;
+/**
+ * `kindFor` (spec 012 FR-491, review of PR 2214): a factory that can build either transport says which one the next launch gets, before
+ * anything is written or spawned. Without it the launch is treated as a CLI launch (every FR-179 gate applies).
+ */
+export type TransportFactory = ((o: TransportInput) => ClaudeTransport | Promise<ClaudeTransport>) & { kindFor?: () => Promise<ClaudeTransport['kind']> };
 
 /** The CLI transport (FR-111). */
 /** Spec 012 FR-159: the entrypoint Claude records for the chat sessions Durbar starts (not an SDK value, so `claude --resume` lists them). */
@@ -1636,16 +1640,18 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(claudeNameOk(s.pendingName) ? { name: s.pendingName } : {}),
       ...(claudeForwardsSubagentText((await this.sandboxFactsNow()).version) ? { forwardSubagentText: true } : {}), // spec 015 FR-016
     };
-    // spec 012 FR-179: content that needs a file flag this Claude Code lacks is never sent on the command line instead (CLI transport
-    // only: the SDK transport does not use these files)
-    const refusal = this.deps.sdkTransport ? undefined : claudeLaunchFilesRefusal((await this.sandboxFactsNow()).version, launch);
+    // spec 012 FR-179: content that needs a file flag this Claude Code lacks is never sent on the command line instead; FR-491: the SDK
+    // transport passes the CLAUDE.md text as the same prompt file and no agent profile, so only that gate applies to it. Which transport
+    // is decided by the one the factory will really build (`kindFor`), never by the developer flag: with the SDK missing it is the CLI
+    const make = this.deps.makeTransport ?? cliTransportFactory;
+    const kind = make.kindFor ? await make.kindFor() : 'cli';
+    const refusal = claudeLaunchFilesRefusal((await this.sandboxFactsNow()).version, kind === 'sdk' ? { appendSystemPrompt: launch.appendSystemPrompt } : launch);
     if (refusal) throw new ShownError(refusal);
     const handlers: TransportHandlers = {
       message: (m) => this.onMessage(s, m),
       control: (req) => this.onControl(s, req),
       exit: (info) => this.onExit(s, info),
     };
-    const make = this.deps.makeTransport ?? cliTransportFactory;
     s.initSeen = false;
     s.mapper.reset();
     // spec 012 FR-159 (real, 2.1.304): a `-p` session is recorded as entrypoint `sdk-cli`, which `claude --resume`'s picker leaves out;

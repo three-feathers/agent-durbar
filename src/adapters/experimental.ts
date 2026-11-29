@@ -17,10 +17,13 @@ import type { SdkModule } from './claudeSdk';
 export function claudeTransportFor(dev: Readonly<Record<string, string | undefined>>, load: () => Promise<SdkModule | undefined> = loadSdk): TransportFactory {
   if (dev.DURBAR_CLAUDE_TRANSPORT !== 'sdk') return cliTransportFactory;
   let sdk: Promise<SdkModule | undefined> | undefined;
-  return async (o) => {
+  const f: TransportFactory = async (o) => {
     const m = await (sdk ??= load());
     return m ? createSdkTransport(m, o) : cliTransportFactory(o);
   };
+  // spec 012 FR-491 (review of PR 2214): the adapter's FR-179 gate asks which transport this factory will build (same cached load)
+  f.kindFor = async () => ((await (sdk ??= load())) ? 'sdk' : 'cli');
+  return f;
 }
 
 /** FR-135/FR-145: the harnesses offered next to Copilot, always registered (`dev` only picks Claude's transport); detection decides what is ready. */
