@@ -322,3 +322,4 @@ test:prready
 test:pencilpark
 test:arcade-wall-signs
 test:force-blur
+test:gitretry
