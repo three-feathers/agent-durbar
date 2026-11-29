@@ -2675,3 +2675,27 @@ Of the focus-sensitive drivers listed in issue #2167, this one "never asks for t
 - `[KNOWN GAP]` Windows itself (the condition is forced on Linux; the proof is the retry count of the Windows shards after the merge).
 
 **Numbers:** T607 only; no new FR or Q.
+
+## Changes 2026-11-29: the Windows and Linux CI numbers of the strips (#1625) and of the narrow plate's word (#1626), read from the CI logs; strip heights asserted (T625; no new FR)
+
+Measurement and one driver assert: no product change. **Source:** the per-driver logs that the `UI on three OSes` jobs upload in their `ui-shots-*` artifacts (run 46238138669 on `main`, 2026-11-29, all drivers green on `ubuntu-latest` and `windows-latest`, simulator, Retro arcade, 15 agents). The numbers were in those logs since #1738 and the strips' case, and no spec or issue had read them; the Windows rows below are the first Windows numbers. Re-derived from the raw log lines with a small parser (the logs cut a line near 2000 characters, so fields were read with a pattern, not as JSON).
+
+**Strips ([FR-229](spec.md), FR-293), `shots-058-mcp-launch retro strips`, both OSes, identical:** restore 31 px, crash 31 px, follow 31 px, away 36 px. 1440x900: floor 821 px (one strip), 816 px (away), 785 px (away+follow, restore+away), `scrollHeight` equal to `clientHeight`, no lend. 1280x800: floor 721, 716, and 685 px with the lend taken for away+follow and restore+away (hall 685 px); `scroll` false. So the Windows strip is **not** a pixel taller than Linux's (and macOS's) 31 px, and the Windows runs scroll in none of the six scenes at either size. `shots-102-strips` (restore, away, crash, follow, MCP with a two- and four-line text, the filter note, three and five strips) passed on the Windows shard too. The Linux box that wrote this (Noto Sans as `system-ui`) printed the same 821/816/785 and 721/716/685.
+
+**Narrow plate ([FR-311](spec.md), FR-312), `shots-102-arcade`, "Limit reached" at 10.5 px, content box 99 px, padding 3 and 18 px, `+N!` whole, 1440x900, 1280x800 and 1100x800 all the same:** (room = the content box less the `+N!` less what the word needs; a failed helper and a pencil)
+
+| Font (what `system-ui` resolves to) | word | room, failed helper | room, no failed helper | room, no pencil (box 106 px) |
+|---|---|---|---|---|
+| Segoe UI, Windows CI | 62.5 px (canvas 62.46) | 20.703 px | 23.688 px | 27.703 px |
+| DejaVu Sans, Linux CI (the log's own "narrow plate font" line names it: 71.91 drawn, nearest DejaVu Sans, off by 0.01) | 71.9 px | 7.391 px | 11.609 px | 14.391 px |
+| Noto Sans, this Linux machine | 67.1 px | 17.047 px | 19.875 px | 24.047 px |
+| DejaVu Sans forced here (`ARCADE_FONT=wide`) | 71.9 px | 7.391 px | 11.609 px | 14.391 px |
+| Verdana forced on Windows CI (`ARCADE_FONT=wide`) | 71.6 px | 7.969 px | 12.109 px | 14.969 px |
+
+The room is above the 3 px floor in every font, and the word is whole (no ellipsis) everywhere. The Linux CI font is DejaVu Sans, the widest of the fonts tried, so 7.391 px is the least room any CI runner gives; it matches the number the coordinator and the author's Mac printed earlier, and it is now measured on Linux hardware too (this machine, forced). Segoe UI is narrower than Verdana and DejaVu, so Windows is not the tight case. Pictures of the narrow-plate scene read at 1440x900 and 1280x800 in the forced DejaVu run: the word and `+3!` sit whole in every narrow plate (those pictures have more than 15 agents on purpose and scroll; they are the plates' case, not the no-scroll scene).
+
+**Change (driver only):** `shots-058-mcp-launch` (`DRIVER_WORLD=retro DRIVER_CASE=strips`) now also asserts each strip's height against the measured one (`STRIP_MAX`: restore, crash and follow 31 px, away 36 px), so a strip a pixel taller on any OS names itself instead of waiting for the scroll rule. Mutant `STRIPS_MUTANT=taller` (a runtime style of 1 px more bottom padding on the four strips; the driver code path, so there is no text to patch and no CRLF case) fails loudly at "arcade restore strip 1440x900: the restore strip is 32 px, taller than the 31 px measured on Linux and Windows CI". `sim:` the unmutated case passes on Linux (25 s).
+
+**Still `[KNOWN GAP]`, owned by issue #1625 (kept open):** a screen reader on the strip bar (the markup is read only; the accessibility tree was walked on a Mac in #1906, VoiceOver itself not run: the owner's walk, decided 2026-11-19), and the Windows hand check the owner asked for. **Still open from #1626:** the other status words on the narrow plate ("Coffee break" is not drawn there) and a plate wider than 146 px were not measured by anyone; the issue's own question (Segoe UI and the Linux CI font, is the room at least 3 px) is answered above. macOS was not rerun for this delta (its numbers are in the 2026-11-14 and 2026-11-23 entries).
+
+**Numbers:** T625 only; no new FR or Q.
