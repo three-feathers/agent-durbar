@@ -9,6 +9,7 @@ test:rendersyntax
 test:perfrecord
 test:permissions
 test:attachments
+test:atomicwrite
 test:vscode
 test:runtime-core
 test:runtime-redact
