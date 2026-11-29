@@ -373,17 +373,20 @@ ok('hash checked again right before the rename (review 6 on #489): a rewrite dur
   fs.writeFileSync(f, '{"a":1}\n');
   // the real module object (the `import * as` namespace has getters only; mcpglobalio's namespace reads through to this one)
   // eslint-disable-next-line @typescript-eslint/no-require-imports
-  const nodeFs = require('fs') as { writeFileSync: typeof fs.writeFileSync };
+  const nodeFs = require('fs') as { writeFileSync: typeof fs.writeFileSync; fsyncSync: typeof fs.fsyncSync };
   const real = nodeFs.writeFileSync;
-  nodeFs.writeFileSync = ((file: fs.PathOrFileDescriptor, data: string | NodeJS.ArrayBufferView, opts?: fs.WriteFileOptions) => {
-    real(file, data, opts);
-    if (String(file).endsWith('.durbar-tmp')) real(f, '{"a":1,"firstStartTime":"now"}\n'); // the agent app rewrites its file meanwhile
-  }) as typeof fs.writeFileSync;
+  const realSync = nodeFs.fsyncSync;
+  let rewritten = false;
+  // spec 060 FR-482: the shared helper writes the temp file through open/write/fsync; the app rewrites its file right after that fsync, before the rename
+  nodeFs.fsyncSync = ((fd: number) => {
+    realSync(fd);
+    if (!rewritten) { rewritten = true; real(f, '{"a":1,"firstStartTime":"now"}\n'); } // the agent app rewrites its file meanwhile
+  }) as typeof fs.fsyncSync;
   let w: ReturnType<typeof backupAndWrite>;
   try {
     w = backupAndWrite(f, '{"a":2}\n', textHash('{"a":1}\n'), Date.now());
   } finally {
-    nodeFs.writeFileSync = real;
+    nodeFs.fsyncSync = realSync;
   }
   assert.ok(!w.ok && /changed while/.test(w.error), JSON.stringify(w));
   assert.strictEqual(fs.readFileSync(f, 'utf8'), '{"a":1,"firstStartTime":"now"}\n', 'the app\'s own write is kept');

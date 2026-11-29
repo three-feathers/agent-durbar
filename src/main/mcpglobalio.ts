@@ -7,6 +7,7 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteSync, nodeAtomicIo } from './atomicwrite';
 import { NAME_RE, claudeOAuthOf, validateInput } from '../shared/mcp';
 import type { McpServerSpec } from '../shared/mcp';
 import type { GlobalApp, GlobalApplyItem, GlobalDiff, GlobalDiffItem, GlobalApplyResult, GlobalAppState, GlobalPreview, GlobalPreviewItem, GlobalSecretMode, GlobalState } from '../shared/api';
@@ -127,32 +128,20 @@ export function backupAndWrite(link: string, text: string, expect: string, now: 
   } catch {
     return { ok: false, error: 'Could not make a backup, so nothing was written.' };
   }
-  const tmp = `${file}.durbar-tmp`;
-  const drop = (): void => {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* nothing to clean */
-    }
-  };
+  // the shared helper (spec 060 FR-482) writes `<file>.durbar-tmp` new (`wx`, the file's own owner-only mode, set exactly) and renames it;
+  // right before the rename, narrow the window in which the agent app itself rewrites the file (Claude Code rewrites ~/.claude.json) between review and rename
+  const changed = new Error('changed');
   try {
-    drop(); // a stale temporary file would keep its own mode: always create a new one (`wx`) with the owner-only mode
-    fs.writeFileSync(tmp, text, { mode, flag: 'wx' });
-    if (process.platform !== 'win32') fs.chmodSync(tmp, mode); // the umask may have taken bits away; never adds group or other
-  } catch {
-    drop();
-    return { ok: false, error: 'Could not write the file; it was left as it was.' };
-  }
-  // narrow the window in which the agent app itself rewrites the file (Claude Code rewrites ~/.claude.json) between review and rename
-  const again = readFileSafe(file);
-  if (!again.ok || textHash(again.text) !== expect) {
-    drop();
-    return { ok: false, error: 'The file changed while it was being written. Nothing was written; review again.' };
-  }
-  try {
-    fs.renameSync(tmp, file);
-  } catch {
-    drop();
+    atomicWriteSync(file, text, nodeAtomicIo(fs), {
+      tmp: `${file}.durbar-tmp`,
+      mode,
+      beforeRename: () => {
+        const again = readFileSafe(file);
+        if (!again.ok || textHash(again.text) !== expect) throw changed;
+      },
+    });
+  } catch (e) {
+    if (e === changed) return { ok: false, error: 'The file changed while it was being written. Nothing was written; review again.' };
     return { ok: false, error: 'Could not write the file; it was left as it was.' };
   }
   pruneBackups(file);
