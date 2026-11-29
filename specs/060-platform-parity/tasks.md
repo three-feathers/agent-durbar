@@ -20,4 +20,4 @@
 - [x] T630 `mcpstore.ts`, `foldersetupstore.ts` write through the helper [FR-482]
 - [x] T631 `activitystore.ts`, `crashmarker.ts` write through the helper [FR-482]
 - [x] T632 Docs: spec 111 KNOWN GAP text updated (the agent-notes budget is full: no line added) [FR-482]
-- [ ] T633 Move the other temp-and-rename stores onto `atomicWriteSync` (list in FR-482), one small PR each [FR-482]
+- [ ] T633 Move the other temp-and-rename stores onto `atomicWriteSync` (list in FR-482, now with `mcp/auth.ts` and `profilefiles.ts`), one small PR each [FR-482]
