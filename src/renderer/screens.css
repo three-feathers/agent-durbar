@@ -553,7 +553,7 @@ body.has-bridge #topBtns{display:flex}
 .thpick[aria-disabled=true]{cursor:default}
 .orgrows{list-style:none;margin:0;padding:0}.orgrow{padding:6px 0;border-top:1px solid var(--line);display:flex;flex-direction:column;align-items:flex-start;gap:2px;font-size:var(--t3-size,12px)}.orgrow small{font-size:11px;color:var(--muted,inherit);overflow-wrap:anywhere}.orgrow small.warn{color:var(--amber-ink)}.orgrow ul{margin:2px 0 0;padding-left:18px}
 
-@media (forced-colors:active){.swt{border-color:ButtonText;forced-color-adjust:none;background:Canvas}.swt i{background:ButtonText;box-shadow:none}.swt.on{background:Highlight;border-color:Highlight}.swt.on i{background:HighlightText}} /* on and off differ by the knob's place and by colour: both survive */
+@media (forced-colors:active){.swt{border-color:ButtonText;forced-color-adjust:none;background:Canvas}.swt:not(.on){border-color:ButtonText}.swt i{background:ButtonText;box-shadow:none}.swt.on{background:Highlight;border-color:Highlight}.swt.on i{background:HighlightText}} /* on and off differ by the knob's place and by colour: both survive */
 
 /* Settings section list (spec 052 FR-226, T219): the list of sections beside the page, in every world (the screen is shared). Wide: a column on the
    left of the centred page; narrow (the screen under 760px): a row above it that scrolls sideways. Text is the 12px of --t4-size, over the 10.5px floor. */
