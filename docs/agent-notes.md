@@ -28,7 +28,6 @@ Each entry: **what** (bold), why, how to apply, evidence (`real:`, `read:`, `tes
 
 ## Tests and timing
 
-- **A store write goes through `atomicWriteSync` (`src/main/atomicwrite.ts`, spec 060 FR-482), not a new temp-and-rename copy.** A test that must interrupt a write hooks `fsyncSync` (it runs after the temp file is written, before the rename), not `writeFileSync`; a store keeps its own temp name only where a cleanup reads it.
 - **Timing checks: measure CPU time, not wall time.** Use `process.cpuUsage()` (`cpuMs` in `test-redact.ts`), two sizes 8x apart, minimum of interleaved runs, a loose wall-time backstop and a 20 ms floor (Windows ticks are 15.6 ms). In a worker use `process.threadCpuUsage()` (Node 22+, not 20.19). Prove it with a quadratic mutant (spec 041 T068, PR #527).
 - **Time the app, not the machine, under load**: let the app `performance.mark`/`measure` its work and on Linux subtract the renderer's run-queue wait (field 2 of `/proc/<pid>/schedstat`); a calibration loop did not see the load (#454, `real:`).
 - **A test whose promise never settles exits 0 silently** (also with an `unref`'d timer): race a hang-prone call with a short timer, assert the value, set `process.exitCode = 1` until the success line, and print a final OK line (PRs #473, #631, spec 081).
