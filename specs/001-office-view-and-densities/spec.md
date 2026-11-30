@@ -982,4 +982,3 @@ T181's Mac run above has no idle CPU row; that run's idle CPU rows are in spec 0
 ## Changes 2026-11-30 (pointer): the Boss minimum gives down to 192 px while a place name is short (issue #2233; amends FR-039's Boss minimum; no new FR; T661 in spec 102)
 
 The Boss minimum of this spec (194 px, or three short-name entries and 32 px of padding, `bossMin`; the delta 2026-11-23 and the one of 2026-11-24 above) is kept, with one exception that spec 102 decides (FR-495, delta 2026-11-30 (later)): while a place's name is still short of its width (`lobbyFit`'s `extra` > 0, the ask of issue #2078), the Boss gives down to `BOSS_GIVE` = 192 px, below three wide entries (a wide theme's 57 px entries make `bossMin` 203): it then shows two entries and its "+N". With nothing short the Boss keeps `bossMin`. Nothing else of this spec's lobby rules changes; no new FR.
-
