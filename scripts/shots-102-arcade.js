@@ -628,15 +628,19 @@ const run = async (ctx, reqs) => {
     const stop = () => js(`(()=>{const e=document.activeElement;if(!e)return null;return {plate:e.classList.contains('ro-plate')?e.dataset.id:null,ren:e.dataset&&e.dataset.ren||null}})()`);
     const visited = [after.tab[0]], bad = [];
     let prev = { plate: after.tab[0], ren: null };
+    /* issue 2220: the cause of the one failure on a loaded machine is not known (58 runs here, idle and under a 6-process busy loop, load up to 9, did not repeat it): each press leaves one line in a trail, printed with the failure only,
+       so the next one shows what held the focus (a plate, a pencil, something else, nothing), whether the window had focus, and at what ms into the walk */
+    const trail = [], tw0 = Date.now();
+    const why = () => ' | trail (press: ms, focus owner, window focus): ' + trail.slice(-14).join('; ') + ' | the window has focus now: ' + wc.isFocused();
     for (let i = 0; i < 160; i++) {
       wc.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' }); wc.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' }); await ctx.sleep(40);
-      const s = await stop(); if (!s) continue;
+      const s = await stop(); trail.push(i + ': ' + (Date.now() - tw0) + ' ms, ' + (s ? (s.plate || (s.ren ? 'pencil of ' + s.ren : 'other')) : 'no element') + ', ' + wc.isFocused()); if (!s) continue;
       if (s.plate) { if (visited.includes(s.plate)) break; visited.push(s.plate); }
       if (s.ren && prev && prev.plate !== s.ren && prev.ren !== s.ren) bad.push(s.ren);
       prev = s;
     }
-    assert.deepStrictEqual(visited, after.tab, 'T372: Tab follows the seats after the states change (real Tab presses, the plates in the order they are reached)');
-    assert.deepStrictEqual(bad, [], 'T372: each pencil comes straight after its own plate');
+    assert.deepStrictEqual(visited, after.tab, 'T372: Tab follows the seats after the states change (real Tab presses, the plates in the order they are reached)' + why());
+    assert.deepStrictEqual(bad, [], 'T372: each pencil comes straight after its own plate' + why());
     /* the Draft tag: the plate's name carries it, the tag is hidden from the tree (spec 097 FR-316) */
     const dr = await js(`(()=>{const p=document.querySelector('#stage .ro-plate[data-id="'+CSS.escape(${jsLiteral(ids[0])})+'"]'),t=[...document.querySelectorAll('#stage .ro-drafttag.on')];return {label:p?p.getAttribute('aria-label'):'',tags:t.map(e=>e.getAttribute('aria-hidden'))}})()`);
     assert.ok(/unsent draft/.test(dr.label), 'T372: a plate with a draft says "unsent draft" in its name: ' + dr.label);
@@ -698,6 +702,7 @@ const run = async (ctx, reqs) => {
   const STATES = ['working', 'thinking', 'waiting', 'limit', 'error', 'done', 'idle', 'asleep'];
   const setStates = (list) => js(`(()=>{const U=window.__durbarSimUi,S=JSON.parse(${jsLiteral(JSON.stringify(list))});U.agents().filter(a=>!a.parent).forEach((a,i)=>{a.state=S[i%S.length];delete a.label;});U.render();})();0`); /* the state's own word, no label left over from the simulator */
   const ROOM = `document.getAnimations().filter(a=>a.playState==='running'&&a.effect&&a.effect.target&&a.effect.target.closest&&a.effect.target.closest('#stage .ro'))`;
+  const WHAT_RUNS = ROOM + '.map(a=>({n:a.animationName||\'waapi\',t:a.effect.target.className,pe:a.effect.pseudoElement||null,ms:Math.round(a.currentTime),fc:matchMedia(\'(forced-colors: active)\').matches,go:document.querySelector(\'#stage .ro\').dataset.go||null,ready:document.querySelector(\'#stage .ro\')._ready}))'; /* issue 2218: what each running animation is, for a failure's text */
   const running = () => js(`${ROOM}.map(a=>(a.animationName||'waapi')+':'+a.effect.target.className)`);
   const DRAWN = `(()=>{const by=(s,id)=>document.querySelector('#stage '+s+'[data-for="'+CSS.escape(id)+'"]');return window.__durbarSimUi.realLayout().zones.flatMap(z=>z.desks).filter(d=>d.marquee).map(d=>{const m=by('.ro-marquee',d.id),f=by('.ro-fglow',d.id),c=by('.ro-cue',d.id),r=f.getBoundingClientRect(),ro=document.querySelector('#stage .ro').getBoundingClientRect();return {id:d.id,state:d.state,mq:[...m.classList].find(x=>x.startsWith('mq-')),glow:[...f.classList].find(x=>x.startsWith('g-')),cue:c?c.textContent:'',word:(document.querySelector('#stage .ro-plate[data-id="'+CSS.escape(d.id)+'"] .ro-l2')||{}).textContent||'',out:m.classList.contains('mq-alert')||m.classList.contains('mq-alert-red')?getComputedStyle(m).outlineStyle:'none',inSlot:r.left-ro.left>=d.slot.x-0.5&&r.right-ro.left<=d.slot.x+d.slot.w+0.5&&r.top-ro.top>=d.slot.y-0.5&&r.bottom-ro.top<=d.slot.y+d.slot.h+0.5};});})()`;
   /* FR-260's table, written out: not read from the code it checks */
@@ -809,7 +814,8 @@ const run = async (ctx, reqs) => {
   const first = await running(), t0 = Date.now(); /* issue 2218: what runs at the very first read after the load, and how long it takes to stop (printed, so the cause is in the log) */
   const stilled = await H.until(`${ROOM}.filter(a=>/^ro-arc/.test(a.animationName||'')).length===0`, 4000);
   console.log('[102-arcade] forced colours: at the first read', JSON.stringify(first.slice(0, 6)), first.length, 'animation(s); settled after', Date.now() - t0, 'ms');
-  assert.ok(stilled, 'forced colours: no loop of this world, still running 4 s after the load: ' + JSON.stringify(await running()));
+  assert.ok(stilled, 'forced colours: no loop of this world, still running 4 s after the load: ' + JSON.stringify(await running()) + ' | what each one is (issue 2218: the cause of the one failure on a loaded machine is not known; 40 runs here, up to load 9, did not repeat it): '
+    + JSON.stringify(await js(WHAT_RUNS)));
   assert.deepStrictEqual(await js(`[...new Set(${ROOM}.map(a=>a.animationName||'waapi'))].filter(n=>/^ro-arc/.test(n))`), [], 'forced colours: no loop of this world');
   await media(MOTION('no-preference'));
   await loadArcade(1440, 900, 15, { romotion: '1', simfreeze: '1' });
