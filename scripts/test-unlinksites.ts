@@ -152,13 +152,13 @@ try {
   const srcDir = path.join(__dirname, '..', '..', 'src', 'main');
   const forceCalls = (text: string): string[] => (text.match(/\brmSync\s*\((?:[^()]|\([^()]*\))*\)/g) ?? []).filter((c) => /force/.test(c) && !/recursive/.test(c));
   const pin = (f: string, text: string): void => assert.deepStrictEqual(forceCalls(text), [], `${f} removes a file with rmSync(force)`);
-  for (const f of ['settings.ts', 'charstore.ts', 'teamstore.ts', 'schedules.ts', 'crashmarker.ts', 'doormigrate.ts', 'usagestore.ts']) { pin(f, fs.readFileSync(path.join(srcDir, f), 'utf8')); n++; }
-  // settings.ts no longer removes a temp itself (FR-497: atomicWriteSync does); it stays in the scanned list above, and the one site left with the text is charstore.ts
-  const from = 'try { unlinkFile(fs, process.platform, tmp); }';
+  for (const f of ['settings.ts', 'charstore.ts', 'teamstore.ts', 'schedules.ts', 'crashmarker.ts', 'doormigrate.ts', 'usagestore.ts', 'mcp/auth.ts']) { pin(f, fs.readFileSync(path.join(srcDir, f), 'utf8')); n++; }
+  // settings.ts and charstore.ts no longer remove a temp themselves (FR-497, FR-499: atomicWriteSync does); both stay in the scanned list above, and a site left with the text is usagestore.ts
+  const from = 'try { unlinkFile(fs, process.platform, `${this.file}.tmp`); }';
   const pinMutants: [string, string, string][] = [
-    ['charstore.ts', 'one line', 'try { fs.rmSync(tmp, { force: true }); }'],
-    ['charstore.ts', 'two lines LF', 'try { fs.rmSync(tmp,\n  { force: true }); }'],
-    ['charstore.ts', 'two lines CRLF', 'try { fs.rmSync(\r\n  tmp, { force: true }); }'],
+    ['usagestore.ts', 'one line', 'try { fs.rmSync(`${this.file}.tmp`, { force: true }); }'],
+    ['usagestore.ts', 'two lines LF', 'try { fs.rmSync(`${this.file}.tmp`,\n  { force: true }); }'],
+    ['usagestore.ts', 'two lines CRLF', 'try { fs.rmSync(\r\n  `${this.file}.tmp`, { force: true }); }'],
   ];
   for (const [f, how, to] of pinMutants) {
     const text = fs.readFileSync(path.join(srcDir, f), 'utf8');

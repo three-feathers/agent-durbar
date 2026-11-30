@@ -12,7 +12,7 @@
  */
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
-import { unlinkFile } from './atomicwrite';
+import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { CHARACTER_ID_RE, cleanCharacterName, isStoredFace } from '../shared/charrules';
 import type { FaceSet, FrameSet } from '../shared/charrules';
@@ -190,13 +190,11 @@ export class CharacterStore {
     if (!dir || !e) return UNKNOWN;
     const checked = cleanCharacterName(name);
     if (!checked.ok) return checked;
-    const tmp = path.join(dir, `${JSON_FILE}.${hex(6)}.tmp`);
     try {
-      fs.writeFileSync(tmp, JSON.stringify({ v: 1, id: e.id, name: checked.name, created: e.created, madeBy: e.madeBy, style: e.style, face: e.face, blink: e.blink }, null, 2), { flag: 'wx', mode: 0o600 });
-      fs.renameSync(tmp, path.join(dir, JSON_FILE));
+      // FR-499: the shared atomic write (private, flushed, renamed, a failed write removes its temp file and leaves the old record whole)
+      atomicWriteSync(path.join(dir, JSON_FILE), JSON.stringify({ v: 1, id: e.id, name: checked.name, created: e.created, madeBy: e.madeBy, style: e.style, face: e.face, blink: e.blink }, null, 2));
       return { ok: true, id: e.id, name: checked.name };
     } catch {
-      try { unlinkFile(fs, process.platform, tmp); } catch { /* nothing to remove */ }
       return { ok: false, error: SAVE_FAILED };
     }
   }
