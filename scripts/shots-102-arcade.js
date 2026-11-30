@@ -196,6 +196,174 @@ const run = async (ctx, reqs) => {
     }
     return r;
   };
+  /* spec 102 FR-312, delta 2026-11-29 (issue 2206): every status word the plate can show, in the room the plate gives it. The table is the words of app.js's `stWord` (LABELS, the three overlays, "Paused", "Coffee break" and "Limit reached"); a word added there and not here fails at STATUS_WORDS. Each is drawn on every desk plate in the state the app gives it (or, for a word that only the lounge shows, in the tightest desk state: a waiting plate has the 1.5 px border): [word, state, set as the label]. */
+  const WORDS = [['Working', 'working'], ['Thinking', 'thinking'], ['Waiting', 'waiting'], ['Error', 'error'], ['Limit reached', 'limit'], ['Retrying', 'working', 1], ['Compacting', 'working', 1], ['Failing', 'working', 1], ['Coffee break', 'waiting', 1], ['Paused', 'waiting', 1], ['Idle', 'waiting', 1], ['Done', 'waiting', 1], ['Asleep', 'waiting', 1], ['Starting', 'working', 1], ['Ended', 'waiting', 1], ['Not started', 'waiting', 1]];
+  /* the words a label expression can give, FAIL CLOSED: only known shapes are read (a single-quoted, double-quoted or backtick literal without ${}, an empty string, null, undefined, the ternary of those, and the two calls `coffeeWord()`, `breakWord(a)` and `label(a,short)`, whose words are the Coffee break, Limit reached and LABELS words already in the table); any other expression (a variable, a call, a template with ${}) stops the driver at "STATUS_WORDS: fail closed", so a new shape cannot slip in unmeasured. A scan that knows quotes and brackets, so a comma, "?" or ":" inside a string or a call is no split; "?." and "??" are not a ternary. */
+  const KNOWN_CALLS = new Set(['coffeeWord()', 'breakWord(a)', 'label(a,short)', 'label(a)']);
+  /* a scan of JavaScript text that knows strings, template literals (with their ${} code, nested), comments and regex literals, so none of them is read as code: calls f(char, index, depth) for each code char outside strings and templates; f may return {jump: i} to carry on from i; returns the first other result of f */
+  const REGEX_AFTER = /[(,=:[!&|?{};+\-*%<>~^]$|(?:^|[^\w$.])(?:return|typeof|case|in|of|delete|void|throw|else|do)\s*$/;
+  const skipRe = (e, i) => { let k = i + 1, cls = false; for (; k < e.length; k++) { const c = e[k]; if (c === '\\') { k++; continue; } if (c === '\n') return -1; if (cls) { if (c === ']') cls = false; continue; } if (c === '[') cls = true; else if (c === '/') return k + 1; } return -1; };
+  const skipSlash = (e, i) => { /* the end of a comment or regex literal that starts at the "/" at i, or -1 (a division) */
+    const n = e[i + 1];
+    if (n === '*') { const x = e.indexOf('*/', i + 2); return x < 0 ? e.length : x + 2; }
+    if (n === '/' && (i === 0 || /\s|[;,{}()]/.test(e[i - 1]))) { const x = e.indexOf('\n', i); return x < 0 ? e.length : x; }
+    const before = e.slice(Math.max(0, i - 12), i).replace(/\s+$/, '');
+    if (n !== '/' && !/(\+\+|--)$/.test(before) && REGEX_AFTER.test(before)) return skipRe(e, i); /* a "/" after a postfix ++ or -- is a division (`q9++ / 2; // a "quote`) */
+    return -1;
+  };
+  const skipCode = (e, i) => { let d = 0; for (; i < e.length; i++) { const c = e[i]; if (c === '/') { const k = skipSlash(e, i); if (k > 0) { i = k - 1; continue; } } if (c === "'" || c === '"') { for (i++; i < e.length && e[i] !== c; i++) if (e[i] === '\\') i++; continue; } if (c === '`') { i = skipTpl(e, i) - 1; continue; } if (c === '{') d++; else if (c === '}') { if (d === 0) return i; d--; } } return i; };
+  function skipTpl(e, i) { for (i++; i < e.length; i++) { const c = e[i]; if (c === '\\') { i++; continue; } if (c === '`') return i + 1; if (c === '$' && e[i + 1] === '{') i = skipCode(e, i + 2); } return i; }
+  const scanTop = (e, from, f) => {
+    let d = 0;
+    for (let i = from; i < e.length; i++) {
+      const c = e[i];
+      if (c === "'" || c === '"') { for (i++; i < e.length && e[i] !== c; i++) if (e[i] === '\\') i++; continue; }
+      if (c === '`') { i = skipTpl(e, i) - 1; continue; }
+      const r = f(c, i, d);
+      if (r && typeof r === 'object') { i = r.jump - 1; continue; }
+      if (r !== undefined) return r;
+      if ('([{'.includes(c)) d++; else if (')]}'.includes(c)) d--;
+    }
+    return undefined;
+  };
+  const maskSource = (src) => { /* the same text with comments and regex literals blanked (line breaks kept), so every index is the index in the file; a "/*" or " //" inside a string is no comment */
+    const out = src.split(''), blank = (a, b) => { for (let i = a; i < b; i++) if (out[i] !== '\n' && out[i] !== '\r') out[i] = ' '; };
+    scanTop(src, 0, (c, i) => { if (c !== '/') return undefined; const k = skipSlash(src, i); if (k < 0) return undefined; blank(i, k); return { jump: k }; });
+    return out.join('');
+  };
+  const wordsOfExpr = (e, where) => {
+    e = e.trim();
+    const qm = scanTop(e, 0, (c, i, d) => (d === 0 && c === '?' && e[i + 1] !== '.' && e[i + 1] !== '?' && e[i - 1] !== '?' ? i : undefined));
+    if (qm !== undefined) { /* cond ? A : B: the ":" that pairs with the first "?" */
+      let n = 0;
+      const co = scanTop(e, qm + 1, (c, i, d) => { if (d !== 0) return undefined; if (c === '?' && e[i + 1] !== '.' && e[i + 1] !== '?' && e[i - 1] !== '?') n++; else if (c === ':') { if (n === 0) return i; n--; } return undefined; });
+      if (co === undefined) assert.fail('issue 2206: STATUS_WORDS: fail closed: a ternary with no ":" in ' + where + ': ' + e.slice(0, 80));
+      return [...wordsOfExpr(e.slice(qm + 1, co), where), ...wordsOfExpr(e.slice(co + 1), where)];
+    }
+    if (e === 'null' || e === 'undefined' || KNOWN_CALLS.has(e.replace(/\s+/g, ''))) return [];
+    const m = e.match(/^'([^'\\]*)'$|^"([^"\\]*)"$|^`([^`\\$]*)`$/);
+    if (m) { const w = m[1] ?? m[2] ?? m[3]; return w ? [w] : []; }
+    return assert.fail('issue 2206: STATUS_WORDS: fail closed: a label expression the driver does not know how to read, in ' + where + ': ' + e.slice(0, 80) + ' (a literal, a ternary of literals, null, or coffeeWord/breakWord/label are read; give the new shape a reader and measure its words)');
+  };
+  const callArgs = (src, at) => { /* the top-level arguments of the call whose "(" is at `at` */
+    const out = []; let from = at + 1;
+    const end = scanTop(src, at, (c, i, d) => { if (c === ',' && d === 1) { out.push(src.slice(from, i)); from = i + 1; } else if (c === ')' && d === 1) { out.push(src.slice(from, i)); return i; } return undefined; });
+    return end === undefined ? [] : out;
+  };
+  /* the CENSUS of `label` in the code (not strings, not comments): every occurrence that can WRITE a status label is either READ as one or listed here BY NAME as not a status label, with the reason; any other stops the driver at "STATUS_WORDS: fail closed", so a new site (a key in any position, an assignment on any variable, a computed or quoted key, Object.assign, a spread) cannot slip in. */
+  const NOT_STATUS_OBJECTS = [ /* an object literal with a `state:` key (or a spread) whose `label:` is not a status word: [reason, test(keys, expression)] */
+    ['palette-item: its label is the command name', (ks) => ks.has('run') && ks.has('kw')],
+    ['tool-chip: its label is the tool name or command', (ks) => ks.has('tool')],
+    ['helper-row-aria: its label is an aria text', (ks, e) => e === 'w.aria'],
+    ['plate-aria: its label is the plate\'s aria text', (ks) => ks.has('word') && ks.has('tip')],
+  ];
+  const NOT_STATUS_ASSIGNS = [ /* `x.label = expr` on a variable that never goes into setState */
+    ['c.label=l', 'a tool-call chip\'s label'], ["c.label=''", 'a tool-call chip\'s label'], ['d.label=wl.text', 'a grant dialog\'s label'],
+  ];
+  const NOT_STATUS_QUOTED = [["document.createElement('label')", 'the HTML element <label>']];
+  /* the EXACT census of app.js's `label` tokens (code, not strings or templates): one number per class; a token added, removed or moved to another class fails at LABEL_CENSUS with the classes that moved. read = status-key + status-assign; listed:* are the named exclusions above; key-other = object keys with no state:/paused:/spread (menus, dialogs, chips); the rest are not writes (reads, calls, variables, parameters, destructuring). */
+  const LABEL_CENSUS = { 'status-key': 3, 'status-assign': 2, 'listed:palette-item': 2, 'listed:tool-chip': 7, 'listed:helper-row-aria': 1, 'listed:plate-aria': 2, 'listed:chip-or-dialog-assign': 3, 'listed:setState-body-pass-on': 1, 'listed:quoted-createElement': 1, 'key-other': 178, 'destructure': 2, 'member-read': 41, 'call': 6, 'identifier': 50 }; /* 299 tokens */
+  const closed = (what) => assert.fail('issue 2206: STATUS_WORDS: fail closed: ' + what + ' (read it as a status label in the census of statusWordsOfSource, or list it by name as not one, with the reason; its words must be measured)');
+  const statusWordsOfSource = () => { /* the words the renderer can put on a plate, read from app.js (patterns that need no line ending, so CRLF is no matter). ARCADE_MUTANT=new* (test only; newtoolkey, newnostate, newdestruct die at LABEL_CENSUS, newgetter at fail closed, newor|newnullish|newpostfix at STATUS_WORDS): the text read gains one more label of that shape while everything stays; the unmutated code passes. newover|newset|newternary|newvarstate|newlazy|newback|newassign|newlivecond: a word the check must name at STATUS_WORDS; newunknown|newagassign|newcomputed: a site or expression that must stop at "STATUS_WORDS: fail closed"; newlabelfirst|newstatevar|newobjassign|newspread: a label before the state, after a variable state, in Object.assign, in a spread object; newcomment|newslash: a string holding "/*" or " //" before a label, which a comment strip that ignores strings would blank. */
+    let src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
+    if (MUT === 'newover') src = src.replace("?'Retrying':", "?'Retrying':q ? 'Rate limited':");
+    const ADD = {
+      newset: "setState(a,'waiting','Asking',null)", newternary: "setState(a,ok?'done':'error',ok?'Done':'Halted',null)", newvarstate: "setState(a,a.state,'Held',null)",
+      newlazy: "LIVE.agents.push({id:1,state:'idle',label:info.lazy?'Parked':null})", newback: "setState(a,'waiting',`Parked`,null)", newassign: "a.label='Parked';",
+      newlivecond: "LIVE.agents.push({id:1,state:'idle',label:info.x?'Parked':''})", newunknown: "setState(a,'waiting',someVar,null)",
+      newlabelfirst: "LIVE.agents.push({label:'Parked',id:1,state:'idle'})", newstatevar: "LIVE.agents.push({id:1,state:s,label:'Parked'})", newagassign: "ag.label='Parked';",
+      newcomputed: "a['label']='Parked';", newobjassign: "Object.assign({},a,{label:'Parked'})", newspread: "const x={...a,label:'Parked'};",
+      newor: "a.label ||= 'Parked';", newnullish: "a.label ??= 'Parked';", newgetter: "const o2={get label(){return 'Parked';}};", newdestruct: "const {label:l9}=a;", newnostate: "const o1={id:1,label:'Parked'};",
+
+      newcomment: "const s1='/*';setState(a,'waiting','Parked',null);const t1='*/';", newslash: "const u1=' //';setState(a,'waiting','Parked',null)",
+    };
+    if (MUT === 'newpostfix') src = "let q9=1;q9++ / 2; // a \"quote\nconst o3={state:1,label:'Parked'};\n" + src; /* the shape that derailed the scan (a \"/\" after a postfix ++ read as a regex start), then a status label, before all the real code */
+    if (ADD[MUT]) src += '\n' + ADD[MUT];
+    if (MUT === 'newtoolkey') { const t = src.replace("state:'idle',label:info.lazy?'Not started':null", "state:'idle',tool:1,label:info.lazy?'Not started':null"); assert.notStrictEqual(t, src, 'mutation did not apply: newtoolkey'); src = t; } /* the live agent object gains a `tool` key: its label must not silently drop out of the read (the census counts it) */
+    src = maskSource(src); /* the code, not what the comments say */
+    const lab = src.match(/const LABELS=\{([^}]*)\}/), st = src.match(/const stWord = ([^\r\n]*)/), cof = src.match(/const coffeeWord=\(\)=>['"]([^'"]+)['"]/), lim = src.match(/const LIMIT_WORD=['"]([^'"]+)['"]/), lbl = src.match(/const label = [^\r\n]*/);
+    assert.ok(lab && st && cof && lim && lbl, 'issue 2206: STATUS_WORDS: the status word table of app.js (LABELS, stWord, label, coffeeWord, LIMIT_WORD) is where the driver reads it; it moved');
+    const lit = [...wordsOfExpr(st[1].split('=>').slice(1).join('=>').replace(/[\s;]+$/, ''), 'stWord')];
+    const agentVars = new Set(['a']); /* the receivers of a status label: what setState is given as its first argument */
+    for (const m of src.matchAll(/(?<![\w$])setState\(/g)) { if (/function\s+$/.test(src.slice(Math.max(0, m.index - 12), m.index))) continue; const args = callArgs(src, m.index + m[0].length - 1); if (args.length >= 1) agentVars.add(args[0].trim()); if (args.length >= 3) lit.push(...wordsOfExpr(args[2], 'the third argument of setState at ' + m.index)); } /* a label given to setState reaches the plate through a.label */
+    /* the braces of the file: object literals and blocks, innermost found by position */
+    const stack = [], braces = [];
+    scanTop(src, 0, (c, i) => { if (c === '{') stack.push(i); else if (c === '}' && stack.length) braces.push({ lo: stack.pop(), hi: i }); return undefined; });
+    braces.sort((x, y) => x.lo - y.lo);
+    const innermost = (i) => { let best = null; for (const o of braces) { if (o.lo > i) break; if (o.hi > i) best = o; } return best; };
+    const assignArgs = []; /* the object literals that are arguments of Object.assign */
+    for (const m of src.matchAll(/Object\.assign\(/g)) { let from = m.index + m[0].length; for (const arg of callArgs(src, m.index + m[0].length - 1)) { const t = arg.trimStart(); if (t[0] === '{') assignArgs.push(from + (arg.length - t.length)); from += arg.length + 1; } }
+    const partsOf = (o) => { const parts = []; let st0 = o.lo + 1; scanTop(src, o.lo, (c, i, d) => { if (d === 1 && c === ',') { parts.push([st0, i]); st0 = i + 1; } else if (d === 1 && c === '}') return i; return undefined; }); parts.push([st0, o.hi]); return parts.map(([x, y]) => src.slice(x, y).trim()); };
+    const ssAt = src.indexOf('function setState('), ssBody = ssAt < 0 ? -1 : src.indexOf('{', ssAt), ssTo = ssBody < 0 ? -1 : scanTop(src, ssBody, (c, i, d) => (c === '}' && d === 1 ? i : undefined)); /* setState's own body passes its `label` parameter on to a.label: the call sites above are what it is given */
+    const census = {}; /* every `label` token of the code, by class: the exact totals are asserted in wordCases (LABEL_CENSUS), so any token added, removed or moved to another class changes a number */
+    const tally = (k) => { census[k] = (census[k] || 0) + 1; };
+    scanTop(src, 0, (c, i) => {
+      if (c !== 'l' || !src.startsWith('label', i) || /[\w$]/.test(src[i - 1] || '') || /[\w$]/.test(src[i + 5] || '')) return undefined;
+      let pe = i; while (pe > 0 && /\s/.test(src[pe - 1])) pe--; const before = src.slice(Math.max(0, pe - 200), pe), pv = before.slice(-1), rest = src.slice(i + 5, i + 600).trimStart();
+      if (pv === '.') {
+        const op = rest.match(/^(?:\|\||\?\?|&&|\+|-|\*)?=(?!=)/); /* `x.label = e` and the compound forms `||=`, `??=`, `&&=`, `+=` */
+        if (!op) { tally('member-read'); return undefined; }
+        const recv = (before.slice(0, -1).match(/[\w$]+(?:\.[\w$]+)*$/) || [''])[0], e = (rest.slice(op[0].length).match(/^[^;\r\n]*/) || [''])[0].trim();
+        if (i > ssBody && i < ssTo) { tally('listed:setState-body-pass-on'); return undefined; }
+        if (agentVars.has(recv)) { tally('status-assign'); lit.push(...wordsOfExpr(e, 'an assignment to ' + recv + '.label at ' + i)); } /* a compound operator reads its right side the same */
+        else if (NOT_STATUS_ASSIGNS.some(([x]) => x === recv + '.label=' + e)) tally('listed:chip-or-dialog-assign');
+        else closed('an assignment to ' + recv + '.label (a variable that never goes into setState) at ' + i + ': ' + e.slice(0, 60));
+        return undefined;
+      }
+      if (/(?:^|[^\w$.])(?:get|set)$/.test(before) && rest[0] === '(') closed('a getter or setter named label at ' + i);
+      if ((pv === '{' || pv === ',') && (rest[0] === ':' || rest[0] === ',' || rest[0] === '}')) { /* a key of an object literal, a shorthand one, or a destructuring pattern */
+        const o = innermost(i); if (!o) { tally('key-unplaced'); return undefined; }
+        let after = o.hi + 1; while (after < src.length && /\s/.test(src[after])) after++;
+        if (src[after] === '=' && src[after + 1] !== '=' && src[after + 1] !== '>') { tally('destructure'); return undefined; }
+        const parts = partsOf(o), ks = new Set(parts.map((t) => (t.startsWith('...') ? '...' : (t.match(/^([\w$]+)\s*(?::|$)/) || [])[1])));
+        if (!(ks.has('state') || ks.has('paused') || ks.has('...') || assignArgs.includes(o.lo))) { tally('key-other'); return undefined; } /* a menu, dialog or chip object without a state key: counted, so a new one changes the total */
+        const part = parts.find((t) => /^label\s*(:|$)/.test(t)), e = part.replace(/^label\s*:?\s*/, '').trim() || 'label', named = NOT_STATUS_OBJECTS.find(([, test]) => test(ks, e));
+        if (named) { tally('listed:' + named[0].split(':')[0]); return undefined; } /* listed by name above */
+        tally('status-key');
+        lit.push(...wordsOfExpr(e, 'a label of a status object at ' + i));
+        return undefined;
+      }
+      tally(rest[0] === '(' ? 'call' : 'identifier'); /* a function, a variable, a parameter, an expression */
+      return undefined;
+    });
+    for (const q of src.matchAll(/(['"`])label\1/g)) { const ctx = src.slice(Math.max(0, q.index - 30), q.index + 8); if (!NOT_STATUS_QUOTED.some(([x]) => ctx.includes(x))) closed('a quoted "label" (a computed or quoted key, defineProperty) at ' + q.index + ': ' + ctx.trim()); tally('listed:quoted-createElement'); }
+    return { words: [...new Set([...lab[1].matchAll(/:\s*['"]([^'"]+)['"]/g)].map((m) => m[1]).concat(lit, [cof[1], lim[1]], /['"]Paused['"]/.test(lbl[0]) ? ['Paused'] : []))].sort(), census };
+  };
+  /* ARCADE_MUTANT=longword (test only, a text mutant: no file is patched, so no CRLF case): the word "Coffee break" is drawn as "Coffee break until Friday"; the narrow plate must fail at the label "the status word ... is whole and inside the content box" */
+  const wordRooms = async (tag, w, h, n, helpers, { narrow }) => {
+    await loadArcade(w, h, n, { simfreeze: '1', simhelpers: String(helpers) });
+    if (WIDE) await wideFont();
+    if (WIDE) await js(`(()=>{const s=document.createElement('style');s.textContent=${jsLiteral(WIDE_CSS)};document.head.appendChild(s);})();0`);
+    const rows = [];
+    for (const [word0, state, lab] of WORDS) {
+      const word = MUT === 'longword' && word0 === 'Coffee break' ? 'Coffee break until Friday' : word0;
+      await js(`(()=>{const U=window.__durbarSimUi;U.agents().filter(a=>!a.parent).forEach((a)=>{a.state=${jsLiteral(state)};${jsLiteral(!!(lab || word !== word0))}?a.label=${jsLiteral(word)}:delete a.label;});U.render();})();0`);
+      await must(`(()=>{const P=[...document.querySelectorAll('#stage .ro-plate[data-id]:not(.lounge)')];return P.filter(p=>p.classList.contains('st-' + ${jsLiteral(state)})&&p.textContent.includes(${jsLiteral(word)})).length>=${jsLiteral(Math.min(8, n))};})()`, 'at least ' + Math.min(8, n) + ' desk plates drawn ' + state + ' with the word ' + word, 8000);
+      const r = await js(PLATES(false));
+      const m = r.seen.filter((x) => !/\blounge\b/.test(x.pc) && x.word === word && !!x.narrow === narrow);
+      assert.ok(m.length >= 1, 'issue 2206: ' + tag + ': a ' + (narrow ? 'narrow' : 'wide') + ' desk plate with the word "' + word + '" is drawn (the case under test), saw ' + JSON.stringify(r.seen.map((x) => x.word + ' ' + x.plateW)));
+      assert.deepStrictEqual(r.out.filter((o) => o.includes('"' + word + '"')), [], 'issue 2206: ' + tag + ': the status word "' + word + '" is whole and inside the content box');
+      if (!MUT && narrow && helpers === 3 && word0 === 'Coffee break') await H.shot(path.join(OUT, `102-arcade-narrow-coffee-break-${w}x${h}.png`), { prep: 'calm', settle: true, tag: '102-arcade', what: 'narrow-coffee-break' }); /* a picture of the case, looked at in the PR */
+      const rooms = m.map((x, i) => (MUT === 'nanroom' && word0 === 'Working' && i === 0 ? NaN : x.room)); /* ARCADE_MUTANT=nanroom (test only): one plate's room is NaN; must fail at "a finite number" */
+      rows.push({ word, plates: [...new Set(m.map((x) => x.plateW))].join('/'), cbox: Math.min(...m.map((x) => x.cbox)), room: Math.min(...rooms), finite: rooms.every(Number.isFinite), helped: m.some((x) => x.helped) });
+    }
+    console.log('[102-arcade] word rooms', tag, JSON.stringify(rows));
+    assert.deepStrictEqual(rows.filter((x) => !x.finite), [], 'issue 2206: ' + tag + ': every plate\'s room is a finite number for every word (a NaN or a missing room must not pass the floor)');
+    const tight = rows.filter((x) => !(Number.isFinite(x.room) && x.room >= NARROW_ROOM));
+    assert.deepStrictEqual(tight, [], 'issue 2206: ' + tag + ': every status word keeps at least ' + NARROW_ROOM + ' px of room to the content box (measured [word, plate width, content box, room]): ' + JSON.stringify(rows.map((x) => [x.word, x.plates, x.cbox, x.room])));
+    return rows;
+  };
+  const wordCases = async (w, h) => {
+    const listed = WORDS.map((x) => x[0]).sort();
+    const sw = statusWordsOfSource();
+    assert.deepStrictEqual(sw.words, listed, 'issue 2206: STATUS_WORDS: the words app.js can put on a plate are exactly the ones this driver measures (a word added there needs a row in WORDS, so its room is measured)');
+    const moved = Object.fromEntries([...new Set([...Object.keys(LABEL_CENSUS), ...Object.keys(sw.census)])].filter((k) => (LABEL_CENSUS[k] || 0) !== (sw.census[k] || 0)).map((k) => [k, (LABEL_CENSUS[k] || 0) + ' -> ' + (sw.census[k] || 0)]));
+    assert.deepStrictEqual(moved, {}, 'issue 2206: LABEL_CENSUS: the `label` tokens of app.js changed (expected -> found, by class; total expected ' + Object.values(LABEL_CENSUS).reduce((x, y) => x + y, 0) + '): read each new or moved one as a status label or list it by name as not one, then update the numbers; a status object that lost or gained a key, or a new key/getter/destructuring/compound assignment, shows here');
+    await wordRooms(w + 'x' + h + ' narrow 122 px, pencil, a failed helper (+3!)', w, h, 24, 3, { narrow: true });
+    if (w < 1280) return; /* a window of 1100 px has the one narrow case above (every plate 122 px, no wide plate) */
+    await wordRooms(w + 'x' + h + ' narrow 122 px, pencil, no helpers', w, h, 24, 0, { narrow: true });
+    for (const n of [15, 8, 4, 3]) await wordRooms(w + 'x' + h + ' wide plates, ' + n + ' agents', w, h, n, 3, { narrow: false }); /* every scene the layout draws between the narrow cabinet and the fewest agents */
+  };
   /* the narrow cases at one window size (the narrow cabinet: 24 agents, no strip, plate 122 px) */
   const narrowCases = async (w, h) => {
     /* the narrow cabinet's plate (122 px, a pencil: 20+ agents have no strip): the longest word, with a failed helper (simhelpers 3) and with none (simhelpers 2) */
@@ -251,6 +419,7 @@ const run = async (ctx, reqs) => {
     await loadArcade(w, h, 24, { simfreeze: '1', simhelpers: '0' });
     await markCheck(w + 'x' + h + ' narrow limit no helpers', {}, { states: 'limit', nohelp: true });
   }
+  await wordCases(w, h); /* issue 2206: every status word, narrow and wide plates */
   };
 
   /* the narrow cases that are not per window size: a small window, a resize, and the gate (the other worlds' plates) */
@@ -637,6 +806,10 @@ const run = async (ctx, reqs) => {
   await stillChecks('reduced motion');
   await media([...MOTION('no-preference'), { name: 'forced-colors', value: 'active' }]);
   await loadArcade(1440, 900, 15, { romotion: '1', simfreeze: '1' });
+  const first = await running(), t0 = Date.now(); /* issue 2218: what runs at the very first read after the load, and how long it takes to stop (printed, so the cause is in the log) */
+  const stilled = await H.until(`${ROOM}.filter(a=>/^ro-arc/.test(a.animationName||'')).length===0`, 4000);
+  console.log('[102-arcade] forced colours: at the first read', JSON.stringify(first.slice(0, 6)), first.length, 'animation(s); settled after', Date.now() - t0, 'ms');
+  assert.ok(stilled, 'forced colours: no loop of this world, still running 4 s after the load: ' + JSON.stringify(await running()));
   assert.deepStrictEqual(await js(`[...new Set(${ROOM}.map(a=>a.animationName||'waapi'))].filter(n=>/^ro-arc/.test(n))`), [], 'forced colours: no loop of this world');
   await media(MOTION('no-preference'));
   await loadArcade(1440, 900, 15, { romotion: '1', simfreeze: '1' });
