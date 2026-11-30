@@ -8,7 +8,7 @@
  * update lock still apply. Nothing in here sends by itself: a Send in progress lives in memory only and is gone after a restart.
  */
 import * as fs from 'fs';
-import { unlinkFile } from './atomicwrite';
+import { atomicWriteSync, unlinkFile } from './atomicwrite';
 import { MAX_PROMPT } from './schedules';
 
 /** One prompt held behind a door before the update. */
@@ -183,9 +183,7 @@ function removeFile(file: string): void {
 /** Atomic (a temp file, then a rename), mode 0600 on POSIX. An empty queue removes the file. */
 export function saveHeld(file: string, doc: HeldDoc): void {
   if (!Object.keys(doc.held).some((k) => doc.held[k].length)) return removeFile(file);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, heldText(doc), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  atomicWriteSync(file, heldText(doc));
 }
 
 /** One run as the window sees it. */

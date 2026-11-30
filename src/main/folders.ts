@@ -5,6 +5,7 @@
  */
 import { parseEffort } from '../shared/effort';
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import { isDeepStrictEqual } from 'util';
 import * as path from 'path';
 import { parseCap } from '../shared/credits';
@@ -872,9 +873,7 @@ export class FolderStore {
   private save(): boolean {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, floors: this.floorsDoc.floors, lastFloor: this.floorsDoc.lastFloor, folders: this.folders, ...(this.orderDoc.rooms.length || this.orderDoc.places.length || Object.keys(this.orderDoc.desks).length ? { order: this.orderDoc } : {}) }, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, floors: this.floorsDoc.floors, lastFloor: this.floorsDoc.lastFloor, folders: this.folders, ...(this.orderDoc.rooms.length || this.orderDoc.places.length || Object.keys(this.orderDoc.desks).length ? { order: this.orderDoc } : {}) }, null, 2));
       return true;
     } catch {
       /* read-only profile, disk full, ...: keep working without persistence */

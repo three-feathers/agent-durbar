@@ -153,11 +153,11 @@ try {
   const forceCalls = (text: string): string[] => (text.match(/\brmSync\s*\((?:[^()]|\([^()]*\))*\)/g) ?? []).filter((c) => /force/.test(c) && !/recursive/.test(c));
   const pin = (f: string, text: string): void => assert.deepStrictEqual(forceCalls(text), [], `${f} removes a file with rmSync(force)`);
   for (const f of ['settings.ts', 'charstore.ts', 'teamstore.ts', 'schedules.ts', 'crashmarker.ts', 'doormigrate.ts', 'usagestore.ts']) { pin(f, fs.readFileSync(path.join(srcDir, f), 'utf8')); n++; }
+  // settings.ts no longer removes a temp itself (FR-497: atomicWriteSync does); it stays in the scanned list above, and the one site left with the text is charstore.ts
   const from = 'try { unlinkFile(fs, process.platform, tmp); }';
   const pinMutants: [string, string, string][] = [
-    ['settings.ts', 'one line', 'try { fs.rmSync(tmp, { force: true }); }'],
     ['charstore.ts', 'one line', 'try { fs.rmSync(tmp, { force: true }); }'],
-    ['settings.ts', 'two lines LF', 'try { fs.rmSync(tmp,\n  { force: true }); }'],
+    ['charstore.ts', 'two lines LF', 'try { fs.rmSync(tmp,\n  { force: true }); }'],
     ['charstore.ts', 'two lines CRLF', 'try { fs.rmSync(\r\n  tmp, { force: true }); }'],
   ];
   for (const [f, how, to] of pinMutants) {
