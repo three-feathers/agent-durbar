@@ -18,14 +18,14 @@ let n = 0;
 const fresh = (base: string): { dir: string; file: string } => { const dir = path.join(root, `case${++seq}`); fs.mkdirSync(dir); return { dir, file: path.join(dir, base) }; };
 const tmps = (dir: string): string[] => fs.readdirSync(dir).filter((f) => f.endsWith('.tmp'));
 
-interface Case { name: string; mod: string; base: string; fixedTmp: boolean; make(mod: unknown, file: string): () => void }
+interface Case { name: string; mod: string; base: string; make(mod: unknown, file: string): () => void }
 const toolStart = { type: 'toolCall', phase: 'start', tool: 'bash', callId: 'c' };
 const CASES: Case[] = [
-  { name: 'daily', mod: 'daily', base: 'state.json', fixedTmp: false, make: (m, f) => { const s = new (m as typeof import('../src/main/daily')).AppStateStore(f); return () => s.setQuitAt(1_700_000_000_000); } },
-  { name: 'mcpcosts', mod: 'mcpcosts', base: 'mcp-costs.json', fixedTmp: false, make: (m, f) => { const s = new (m as typeof import('../src/main/mcpcosts')).McpCostStore(f); return () => s.set('copilot', [{ name: 'github', tokens: 5, source: 'reported' }], 1); } },
-  { name: 'summarydays', mod: 'summarydays', base: 'days.json', fixedTmp: false, make: (m, f) => { const s = new (m as typeof import('../src/main/summarydays')).SummaryDays(f, () => new Date(2026, 10, 30, 10)); return () => s.add({ files: 1 }); } },
-  { name: 'usagetotalsstore', mod: 'usagetotalsstore', base: 'totals.json', fixedTmp: false, make: (m, f) => { const s = new (m as typeof import('../src/main/usagetotalsstore')).UsageTotalsStore(f, { platform: 'linux' }); return () => { s.record('/w/a', 'a', { type: 'usage', inputTokens: 1000, outputTokens: 100, nanoAiu: 5e8 }); s.flush(); }; } },
-  { name: 'usagestore', mod: 'usagestore', base: 'usage.json', fixedTmp: true, make: (m, f) => { const s = new (m as typeof import('../src/main/usagestore')).UsageStore(f); return () => { s.record('Ada · app', toolStart); s.flush(); }; } },
+  { name: 'daily', mod: 'daily', base: 'state.json', make: (m, f) => { const s = new (m as typeof import('../src/main/daily')).AppStateStore(f); return () => s.setQuitAt(1_700_000_000_000); } },
+  { name: 'mcpcosts', mod: 'mcpcosts', base: 'mcp-costs.json', make: (m, f) => { const s = new (m as typeof import('../src/main/mcpcosts')).McpCostStore(f); return () => s.set('copilot', [{ name: 'github', tokens: 5, source: 'reported' }], 1); } },
+  { name: 'summarydays', mod: 'summarydays', base: 'days.json', make: (m, f) => { const s = new (m as typeof import('../src/main/summarydays')).SummaryDays(f, () => new Date(2026, 10, 30, 10)); return () => s.add({ files: 1 }); } },
+  { name: 'usagetotalsstore', mod: 'usagetotalsstore', base: 'totals.json', make: (m, f) => { const s = new (m as typeof import('../src/main/usagetotalsstore')).UsageTotalsStore(f, { platform: 'linux' }); return () => { s.record('/w/a', 'a', { type: 'usage', inputTokens: 1000, outputTokens: 100, nanoAiu: 5e8 }); s.flush(); }; } },
+  { name: 'usagestore', mod: 'usagestore', base: 'usage.json', make: (m, f) => { const s = new (m as typeof import('../src/main/usagestore')).UsageStore(f); return () => { s.record('Ada · app', toolStart); s.flush(); }; } },
 ];
 
 const withWin32 = <T>(fn: () => T): T => {
@@ -62,21 +62,13 @@ function scenarios(c: Case, mod: unknown): void {
     assert.strictEqual(calls, 2, `${t}: exactly one retry (${calls} renames)`); n++;
     assert.deepStrictEqual(tmps(dir), [], `${t}: no temp file after the retry`); n++;
   }
-  if (!c.fixedTmp) { // a dead process's leftover (the helper's name shape) is swept; a live one's and a look-alike stay
+  { // a dead process's leftover (the helper's name shape) is swept; a live one's and a look-alike stay
     const { dir, file } = fresh(c.base);
     const dead = `${file}.2147483646.0123456789ab.tmp`, alive = `${file}.${process.ppid}.0123456789ab.tmp`, other = `${file}.notes.tmp`;
     for (const f of [dead, alive, other]) fs.writeFileSync(f, 'x');
     c.make(mod, file)();
     assert.ok(!fs.existsSync(dead), `${t}: a dead process's leftover temp is swept`); n++;
     assert.ok(fs.existsSync(alive) && fs.existsSync(other), `${t}: a running process's temp and a look-alike name stay`); n++;
-  } else { // the fixed name (load() removes a leftover of it): a leftover is replaced, never written into, and takes the private mode
-    const { dir, file } = fresh(c.base);
-    const left = `${file}.tmp`;
-    fs.writeFileSync(left, 'stale'); if (posix) fs.chmodSync(left, 0o644);
-    c.make(mod, file)();
-    assert.ok(!fs.existsSync(left), `${t}: the fixed temp name is used and its leftover is gone`); n++;
-    if (posix) assert.strictEqual(fs.statSync(file).mode & 0o077, 0, `${t}: a leftover temp does not decide the file's mode`); n++;
-    assert.ok(!fs.readFileSync(file, 'utf8').includes('stale'), `${t}: the leftover's bytes are not in the file`); n++;
   }
 }
 
@@ -86,20 +78,21 @@ console.log(`atomicstores: ${n} asserts ok`);
 // mutants: each restores or breaks one thing; each must die at its own pin text
 const w = String.raw`\(0, atomicwrite_1\.atomicWriteSync\)\(this\.file, `;
 const hand = (expr: string, extra = ''): string => `{ const tmp = this.file + '.' + process.pid + '.tmp'; fs.writeFileSync(tmp, ${expr}, { mode: 0o600 }); fs.renameSync(tmp, this.file); ${extra}}`;
-const MUT: { store: string; name: string; from: RegExp; to: string; says: string }[] = [
+const MUT: { store: string; name: string; from: RegExp; to: string; says: string; posixOnly?: boolean }[] = [
   { store: 'daily', name: 'hand-rolled write back', from: new RegExp(`${w}(JSON\\.stringify\\(\\{ version: 1, \\.\\.\\.this\\.s \\}, null, 2\\))\\);`), to: hand('$1'), says: 'FR-496 daily: a failed write leaves no temp file' },
   { store: 'daily', name: 'fixed temp name (no sweep)', from: new RegExp(`${w}(JSON\\.stringify\\(\\{ version: 1, \\.\\.\\.this\\.s \\}, null, 2\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(this.file, $1, undefined, { tmp: this.file + ".fixed.tmp" })', says: "FR-496 daily: a dead process's leftover temp is swept" },
-  { store: 'daily', name: 'mode 0644', from: new RegExp(`${w}(JSON\\.stringify\\(\\{ version: 1, \\.\\.\\.this\\.s \\}, null, 2\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(this.file, $1, undefined, { mode: 0o644 })', says: 'FR-496 daily: the file is private (0600)' },
+  { store: 'daily', name: 'mode 0644', from: new RegExp(`${w}(JSON\\.stringify\\(\\{ version: 1, \\.\\.\\.this\\.s \\}, null, 2\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(this.file, $1, undefined, { mode: 0o644 })', says: 'FR-496 daily: the file is private (0600)', posixOnly: true },
   { store: 'mcpcosts', name: 'hand-rolled write back', from: new RegExp(`${w}(JSON\\.stringify\\(this\\.all\\(\\), null, 1\\))\\);`), to: hand('$1'), says: 'FR-496 mcpcosts: a failed write leaves no temp file' },
   { store: 'mcpcosts', name: 'fixed temp name (no sweep)', from: new RegExp(`${w}(JSON\\.stringify\\(this\\.all\\(\\), null, 1\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(this.file, $1, undefined, { tmp: this.file + ".fixed.tmp" })', says: "FR-496 mcpcosts: a dead process's leftover temp is swept" },
   { store: 'summarydays', name: 'hand-rolled write back', from: new RegExp(`${w}(JSON\\.stringify\\(\\{ version: 1, days: this\\.days \\}\\))\\);`), to: hand('$1'), says: 'FR-496 summarydays: a failed write leaves no temp file' },
-  { store: 'summarydays', name: 'mode 0644', from: new RegExp(`${w}(JSON\\.stringify\\(\\{ version: 1, days: this\\.days \\}\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(this.file, $1, undefined, { mode: 0o644 })', says: 'FR-496 summarydays: the file is private (0600)' },
+  { store: 'summarydays', name: 'mode 0644', from: new RegExp(`${w}(JSON\\.stringify\\(\\{ version: 1, days: this\\.days \\}\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(this.file, $1, undefined, { mode: 0o644 })', says: 'FR-496 summarydays: the file is private (0600)', posixOnly: true },
   { store: 'usagetotalsstore', name: 'hand-rolled write back', from: new RegExp(`${w}(JSON\\.stringify\\(this\\.doc\\))\\);`), to: hand('$1'), says: 'FR-496 usagetotalsstore: a failed write leaves no temp file' },
   { store: 'usagetotalsstore', name: 'fixed temp name (no sweep)', from: new RegExp(`${w}(JSON\\.stringify\\(this\\.doc\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(this.file, $1, undefined, { tmp: this.file + ".fixed.tmp" })', says: "FR-496 usagetotalsstore: a dead process's leftover temp is swept" },
-  { store: 'usagestore', name: 'hand-rolled write back', from: new RegExp(`${w}(JSON\\.stringify\\(this\\.doc\\)), undefined, \\{ tmp: \`\\$\\{this\\.file\\}\\.tmp\` \\}\\);`), to: hand('$1'), says: 'FR-496 usagestore: a failed write leaves no temp file' },
-  { store: 'usagestore', name: 'default random temp name (the leftover stays)', from: /, undefined, \{ tmp: `\$\{this\.file\}\.tmp` \}\)/, to: ')', says: 'FR-496 usagestore: the fixed temp name is used and its leftover is gone' },
+  { store: 'usagestore', name: 'hand-rolled write back', from: new RegExp(`${w}(JSON\\.stringify\\(this\\.doc\\))\\);`), to: hand('$1'), says: 'FR-496 usagestore: a failed write leaves no temp file' },
+  { store: 'usagestore', name: 'back on a fixed temp name (no sweep)', from: new RegExp(`${w}(JSON\\.stringify\\(this\\.doc\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(this.file, $1, undefined, { tmp: this.file + ".tmp" })', says: "FR-496 usagestore: a dead process's leftover temp is swept" },
 ];
 for (const m of MUT) {
+  if (m.posixOnly && process.platform === 'win32') continue; // file modes: POSIX only (as in test-mcp-global)
   const c = CASES.find((x) => x.name === m.store)!;
   const srcJs = fs.readFileSync(path.join(srcDir, `${c.mod}.js`), 'utf8');
   const mfile = path.join(srcDir, `${c.mod}.mutant.js`);

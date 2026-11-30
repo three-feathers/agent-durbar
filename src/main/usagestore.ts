@@ -39,7 +39,7 @@ export class UsageStore {
     this.doc = emptyDoc(this.now());
   }
 
-  /** A leftover `.tmp` (a crash, or a rename that failed) can hold a document from before the name mask: it is removed (review of #1294). */
+  /** A leftover `.tmp` of the legacy fixed name (a crash, or a rename that failed) can hold a document from before the name mask: it is removed (review of #1294). */
   private removeTmp(): void {
     try { unlinkFile(fs, process.platform, `${this.file}.tmp`); } catch { /* best effort */ }
   }
@@ -73,7 +73,7 @@ export class UsageStore {
     if (!this.dirty) return;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      atomicWriteSync(this.file, JSON.stringify(this.doc), undefined, { tmp: `${this.file}.tmp` }); // the fixed name: load() removes a leftover of it (review of #1294)
+      atomicWriteSync(this.file, JSON.stringify(this.doc));
       this.dirty = false;
       this.lastError = undefined;
     } catch (err) {
