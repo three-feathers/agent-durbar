@@ -8,8 +8,8 @@
  * It fails (exit 1) when the crowd costs more than LAYOUT_MAX layouts at either size: before the fix `stagger` wrote a chip, then read its box, once per chip (and after
  * each shorter form of a name): 223 and 242 layouts measured on macOS; after it 67 and 77. LAYOUT_MAX is 130, about midway on a log scale, so another machine's extra
  * layouts (a font arriving, a resize) do not fail it and a read after every write does.
- * Then, at 1440x900, a mixed lobby (issue #2242, review of #2243): half the agents wait (their chips are `.ro-chip.wait`, font-weight 600, the others 400) and every name is long, so a
- * waiting chip is shortened; every chip's measured width (`c._w`, what the placement used) must be within 1 px of its drawn width, so a shorter form measured in another chip's font fails.
+ * Then, at 1440x900, a mixed lobby (issue #2242, review of #2243): half the agents wait (their chips are `.ro-chip.wait`, font-weight 600, the others 400) and every name is long, growing (up to 90 letters, a fresh page each) until a
+ * waiting chip is shortened (a bound; the check fails loudly if none ever is), so it holds in any font; every chip's measured width (`c._w`, what the placement used) must be within 1 px of its drawn width, so a shorter form measured in another chip's font fails.
  * Mutants (a patched copy of dist, each loud when its line is not found once; one line each, so no CRLF case):
  *   STAGGER_MUTANT=perchip   the old per-chip read after the write                                -> "the crowd's layouts"
  *   STAGGER_MUTANT=firstfont every chip is measured in the first chip's font (the review's case)   -> "a chip's measured width is its drawn width"
@@ -18,7 +18,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const assert = require('assert');
-const { helpers, waits } = require('./driver-helpers');
+const { helpers, waits, jsLiteral } = require('./driver-helpers');
 const LAYOUT_MAX = 130;
 const MUTANT = process.env.STAGGER_MUTANT || '';
 module.exports = async (ctx) => {
@@ -58,16 +58,23 @@ module.exports = async (ctx) => {
     assert.ok(used <= LAYOUT_MAX, `${w}x${h}: the crowd's layouts: ${used} for ${chips} chips is over ${LAYOUT_MAX} (the lobby's name chips are measured once, not after each write; issue #2242)`);
   }
   {
+    /* the crowd is derived from the measured widths, not tuned on one machine's fonts (macOS shortened a waiting chip at the first length, Linux's DejaVu did not): names grow (PADS) until a waiting chip
+       is shortened, bounded, and the scene failing to build is a loud failure; every attempt is a fresh page */
     const [w, h] = [1440, 900];
-    await H.load({ w, h, query: { sim: '40', officeview: 'real', simfreeze: '1' }, ready: `!!document.querySelector('#stage .ro .ro-plate')`, readyMs: 30000, settle: false, ...(INDEX ? { index: INDEX } : {}) });
-    await settle(2500);
-    await js(`(()=>{const U=window.__durbarSimUi,e=window.__durbarSimEmit,A=U.agents().filter(x=>!x.parent);A.forEach((x,i)=>{x.name=(i%2?'Bartholomew':'Maximilian')+' Longname'+i;if(i%2){e({type:'status',sessionId:x.id,timestamp:Date.now(),status:'needs-permission',intent:'Waiting',permission:{requestId:'p'+i,kind:'shell',summary:'Run a command '+i,state:'pending'}});}else{e({type:'status',sessionId:x.id,timestamp:Date.now(),status:'working'});e({type:'toolCall',sessionId:x.id,timestamp:Date.now(),callId:'c'+i,tool:'web_fetch',phase:'start',args:{url:'https://example.test/'}});}});U.render&&U.render();return 1})()`);
-    await new Promise((r) => setTimeout(r, 3500));
-    const r = await js(`(()=>{const C=[...document.querySelectorAll('#stage .ro-chip')],txt=c=>(c.querySelector('.ro-cn')||c).textContent,cut=c=>txt(c)!==(c.dataset.name||'');
-      return {n:C.length,wait:C.filter(c=>c.classList.contains('wait')).length,shortWait:C.filter(c=>c.classList.contains('wait')&&cut(c)).length,dev:C.map(c=>({n:c.dataset.name||'',d:Math.abs((c._w||0)-c.getBoundingClientRect().width)})).sort((a,b)=>b.d-a.d).slice(0,3)};})()`);
-    console.log(`[097-stagger-layouts] mixed ${w}x${h}: ${JSON.stringify(r)}`);
+    const PADS = [0, 8, 16, 28, 44, 64, 90]; let r = null, pad = -1;
+    for (const p of PADS) {
+      await H.load({ w, h, query: { sim: '40', officeview: 'real', simfreeze: '1' }, ready: `!!document.querySelector('#stage .ro .ro-plate')`, readyMs: 30000, settle: false, ...(INDEX ? { index: INDEX } : {}) });
+      await settle(2500);
+      await js(`(()=>{const U=window.__durbarSimUi,e=window.__durbarSimEmit,A=U.agents().filter(x=>!x.parent),PAD='abcdefghijklmnopqrstuvwxyz'.repeat(4).slice(0,${jsLiteral(p)});A.forEach((x,i)=>{x.name=(i%2?'Bartholomew':'Maximilian')+' Longname'+i+PAD;if(i%2){e({type:'status',sessionId:x.id,timestamp:Date.now(),status:'needs-permission',intent:'Waiting',permission:{requestId:'p'+i,kind:'shell',summary:'Run a command '+i,state:'pending'}});}else{e({type:'status',sessionId:x.id,timestamp:Date.now(),status:'working'});e({type:'toolCall',sessionId:x.id,timestamp:Date.now(),callId:'c'+i,tool:'web_fetch',phase:'start',args:{url:'https://example.test/'}});}});U.render&&U.render();return 1})()`);
+      await new Promise((res) => setTimeout(res, 3500));
+      r = await js(`(()=>{const C=[...document.querySelectorAll('#stage .ro-chip')],txt=c=>(c.querySelector('.ro-cn')||c).textContent,cut=c=>txt(c)!==(c.dataset.name||'');
+        return {n:C.length,wait:C.filter(c=>c.classList.contains('wait')).length,shortWait:C.filter(c=>c.classList.contains('wait')&&cut(c)).length,dev:C.map(c=>({n:c.dataset.name||'',d:Math.abs((c._w||0)-c.getBoundingClientRect().width)})).sort((a,b)=>b.d-a.d).slice(0,3)};})()`);
+      pad = p;
+      console.log(`[097-stagger-layouts] mixed ${w}x${h} (names padded by ${p}): ${JSON.stringify(r)}`);
+      if (r.shortWait >= 1) break;
+    }
     assert.ok(r.wait >= 5 && r.n - r.wait >= 5, `mixed lobby: waiting and other chips are both there (${r.wait} of ${r.n} wait)`);
-    assert.ok(r.shortWait >= 1, `mixed lobby: a waiting chip is shortened, so the shorter form's measure is what is tested (${JSON.stringify(r)})`);
+    assert.ok(r.shortWait >= 1, `mixed lobby: a waiting chip is shortened, so the shorter form's measure is what is tested; the scene could not be built with names padded up to ${pad} (${JSON.stringify(r)})`);
     assert.ok(r.dev[0].d <= 1, `a chip's measured width is its drawn width: "${r.dev[0].n}" is ${r.dev[0].d.toFixed(2)} px off, over 1 px (a shorter form measured in another chip's font; issue #2242)`);
   }
   console.log('[097-stagger-layouts] all checks passed');
