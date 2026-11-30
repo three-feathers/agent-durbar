@@ -35,7 +35,7 @@ const P = require(path.join(__dirname, '..', '..', 'src', 'renderer', 'places.js
   lobbyShare: (tile: unknown, items: unknown) => number[] | null;
   shortName: (name: unknown) => string;
   chipsNeed: (mode: string, shown: number, more: number, iw?: number) => number;
-  lobbyFit: (aw: unknown, places: unknown, addButton: unknown, post?: unknown, iw?: unknown, extra?: unknown, bankNeed?: unknown) => Record<'boss' | 'coffee' | 'bank' | 'post', { width: number; named: boolean; wait?: boolean; long?: boolean; chips: { named: number; initials: number } } | null> & { tile: number; tileNamed: boolean; caps: { named: number; initials: number } };
+  lobbyFit: (aw: unknown, places: unknown, addButton: unknown, post?: unknown, iw?: unknown, extra?: unknown, bankNeed?: unknown, bankRoom?: unknown) => Record<'boss' | 'coffee' | 'bank' | 'post', { width: number; named: boolean; wait?: boolean; long?: boolean; chips: { named: number; initials: number } } | null> & { tile: number; tileNamed: boolean; caps: { named: number; initials: number } };
   lobbyOrder: (ids: unknown, post?: unknown) => string[];
   initialSpots: (tileW: unknown, count: unknown, pad?: unknown, iw?: unknown) => { shown: number; more: number };
   postNext: (s: unknown, pausedAll: unknown) => { s: { id: string }; t: number }[];
@@ -618,6 +618,8 @@ assert.deepStrictEqual(cleanPlaceName('__proto__'), { ok: true, name: '__proto__
   assert.ok(nb.named === (nb.width >= 135), '1280x800: the Bank is named only when its width holds its name');
   assert.ok(!P.lobbyFit(700, 5, true, true, 54, 0, 135).bank!.named, 'a narrow window (700 px): the Bank shows its icon only rather than a cut name');
   assert.deepStrictEqual(P.lobbyFit(1408, 5, true, true, 54, 0, 0), P.lobbyFit(1408, 5, true), 'no measured need: the widths are as before');
+  const nr = P.lobbyFit(1248, 5, true, true, 54, 0, 135, false).bank!;
+  assert.ok(nr.width === P.lobbyFit(1248, 5, true).bank!.width && !nr.named, 'no room for the Bank (it would cut another name): its own minimum, icon only');
   assert.ok(!narrow.coffee!.named && narrow.post!.named && !narrow.post!.long && narrow.boss!.chips.initials >= 3, '1280x800: icon-only corner, the Postbox keeps its name (issue #2014; the folder in its lines only from 240 px), the Boss keeps three entries');
   assert.ok(wide.post!.long && P.lobbyFit(1900, 5, true).post!.long, 'the folder shows in the Postbox lines at 246 px and wider');
   assert.ok(P.lobbyFit(2400, 5, true).boss!.width === 230 && P.lobbyFit(2400, 5, true).tile > 118, 'a wide window: preferred widths');

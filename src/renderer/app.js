@@ -532,9 +532,15 @@ function lobbyShares(all,fit,iw){
 function lobbyHTML(aw){
   if(!lobbyOn())return '';
   const D=window.DurbarPlaces, all=lobbyPlaces(), add=canAddPlace(), iw=lobbyInitW(), np=D.allPlaces(CUSTOM).length, ps=postShown();
+  /* issue 2229: the Bank asks for the width its whole name needs (bn) only while no other place's name is left cut by it; else it keeps its own minimum and shows its icon only (the other names are the lobby's first claim, issue 2078) */
   const bn=lobbyNeed(D.BANK,placeVisitors(D.BANK).length);
-  let fit=D.lobbyFit(aw,np,add,ps,iw,0,bn), sh=fit.tileNamed?lobbyShares(all,fit,iw):null;
-  if(sh&&sh.short>0){const f2=D.lobbyFit(aw,np,add,ps,iw,sh.short,bn), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums */
+  const solve=room=>{
+    let fit=D.lobbyFit(aw,np,add,ps,iw,0,bn,room), sh=fit.tileNamed?lobbyShares(all,fit,iw):null;
+    if(sh&&sh.short>0){const f2=D.lobbyFit(aw,np,add,ps,iw,sh.short,bn,room), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums */
+    return {fit,sh};
+  };
+  let {fit,sh}=solve(true);
+  if(bn>0&&sh&&sh.short>0){const b=solve(false); if(b.sh&&b.sh.short<sh.short){fit=b.fit;sh=b.sh;}}
   const share=sh&&sh.map;
   const own={[D.BOSS]:fit.boss,[D.COFFEE]:fit.coffee,[D.BANK]:fit.bank,[D.POSTBOX]:fit.post}; /* FR-039: the fixed tiles' own widths */
   return `<section class="lobby" data-key="lobby"${iw>54?` style="--iw:${iw}px"`:''} aria-label="${esc(wordOf('lobby-label'))}">${all.map(p=>{
