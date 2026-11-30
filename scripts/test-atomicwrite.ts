@@ -135,6 +135,24 @@ const pins = (api: Api, dir: string): void => {
   assert.ok(fs.existsSync(path.join(f('rmdir.tmp'), 'inside.txt')), 'rmSync of a folder keeps the folder and its content');
   let missing = ''; try { api.nodeAtomicIo().rmSync(f('nothing-here.tmp'), { force: true }); } catch (e) { missing = (e as { code?: string }).code ?? 'error'; }
   assert.strictEqual(missing, '', 'rmSync of a missing file is not an error (ENOENT)');
+  // Windows (forced platform): a read-only file refuses the unlink with EPERM; the flag is cleared once and the unlink tried once more, never more
+  const fakeFs = (code = 'EPERM', persistent = false, dir = false) => {
+    const log: string[] = []; let cleared = false;
+    return { log, fs: {
+      unlinkSync: () => { log.push('unlink'); if (persistent || !cleared) throw Object.assign(new Error(code), { code }); },
+      chmodSync: (_p: string, mode: number) => { log.push('chmod ' + mode.toString(8)); cleared = true; },
+      lstatSync: () => ({ isDirectory: () => dir }),
+    } };
+  };
+  const run = (r: { fs: Parameters<Api['unlinkFile']>[0] }, plat: NodeJS.Platform): string => { try { api.unlinkFile(r.fs, plat, 'x'); return ''; } catch (e) { return (e as Error).message; } };
+  const CHM = ['unlink', 'chmod 666', 'unlink'];
+  { const r = fakeFs(); assert.strictEqual(run(r, 'win32'), '', 'win32: a read-only file is chmod-ed and unlinked once more'); assert.deepStrictEqual(r.log, CHM, 'win32: a read-only file is chmod-ed and unlinked once more'); }
+  { const r = fakeFs('EACCES'); assert.strictEqual(run(r, 'win32'), '', 'win32: EACCES is retried the same way'); assert.deepStrictEqual(r.log, CHM, 'win32: EACCES is retried the same way'); }
+  { const r = fakeFs('EPERM', true); assert.strictEqual(run(r, 'win32'), 'EPERM', 'win32: a second failure is thrown'); assert.deepStrictEqual(r.log, CHM, 'win32: a second failure does not loop'); }
+  { const r = fakeFs(); assert.strictEqual(run(r, 'linux'), 'EPERM', 'linux: an EPERM unlink is not retried'); assert.deepStrictEqual(r.log, ['unlink'], 'linux: an EPERM unlink is not retried'); }
+  { const r = fakeFs('EPERM', false, true); assert.strictEqual(run(r, 'win32'), 'EPERM', 'win32: a folder is never chmod-ed or retried'); assert.deepStrictEqual(r.log, ['unlink'], 'win32: a folder is never chmod-ed or retried'); }
+  { const r = fakeFs('EBUSY'); assert.strictEqual(run(r, 'win32'), 'EBUSY', 'win32: only EPERM and EACCES are retried'); assert.deepStrictEqual(r.log, ['unlink'], 'win32: only EPERM and EACCES are retried'); }
+  { const r = fakeFs(); api.nodeAtomicIo({ ...fs, ...r.fs } as never, 'win32').rmSync('x', { force: true }); assert.deepStrictEqual(r.log, CHM, 'win32: the helper\'s own removal clears a read-only temp'); }
   // near-miss names are kept (the exact shape only), a matching folder with contents is kept, a matching link goes and its target stays
   const near = ['sweep3.json.90000001.AAAAAAAAAAAA.tmp', 'sweep3.json.90000001.aaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaaa.tmp', 'sweep3.json.090000001.aaaaaaaaaaaa.tmp',
     'sweep3.json.90000001000.aaaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaa.bak', 'sweep3.json.-5.aaaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaa.tmp.x', 'xsweep3.json.90000001.aaaaaaaaaaaa.tmp'];
@@ -181,6 +199,10 @@ const pins = (api: Api, dir: string): void => {
     { name: 'sweep ignores the .tmp ending', from: /name\.endsWith\('\.tmp'\)/, to: 'true', says: 'the sweep keeps a near-miss name' },
     { name: 'sweep removes folders recursively', from: /io\.rmSync\(path\.join\(dir, name\), \{ force: true \}\);/, to: "require('fs').rmSync(path.join(dir, name), { force: true, recursive: true });", says: 'the sweep keeps a matching folder' },
     { name: 'removal is a recursive rmSync again', from: /fs\.unlinkSync\(p\);/, to: 'fs.rmSync(p, { recursive: true, force: true });', says: 'rmSync of a folder keeps the folder and its content' },
+    { name: 'no chmod before the retry', from: /fs\.chmodSync\(p, 0o666\);/, to: '', says: 'win32: a read-only file is chmod-ed and unlinked once more' },
+    { name: 'the retry is retried', from: /catch \{\s*throw e;\s*\}\s*once\(\);/, to: 'catch { throw e; } try { once(); } catch { once(); }', says: 'win32: a second failure does not loop' },
+    { name: 'a folder is chmod-ed too', from: /if \(fs\.lstatSync\?\.\(p\)\.isDirectory\(\)\)\s*throw e;/, to: '', says: 'win32: a folder is never chmod-ed or retried' },
+    { name: 'the retry on every OS', from: /platform !== 'win32' \|\| /, to: '', says: 'linux: an EPERM unlink is not retried' },
     { name: 'a missing file is an error', from: /code !== 'ENOENT'/, to: "code !== 'XX'", says: 'rmSync of a missing file is not an error' },
     { name: 'sweep looks at the first 1000 names only', from: /io\.readdirSync\(dir\)\)/, to: 'io.readdirSync(dir).slice(0, 1000))', says: 'a leftover past the 1000th name is still found' },
     { name: 'sweep has no cap', from: /if \(\+\+removed >= MAX_SWEEP\)\r?\n\s*break;/, to: '', says: 'at most 1000 matching leftovers' },

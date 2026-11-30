@@ -456,7 +456,7 @@ const scenario2211 = (mod: IoMod): void => {
   assert.ok(w3.ok && tries === 2 && paused === 1 && fs.readFileSync(f3, 'utf8') === 'a = 2\n', `FR-492: win32 rename retry ${JSON.stringify(w3)} tries=${tries}`);
   assert.deepStrictEqual(files(d3), ['config.toml']);
 };
-type SweepMod = { sweepOldTemp: (file: string, nowMs?: number) => void };
+type SweepMod = { sweepOldTemp: (file: string, nowMs?: number, platform?: NodeJS.Platform, io?: { unlinkSync: (p: string) => void; chmodSync?: (p: string, mode: number) => void; lstatSync?: (p: string) => { isDirectory(): boolean } }) => void };
 const sweep2211 = (mod: SweepMod): void => {
   const posix = process.platform !== 'win32';
   const d = tmp(), f = path.join(d, '.claude.json'), old = f + '.durbar-tmp';
@@ -480,7 +480,20 @@ const sweep2211 = (mod: SweepMod): void => {
   mod.sweepOldTemp(f, NOW);
   for (const a of alikes) assert.ok(fs.existsSync(a), `FR-492 sweep: a look-alike name is kept: ${path.basename(a)}`);
   reset();
-  if (!posix) return;
+  const winCase = (): void => {
+    reset(); // a kept FIFO of a mutant would block a plain write
+  // Windows (forced platform): a read-only stale leftover refuses the unlink with EPERM; it is cleared (chmod) and removed once more
+  put(old, 90_000);
+  const calls: string[] = []; let cleared = false;
+  mod.sweepOldTemp(f, NOW, 'win32', {
+    unlinkSync: (p) => { calls.push('unlink'); if (!cleared) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); fs.unlinkSync(p); },
+    chmodSync: () => { calls.push('chmod'); cleared = true; },
+    lstatSync: (p) => fs.lstatSync(p),
+  });
+  assert.ok(!fs.existsSync(old) && calls.join() === 'unlink,chmod,unlink', `FR-492 sweep: a read-only old-name leftover (win32) is cleared and removed (${calls.join()})`);
+  reset();
+  };
+  if (!posix) return winCase();
   // a stale link goes, its target stays
   const target = path.join(d, 'target.txt'); fs.writeFileSync(target, 'keep');
   fs.symlinkSync(target, old); fs.lutimesSync(old, at(90_000), at(90_000));
@@ -494,6 +507,7 @@ const sweep2211 = (mod: SweepMod): void => {
     mod.sweepOldTemp(f, NOW);
     assert.ok(fs.existsSync(old), 'FR-492 sweep: a stale FIFO is kept');
   }
+  winCase();
 };
 ok('FR-492 sweep limits (#2211): age, folder with child, look-alike names, link and its target, FIFO', () => {
   sweep2211(require('../src/main/mcpglobalio') as SweepMod);
@@ -510,10 +524,11 @@ ok('FR-492 mutants: the fixed name back, the temp hashed instead of the target, 
     { name: 'temp hashed instead of the target', from: /const again = readFileSafe\(file\)/, to: "const again = readFileSafe(fs.readdirSync(path.dirname(file)).map((x) => path.join(path.dirname(file), x)).find((x) => x.endsWith('.tmp')) || file)", says: 'FR-492: a plain write works' },
     { name: 'old-name sweep dropped', from: /\bsweepOldTemp\(file\);/, to: '', says: 'FR-492: a stale old-name temp is cleaned' },
     { name: 'sweep type check dropped (a FIFO goes)', from: /\(st\.isFile\(\) \|\| st\.isSymbolicLink\(\)\) && /, to: '', says: 'FR-492 sweep: a stale FIFO is kept', sweep: true, posixOnly: true },
-    { name: 'sweep without the type check, removing recursively', from: /if \(\(st\.isFile\(\) \|\| st\.isSymbolicLink\(\)\) && (nowMs - st\.mtimeMs > exports\.OLD_TMP_STALE_MS\))\r?\n\s*fs\.unlinkSync\(old\);/, to: 'if ($1 fs.rmSync(old, { recursive: true, force: true });', says: 'FR-492 sweep: a stale folder is kept, its child intact', sweep: true },
+    { name: 'sweep without the type check, removing recursively', from: /if \(\(st\.isFile\(\) \|\| st\.isSymbolicLink\(\)\) && (nowMs - st\.mtimeMs > exports\.OLD_TMP_STALE_MS\))\r?\n\s*\(0, atomicwrite_1\.unlinkFile\)\(io, platform, old\);/, to: 'if ($1 fs.rmSync(old, { recursive: true, force: true });', says: 'FR-492 sweep: a stale folder is kept, its child intact', sweep: true },
     { name: 'sweep removes any tmp beside', from: /const old = `\$\{file\}\.durbar-tmp`;/, to: "const old = `${file}.durbar-tmp`; for (const x of fs.readdirSync(path.dirname(file))) if (/tmp/.test(x)) { const q = path.join(path.dirname(file), x); try { if (nowMs - fs.lstatSync(q).mtimeMs > 60000 && x !== path.basename(old)) fs.unlinkSync(q); } catch { /* kept */ } }", says: 'FR-492 sweep: a look-alike name is kept', sweep: true },
+    { name: 'sweep without the read-only clearing', from: /\(0, atomicwrite_1\.unlinkFile\)\(io, platform, old\);/, to: 'io.unlinkSync(old);', says: 'FR-492 sweep: a read-only old-name leftover (win32) is cleared and removed', sweep: true },
     { name: 'sweep age 60 ms', from: /exports\.OLD_TMP_STALE_MS = 60_000;/, to: 'exports.OLD_TMP_STALE_MS = 60;', says: 'FR-492 sweep: a 30 s old leftover is kept', sweep: true },
-    { name: 'sweep removes the link target', from: /fs\.unlinkSync\(old\);/, to: 'fs.unlinkSync(st.isSymbolicLink() ? fs.realpathSync(old) : old);', says: "FR-492 sweep: a link's target is never touched", sweep: true, posixOnly: true },
+    { name: 'sweep removes the link target', from: /\(0, atomicwrite_1\.unlinkFile\)\(io, platform, old\);/, to: 'fs.unlinkSync(st.isSymbolicLink() ? fs.realpathSync(old) : old);', says: "FR-492 sweep: a link's target is never touched", sweep: true, posixOnly: true },
     { name: 'old-name sweep ignores the age', from: /nowMs - st\.mtimeMs > exports\.OLD_TMP_STALE_MS/, to: 'true', says: 'FR-492: a fresh old-name temp is kept' },
   ];
   for (const m of MUT) {

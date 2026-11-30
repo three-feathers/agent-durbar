@@ -36,7 +36,28 @@ export interface AtomicOptions {
 }
 
 /** What `nodeAtomicIo` needs from `fs`; a store's own narrower fs fits. */
-export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { unlinkSync?: typeof nodeFs.unlinkSync; fchmodSync?: typeof nodeFs.fchmodSync; readdirSync?: (dir: string) => string[] };
+export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { unlinkSync?: typeof nodeFs.unlinkSync; chmodSync?: typeof nodeFs.chmodSync; lstatSync?: (p: string) => { isDirectory(): boolean }; fchmodSync?: typeof nodeFs.fchmodSync; readdirSync?: (dir: string) => string[] };
+
+/** What `unlinkFile` needs from `fs`. */
+export type UnlinkFs = { unlinkSync: (p: string) => void; chmodSync?: (p: string, mode: number) => void; lstatSync?: (p: string) => { isDirectory(): boolean } };
+
+/**
+ * Removes one file or link, never a folder's content: a missing file is fine (ENOENT, by its code). Windows: a read-only file (a temp made from a
+ * 0o400 target) refuses the unlink with EPERM or EACCES, which `rmSync` used to clear; the flag is cleared (`chmod 0o666`, not on a folder) and
+ * the unlink is tried ONCE more; a second failure is thrown like any other (the cleanup paths swallow it).
+ */
+export function unlinkFile(fs: UnlinkFs, platform: NodeJS.Platform, p: string): void {
+  const once = (): void => { try { fs.unlinkSync(p); } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e; } };
+  try { once(); } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code ?? '';
+    if (platform !== 'win32' || !['EPERM', 'EACCES'].includes(code) || !fs.chmodSync) throw e;
+    try {
+      if (fs.lstatSync?.(p).isDirectory()) throw e;
+      fs.chmodSync(p, 0o666);
+    } catch { throw e; }
+    once();
+  }
+}
 
 /** Whether a process with this id runs now (EPERM: it runs, as another user). Works on Windows, macOS and Linux. The one copy (crashmarker re-exports it). */
 export function pidAlive(pid: number, kill: (pid: number, sig: 0) => unknown = (p, sig) => process.kill(p, sig)): boolean {
@@ -59,10 +80,10 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
     alive: (pid) => pidAlive(pid),
     renameSync: (a, b) => fs.renameSync(a, b),
     // unlink, never rmSync: a folder swapped in between a check and the removal must not be emptied (Node's rmSync falls back to a recursive rmdir);
-    // a missing file is fine (ENOENT, named here, not `force`); a store's own narrower fs without unlinkSync keeps its rmSync
+    // a missing file is fine (ENOENT, named here, not `force`); a store's own narrower fs without unlinkSync (a test double) keeps its rmSync
     rmSync: (p, o) => {
       if (!fs.unlinkSync) return fs.rmSync(p, o);
-      try { fs.unlinkSync(p); } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e; }
+      unlinkFile(fs as UnlinkFs, platform, p);
     },
     writeNew(tmp, data, mode) {
       const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;

@@ -7,7 +7,7 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { atomicWriteSync, nodeAtomicIo } from './atomicwrite';
+import { atomicWriteSync, nodeAtomicIo, unlinkFile } from './atomicwrite';
 import type { AtomicIo } from './atomicwrite';
 import { NAME_RE, claudeOAuthOf, validateInput } from '../shared/mcp';
 import type { McpServerSpec } from '../shared/mcp';
@@ -104,11 +104,11 @@ export const ownerOnlyMode = (mode: number | undefined): number => (mode === und
 
 /** Spec 058 FR-492: the fixed temp name older Durbar versions used; a leftover of theirs is removed when it is a file or link untouched for this long (a live writer holds it for milliseconds). */
 export const OLD_TMP_STALE_MS = 60_000;
-export function sweepOldTemp(file: string, nowMs: number = Date.now()): void {
+export function sweepOldTemp(file: string, nowMs: number = Date.now(), platform: NodeJS.Platform = process.platform, io: Parameters<typeof unlinkFile>[0] = fs): void {
   const old = `${file}.durbar-tmp`;
   try {
     const st = fs.lstatSync(old);
-    if ((st.isFile() || st.isSymbolicLink()) && nowMs - st.mtimeMs > OLD_TMP_STALE_MS) fs.unlinkSync(old); // unlink, never rmSync: a folder swapped in after the check must not be emptied
+    if ((st.isFile() || st.isSymbolicLink()) && nowMs - st.mtimeMs > OLD_TMP_STALE_MS) unlinkFile(io, platform, old); // unlink, never rmSync: a folder swapped in after the check must not be emptied; a read-only one (Windows) is cleared once
   } catch { /* none, or held: kept */ }
 }
 
