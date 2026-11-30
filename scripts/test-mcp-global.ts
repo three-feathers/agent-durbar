@@ -9,6 +9,7 @@ import { mcpConfigOf } from '../src/adapters/claude';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
 import { stripTomlComment, tomlStringArray, tomlUnquote } from '../src/main/codextoml';
 import { readCodexMcpToml } from '../src/main/foldersetup';
 import { copilotListValues, maskMcpError, mcpSecretValues, plainSettingValue, secretSettingName } from '../src/main/mcpmask';
@@ -18,6 +19,8 @@ import { backupAndWrite, COPILOT_REF_NOTE, GlobalLists, KEEP_BACKUPS, ownerOnlyM
 import type { AgentInfo } from '../src/shared/api';
 import { McpStore } from '../src/main/mcpstore';
 import type { McpServerInput } from '../src/shared/mcp';
+import { nodeAtomicIo } from '../src/main/atomicwrite';
+import type { AtomicIo } from '../src/main/atomicwrite';
 import { tmpDir } from './test-tmp';
 
 const SECRET = 'sk-planted-SECRET-0123456789abcdef';
@@ -360,9 +363,12 @@ ok('owner-only writes (review 1 on #489): 0644 becomes 0600, a stricter mode is 
   fs.chmodSync(f, 0o644);
   fs.writeFileSync(f + '.durbar-tmp', 'stale');
   fs.chmodSync(f + '.durbar-tmp', 0o666);
+  const hourAgo = new Date(Date.now() - 3600_000); // an older Durbar's leftover (FR-492): swept by age, never lends its mode
+  fs.utimesSync(f + '.durbar-tmp', hourAgo, hourAgo);
   const w = backupAndWrite(f, 'model = "o3"\nsecret = "x"\n', textHash('model = "o3"\n'), Date.now());
   assert.ok(w.ok, JSON.stringify(w));
   assert.strictEqual(fs.statSync(f).mode & 0o777, 0o600);
+  assert.ok(!fs.existsSync(f + '.durbar-tmp'), 'the old-name leftover is gone');
   fs.chmodSync(f, 0o400);
   assert.ok(backupAndWrite(f, 'a = 1\n', textHash('model = "o3"\nsecret = "x"\n'), Date.now()).ok);
   assert.strictEqual(fs.statSync(f).mode & 0o777, 0o400, 'a stricter mode is kept');
@@ -391,6 +397,151 @@ ok('hash checked again right before the rename (review 6 on #489): a rewrite dur
   assert.ok(!w.ok && /changed while/.test(w.error), JSON.stringify(w));
   assert.strictEqual(fs.readFileSync(f, 'utf8'), '{"a":1,"firstStartTime":"now"}\n', 'the app\'s own write is kept');
   assert.ok(!fs.existsSync(f + '.durbar-tmp'));
+});
+
+// ---------------------------------------------------------------- spec 058 FR-492 (#2211): a temp name of its own per write
+type IoMod = { backupAndWrite: typeof backupAndWrite };
+const scenario2211 = (mod: IoMod): void => {
+  const base = nodeAtomicIo(fs);
+  const files = (d: string): string[] => fs.readdirSync(d).filter((x) => !x.endsWith('.bak'));
+  // a plain write still works, and leaves nothing else beside the file
+  const d0 = tmp(), f0 = path.join(d0, '.claude.json');
+  fs.writeFileSync(f0, '{"a":1}\n');
+  const w0 = mod.backupAndWrite(f0, '{"a":2}\n', textHash('{"a":1}\n'), 1_000_000);
+  assert.ok(w0.ok && fs.readFileSync(f0, 'utf8') === '{"a":2}\n', `FR-492: a plain write works ${JSON.stringify(w0)}`);
+  assert.deepStrictEqual(files(d0), ['.claude.json'], 'FR-492: no temp file is left');
+  // two writers interleaved: B runs completely between A's temp write and A's rename
+  const d = tmp(), f = path.join(d, '.claude.json');
+  fs.writeFileSync(f, '{"a":1}\n');
+  const log: string[] = [];
+  const own = (who: string, hook?: () => void): AtomicIo => ({
+    ...base,
+    writeNew(t, data, mode) { log.push(`${who} write ${path.basename(t)}`); base.writeNew(t, data, mode); hook?.(); },
+    renameSync(a, b) { log.push(`${who} rename ${path.basename(a)}`); base.renameSync(a, b); },
+  });
+  let bResult: ReturnType<typeof backupAndWrite> | undefined;
+  const aResult = mod.backupAndWrite(f, '{"a":"A"}\n', textHash('{"a":1}\n'), 4_000_000, own('A', () => {
+    if (!bResult) bResult = mod.backupAndWrite(f, '{"a":"B"}\n', textHash('{"a":1}\n'), 5_000_000, own('B'));
+  }));
+  const tmpOf = (who: string): string => (log.find((l) => l.startsWith(`${who} write `)) ?? '').slice(`${who} write `.length);
+  assert.ok(tmpOf('A') && tmpOf('B') && tmpOf('A') !== tmpOf('B'), `FR-492: two writers use different temp names (${log.join(' | ')})`);
+  for (const who of ['A', 'B']) for (const l of log.filter((x) => x.startsWith(`${who} rename `))) assert.strictEqual(l, `${who} rename ${tmpOf(who)}`, `FR-492: each writer renames its own temp (${log.join(' | ')})`);
+  assert.ok(bResult?.ok && fs.readFileSync(f, 'utf8') === '{"a":"B"}\n', 'FR-492: the second writer wrote its text whole');
+  assert.ok(!aResult.ok && /changed while/.test(aResult.error), `FR-492: the first writer sees the file changed and writes nothing ${JSON.stringify(aResult)}`);
+  assert.deepStrictEqual(files(d), ['.claude.json'], 'FR-492: both temp files are gone');
+  // an older Durbar's fixed-name leftover: removed when stale, kept while it could belong to a live writer
+  const old = f0 + '.durbar-tmp';
+  fs.writeFileSync(old, 'half');
+  assert.ok(mod.backupAndWrite(f0, '{"a":3}\n', textHash('{"a":2}\n'), 2_000_000).ok);
+  assert.ok(fs.existsSync(old), 'FR-492: a fresh old-name temp is kept (a live older writer)');
+  const hourAgo = new Date(Date.now() - 3600_000);
+  fs.utimesSync(old, hourAgo, hourAgo);
+  assert.ok(mod.backupAndWrite(f0, '{"a":4}\n', textHash('{"a":3}\n'), 3_000_000).ok);
+  assert.ok(!fs.existsSync(old), 'FR-492: a stale old-name temp is cleaned');
+  // the changed-while-writing check: the target as read at the start versus at rename time
+  const d2 = tmp(), f2 = path.join(d2, '.claude.json');
+  fs.writeFileSync(f2, '{"a":1}\n');
+  const w2 = mod.backupAndWrite(f2, '{"a":2}\n', textHash('{"a":1}\n'), 6_000_000, { ...base, writeNew(t, data, mode) { base.writeNew(t, data, mode); fs.writeFileSync(f2, '{"a":1,"x":1}\n'); } });
+  assert.ok(!w2.ok && /changed while/.test(w2.error), 'FR-492: a rewrite while writing is refused');
+  assert.strictEqual(fs.readFileSync(f2, 'utf8'), '{"a":1,"x":1}\n');
+  assert.deepStrictEqual(files(d2), ['.claude.json'], 'FR-492: the temp is removed after a refusal');
+  // Windows semantics (forced platform): a busy rename is retried once, and the random temp is the one renamed
+  const d3 = tmp(), f3 = path.join(d3, 'config.toml');
+  fs.writeFileSync(f3, 'a = 1\n');
+  let tries = 0, paused = 0;
+  const w3 = mod.backupAndWrite(f3, 'a = 2\n', textHash('a = 1\n'), 7_000_000, {
+    ...base, platform: 'win32', flushDir: undefined, pause: () => { paused++; },
+    renameSync(a, b) { if (tries++ === 0) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); base.renameSync(a, b); },
+  });
+  assert.ok(w3.ok && tries === 2 && paused === 1 && fs.readFileSync(f3, 'utf8') === 'a = 2\n', `FR-492: win32 rename retry ${JSON.stringify(w3)} tries=${tries}`);
+  assert.deepStrictEqual(files(d3), ['config.toml']);
+};
+type SweepMod = { sweepOldTemp: (file: string, nowMs?: number, platform?: NodeJS.Platform, io?: { unlinkSync: (p: string) => void; chmodSync?: (p: string, mode: number) => void; lstatSync?: (p: string) => { isFile(): boolean } }) => void };
+const sweep2211 = (mod: SweepMod): void => {
+  const posix = process.platform !== 'win32';
+  const d = tmp(), f = path.join(d, '.claude.json'), old = f + '.durbar-tmp';
+  const NOW = 10_000_000_000, at = (ms: number): Date => new Date(NOW - ms);
+  const put = (p: string, ageMs: number): void => { fs.writeFileSync(p, 'x'); fs.utimesSync(p, at(ageMs), at(ageMs)); };
+  const reset = (): void => { for (const x of fs.readdirSync(d)) fs.rmSync(path.join(d, x), { recursive: true, force: true }); };
+  // age: 90 s goes, 30 s stays
+  put(old, 90_000); mod.sweepOldTemp(f, NOW);
+  assert.ok(!fs.existsSync(old), 'FR-492 sweep: a 90 s old leftover is removed');
+  put(old, 30_000); mod.sweepOldTemp(f, NOW);
+  assert.ok(fs.existsSync(old), 'FR-492 sweep: a 30 s old leftover is kept');
+  reset();
+  // a stale folder with a child: kept, child intact
+  fs.mkdirSync(old); fs.writeFileSync(path.join(old, 'child.txt'), 'keep'); fs.utimesSync(old, at(90_000), at(90_000));
+  mod.sweepOldTemp(f, NOW);
+  assert.ok(fs.existsSync(path.join(old, 'child.txt')) && fs.readFileSync(path.join(old, 'child.txt'), 'utf8') === 'keep', 'FR-492 sweep: a stale folder is kept, its child intact');
+  reset();
+  // look-alike names stay (stale, so only the name keeps them)
+  const alikes = [f + '.durbar-tmp2', path.join(d, 'x.durbar-tmp'), path.join(d, 'other.json.durbar-tmp'), f + '.durbar-tmp.bak', f + '.tmp', path.join(d, 'a.tmp')];
+  for (const a of alikes) put(a, 90_000);
+  mod.sweepOldTemp(f, NOW);
+  for (const a of alikes) assert.ok(fs.existsSync(a), `FR-492 sweep: a look-alike name is kept: ${path.basename(a)}`);
+  reset();
+  const winCase = (): void => {
+    reset(); // a kept FIFO of a mutant would block a plain write
+  // Windows (forced platform): a read-only stale leftover refuses the unlink with EPERM; it is cleared (chmod) and removed once more
+  put(old, 90_000);
+  const calls: string[] = []; let cleared = false;
+  mod.sweepOldTemp(f, NOW, 'win32', {
+    unlinkSync: (p) => { calls.push('unlink'); if (!cleared) throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); fs.unlinkSync(p); },
+    chmodSync: () => { calls.push('chmod'); cleared = true; },
+    lstatSync: (p) => fs.lstatSync(p),
+  });
+  assert.ok(!fs.existsSync(old) && calls.join() === 'unlink,chmod,unlink', `FR-492 sweep: a read-only old-name leftover (win32) is cleared and removed (${calls.join()})`);
+  reset();
+  };
+  if (!posix) return winCase();
+  // a stale link goes, its target stays
+  const target = path.join(d, 'target.txt'); fs.writeFileSync(target, 'keep');
+  fs.symlinkSync(target, old); fs.lutimesSync(old, at(90_000), at(90_000));
+  mod.sweepOldTemp(f, NOW);
+  assert.ok(fs.existsSync(target) && fs.readFileSync(target, 'utf8') === 'keep', 'FR-492 sweep: a link\'s target is never touched');
+  assert.ok(!fs.existsSync(old) && fs.readdirSync(d).every((x) => x !== '.claude.json.durbar-tmp'), 'FR-492 sweep: a stale link is removed');
+  reset();
+  // a stale FIFO is kept
+  if (spawnSync('mkfifo', [old]).status === 0) {
+    fs.utimesSync(old, at(90_000), at(90_000));
+    mod.sweepOldTemp(f, NOW);
+    assert.ok(fs.existsSync(old), 'FR-492 sweep: a stale FIFO is kept');
+  }
+  winCase();
+};
+ok('FR-492 sweep limits (#2211): age, folder with child, look-alike names, link and its target, FIFO', () => {
+  sweep2211(require('../src/main/mcpglobalio') as SweepMod);
+});
+ok('FR-492 (#2211): a temp name of its own per write; two interleaved writers; stale old-name temp; changed-while-writing; win32 retry', () => {
+  scenario2211(require('../src/main/mcpglobalio') as IoMod);
+});
+ok('FR-492 mutants: the fixed name back, the temp hashed instead of the target, no old-name sweep, a sweep without the age', () => {
+  const dir = path.join(__dirname, '..', 'src', 'main');
+  const srcJs = fs.readFileSync(path.join(dir, 'mcpglobalio.js'), 'utf8');
+  const mfile = path.join(dir, 'mcpglobalio.mutant.js');
+  const MUT: { name: string; from: RegExp; to: string; says: string; sweep?: boolean; posixOnly?: boolean }[] = [
+    { name: 'fixed temp name back', from: /\(0, atomicwrite_1\.atomicWriteSync\)\(file, text, io, \{/, to: "$&\r\n tmp: `${file}.durbar-tmp`,", says: 'FR-492: two writers use different temp names' },
+    { name: 'temp hashed instead of the target', from: /const again = readFileSafe\(file\)/, to: "const again = readFileSafe(fs.readdirSync(path.dirname(file)).map((x) => path.join(path.dirname(file), x)).find((x) => x.endsWith('.tmp')) || file)", says: 'FR-492: a plain write works' },
+    { name: 'old-name sweep dropped', from: /\bsweepOldTemp\(file\);/, to: '', says: 'FR-492: a stale old-name temp is cleaned' },
+    { name: 'sweep type check dropped (a FIFO goes)', from: /\(st\.isFile\(\) \|\| st\.isSymbolicLink\(\)\) && /, to: '', says: 'FR-492 sweep: a stale FIFO is kept', sweep: true, posixOnly: true },
+    { name: 'sweep without the type check, removing recursively', from: /if \(\(st\.isFile\(\) \|\| st\.isSymbolicLink\(\)\) && (nowMs - st\.mtimeMs > exports\.OLD_TMP_STALE_MS\))\r?\n\s*\(0, atomicwrite_1\.unlinkFile\)\(io, platform, old\);/, to: 'if ($1 fs.rmSync(old, { recursive: true, force: true });', says: 'FR-492 sweep: a stale folder is kept, its child intact', sweep: true },
+    { name: 'sweep removes any tmp beside', from: /const old = `\$\{file\}\.durbar-tmp`;/, to: "const old = `${file}.durbar-tmp`; for (const x of fs.readdirSync(path.dirname(file))) if (/tmp/.test(x)) { const q = path.join(path.dirname(file), x); try { if (nowMs - fs.lstatSync(q).mtimeMs > 60000 && x !== path.basename(old)) fs.unlinkSync(q); } catch { /* kept */ } }", says: 'FR-492 sweep: a look-alike name is kept', sweep: true },
+    { name: 'sweep without the read-only clearing', from: /\(0, atomicwrite_1\.unlinkFile\)\(io, platform, old\);/, to: 'io.unlinkSync(old);', says: 'FR-492 sweep: a read-only old-name leftover (win32) is cleared and removed', sweep: true },
+    { name: 'sweep age 60 ms', from: /exports\.OLD_TMP_STALE_MS = 60_000;/, to: 'exports.OLD_TMP_STALE_MS = 60;', says: 'FR-492 sweep: a 30 s old leftover is kept', sweep: true },
+    { name: 'sweep removes the link target', from: /\(0, atomicwrite_1\.unlinkFile\)\(io, platform, old\);/, to: 'fs.unlinkSync(st.isSymbolicLink() ? fs.realpathSync(old) : old);', says: "FR-492 sweep: a link's target is never touched", sweep: true, posixOnly: true },
+    { name: 'old-name sweep ignores the age', from: /nowMs - st\.mtimeMs > exports\.OLD_TMP_STALE_MS/, to: 'true', says: 'FR-492: a fresh old-name temp is kept' },
+  ];
+  for (const m of MUT) {
+    if (m.posixOnly && process.platform === 'win32') continue; // FIFOs and links: POSIX only
+    const mutated = srcJs.replace(m.from, m.to);
+    if (mutated === srcJs) throw new Error(`mutation did not apply: ${m.name}`);
+    fs.writeFileSync(mfile, mutated);
+    delete require.cache[mfile];
+    let msg = '';
+    try { if (m.sweep) sweep2211(require(mfile) as SweepMod); else scenario2211(require(mfile) as IoMod); } catch (e) { msg = (e as Error).message; }
+    finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+    assert.ok(msg.includes(m.says), `mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'})`);
+  }
 });
 
 function fixtureHome(): { home: string; lists: GlobalLists; clock: { t: number } } {
