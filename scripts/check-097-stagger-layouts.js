@@ -8,7 +8,11 @@
  * It fails (exit 1) when the crowd costs more than LAYOUT_MAX layouts at either size: before the fix `stagger` wrote a chip, then read its box, once per chip (and after
  * each shorter form of a name): 223 and 242 layouts measured on macOS; after it 67 and 77. LAYOUT_MAX is 130, about midway on a log scale, so another machine's extra
  * layouts (a font arriving, a resize) do not fail it and a read after every write does.
- * Mutant (a patched copy of dist): STAGGER_MUTANT=perchip restores the old per-chip read after the write (dies at "the crowd's layouts").
+ * Then, at 1440x900, a mixed lobby (issue #2242, review of #2243): half the agents wait (their chips are `.ro-chip.wait`, font-weight 600, the others 400) and every name is long, so a
+ * waiting chip is shortened; every chip's measured width (`c._w`, what the placement used) must be within 1 px of its drawn width, so a shorter form measured in another chip's font fails.
+ * Mutants (a patched copy of dist, each loud when its line is not found once; one line each, so no CRLF case):
+ *   STAGGER_MUTANT=perchip   the old per-chip read after the write                                -> "the crowd's layouts"
+ *   STAGGER_MUTANT=firstfont every chip is measured in the first chip's font (the review's case)   -> "a chip's measured width is its drawn width"
  */
 const fs = require('fs');
 const os = require('os');
@@ -22,15 +26,18 @@ module.exports = async (ctx) => {
   const { js } = H;
   const { settle } = waits(ctx);
   let INDEX;
+  const PATCH = {
+    perchip: ['const size0 = new Map(chips.map((c) => { const r = c.getBoundingClientRect(); return [c, { w: r.width, h: r.height || 17 }]; }));',
+      /* the size read moves into the per-chip loop, after that chip's own writes of the loop's end: a layout for each chip again */
+      'const size0 = { get(c) { const r = c.getBoundingClientRect(); c.style.top = c.style.top; c.style.left = c.style.left; return { w: r.width, h: r.height || 17 }; } };'],
+    firstfont: ['measureOf.set(c, m);', 'measureOf.set(c, measureOf.size ? measureOf.get(chips[0]) : m);'],
+  };
   if (MUTANT) {
-    assert.strictEqual(MUTANT, 'perchip', `STAGGER_MUTANT is perchip, not ${MUTANT}`);
+    assert.ok(PATCH[MUTANT], `STAGGER_MUTANT is perchip or firstfont, not ${MUTANT}`);
     const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-stagger-'));
     fs.cpSync(path.join(__dirname, '..', 'dist'), copy, { recursive: true });
-    const f = path.join(copy, 'renderer', 'realoffice.js'); const src = fs.readFileSync(f, 'utf8');
-    const from = 'const size0 = new Map(chips.map((c) => { const r = c.getBoundingClientRect(); return [c, { w: r.width, h: r.height || 17 }]; }));';
-    assert.strictEqual(src.split(from).length - 1, 1, 'the perchip mutant finds its line in realoffice.js once');
-    /* the size read moves into the per-chip loop, after that chip's own writes of the loop's end: a layout for each chip again */
-    const to = 'const size0 = { get(c) { const r = c.getBoundingClientRect(); c.style.top = c.style.top; c.style.left = c.style.left; return { w: r.width, h: r.height || 17 }; } };';
+    const f = path.join(copy, 'renderer', 'realoffice.js'); const src = fs.readFileSync(f, 'utf8'); const [from, to] = PATCH[MUTANT];
+    assert.strictEqual(src.split(from).length - 1, 1, `the ${MUTANT} mutant finds its line in realoffice.js once`);
     fs.writeFileSync(f, src.replace(from, () => to));
     INDEX = path.join(copy, 'renderer', 'index.html');
   }
@@ -49,6 +56,19 @@ module.exports = async (ctx) => {
     const used = (await layouts()) - before;
     console.log(`[097-stagger-layouts] ${w}x${h}: ${used} layouts for ${chips} chips (max ${LAYOUT_MAX})`);
     assert.ok(used <= LAYOUT_MAX, `${w}x${h}: the crowd's layouts: ${used} for ${chips} chips is over ${LAYOUT_MAX} (the lobby's name chips are measured once, not after each write; issue #2242)`);
+  }
+  {
+    const [w, h] = [1440, 900];
+    await H.load({ w, h, query: { sim: '40', officeview: 'real', simfreeze: '1' }, ready: `!!document.querySelector('#stage .ro .ro-plate')`, readyMs: 30000, settle: false, ...(INDEX ? { index: INDEX } : {}) });
+    await settle(2500);
+    await js(`(()=>{const U=window.__durbarSimUi,e=window.__durbarSimEmit,A=U.agents().filter(x=>!x.parent);A.forEach((x,i)=>{x.name=(i%2?'Bartholomew':'Maximilian')+' Longname'+i;if(i%2){e({type:'status',sessionId:x.id,timestamp:Date.now(),status:'needs-permission',intent:'Waiting',permission:{requestId:'p'+i,kind:'shell',summary:'Run a command '+i,state:'pending'}});}else{e({type:'status',sessionId:x.id,timestamp:Date.now(),status:'working'});e({type:'toolCall',sessionId:x.id,timestamp:Date.now(),callId:'c'+i,tool:'web_fetch',phase:'start',args:{url:'https://example.test/'}});}});U.render&&U.render();return 1})()`);
+    await new Promise((r) => setTimeout(r, 3500));
+    const r = await js(`(()=>{const C=[...document.querySelectorAll('#stage .ro-chip')],txt=c=>(c.querySelector('.ro-cn')||c).textContent,cut=c=>txt(c)!==(c.dataset.name||'');
+      return {n:C.length,wait:C.filter(c=>c.classList.contains('wait')).length,shortWait:C.filter(c=>c.classList.contains('wait')&&cut(c)).length,dev:C.map(c=>({n:c.dataset.name||'',d:Math.abs((c._w||0)-c.getBoundingClientRect().width)})).sort((a,b)=>b.d-a.d).slice(0,3)};})()`);
+    console.log(`[097-stagger-layouts] mixed ${w}x${h}: ${JSON.stringify(r)}`);
+    assert.ok(r.wait >= 5 && r.n - r.wait >= 5, `mixed lobby: waiting and other chips are both there (${r.wait} of ${r.n} wait)`);
+    assert.ok(r.shortWait >= 1, `mixed lobby: a waiting chip is shortened, so the shorter form's measure is what is tested (${JSON.stringify(r)})`);
+    assert.ok(r.dev[0].d <= 1, `a chip's measured width is its drawn width: "${r.dev[0].n}" is ${r.dev[0].d.toFixed(2)} px off, over 1 px (a shorter form measured in another chip's font; issue #2242)`);
   }
   console.log('[097-stagger-layouts] all checks passed');
 };

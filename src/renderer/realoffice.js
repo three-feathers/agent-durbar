@@ -1442,15 +1442,18 @@
      place); when two would touch, the chip takes the nearest free spot (up to 64 px left or right, up to three levels up, inside the
      band), and shows initials only when no spot is free for the name; measured once per render, left to right, so no two chips ever
      overlap */
-  /* a text's width in the font of `el` (a canvas measure, no layout): null when it cannot be had; the font, its letter spacing and its case are read from the element once per call of `stagger` */
+  /* a text's width in the font of `el` (a canvas measure, no layout): null when it cannot be had. The font, its letter spacing and its case are read from the element's computed style (a style read, not a layout), so a chip of another weight (`.ro-chip.wait` is 600) is measured in its own font; one measure per distinct font in `cache` */
   let MEASURE_CTX = null;
-  function textMeasure(el) {
+  function textMeasure(el, cache) {
     if (!el || typeof document === 'undefined') return null;
     MEASURE_CTX = MEASURE_CTX || document.createElement('canvas').getContext('2d');
     if (!MEASURE_CTX) return null;
     const cs = getComputedStyle(el), ls = parseFloat(cs.letterSpacing) || 0, up = cs.textTransform === 'uppercase';
-    MEASURE_CTX.font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily;
-    return (str) => { const t = up ? String(str).toUpperCase() : String(str); return MEASURE_CTX.measureText(t).width + ls * Array.from(t).length; };
+    const font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily, key = font + '|' + ls + '|' + up;
+    if (cache && cache.has(key)) return cache.get(key);
+    const fn = (str) => { const t = up ? String(str).toUpperCase() : String(str); MEASURE_CTX.font = font; return MEASURE_CTX.measureText(t).width + ls * Array.from(t).length; };
+    if (cache) cache.set(key, fn);
+    return fn;
   }
   function stagger(chrome, W) {
     const GAPC = 1; /* px between two chips, or a chip and a plate */
@@ -1467,14 +1470,15 @@
       c.style.left = px(parseFloat(c.dataset.x || c.style.left) || 0); c.style.top = px(parseFloat(c.dataset.y || c.style.top) || 0);
       if (c.dataset.full) { text(c.querySelector('.ro-cn'), c.dataset.full); delete c.dataset.full; }
     }
-    let measure = null; try { measure = textMeasure(chips.length ? chips[0].querySelector('.ro-cn') : null); } catch (e) { measure = null; }
+    const fonts = new Map(), measureOf = new Map(); /* a chip's own measure: its font, not another chip's (a waiting chip is bolder) */
+    for (const c of chips) { let m = null; try { m = textMeasure(c.querySelector('.ro-cn'), fonts); } catch (e) { m = null; } measureOf.set(c, m); }
     const size0 = new Map(chips.map((c) => { const r = c.getBoundingClientRect(); return [c, { w: r.width, h: r.height || 17 }]; }));
     for (const c of chips) {
       const base = parseFloat(c.dataset.y || c.style.top) || 0, x0 = parseFloat(c.dataset.x || c.style.left) || 0;
       const full0 = size0.get(c).w; let w0 = full0; /* w0: the chip's width for the text it shows now */
       /* a shorter form of the name (its first letters and an ellipsis) is measured with the canvas (the chip's width less the whole name's text, plus the short form's), not by drawing it and reading the box: a forced layout for each of up to five forms of each crowded chip was 4.4 s of a 20 s profile (40 agents, 10x); resolve() below still corrects a chip whose drawn box differs */
       const wOf = () => w0;
-      const widthFor = (str) => (measure ? full0 - measure(c.dataset.name || '') + measure(str) : null);
+      const measure = measureOf.get(c), widthFor = (str) => (measure ? full0 - measure(c.dataset.name || '') + measure(str) : null);
       const h = size0.get(c).h;
       const hitList = (L0, R0, t) => placed.filter(([a, b, y0, y1]) => a < R0 + GAPC && L0 < b + GAPC && y0 < t + h && t < y1);
       const hits = (L0, R0, t) => hitList(L0, R0, t).length > 0;
