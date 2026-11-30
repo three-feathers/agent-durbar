@@ -31,6 +31,7 @@ import { McpStore } from './mcpstore';
 import { mcpHealthUpdate } from '../shared/mcphealth';
 import type { McpHealthMark } from '../shared/mcphealth';
 import type { SecretCodec } from './mcpstore';
+import { ownGet } from '../shared/guards';
 
 /**
  * OS-protected secret storage. On Linux Electron may fall back to a hard-coded key ("basic_text"): that is not protection,
@@ -612,7 +613,7 @@ export function registerMcpIpc(deps: {
       const all = cli().servers;
       const builtin = all.some((v) => v.name === name && v.origin === 'builtin');
       const def: { command?: string; args?: readonly string[]; url?: string } | undefined =
-        (a ? store().list(keyOf(a)).find((v) => v.name === name) : undefined) ?? deps.globalFor?.(agentId)?.[name] ?? (app === 'claude' || app === 'codex' ? undefined : all.find((v) => v.name === name));
+        (a ? store().list(keyOf(a)).find((v) => v.name === name) : undefined) ?? ownGet(deps.globalFor?.(agentId), name) ?? (app === 'claude' || app === 'codex' ? undefined : all.find((v) => v.name === name));
       return { name, ...(def?.command ? { command: def.command, args: def.args ?? [] } : {}), ...(def?.url ? { url: def.url } : {}), ...(builtin ? { builtin: true } : {}) };
     } catch {
       return { name };

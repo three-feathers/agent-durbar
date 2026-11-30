@@ -16,6 +16,7 @@ import { maskSecretArgs, maskSecretCommand, maskSecretUrl } from '../shared/reda
 import { copilotDir } from './mcpfiles';
 import { stripTomlComment as stripComment, tomlStringArray, tomlUnquote as unq } from './codextoml';
 import type { McpServerInput, McpServerSpec } from '../shared/mcp';
+import { hasOwn, setOwn } from '../shared/guards';
 import type { GlobalApp, GlobalEntryView, GlobalSecretMode, McpSourceTag } from '../shared/api';
 
 export const GLOBAL_APPS: readonly GlobalApp[] = ['copilot', 'claude', 'codex'];
@@ -194,7 +195,7 @@ const tomlInline2 = (v: string): Record<string, string> => {
   for (const p of m[1].matchAll(/(?:^|,)\s*("(?:[^"\\]|\\.)*"|'[^']*'|[A-Za-z0-9_-]+)\s*=\s*("(?:[^"\\]|\\.)*"|'[^']*')/g)) {
     const key = unq(p[1]) ?? p[1];
     const val = unq(p[2]);
-    if (val !== undefined && Object.keys(out).length < 64) out[key] = val;
+    if (val !== undefined && Object.keys(out).length < 64) setOwn(out, key, val);
   }
   return out;
 };
@@ -321,7 +322,7 @@ function readCodex(text: string | undefined): ReadResult {
     if (sub === 'env' || sub === 'http_headers' || sub === 'env_http_headers') {
       const s = unq(v);
       if (s === undefined) odd(`${sub}.${k}`); // a number, a multi-line string, ...: never copied as ""
-      ((cur[sub] ??= {}) as Record<string, unknown>)[k] = s ?? '';
+      setOwn((cur[sub] ??= {}) as Record<string, unknown>, k, s ?? '');
     } else if (sub) odd(`[${sub}]`);
     else if (k === 'command' || k === 'url' || k === 'bearer_token_env_var' || k === 'cwd') {
       cur[k] = unq(v);
@@ -335,7 +336,7 @@ function readCodex(text: string | undefined): ReadResult {
       cur[k] = m;
       const all = tomlInlineKeyNames(v);
       if (all === undefined) odd(k);
-      else for (const x of all) if (!(x in m)) odd(`${k}.${x}`);
+      else for (const x of all) if (!hasOwn(m, x)) odd(`${k}.${x}`);
     } else odd(k);
   }
   for (const [name, r] of recs) {
@@ -897,6 +898,6 @@ export function differences(a: GlobalInput, b: GlobalInput): string[] {
 export function mergeSessionServers(glob: Readonly<Record<string, McpServerSpec>>, folder: Readonly<Record<string, McpServerSpec>>, off: ReadonlySet<string> = new Set()): Record<string, McpServerSpec> {
   const taken = new Set(Object.keys(folder).map((n) => n.toLowerCase()));
   const out: Record<string, McpServerSpec> = {};
-  for (const [n, s] of Object.entries(glob)) if (!off.has(n) && !taken.has(n.toLowerCase())) out[n] = s;
+  for (const [n, s] of Object.entries(glob)) if (!off.has(n) && !taken.has(n.toLowerCase())) setOwn(out, n, s);
   return { ...out, ...folder };
 }

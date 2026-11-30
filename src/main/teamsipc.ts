@@ -16,6 +16,7 @@
  * Reused, not rebuilt (FR-031): `TeamTemplateStore` (T006: validation at level `own`, the 50 cap, the save), `checkTeamTemplate` inside it, `LIMITS`.
  */
 import { CHANGED_TEXT, LIMITS, MEMBER_ID_RE } from '../shared/teamtemplate';
+import { hasOwn } from '../shared/guards';
 import type { TeamMember } from '../shared/teamtemplate';
 import type { TeamsList, TeamsOne, TeamsRemoved, TeamTemplateInfo } from '../shared/api';
 import { CHANGED, SAVE_FAILED, newMemberId, type StoredTemplate, type TeamTemplateStore } from './teamstore';
@@ -41,7 +42,6 @@ export const own = (o: Record<string, unknown>, k: string): unknown => {
   const d = Object.getOwnPropertyDescriptor(o, k);
   return d && 'value' in d ? d.value : undefined;
 };
-const hasOwn = (o: Record<string, unknown>, k: string): boolean => Object.prototype.hasOwnProperty.call(o, k);
 
 /**
  * A copy of the argument made of its own DATA properties only (spec 111, 2026-11-12: copies only of own data properties): no spread, so no getter

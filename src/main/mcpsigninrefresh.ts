@@ -14,6 +14,7 @@
 
 import type { McpSignInRefreshNote } from '../shared/api';
 import { isRemoteTransport } from '../shared/mcp';
+import { setOwn } from '../shared/guards';
 
 /** FR-205: the quiet time after a chat's last response that makes its next message a "first message after a gap" (fixed, G1). */
 export const MCP_SIGNIN_GAP_MS = 60 * 60_000;
@@ -575,7 +576,7 @@ export class McpSignInRefresher {
         if (r) records[x.key] = r;
         const tag = `${agentId}\0${x.name}`;
         const h = this.checkedAt.get(tag);
-        if (h !== undefined) healthy[x.name] = h;
+        if (h !== undefined) setOwn(healthy, x.name, h);
         if (this.checking.has(tag) || this.renewing.has(tag) || this.pending.get(agentId)?.has(x.name) || this.flights.has(x.key) || this.keyLock.has(x.key)) busy.push(x.name);
       }
       for (const name of planMcpCheck({ ...input, servers, records, checkedAt: healthy, busy })) void this.checkOne(agentId, name, d);
