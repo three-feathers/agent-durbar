@@ -29,6 +29,7 @@
  *     pin        the pointer back on a working plate after parking (it did not leave): fails "the hover card closed after the pointer left"; with PENCIL_EASE_SCREEN smaller than the
  *                window it is the labelled "skipped: the pointer-dependent checks ... need the window inside the screen" instead
  *     hover      the pointer left on a working plate before the end frame: "no hover card is open over the plates in the end frame"
+ *   PENCIL_EASE_THROTTLE=<n>         the page's main thread n times slower (CDP CPU throttling), to look for a slow runner's failure on a fast machine
  *   PENCIL_EASE_SIZE=1280x800        only that size
  *   PENCIL_EASE_WORLDS=photo,arcade  only those worlds (photo, cave, arcade, arcade1: the arcade with one room, `simrooms=1`; the suite's second entry runs cave and arcade1)
  *   PENCIL_EASE_SLOW_CAPTURE=<ms>    a pause after each mid-move capture, as a slow (software) compositor: the 3-frame assert is then skipped, printed
@@ -203,6 +204,7 @@ module.exports = async (ctx) => {
     await media(MUTANT === 'noease' || MUTANT === 'latemedia' ? 'reduce' : 'no-preference');
     await H.load({ w, h, query: { officeview: 'real', simfreeze: '1', ...(MUTANT === 'hold' ? {} : { romotion: '1' }), ...ALL[world] }, ready: REAL, settle: false, ...(INDEX ? { index: INDEX } : {}) });
     await media(MUTANT === 'noease' ? 'reduce' : 'no-preference');
+    if (process.env.PENCIL_EASE_THROTTLE) await dbg.sendCommand('Emulation.setCPUThrottlingRate', { rate: Number(process.env.PENCIL_EASE_THROTTLE) }); /* a slow machine: the page's main thread this many times slower */
     if (!fits && !SIZE_ENV) { /* the screen is smaller than this window (a Windows runner's 1024x768 under 1440x900): one more size, the largest that fits it, runs the same checks with the plates on the screen */
       const sc1 = await screenInfo(), want = windowOutsideScreen({ win: sc1.view.map((v) => v * sc1.dpr), screen: sc1.screen, at: sc1.at }) ? fitWindow({ win: sc1.view, screen: sc1.screen, dpr: sc1.dpr }) : null;
       if (want && !queue.some((z) => z[2])) queue.push([want[0], want[1], true]);
@@ -459,7 +461,7 @@ module.exports = async (ctx) => {
         const geo=()=>({win:[innerWidth,innerHeight],screen:[screen.width,screen.height],at:[screenX,screenY],dpr:devicePixelRatio}),fr=[];
         const M=window.__peM={max:0,n:0,done:false,final:null,frames:fr,geo:geo(),third:${jsLiteral(third)}?{at:null,running:0,left:null}:null},t0=performance.now();let end=0;
         const step=()=>{const now=performance.now(),o=Number(getComputedStyle(nb).opacity),e=runs();M.n++;if(e.length){end=0;if(o>M.max)M.max=o;}else if(!end)end=now;
-          if(fr.length<160)fr.push([Math.round(now-t0),Math.round(o*100)/100,e.map(x=>Math.round(x.startTime||0)+'/'+Math.round(x.effect.getTiming().duration)+'/'+Math.round(x.currentTime||0)).join(' '),nb._hide?'hold':'-']);
+          if(fr.length<160)fr.push([Math.round(now-t0),Math.round(o*100)/100,e.map(x=>Math.round(x.startTime||0)+'/'+Math.round(x.effect.getTiming().duration)+'/'+Math.round(x.currentTime||0)).join(' '),nb._hide?'hold':'-',(nb._hide?nb._hide.playState[0]+Math.round(nb._hide.currentTime||0):'')+(nb.isConnected?'':'!gone')+(document.activeElement===nb?'!focus':'')+(document.hidden?'!hidden':'')]);
           const T=M.third;if(T&&T.at===null&&e.length&&pl.isConnected){const left=Math.max(...e.map(x=>x.effect.getComputedTiming().endTime-(x.currentTime||0)));
             if(left<=Math.max(...e.map(x=>x.effect.getTiming().duration))/2){T.at=Math.round(now-t0);T.running=e.length;T.left=Math.round(left);pl.animate([{translate:'28px 0'},{translate:'0 0'}],{duration:600,easing:'ease-out'})}}
           if((end&&now-end>300)||now-t0>4000){M.done=true;M.final=o}else requestAnimationFrame(step)};
@@ -472,6 +474,11 @@ module.exports = async (ctx) => {
       /* the case's premise: the third ease begins while the plate's own eases still run (the hold's second look must find it); it is begun by state, when they are half over, never at a fixed time: a plate's ease is 280 to 520 ms by its distance, so
          a fixed 400 ms began it after the last one had ended in a 976x658 window (356 ms eases, CI of the merge of T605 on Windows), where the pencil is rightly shown */
       if (M.third) assert.ok(M.third.at !== null && M.third.running >= 1, `${tag}: ${what}: the third ease is begun while the plate's own eases still run (${JSON.stringify(M.third)}; ${diag()})`);
+      if (M.max >= 0.05) { /* the CI log cuts a line at about 400 characters: the frames go out in short lines of their own, around the first frame the pencil was shown while an ease ran (nightlies of 2026-11-24..30, macOS, #1627) */
+        const at = M.frames.findIndex((f) => f[2] && f[1] >= 0.05), from = Math.max(0, at - 6);
+        log(tag, `evidence ${what}: first shown frame ${at} of ${M.n}; frames [ms opacity 'start/duration/currentTime' hold hold-state] from ${from}:`);
+        for (let i = from; i < Math.min(M.frames.length, from + 24); i += 4) log(tag, `evidence ${i}: ${M.frames.slice(i, i + 4).map((f) => f.join(' ')).join(' | ')}`.slice(0, 380));
+      }
       assert.ok(M.max < 0.05, `${tag}: a pencil made while its plate eases is held at opacity 0 until the ease ends (${what}: highest ${M.max} in ${M.n} frames; ${diag()})`);
       assert.ok(M.final >= 0.99, `${tag}: and it is shown once the last ease is over (${what}: opacity ${M.final})`);
       /* issue #2193: after the hold ends the pencil fades IN (from 0 to its CSS opacity over 120 ms), never out: the frames after the last ease (state: no plate ease runs) are non-decreasing */
