@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.34": {
+      "breaking": false,
+      "notes": "Daily release: the developer-only Claude SDK option keeps a folder's instructions and settings off the process command line, off switches in Settings are easier to see, and a short floor display and a building preview show where the lift went in every world. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
     "0.1.33": {
       "breaking": false,
       "notes": "Daily release: the permission broker counts a path it cannot fully resolve as outside the session folder, reads in a Windows folder given by its short name are no longer asked about in Read-only, and the rename pencil no longer flickers after a move. Nothing to do before or after you update; Durbar keeps its data where it did.",
