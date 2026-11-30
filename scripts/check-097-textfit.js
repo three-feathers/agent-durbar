@@ -24,7 +24,7 @@
  *   nofigure   in realoffice-layout.ts roLobby() put back `chipY = Lb - CHIP_H` for a visitor without a figure   -> "name chips stay clear of the frame line"
  *   nokey      in realoffice.js fitSigns() take `'|' + sg._sc.textContent` out of the key   -> "a sign whose counts grew is measured again" (photo 1440x900)
  *   postnamed  in places.js set POST_NAMED back to 240                       -> "the Postbox tile shows its name"
- *   bossgive   in places.js lobbyFit use bossMin(I) for the Boss whatever `extra` is (the Boss gives nothing below three wide entries)   -> "a place name in the lobby row is whole at 1280x800 and 1440x900" (Flat, Retro Pixel, 1280x800)
+ *   bossgive   in places.js lobbyFit make the Boss's give below bossMin 0 (`Math.min(Math.ceil(Number(extra)),w.boss-bossGive(I,bossHead))` -> `0`; the Boss gives nothing below three entries)   -> "a place name in the lobby row is whole at 1280x800 and 1440x900" (Flat, Retro Pixel, 1280x800; in a wider font such as DejaVu Sans also "Software library"). Apply with a script that fails when the text is not found (CRLF: match without the line end)
  *   noshare    in places.js lobbyShare() return null at its top                -> "a place name is whole while the row has room" (Flat, both sizes)
  *   twoletters in places.js shortName() cut to 2 (`cutText(name,2,`)            -> "a people chip shows 3 letters or the whole name"
  */
@@ -89,14 +89,15 @@ module.exports = async (ctx) => {
          and a people chip never reads as fewer than 3 letters plus the ellipsis unless the whole name is shorter; the whole name is in the chip's title and label */
       const row = await js(`(()=>{const R=[...document.querySelectorAll('#stage .lobby .place:not(.postbox)')].filter(p=>p.getClientRects().length).map(p=>{const n=p.querySelector('.pn'),pb=p.getBoundingClientRect(),cs=getComputedStyle(p),inner=pb.width-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-2,used=n?[...p.querySelectorAll('.plh>*')].reduce((t,e)=>t+e.getBoundingClientRect().width,0)+7*(p.querySelectorAll('.plh>*').length-1):0,fs=n?parseFloat(getComputedStyle(n).fontSize):99;
         const r=document.createRange();if(n)r.selectNodeContents(n);
-        return {id:p.dataset.place,full:n?n.textContent:'',cut:!!n&&(n.scrollWidth>n.clientWidth||r.getBoundingClientRect().width>n.getBoundingClientRect().width+0.05),slack:p.dataset.place==='boss'||p.classList.contains('postbox')?0:inner-used,font:fs,
+        const bw=p.querySelector('.bw');return {id:p.dataset.place,full:n?n.textContent:'',waitCut:!!bw&&bw.scrollWidth>bw.clientWidth+0.5,cut:!!n&&(n.scrollWidth>n.clientWidth||r.getBoundingClientRect().width>n.getBoundingClientRect().width+0.05),slack:p.dataset.place==='boss'||p.classList.contains('postbox')?0:inner-used,font:fs,
           chips:[...p.querySelectorAll('.pv:not(.pv-more)')].map(c=>{const t=c.querySelector('.pv-n');return {shown:t?t.textContent:'',cut:!!t&&t.scrollWidth>t.clientWidth+0.5,title:c.title||'',label:c.getAttribute('aria-label')||c.title||''}})};});
         const bo=document.querySelector('#stage .lobby .place.boss'),iw=parseFloat(((document.querySelector('#stage .lobby')||{}).style||{}).getPropertyValue('--iw'))||54;
-        return {tiles:R,bossGive:bo?Math.floor(bo.getBoundingClientRect().width)-window.DurbarPlaces.bossMin(iw):0,slackMax:Math.max(0,...R.filter(t=>!t.chips.length&&!/^(boss|coffee|bank)$/.test(t.id)).map(t=>t.slack))}})()`);
+        return {tiles:R,bossW:bo?Math.floor(bo.getBoundingClientRect().width):0,bossGive:bo?Math.floor(bo.getBoundingClientRect().width)-window.DurbarPlaces.bossMin(iw):0,slackMax:Math.max(0,...R.filter(t=>!t.chips.length&&!/^(boss|coffee|bank)$/.test(t.id)).map(t=>t.slack))}})()`);
       for (const t of row.tiles) {
         if (t.id === 'bank' && t.cut) bad(`${tag}: the Bank's name is whole, or not drawn: "${t.full}" is cut (#2229)`);
         if (t.font < 10.5) bad(`${tag}: lobby text under 10.5 px: ${t.font}`);
-        if (t.cut && t.id !== 'bank' && w >= 1280) bad(`${tag}: a place name in the lobby row is whole at 1280x800 and 1440x900 with 15 agents: "${t.full}" is cut (the Boss is ${row.bossGive} px above its minimum; #2233)`);
+        if (t.cut && t.id !== 'bank' && w >= 1280) bad(`${tag}: a place name in the lobby row is whole at 1280x800 and 1440x900 with 15 agents: "${t.full}" is cut (the Boss is ${row.bossGive} px above its three-entry minimum, ${row.bossW} px wide; #2233)`);
+        if (t.id === 'boss' && t.waitCut) bad(`${tag}: the Boss's wait and name are whole: its wait is cut (#2233)`);
         if (t.cut && row.bossGive >= 1) bad(`${tag}: a place name is whole while the Boss tile can still give: "${t.full}" is cut and the Boss is ${row.bossGive} px above its minimum (#2078)`);
         if (t.cut && row.slackMax >= 8) bad(`${tag}: a place name is whole while the row has room: "${t.full}" is cut and a tile beside it has ${row.slackMax.toFixed(0)} px unused (#2018, #2041)`);
         for (const c of t.chips) {

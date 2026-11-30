@@ -489,7 +489,7 @@ function lobbyMeasure(){
   if(!LOBBY_M||!LOBBY_M.isConnected){ /* one hidden tile of the lobby's own markup: its computed type is the theme's (read by style, never by layout: a status update must not add layout reads, check-office-ops) */
     LOBBY_M=document.createElement('div');LOBBY_M.className='lobby';LOBBY_M.setAttribute('aria-hidden','true');
     LOBBY_M.style.cssText='position:fixed;left:-9999px;top:0;visibility:hidden;pointer-events:none;flex:none;width:auto';
-    LOBBY_M.innerHTML='<div class="place" data-chips="initials"><span class="plh"><span class="pn"></span><span class="pc"></span></span><span class="prow"><span class="pv"><span class="pv-t"><b class="pv-n pv-i"></b></span></span></span></div>';
+    LOBBY_M.innerHTML='<div class="place" data-chips="initials"><span class="plh"><span class="pn"></span><span class="bw"></span><span class="pc"></span></span><span class="prow"><span class="pv"><span class="pv-t"><b class="pv-n pv-i"></b></span></span></span></div>';
     document.body.appendChild(LOBBY_M);
   }
   if(!LOBBY_CTX)LOBBY_CTX=document.createElement('canvas').getContext('2d');
@@ -504,13 +504,14 @@ function lobbyInitW(){
   return Math.ceil(23+m+1);
 }
 /* issue 2229: the px a place's whole name (and its count, when people are there) needs in the lobby's own type: the same measure lobbyShares uses for the other tiles */
-function lobbyNeed(pid,count){
+function lobbyNeed(pid,count,wait){
   if(!lobbyMeasure())return 0;
   const pl=LOBBY_M.firstChild, pn=pl.querySelector('.pn'), pc=pl.querySelector('.pc'), cs=getComputedStyle(pn), cp=getComputedStyle(pc), cl=getComputedStyle(pl);
   const frame=parseFloat(cl.paddingLeft)+parseFloat(cl.paddingRight)+parseFloat(cl.borderLeftWidth)+parseFloat(cl.borderRightWidth)+18+7;
   const t=cs.textTransform==='uppercase'?placeLabel(pid).toUpperCase():placeLabel(pid), f=c=>c.fontStyle+' '+c.fontWeight+' '+c.fontSize+' '+c.fontFamily;
   LOBBY_CTX.font=f(cs); let need=frame+LOBBY_CTX.measureText(t).width+(parseFloat(cs.letterSpacing)||0)*Array.from(t).length+1;
   if(count>0){LOBBY_CTX.font=f(cp);need+=7+LOBBY_CTX.measureText(String(count)).width;}
+  if(wait){const bw=getComputedStyle(pl.querySelector('.bw')); LOBBY_CTX.font=f(bw);need+=7+LOBBY_CTX.measureText(wait).width;} /* issue 2233: the Boss's wait, in the header between the name and the count */
   return Math.ceil(need);
 }
 function lobbyShares(all,fit,iw){
@@ -534,13 +535,14 @@ function lobbyHTML(aw){
   const D=window.DurbarPlaces, all=lobbyPlaces(), add=canAddPlace(), iw=lobbyInitW(), np=D.allPlaces(CUSTOM).length, ps=postShown();
   /* issue 2229: the Bank asks for the width its whole name needs (bn) only while no other place's name is left cut by it; else it keeps its own minimum and shows its icon only (the other names are the lobby's first claim, issue 2078) */
   const bn=lobbyNeed(D.BANK,placeVisitors(D.BANK).length);
+  const bossIds=placeVisitors(D.BOSS), bh=lobbyNeed(D.BOSS,bossIds.length), bww=bossIds.length?lobbyNeed(D.BOSS,bossIds.length,bossWait(bossIds[0]))-bh:0; /* issue 2233: the Boss header's own width, and the wait's, for lobbyFit */
   const solve=room=>{
-    let fit=D.lobbyFit(aw,np,add,ps,iw,0,bn,room), sh=fit.tileNamed?lobbyShares(all,fit,iw):null;
-    let ask=0; for(let i=0;i<3&&sh&&sh.short>0;i++){ask+=sh.short; const f2=D.lobbyFit(aw,np,add,ps,iw,ask,bn,room), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}else break;} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums; issue 2233: asked again for what is still short (the share is measured on the tile the last ask gave, a px or two lost to rounding), at most three times */
+    let fit=D.lobbyFit(aw,np,add,ps,iw,0,bn,room,bh,bww), sh=fit.tileNamed?lobbyShares(all,fit,iw):null;
+    let ask=0; for(let i=0;i<3&&sh&&sh.short>0;i++){ask+=sh.short; const f2=D.lobbyFit(aw,np,add,ps,iw,ask,bn,room,bh,bww), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}else break;} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums; issue 2233: asked again for what is still short (the share is measured on the tile the last ask gave, a px or two lost to rounding), at most three times */
     return {fit,sh};
   };
   let {fit,sh}=solve(true);
-  if(bn>0&&sh&&sh.short>0){const b=solve(false); if(b.sh&&b.sh.short<sh.short){fit=b.fit;sh=b.sh;}}
+  if(bn>0&&((sh&&sh.short>0)||(fit.boss&&fit.boss.width<D.bossMin(iw)))){const b=solve(false), s0=sh?sh.short:0, s1=b.sh?b.sh.short:0; if(s1<s0||(s1===s0&&b.fit.boss.width>fit.boss.width)){fit=b.fit;sh=b.sh;}} /* issue 2233: the Bank's name never costs the Boss entries: the places' names are the first claim on the Boss's width */
   const share=sh&&sh.map;
   const own={[D.BOSS]:fit.boss,[D.COFFEE]:fit.coffee,[D.BANK]:fit.bank,[D.POSTBOX]:fit.post}; /* FR-039: the fixed tiles' own widths */
   return `<section class="lobby" data-key="lobby"${iw>54?` style="--iw:${iw}px"`:''} aria-label="${esc(wordOf('lobby-label'))}">${all.map(p=>{

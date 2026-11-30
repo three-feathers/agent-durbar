@@ -222,20 +222,22 @@
      the other places are TILE_FLOOR wide (icon and a 22 px "+N" circle between 2 px of padding and the border). A place under PLACE_NAMED shows its icon
      only (its name stays in the tooltip and the label); the Bank does under BANK_NAMED, and the Boss drops the wait from its header under BOSS_WAIT (the wait stays in its tooltip and label). Wide enough windows never reach this: the widths above are unchanged. */
   const SNUG_W=110, SPECIAL_HARD={boss:96,coffee:60,bank:60,post:132}, TILE_FLOOR=28, PLACE_NAMED=56, BANK_NAMED=96, BOSS_WAIT=150;
-  /* the Boss tile's minimum width: three short-name entries and padding, never under 194 (one source: lobbyFit and check-097-textfit read it here, issue 2078); while a place name is short it gives down to BOSS_GIVE (192), spec 102 FR-495, issue 2233 */
-  const BOSS_GIVE=192, bossMin=iw=>Math.max(194,3*(iw>INIT_W?iw:INIT_W)+32);
-  /* issue #2233: while a place's name is still short of its width (`extra` > 0) the Boss gives down to BOSS_GIVE (192), not to three wide entries: it then shows two entries and its "+N" (a wide theme's short names), the name is whole */
+  /* the Boss tile's minimum width: three short-name entries and padding, never under 194 (one source: lobbyFit and check-097-textfit read it here, issue 2078); while a place name is short it gives down to bossGive (spec 102 FR-495, issue 2233) */
+  const BOSS_FLOOR=150, bossMin=iw=>Math.max(194,3*(iw>INIT_W?iw:INIT_W)+32);
+  /* issue #2233: while a place's name is still short of its width (`extra` > 0) the Boss gives down, not to three entries: to what its header needs (`bossHead`: icon, whole name and count, measured in the theme's type, 0 = not measured), never under BOSS_FLOOR (150) and never over bossMin. It then shows as many entries as fit (down to one) and its "+N"; the name and count are whole, the wait too when it fits beside them (else it stays in the tooltip, as under BOSS_WAIT) */
+  const bossGive=(iw,head)=>Math.min(bossMin(iw),Math.max(BOSS_FLOOR,Math.ceil(Number(head)||0)));
   /* `bankNeed` (issue 2229): the px the Bank's whole name and its count need in the theme's own type (0 = not measured). The Bank never gets a minimum under it (up to BANK_FIT_MAX; not when `bankRoom` is false: the caller found that room would cut another place's name) and is
      named only when its width holds it, so a themed name ("Coin bank", upper case, wide letters) is never cut to "COIN B…". */
   const BANK_FIT_MAX=150;
-  function lobbyFit(aw,places,addButton,post,iw,extra,bankNeed,bankRoom){
-    const I=iw>INIT_W?iw:INIT_W, bn=bankRoom===false?0:Math.min(BANK_FIT_MAX,Math.ceil(Number(bankNeed)||0)), SW={...SPECIAL_W,boss:[230,Number(extra)>0?BOSS_GIVE:bossMin(I)],coffee:[160,Math.max(96,I+40)],bank:[Math.max(130,bn),Math.max(96,I+40,bn)]}; /* a wider short name (a wide font) widens the minimums that hold three entries, or an entry and "+N" (delta 2026-11-23) */
+  function lobbyFit(aw,places,addButton,post,iw,extra,bankNeed,bankRoom,bossHead,bossWaitW){
+    const I=iw>INIT_W?iw:INIT_W, bn=bankRoom===false?0:Math.min(BANK_FIT_MAX,Math.ceil(Number(bankNeed)||0)), SW={...SPECIAL_W,boss:[230,bossMin(I)],coffee:[160,Math.max(96,I+40)],bank:[Math.max(130,bn),Math.max(96,I+40,bn)]}; /* a wider short name (a wide font) widens the minimums that hold three entries, or an entry and "+N" (delta 2026-11-23) */
     const n=Math.max(1,Math.floor(Number(places)||0)), width=Number(aw)>0?Number(aw):800, withPost=post!==false;
     const keys=Object.keys(SW).filter(k=>withPost||k!=='post');
     const gaps=8*(n+keys.length-1)+(addButton?26+8:0), avail=width-gaps;
     const pref=keys.reduce((t,k)=>t+SW[k][0],0), slack=keys.reduce((t,k)=>t+SW[k][0]-SW[k][1],0);
     const need=Math.max(0,TILE_MIN*n+(Number(extra)>0?Math.ceil(Number(extra)):0)-(avail-pref)), f=slack>0?Math.min(1,need/slack):0;
     const w={}; keys.forEach(k=>{w[k]=Math.floor(SW[k][0]-f*(SW[k][0]-SW[k][1]));});
+    if(w.boss!==undefined&&Number(extra)>0&&need>slack)w.boss-=Math.max(0,Math.min(Math.ceil(Number(extra)),w.boss-bossGive(I,bossHead))); /* issue 2233: every fixed tile is at its minimum and a name is still short: the Boss alone gives the rest, down to bossGive (the Boss's own floor, after the others' minimums, so a row that can be solved without it never moves it) */
     let tile=Math.max(0,(avail-keys.reduce((t,k)=>t+w[k],0))/n);
     if(tile<TILE_FLOOR){ /* issue #737: below about 1000 px the minimums leave the places a sliver; the four shrink on, toward SPECIAL_HARD, until a place holds its icon and one "+N" circle */
       const mins=keys.reduce((t,k)=>t+SW[k][1],0), hard=keys.reduce((t,k)=>t+SPECIAL_HARD[k],0), g=mins>hard?Math.min(1,Math.max(0,TILE_FLOOR*n-(avail-mins))/(mins-hard)):0;
@@ -243,7 +245,7 @@
       tile=Math.max(0,(avail-keys.reduce((t,k)=>t+w[k],0))/n);
     }
     const box=(k,named)=>w[k]===undefined?null:{width:w[k],named,chips:chipsIn(w[k],I)};
-    return {boss:w.boss===undefined?null:{...box('boss',true),wait:w.boss>=BOSS_WAIT},coffee:box('coffee',w.coffee>=COFFEE_NAMED),bank:box('bank',w.bank>=BANK_NAMED&&w.bank>=(Number(bankNeed)||0)),post:w.post===undefined?null:{...box('post',w.post>=POST_NAMED),long:w.post>=POST_LONG},tile,tileNamed:tile>=PLACE_NAMED,caps:chipsIn(tile,I)};
+    return {boss:w.boss===undefined?null:{...box('boss',true),wait:w.boss>=BOSS_WAIT&&w.boss>=Math.ceil(Number(bossHead)||0)+Math.ceil(Number(bossWaitW)||0)},coffee:box('coffee',w.coffee>=COFFEE_NAMED),bank:box('bank',w.bank>=BANK_NAMED&&w.bank>=(Number(bankNeed)||0)),post:w.post===undefined?null:{...box('post',w.post>=POST_NAMED),long:w.post>=POST_LONG},tile,tileNamed:tile>=PLACE_NAMED,caps:chipsIn(tile,I)};
   }
   /* Spec 001 FR-039 (delta 2026-11-23, issues 2018 and 2041): the row of places shares its width by need. `tile` = the equal width lobbyFit gives; `items` = [{need, give}]
      per place: `need` = the px its content wants (icon, whole name, count), `give` = nobody is there, so it may go down to its need. A tile that gives keeps its need
@@ -325,5 +327,5 @@
     return w.length>1?(c(w[0])[0]+c(w[w.length-1])[0]).toUpperCase():c(w[0]).slice(0,2).join('');
   }
 
-  return {PLACES,IDS,COFFEE,BOSS,BANK,POSTBOX,SPECIAL,SNUG_W,lobbyFit,bossMin,lobbyShare,chipsNeed,shortName,lobbyOrder,initialSpots,postNext,lettersToday,postMissed,allPlaces,placeName,isChoice,chipsIn,chipsFor,initialsOf,classify,canonicalServer,placeRows,mergePlaceNames,placeSaves,defaultServerPlace,toolLabel,createVisits,layoutSpots};
+  return {PLACES,IDS,COFFEE,BOSS,BANK,POSTBOX,SPECIAL,SNUG_W,lobbyFit,bossMin,bossGive,lobbyShare,chipsNeed,shortName,lobbyOrder,initialSpots,postNext,lettersToday,postMissed,allPlaces,placeName,isChoice,chipsIn,chipsFor,initialsOf,classify,canonicalServer,placeRows,mergePlaceNames,placeSaves,defaultServerPlace,toolLabel,createVisits,layoutSpots};
 })());

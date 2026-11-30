@@ -32,10 +32,11 @@ const P = require(path.join(__dirname, '..', '..', 'src', 'renderer', 'places.js
   isChoice: (v: unknown, customIds?: unknown) => boolean;
   chipsIn: (tileW: unknown, iw?: unknown) => { named: number; initials: number };
   bossMin: (iw?: unknown) => number;
+  bossGive: (iw?: unknown, head?: unknown) => number;
   lobbyShare: (tile: unknown, items: unknown) => number[] | null;
   shortName: (name: unknown) => string;
   chipsNeed: (mode: string, shown: number, more: number, iw?: number) => number;
-  lobbyFit: (aw: unknown, places: unknown, addButton: unknown, post?: unknown, iw?: unknown, extra?: unknown, bankNeed?: unknown, bankRoom?: unknown) => Record<'boss' | 'coffee' | 'bank' | 'post', { width: number; named: boolean; wait?: boolean; long?: boolean; chips: { named: number; initials: number } } | null> & { tile: number; tileNamed: boolean; caps: { named: number; initials: number } };
+  lobbyFit: (aw: unknown, places: unknown, addButton: unknown, post?: unknown, iw?: unknown, extra?: unknown, bankNeed?: unknown, bankRoom?: unknown, bossHead?: unknown, bossWaitW?: unknown) => Record<'boss' | 'coffee' | 'bank' | 'post', { width: number; named: boolean; wait?: boolean; long?: boolean; chips: { named: number; initials: number } } | null> & { tile: number; tileNamed: boolean; caps: { named: number; initials: number } };
   lobbyOrder: (ids: unknown, post?: unknown) => string[];
   initialSpots: (tileW: unknown, count: unknown, pad?: unknown, iw?: unknown) => { shown: number; more: number };
   postNext: (s: unknown, pausedAll: unknown) => { s: { id: string }; t: number }[];
@@ -618,11 +619,18 @@ assert.deepStrictEqual(cleanPlaceName('__proto__'), { ok: true, name: '__proto__
   assert.ok(nb.named === (nb.width >= 135), '1280x800: the Bank is named only when its width holds its name');
   assert.ok(!P.lobbyFit(700, 5, true, true, 54, 0, 135).bank!.named, 'a narrow window (700 px): the Bank shows its icon only rather than a cut name');
   assert.deepStrictEqual(P.lobbyFit(1408, 5, true, true, 54, 0, 0), P.lobbyFit(1408, 5, true), 'no measured need: the widths are as before');
-  // issue #2233: a place name still short of its width (`extra` > 0) lets the Boss give down to 192, below the three wide entries of a wide theme (iw 57: bossMin 203); with no ask the Boss keeps bossMin
+  // issue #2233: a place name still short of its width (`extra` > 0) lets the Boss give below bossMin, after every other fixed tile is at its own minimum, down to bossGive (its header's need, never under 150); with no ask the Boss keeps bossMin
   assert.strictEqual(P.bossMin(57), 203, 'a wide theme (57 px entries): the Boss minimum holds three entries');
   assert.ok(P.lobbyFit(1248, 5, true, true, 57, 0).boss!.width >= 203, 'no ask: the Boss stays at or above its minimum (203)');
-  assert.ok(P.lobbyFit(1248, 5, true, true, 57, 11).boss!.width <= 194, 'an ask of 11 px: the Boss gives down toward 192 (was held at 203)');
-  assert.ok(P.lobbyFit(1248, 5, true, true, 57, 11).boss!.width >= 192, 'the Boss never goes under 192');
+  assert.strictEqual(P.lobbyFit(1248, 5, true, true, 57, 11).boss!.width, 192, 'an ask of 11 px: the Boss gives exactly that, below its minimum (was held at 203)');
+  assert.deepStrictEqual([P.bossGive(57, 0), P.bossGive(57, 170), P.bossGive(57, 400), P.bossGive(54, 141)], [150, 170, 203, 150], 'bossGive: the header need, not under 150, not over bossMin');
+  assert.strictEqual(P.lobbyFit(1248, 5, true, true, 59, 500, 0, false, 141).boss!.width, 150, 'a big ask: the Boss stops at its floor (150)');
+  assert.strictEqual(P.lobbyFit(1248, 5, true, true, 59, 500, 0, false, 175).boss!.width, 175, 'a big ask: the Boss stops at its header need (175), the name and count stay whole');
+  { const r = P.lobbyFit(1248, 5, true, true, 59, 30, 0, false, 141), p0 = P.lobbyFit(1248, 5, true, true, 59, 0, 0, false, 141);
+    assert.deepStrictEqual([r.coffee, r.bank, r.post], [p0.coffee, p0.bank, p0.post], 'an ask: the other fixed tiles stay at their minimums, only the Boss gives');
+    assert.ok(r.boss!.width === p0.boss!.width - 30 && r.tile > p0.tile, 'an ask of 30: the Boss gives 30 px and the places get them'); }
+  assert.deepStrictEqual(P.lobbyFit(1440, 5, true, true, 54, 20), P.lobbyFit(1440, 5, true, true, 54, 20, 0, true, 141), 'the Boss header need does not move a row that never reaches it');
+  assert.ok(P.lobbyFit(1248, 5, true, true, 59, 500, 0, false, 160, 40).boss!.wait === false && P.lobbyFit(1400, 5, true, true, 59, 0, 0, false, 160, 40).boss!.wait === true, 'the wait shows in the Boss header only when it fits beside the name and count');
   const nr = P.lobbyFit(1248, 5, true, true, 54, 0, 135, false).bank!;
   assert.ok(nr.width === P.lobbyFit(1248, 5, true).bank!.width && !nr.named, 'no room for the Bank (it would cut another name): its own minimum, icon only');
   assert.ok(!narrow.coffee!.named && narrow.post!.named && !narrow.post!.long && narrow.boss!.chips.initials >= 3, '1280x800: icon-only corner, the Postbox keeps its name (issue #2014; the folder in its lines only from 240 px), the Boss keeps three entries');
@@ -652,9 +660,9 @@ assert.deepStrictEqual(cleanPlaceName('__proto__'), { ok: true, name: '__proto__
   assert.deepStrictEqual([P.bossMin(), P.bossMin(54), P.bossMin(60), P.bossMin(40)], [194, 194, 212, 194], 'bossMin: 194 or three entries and 32 px');
   for (const iw of [54, 60, 70]) assert.strictEqual(P.lobbyFit(900, 5, true, true, iw).boss!.width >= P.bossMin(iw), true, 'the Boss is never under bossMin(' + iw + ')');
   assert.strictEqual(P.lobbyFit(1248, 5, true, true, 54).boss!.width, P.bossMin(54), 'a narrow row: the Boss stands at bossMin');
-  { // every fixed tile at its minimum: only the Boss has 2 px more to give (194 -> 192, issue #2233); the others have none
+  { // every fixed tile at its minimum: only the Boss gives (issue #2233); the others have nothing more
     const asked = P.lobbyFit(1248, 5, true, true, 54, 10), plain = P.lobbyFit(1248, 5, true);
-    assert.strictEqual(asked.boss!.width, 192, 'an ask: the Boss gives its last 2 px');
+    assert.strictEqual(asked.boss!.width, 184, 'an ask: the Boss gives 10 px (194 -> 184)');
     assert.deepStrictEqual([asked.coffee, asked.bank, asked.post], [plain.coffee, plain.bank, plain.post], 'the other fixed tiles are at their minimums: nothing more to give');
   }
   assert.deepStrictEqual([P.chipsNeed('named', 1, 0), P.chipsNeed('named', 1, 3), P.chipsNeed('initials', 2, 0), P.chipsNeed('initials', 1, 1), P.chipsNeed('initials', 0, 0), P.chipsNeed('initials', 1, 1, 60)], [112, 210, 134, 102, 0, 108], 'the width a tile needs for the entries it shows');
