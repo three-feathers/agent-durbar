@@ -20,6 +20,7 @@ import type { McpCallClass } from '../shared/mcpcall';
 import { isTokenRefusal, isTokenServer, unsetVars } from './mcptoken';
 import type { TokenEntry } from './mcptoken';
 import { failText } from './ipcerror';
+import { ownGet } from '../shared/guards';
 
 const NOT_RUNNING = 'This session is not running. Send a message to start it.';
 /** A server name as main accepts it from the window: 1-64 characters (spec 058 FR-021). */
@@ -166,7 +167,7 @@ export function agentMcpReply(i: McpReplyInput): AgentMcpReply {
   for (const v of i.extras) if (!names.has(v.name.toLowerCase())) add(v.name, 'folder', v.enabled && v.trusted && !v.needsSecrets);
   for (const x of i.live) add(x.name, 'runtime', !i.ambientDisabled.has(x.name));
   for (const e of entries) {
-    const t = i.toolsOff?.[e.name];
+    const t = ownGet(i.toolsOff, e.name);
     if (t?.length) e.toolsOff = [...t];
     const org = i.orgBlocked?.(e.name);
     if (org?.refuse) e.orgBlocked = org.why;

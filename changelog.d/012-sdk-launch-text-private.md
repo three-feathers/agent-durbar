@@ -1,2 +1,0 @@
-- **The developer-only Claude SDK transport keeps launch text off the command line** (spec 012): with the hand-installed Agent SDK chosen, the folder's CLAUDE.md text, the settings and the MCP setup now go to Claude Code through the same private files as a normal session, never as values the SDK writes onto the process command line; a Claude Code too old for the instructions file is refused, as in a normal session. Normal sessions are unchanged. Checked by `npm run test:claudesdk` and `npm run test:claudeadapter` with a fake SDK (no real session).
-  Security: yes
