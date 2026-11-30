@@ -2400,3 +2400,13 @@ Request (issue #1879, left by #1401): spec 097 T162 and spec 001 T181 still list
 - **Not done, so T162 and FR-189 stay open:** a Windows or Linux laptop with an integrated GPU (the second machine FR-189 names); ratio 1 on the same build beside ratio 2; a low-end Mac; the real app (a real session). The FR-203 decision (whether the gate opens) is the owner's.
 
 **Numbers** (`npm run specs:numbers`): T662 (no FR). Raw records are not committed (they name the machine); the command above makes them.
+
+## Changes 2026-11-30 (stale pointer): a hover card closes when the pointer is no longer on its agent (issue #2244, FR-498, T664)
+
+Request (issue #2244, found by `check-097-hover-card` failing at 1280x800 on a Mac): after a reload, or when the room is redrawn, the pointer can rest on bare floor while a hover card of an agent that was under it is still open. `pointerout` is not sent from a node that was removed or moved away and, when it is, its target is the office itself (no agent), so the handler returned; `pointerleave` closed a card only when it was held (FR-328). Nothing closed the card until a real move onto an agent, or Esc.
+
+- **FR-498 (amends FR-327's "the same close on leaving").** A hover card (not one the keyboard focus opened) closes when the pointer moves anywhere that is not the card's own agent, and when it leaves the office, whether the card is held (FR-328) or not. Held cards still stay under a pointer that does not move (the browser's repeated move at the same place is not a move), the 120 ms opening delay, the Esc hold and moving between the parts of one desk are unchanged. Fix: `wireZoom` (`src/renderer/realoffice.js`): the capture `pointermove` closes a non-held hover card when `hid(e.target)` is not the card's agent; `pointerleave` clears `held` and closes the hover card.
+- **Check, first:** `scripts/check-097-hover-card.js`: the pointer is parked over the top bar at each size's load and a card left from a stale pointer must close; then, at both sizes, a card is opened on a working desk's person, the agent's person, desk and plate are removed from under the pointer (the page gets no `pointerout`, in any font), and the card must close on the next move over bare floor and, in a fresh load, when the pointer leaves the office. Mutants `HOVERCARD_STALE=nomove|noleave` (patched copy of `dist`, loud when the text is not found once) die at "a card the pointer no longer lies on closes on the next move over bare floor (#2244)" and "leaving the office closes a card the pointer no longer lies on (#2244)".
+- `[KNOWN GAP]` Windows not run; the real app's redraw under a resting pointer was checked in the driver by removing the parts, not by an agent walking away.
+
+**Numbers** (`npm run specs:numbers`): FR-498, T664.
