@@ -1,0 +1,1 @@
+- **A lobby place name is no longer cut in the Retro Pixel theme at 1280x800** (spec 102, issue 2233): "Cartridge Bay" shows whole; the Boss tile gives 11 px and shows two people and a "+N" instead of three when the row is that tight.

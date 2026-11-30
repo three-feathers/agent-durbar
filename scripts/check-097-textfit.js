@@ -24,6 +24,7 @@
  *   nofigure   in realoffice-layout.ts roLobby() put back `chipY = Lb - CHIP_H` for a visitor without a figure   -> "name chips stay clear of the frame line"
  *   nokey      in realoffice.js fitSigns() take `'|' + sg._sc.textContent` out of the key   -> "a sign whose counts grew is measured again" (photo 1440x900)
  *   postnamed  in places.js set POST_NAMED back to 240                       -> "the Postbox tile shows its name"
+ *   bossgive   in places.js lobbyFit use bossMin(I) for the Boss whatever `extra` is (the Boss gives nothing below three wide entries)   -> "a place name in the lobby row is whole at 1280x800 and 1440x900" (Flat, Retro Pixel, 1280x800)
  *   noshare    in places.js lobbyShare() return null at its top                -> "a place name is whole while the row has room" (Flat, both sizes)
  *   twoletters in places.js shortName() cut to 2 (`cutText(name,2,`)            -> "a people chip shows 3 letters or the whole name"
  */
@@ -95,6 +96,7 @@ module.exports = async (ctx) => {
       for (const t of row.tiles) {
         if (t.id === 'bank' && t.cut) bad(`${tag}: the Bank's name is whole, or not drawn: "${t.full}" is cut (#2229)`);
         if (t.font < 10.5) bad(`${tag}: lobby text under 10.5 px: ${t.font}`);
+        if (t.cut && t.id !== 'bank' && w >= 1280) bad(`${tag}: a place name in the lobby row is whole at 1280x800 and 1440x900 with 15 agents: "${t.full}" is cut (the Boss is ${row.bossGive} px above its minimum; #2233)`);
         if (t.cut && row.bossGive >= 1) bad(`${tag}: a place name is whole while the Boss tile can still give: "${t.full}" is cut and the Boss is ${row.bossGive} px above its minimum (#2078)`);
         if (t.cut && row.slackMax >= 8) bad(`${tag}: a place name is whole while the row has room: "${t.full}" is cut and a tile beside it has ${row.slackMax.toFixed(0)} px unused (#2018, #2041)`);
         for (const c of t.chips) {

@@ -536,7 +536,7 @@ function lobbyHTML(aw){
   const bn=lobbyNeed(D.BANK,placeVisitors(D.BANK).length);
   const solve=room=>{
     let fit=D.lobbyFit(aw,np,add,ps,iw,0,bn,room), sh=fit.tileNamed?lobbyShares(all,fit,iw):null;
-    if(sh&&sh.short>0){const f2=D.lobbyFit(aw,np,add,ps,iw,sh.short,bn,room), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums */
+    let ask=0; for(let i=0;i<3&&sh&&sh.short>0;i++){ask+=sh.short; const f2=D.lobbyFit(aw,np,add,ps,iw,ask,bn,room), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}else break;} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums; issue 2233: asked again for what is still short (the share is measured on the tile the last ask gave, a px or two lost to rounding), at most three times */
     return {fit,sh};
   };
   let {fit,sh}=solve(true);
