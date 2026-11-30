@@ -388,6 +388,13 @@ All answered by the owner: option A for each (see *Clarifications*). The options
 
 ## Changes
 
+### 2026-11-30: a server named like an Object.prototype member is an ordinary name (issue #2217, FR-493)
+
+`agentMcpReply` read the folder's tools-off lists as `toolsOff?.[e.name]` on a plain object, so a server named `constructor`, `toString`, `valueOf` or `hasOwnProperty` read the inherited function and the reply threw (`[...t]` of a function); `__proto__` read the prototype.
+
+- **FR-493.** Every map in main keyed by a server name is read and written as an own key through `ownGet`, `hasOwn` and `setOwn` in `src/shared/guards.ts` (one helper set; no per-site copy). Sites changed (all in `src/`): `agentMcpReply` tools-off lookup (threw); `McpStore.setToolsOff` (`server in m` left an empty folder entry for those names); the session's global-server lookup in `mcpipc.ts` (`serverDefOf`, an inherited function shadowed the Copilot list); `mergeSessionServers` and `acceptedFor` (a server named `__proto__` was dropped, `constructor` in `acceptedFor` was skipped); `codexMcpConfig` (`__proto__` dropped); the Codex TOML inline-table reader (an env name `__proto__` dropped); the sign-in refresh's health map (`__proto__` dropped). Normal names behave as before. Already safe and left alone: `appServerUrls`, `serverUrlFor`, `tools.ts` handlers, the usage store (`Object.create(null)`), `mcpglobal` `jsonEdit` (`__proto__` is refused earlier by the name rule), `McpStore` files that refuse `__proto__` by name.
+- **Test.** `scripts/test-mcp-proto-names.ts`, in `test:mcpsession`: servers named `constructor`, `__proto__`, `toString`, `hasOwnProperty`, `valueOf` through the real functions; eight text mutants (CRLF-safe, loud if not applied, require cache cleared), each failing at its own assert text. The sign-in refresh and `mcpipc` sites are private state, so they are checked as text of the compiled file (`[KNOWN GAP]` no run of the real class with those names). Simulator and unit tests only; no real agent app run.
+
 ### 2026-11-29: Codex token entries are read, and a Running server's 403 call says the token was refused (issue #1638, FR-489, FR-490)
 
 Leftovers of #1621 (FR-232 (a), (e)). Point 3 of the issue (shorter wording; a 401 with an unset variable) is an owner decision and is **not** changed here: `[KNOWN GAP]` stays on #1638.
