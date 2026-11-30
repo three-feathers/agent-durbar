@@ -222,7 +222,7 @@
      the other places are TILE_FLOOR wide (icon and a 22 px "+N" circle between 2 px of padding and the border). A place under PLACE_NAMED shows its icon
      only (its name stays in the tooltip and the label); the Bank does under BANK_NAMED, and the Boss drops the wait from its header under BOSS_WAIT (the wait stays in its tooltip and label). Wide enough windows never reach this: the widths above are unchanged. */
   const SNUG_W=110, SPECIAL_HARD={boss:96,coffee:60,bank:60,post:132}, TILE_FLOOR=28, PLACE_NAMED=56, BANK_NAMED=96, BOSS_WAIT=150;
-  /* the Boss tile's minimum width: three short-name entries and padding, never under 194 (one source: lobbyFit and check-097-textfit read it here, issue 2078) */
+  /* the Boss tile's minimum width: three short-name entries and padding, never under 194 (one source: lobbyFit and check-097-textfit read it here, issue 2078); while a place name is short it gives down to BOSS_GIVE (192), spec 102 FR-495, issue 2233 */
   const BOSS_GIVE=192, bossMin=iw=>Math.max(194,3*(iw>INIT_W?iw:INIT_W)+32);
   /* issue #2233: while a place's name is still short of its width (`extra` > 0) the Boss gives down to BOSS_GIVE (192), not to three wide entries: it then shows two entries and its "+N" (a wide theme's short names), the name is whole */
   /* `bankNeed` (issue 2229): the px the Bank's whole name and its count need in the theme's own type (0 = not measured). The Bank never gets a minimum under it (up to BANK_FIT_MAX; not when `bankRoom` is false: the caller found that room would cut another place's name) and is
