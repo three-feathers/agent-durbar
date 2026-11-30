@@ -1,0 +1,1 @@
+- **Real office stays smooth with many agents and a busy lobby** (spec 097, issue 2242): placing the lobby visitors' name chips no longer forces a page layout for each chip; at 40 agents with a very busy simulator the office held about 40 frames a second with long stalls, and now has almost none.
