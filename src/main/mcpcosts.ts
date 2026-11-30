@@ -6,6 +6,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteSync } from './atomicwrite';
 import type { McpCostEntry, McpCosts } from '../shared/api';
 import type { McpContextServer } from '../shared/mcpcost';
 import { safeTokens, stripUnsafe } from '../shared/mcpcost';
@@ -116,9 +117,7 @@ export class McpCostStore {
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.all(), null, 1), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify(this.all(), null, 1));
     } catch {
       /* see above */
     }
