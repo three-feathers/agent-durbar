@@ -350,7 +350,7 @@ try {
     assert.ok(firstArgs.length >= 10, 'the scan sees the writes: ' + firstArgs.length);
     for (const a of firstArgs) assert.ok(allowed.test(a), `a write from an unexpected path: ${a}`);
     assert.ok(/const candidate = path\.join\(target, /.test(src), 'the export folder is made inside the picked folder');
-    assert.ok(/const tmp = path\.join\(this\.root, TMP_PREFIX/.test(src) && /const tmp = path\.join\(dir, /.test(src), 'temp names are under the root');
+    assert.ok(/const tmp = path\.join\(this\.root, TMP_PREFIX/.test(src) && /atomicWriteSync\(path\.join\(dir, JSON_FILE\), /.test(src), 'temp names are under the root (a rename writes through the shared atomic write beside its record, FR-498)');
     assert.ok(/CHARACTER_ID_RE\.test\(id\) \? path\.join\(this\.root, id\) : null/.test(src), 'an id is checked before it becomes a path');
     assert.ok((src.match(/recursive: true, force: true/g) ?? []).length <= 4, 'few recursive removes');
     // FR-031 (review of #956, round 2): the store and the sheet read share one identity-checked read; neither keeps its own copy of it
