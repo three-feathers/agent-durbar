@@ -191,7 +191,7 @@ export class CharacterStore {
     const checked = cleanCharacterName(name);
     if (!checked.ok) return checked;
     try {
-      // FR-498: the shared atomic write (private, flushed, renamed, a failed write removes its temp file and leaves the old record whole)
+      // FR-499: the shared atomic write (private, flushed, renamed, a failed write removes its temp file and leaves the old record whole)
       atomicWriteSync(path.join(dir, JSON_FILE), JSON.stringify({ v: 1, id: e.id, name: checked.name, created: e.created, madeBy: e.madeBy, style: e.style, face: e.face, blink: e.blink }, null, 2));
       return { ok: true, id: e.id, name: checked.name };
     } catch {

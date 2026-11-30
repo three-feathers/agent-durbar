@@ -43,7 +43,7 @@ export interface McpFs {
   /** Exclusive create (flag `wx`) with the given mode. */
   writeNew(file: string, data: string, mode: number): void;
   rename(from: string, to: string): void;
-  /** Flushes a folder after the rename (POSIX, best effort; FR-498). Absent: not flushed. */
+  /** Flushes a folder after the rename (POSIX, best effort; FR-499). Absent: not flushed. */
   flushDir?(dir: string): void;
   /** The descriptor calls the shared capped read uses (`node:fs` fits; tests pass a fake). */
   io: AuthIo;
@@ -158,7 +158,7 @@ function writeAtomic(d: KeyFileDeps, m: KeyMaterial): void {
   removeStaleTemps(d);
   const tmp = `${d.keyFile}.${random(8).toString('hex')}.tmp`;
   try {
-    // FR-498: the shared atomic write (exclusive create 0600, rename with the Windows retry, folder flush); the temp name stays ours (`removeStaleTemps` knows it)
+    // FR-499: the shared atomic write (exclusive create 0600, rename with the Windows retry, folder flush); the temp name stays ours (`removeStaleTemps` knows it)
     atomicWriteSync(d.keyFile, serialize(m), authIo(d), { mode: 0o600, tmp });
   } catch (e) {
     throw new Error(`Could not write the connection key file (${errCode(e)}).`);
@@ -255,7 +255,7 @@ export function nodeMcpFs(): McpFs {
   return {
     mkdirp: (dir, mode) => { fs.mkdirSync(dir, { recursive: true, mode }); },
     chmod: (p, mode) => fs.chmodSync(p, mode),
-    writeNew: (file, data, mode) => nodeIo.writeNew(file, data, mode), // exclusive create, mode set exactly, flushed (FR-498)
+    writeNew: (file, data, mode) => nodeIo.writeNew(file, data, mode), // exclusive create, mode set exactly, flushed (FR-499)
     rename: (a, b) => fs.renameSync(a, b),
     flushDir: nodeIo.flushDir,
     io: fs,

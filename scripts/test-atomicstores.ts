@@ -1,5 +1,5 @@
 /**
- * Spec 060 FR-496, FR-497 and FR-498 (#1620, slices B, C and D): `daily.ts` (AppStateStore), `mcpcosts.ts`, `summarydays.ts`, `usagetotalsstore.ts`, `usagestore.ts`
+ * Spec 060 FR-496, FR-497 and FR-499 (#1620, slices B, C and D): `daily.ts` (AppStateStore), `mcpcosts.ts`, `summarydays.ts`, `usagetotalsstore.ts`, `usagestore.ts`
  * (B) and `settings.ts`, `folders.ts`, `doormigrate.ts` (C), the character record rename in `charstore.ts` and the MCP key file in `mcp/auth.ts` (D) write their file through `atomicWriteSync` (src/main/atomicwrite.ts) instead of a hand-rolled temp-and-rename. Real file system in a temp folder; the
  * Windows retry runs with a forced `win32` platform and a rename that fails once. Mutants (compiled copy, `mutation did not apply` on a no-op,
  * CRLF-safe, the require cache cleared before each load) each die at their own pin text. No credits. `npm run test:atomicstores`.
@@ -33,15 +33,15 @@ const CASES: Case[] = [
   { name: 'settings', mod: 'settings', base: 'settings.json', fr: 'FR-497', make: (m, f) => { const s = new (m as typeof import('../src/main/settings')).SettingsStore(f); return () => { s.setMemoryKeepInGit(true); }; } },
   { name: 'folders', mod: 'folders', base: 'folders.json', fr: 'FR-497', make: (m, f) => { const s = new (m as typeof import('../src/main/folders')).FolderStore(f); return () => s.upsert({ workspace: path.resolve(os.tmpdir(), 'durbar-ws-a'), permMode: 'ask' }); } },
   { name: 'doormigrate', mod: 'doormigrate', base: 'held.json', fr: 'FR-497', throws: true, make: (m, f) => { const s = m as typeof import('../src/main/doormigrate'); return () => s.saveHeld(f, { held: { k1: [{ id: 'r1', at: 1, prompt: 'p' }] }, noticed: false }); } }, // saveHeld throws (main.ts catches it): the folder case below pins that
-  { name: 'charstore', mod: 'charstore', base: `${CHAR_ID}/character.json`, fr: 'FR-498', noFolder: true, failTest: true, make: (m, f) => {
+  { name: 'charstore', mod: 'charstore', base: `${CHAR_ID}/character.json`, fr: 'FR-499', noFolder: true, failTest: true, make: (m, f) => {
     const s = new (m as typeof import('../src/main/charstore')).CharacterStore(path.dirname(path.dirname(f)), () => undefined, () => CHAR_ID);
     if (!fs.existsSync(path.dirname(f))) {
       const a = fs.readdirSync(artDir).filter((x) => x.endsWith('.webp')).slice(0, 3).map((x) => new Uint8Array(fs.readFileSync(path.join(artDir, x))));
-      assert.ok(s.save({ frames: { working: a[0], waiting: a[1], resting: a[2] }, face: { working: [176, 150], waiting: [176, 150], resting: [120, 140] }, style: 'realistic-office-v1' }, 'Greta').ok, 'FR-498 charstore: the test character is saved');
+      assert.ok(s.save({ frames: { working: a[0], waiting: a[1], resting: a[2] }, face: { working: [176, 150], waiting: [176, 150], resting: [120, 140] }, style: 'realistic-office-v1' }, 'Greta').ok, 'FR-499 charstore: the test character is saved');
     }
-    return (expectFail = false) => { assert.strictEqual(s.rename(CHAR_ID, `Renamed ${++seq}`).ok, !expectFail, expectFail ? 'FR-498 charstore: a failed write reports failure' : 'FR-498 charstore: a rename succeeds'); };
+    return (expectFail = false) => { assert.strictEqual(s.rename(CHAR_ID, `Renamed ${++seq}`).ok, !expectFail, expectFail ? 'FR-499 charstore: a failed write reports failure' : 'FR-499 charstore: a rename succeeds'); };
   } },
-  { name: 'mcpauth', mod: 'mcp/auth', base: 'connection.json', fr: 'FR-498', throws: true, failTest: true,
+  { name: 'mcpauth', mod: 'mcp/auth', base: 'connection.json', fr: 'FR-499', throws: true, failTest: true,
     leftover: (f) => ({ gone: [`${f}.${AUTH_HEX}.tmp`], stay: [`${f}.${process.ppid}.0123456789ab.tmp`, `${f}.notes.tmp`] }), // its own 16-hex shape, swept by name (a crashed write)
     make: (m, f) => { const a = m as typeof import('../src/main/mcp/auth'); return () => { a.createKeyFile({ fs: a.nodeMcpFs(), mcpDir: path.dirname(f), keyFile: f, uid: posix ? process.getuid!() : null, platform: process.platform }); }; } },
 ];
@@ -141,14 +141,14 @@ try {
     { store: 'doormigrate', name: 'fixed temp name (no sweep)', from: new RegExp(`${wf}(heldText\\(doc\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(file, $1, undefined, { tmp: file + ".fixed.tmp" })', says: "FR-497 doormigrate: a dead process's leftover temp is swept" },
     { store: 'doormigrate', name: 'a failed write is swallowed', from: new RegExp(`${wf}(heldText\\(doc\\))\\);`), to: 'try { atomicwrite_1.atomicWriteSync(file, $1); } catch { /* swallowed */ }', says: 'FR-497 doormigrate: a failed write throws to the caller' },
     { store: 'doormigrate', name: 'mode 0644', from: new RegExp(`${wf}(heldText\\(doc\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(file, $1, undefined, { mode: 0o644 })', says: 'FR-497 doormigrate: the file is private (0600)', posixOnly: true },
-    // FR-498: the character record and the MCP key file
-    { store: 'charstore', name: 'hand-rolled write back (no Windows retry)', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\);`), to: handC('$1'), says: 'FR-498 charstore: a rename succeeds' },
-    { store: 'charstore', name: 'fixed temp name (no sweep)', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(path.join(dir, JSON_FILE), $1, undefined, { tmp: path.join(dir, JSON_FILE) + ".fixed.tmp" })', says: "FR-498 charstore: a dead process's leftover temp is swept" },
-    { store: 'charstore', name: 'mode 0644', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(path.join(dir, JSON_FILE), $1, undefined, { mode: 0o644 })', says: 'FR-498 charstore: the file is private (0600)', posixOnly: true },
-    { store: 'charstore', name: 'a failed write is swallowed', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\);`), to: 'try { atomicwrite_1.atomicWriteSync(path.join(dir, JSON_FILE), $1); } catch { /* swallowed */ }', says: 'FR-498 charstore: a failed write reports failure' },
-    { store: 'mcpauth', name: 'hand-rolled write back', from: /\(0, atomicwrite_1\.atomicWriteSync\)\(d\.keyFile, serialize\(m\), authIo\(d\), \{ mode: 0o600, tmp \}\);/, to: 'd.fs.writeNew(tmp, serialize(m), 0o600); d.fs.rename(tmp, d.keyFile);', says: 'FR-498 mcpauth: a failed write leaves no temp file' },
-    { store: 'mcpauth', name: 'mode 0644', from: /\{ mode: 0o600, tmp \}\)/, to: '{ mode: 0o644, tmp })', says: 'FR-498 mcpauth: the file is private (0600)', posixOnly: true },
-    { store: 'mcpauth', name: 'a failed write is swallowed', from: /(\(0, atomicwrite_1\.atomicWriteSync\)\(d\.keyFile, serialize\(m\), authIo\(d\), \{ mode: 0o600, tmp \}\));/, to: 'try { $1; } catch { /* swallowed */ }', says: 'FR-498 mcpauth: a failed write throws to the caller' },
+    // FR-499: the character record and the MCP key file
+    { store: 'charstore', name: 'hand-rolled write back (no Windows retry)', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\);`), to: handC('$1'), says: 'FR-499 charstore: a rename succeeds' },
+    { store: 'charstore', name: 'fixed temp name (no sweep)', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(path.join(dir, JSON_FILE), $1, undefined, { tmp: path.join(dir, JSON_FILE) + ".fixed.tmp" })', says: "FR-499 charstore: a dead process's leftover temp is swept" },
+    { store: 'charstore', name: 'mode 0644', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(path.join(dir, JSON_FILE), $1, undefined, { mode: 0o644 })', says: 'FR-499 charstore: the file is private (0600)', posixOnly: true },
+    { store: 'charstore', name: 'a failed write is swallowed', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\);`), to: 'try { atomicwrite_1.atomicWriteSync(path.join(dir, JSON_FILE), $1); } catch { /* swallowed */ }', says: 'FR-499 charstore: a failed write reports failure' },
+    { store: 'mcpauth', name: 'hand-rolled write back', from: /\(0, atomicwrite_1\.atomicWriteSync\)\(d\.keyFile, serialize\(m\), authIo\(d\), \{ mode: 0o600, tmp \}\);/, to: 'd.fs.writeNew(tmp, serialize(m), 0o600); d.fs.rename(tmp, d.keyFile);', says: 'FR-499 mcpauth: a failed write leaves no temp file' },
+    { store: 'mcpauth', name: 'mode 0644', from: /\{ mode: 0o600, tmp \}\)/, to: '{ mode: 0o644, tmp })', says: 'FR-499 mcpauth: the file is private (0600)', posixOnly: true },
+    { store: 'mcpauth', name: 'a failed write is swallowed', from: /(\(0, atomicwrite_1\.atomicWriteSync\)\(d\.keyFile, serialize\(m\), authIo\(d\), \{ mode: 0o600, tmp \}\));/, to: 'try { $1; } catch { /* swallowed */ }', says: 'FR-499 mcpauth: a failed write throws to the caller' },
   ];
   for (const m of MUT) {
     if (m.posixOnly && process.platform === 'win32') continue; // file modes: POSIX only (as in test-mcp-global)
