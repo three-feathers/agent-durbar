@@ -129,6 +129,12 @@ const pins = (api: Api, dir: string): void => {
   assert.ok(left.includes(liveT), 'the sweep keeps a running process\'s temp file');
   assert.ok(left.includes(ownT), 'the sweep keeps our own temp file');
   assert.ok(left.includes(oddT) && left.includes(otherT) && left.includes(fixedT), 'the sweep touches only that exact name shape of that file');
+  // the helper's own removal is an unlink: a folder (and what is in it) is never removed, a missing file is fine, a link goes and its target stays
+  fs.mkdirSync(f('rmdir.tmp')); fs.writeFileSync(path.join(f('rmdir.tmp'), 'inside.txt'), 'keep');
+  try { api.nodeAtomicIo().rmSync(f('rmdir.tmp'), { force: true }); } catch { /* a folder cannot be unlinked: the error is expected */ }
+  assert.ok(fs.existsSync(path.join(f('rmdir.tmp'), 'inside.txt')), 'rmSync of a folder keeps the folder and its content');
+  let missing = ''; try { api.nodeAtomicIo().rmSync(f('nothing-here.tmp'), { force: true }); } catch (e) { missing = (e as { code?: string }).code ?? 'error'; }
+  assert.strictEqual(missing, '', 'rmSync of a missing file is not an error (ENOENT)');
   // near-miss names are kept (the exact shape only), a matching folder with contents is kept, a matching link goes and its target stays
   const near = ['sweep3.json.90000001.AAAAAAAAAAAA.tmp', 'sweep3.json.90000001.aaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaaa.tmp', 'sweep3.json.090000001.aaaaaaaaaaaa.tmp',
     'sweep3.json.90000001000.aaaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaa.bak', 'sweep3.json.-5.aaaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaa.tmp.x', 'xsweep3.json.90000001.aaaaaaaaaaaa.tmp'];
@@ -173,7 +179,9 @@ const pins = (api: Api, dir: string): void => {
     { name: 'name pattern loosened (any hex length)', from: /\[0-9a-f\]\{12\}\$\//, to: '[0-9a-f]+$/', says: 'the sweep keeps a near-miss name' },
     { name: 'name pattern loosened (any pid digits)', from: /\[1-9\]\[0-9\]\{0,9\}/, to: '[0-9]+', says: 'the sweep keeps a near-miss name' },
     { name: 'sweep ignores the .tmp ending', from: /name\.endsWith\('\.tmp'\)/, to: 'true', says: 'the sweep keeps a near-miss name' },
-    { name: 'sweep removes folders recursively', from: /io\.rmSync\(path\.join\(dir, name\), \{ force: true \}\);/, to: 'io.rmSync(path.join(dir, name), { force: true, recursive: true });', says: 'the sweep keeps a matching folder' },
+    { name: 'sweep removes folders recursively', from: /io\.rmSync\(path\.join\(dir, name\), \{ force: true \}\);/, to: "require('fs').rmSync(path.join(dir, name), { force: true, recursive: true });", says: 'the sweep keeps a matching folder' },
+    { name: 'removal is a recursive rmSync again', from: /fs\.unlinkSync\(p\);/, to: 'fs.rmSync(p, { recursive: true, force: true });', says: 'rmSync of a folder keeps the folder and its content' },
+    { name: 'a missing file is an error', from: /code !== 'ENOENT'/, to: "code !== 'XX'", says: 'rmSync of a missing file is not an error' },
     { name: 'sweep looks at the first 1000 names only', from: /io\.readdirSync\(dir\)\)/, to: 'io.readdirSync(dir).slice(0, 1000))', says: 'a leftover past the 1000th name is still found' },
     { name: 'sweep has no cap', from: /if \(\+\+removed >= MAX_SWEEP\)\r?\n\s*break;/, to: '', says: 'at most 1000 matching leftovers' },
     { name: 'the write never sweeps', from: /sweepStaleTemps\(file, io\);/, to: 'void 0;', says: 'a default-name write sweeps' },

@@ -108,7 +108,7 @@ export function sweepOldTemp(file: string, nowMs: number = Date.now()): void {
   const old = `${file}.durbar-tmp`;
   try {
     const st = fs.lstatSync(old);
-    if ((st.isFile() || st.isSymbolicLink()) && nowMs - st.mtimeMs > OLD_TMP_STALE_MS) fs.rmSync(old, { force: true });
+    if ((st.isFile() || st.isSymbolicLink()) && nowMs - st.mtimeMs > OLD_TMP_STALE_MS) fs.unlinkSync(old); // unlink, never rmSync: a folder swapped in after the check must not be emptied
   } catch { /* none, or held: kept */ }
 }
 

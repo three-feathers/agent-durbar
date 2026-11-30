@@ -189,7 +189,7 @@ loading, empty ("This server lists no tools"), not running ("Start the session t
   file deleted, never another app's backup), then write a temp file of its own (`<file>.<pid>.<hex>.tmp`, spec 058 FR-492; an older Durbar's `<file>.durbar-tmp` leftover is swept by age) and
   `rename` over the file. Mode (change 2026-10-22, review 1 on #489 and 1 on #492): every file Durbar writes is **owner-only**: the
   original mode with the group and other bits removed (a 0644 file becomes 0600, a stricter 0600 or 0400 stays), 0600 for a new file;
-  the temporary file is created with that mode (`wx`, a stale one removed first), so plain values never sit in a group- or
+  the temporary file is created with that mode (`wx`, a name of its own for each write, so no stale one is reused; an old-name leftover is swept by age, FR-492), so plain values never sit in a group- or
   world-readable file, also when copied from another app (FR-021). Windows has no POSIX mode: the temporary file is made in the same
   folder and renamed, so it gets that folder's inherited ACL (under the user profile: the user, SYSTEM and Administrators); `read:`
   Node docs, not checked on Windows `[KNOWN GAP]`. The text's hash is checked again right after the temporary file is written, just

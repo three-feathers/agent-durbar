@@ -36,7 +36,7 @@ export interface AtomicOptions {
 }
 
 /** What `nodeAtomicIo` needs from `fs`; a store's own narrower fs fits. */
-export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { fchmodSync?: typeof nodeFs.fchmodSync; readdirSync?: (dir: string) => string[] };
+export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { unlinkSync?: typeof nodeFs.unlinkSync; fchmodSync?: typeof nodeFs.fchmodSync; readdirSync?: (dir: string) => string[] };
 
 /** Whether a process with this id runs now (EPERM: it runs, as another user). Works on Windows, macOS and Linux. The one copy (crashmarker re-exports it). */
 export function pidAlive(pid: number, kill: (pid: number, sig: 0) => unknown = (p, sig) => process.kill(p, sig)): boolean {
@@ -58,7 +58,12 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
     readdirSync: fs.readdirSync ? (d) => fs.readdirSync!(d) : undefined,
     alive: (pid) => pidAlive(pid),
     renameSync: (a, b) => fs.renameSync(a, b),
-    rmSync: (p, o) => fs.rmSync(p, o),
+    // unlink, never rmSync: a folder swapped in between a check and the removal must not be emptied (Node's rmSync falls back to a recursive rmdir);
+    // a missing file is fine (ENOENT, named here, not `force`); a store's own narrower fs without unlinkSync keeps its rmSync
+    rmSync: (p, o) => {
+      if (!fs.unlinkSync) return fs.rmSync(p, o);
+      try { fs.unlinkSync(p); } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e; }
+    },
     writeNew(tmp, data, mode) {
       const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
       const fd = fs.openSync(tmp, 'wx', mode);
