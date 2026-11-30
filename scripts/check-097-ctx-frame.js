@@ -21,7 +21,7 @@
  *     hwdrop      in labelOf (realoffice.js) return `l.slice(0, -OPEN_WORDS.length) + w + OPEN_WORDS` without `hw`            -> "a context event keeps the helper words, in order"
  *     hworder     in labelOf swap `w + hw` to `hw + w`                                                                       -> "a context event keeps the helper words, in order"
  *     oldlabel    in ctx() write `a.label` (not labelOf(a, d)) as the plate's aria-label                                      -> the cheap step of every world, and the helper words
- *   SHOTS_OUT=<dir>                        also saves ctx-<world>-<w>x<h>.png (15 agents, every band) and ctx-<world>-crop-<w>x<h>.png (the three desks, 2x)
+ *   SHOTS_OUT=<dir>                        also saves ctx-<world>-<w>x<h>.jpg (15 agents, every band; the full window, under 300 KB) and ctx-<world>-crop-<w>x<h>.png (the three desks, 2x)
  *
  * At 15 agents, 1440x900 and 1280x800, each world, with the context seeded across the bands (4 % .. 100 %) and two agents unknown, it fails (exit 1) when:
  *   - an agent with a context has no line, or its band (data-lv), dash (the share of the outline) or computed stroke is not the band's token
@@ -264,7 +264,7 @@ module.exports = async (ctx) => {
     if (OUT) {
       await js(`window.__durbarSimEmit({type:'context',sessionId:${jsLiteral(pick)},timestamp:Date.now(),tokens:${jsLiteral(share(ids.indexOf(pick)) * 10)},limit:1000})`);
       await must(`window.__cx(${jsLiteral(pick)}).lastChild.getAttribute('stroke-dasharray')===${jsLiteral(share(ids.indexOf(pick)) + ' 100')}`, `${tag}: the seeded share back`);
-      await H.shot(path.join(OUT, `ctx-${world}-${w}x${h}.png`), { prep: 'mouse', tag: 'ctx-frame' });
+      await H.shot(path.join(OUT, `ctx-${world}-${w}x${h}.jpg`), { prep: 'mouse', tag: 'ctx-frame', quality: 70 }); /* a JPEG: a full 15-agent PNG is 0.3 to 1.4 MB, over the 300 KB picture budget (issue #1335) */
       /* the 2x crop of three desks at a low, a mid and a high context (a white, a white and a red line) */
       const want = [[18, 'low'], [78, 'mid'], [97, 'high']];
       const parts = [];
