@@ -43,8 +43,9 @@ export type UnlinkFs = { unlinkSync: (p: string) => void; chmodSync?: (p: string
 
 /**
  * Removes one file or link, never a folder's content: a missing file is fine (ENOENT, by its code). Windows: a read-only file (a temp made from a
- * 0o400 target) refuses the unlink with EPERM or EACCES, which `rmSync` used to clear; the flag is cleared (`chmod 0o666`, only when `lstat` says a plain file: not a folder, link or FIFO) and
- * the unlink is tried ONCE more; a second failure is thrown like any other (the cleanup paths swallow it).
+ * 0o400 target) may refuse the unlink with EPERM or EACCES; then the flag is cleared (`chmod 0o666`, only when `lstat` says a plain file: not a folder, link or FIFO)
+ * and the unlink is tried ONCE more; a second failure is thrown like any other (the cleanup paths swallow it). The retry is a fallback: on the
+ * windows-latest runner the plain unlink of a 0o400 file succeeded (test-atomicwrite logs `unlinkFile: win32 read-only: plain unlink ok` or `chmod fallback used`).
  */
 export function unlinkFile(fs: UnlinkFs, platform: NodeJS.Platform, p: string): void {
   const once = (): void => { try { fs.unlinkSync(p); } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e; } };

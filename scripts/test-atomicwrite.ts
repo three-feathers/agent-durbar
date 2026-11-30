@@ -236,6 +236,7 @@ const pins = (api: Api, dir: string): void => {
   ];
   for (const m of HM) {
     if (!posix && m.name === 'default mode 0644') continue; // file modes are POSIX only: the pin is skipped there
+    if (!posix && m.name === 'folder-only guard (a link is chmod-ed)') continue; // its pin needs a symlink: POSIX only here (Windows runners may not make links)
     const mutated = srcJs.replace(m.from, m.to);
     if (mutated === srcJs) throw new Error(`mutation did not apply: ${m.name}`);
     fs.writeFileSync(mfile, mutated);
