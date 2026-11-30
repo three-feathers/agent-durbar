@@ -224,8 +224,11 @@
   const SNUG_W=110, SPECIAL_HARD={boss:96,coffee:60,bank:60,post:132}, TILE_FLOOR=28, PLACE_NAMED=56, BANK_NAMED=96, BOSS_WAIT=150;
   /* the Boss tile's minimum width: three short-name entries and padding, never under 194 (one source: lobbyFit and check-097-textfit read it here, issue 2078) */
   const bossMin=iw=>Math.max(194,3*(iw>INIT_W?iw:INIT_W)+32);
-  function lobbyFit(aw,places,addButton,post,iw,extra){
-    const I=iw>INIT_W?iw:INIT_W, SW={...SPECIAL_W,boss:[230,bossMin(I)],coffee:[160,Math.max(96,I+40)],bank:[130,Math.max(96,I+40)]}; /* a wider short name (a wide font) widens the minimums that hold three entries, or an entry and "+N" (delta 2026-11-23) */
+  /* `bankNeed` (issue 2229): the px the Bank's whole name and its count need in the theme's own type (0 = not measured). The Bank never gets a minimum under it (up to BANK_FIT_MAX; not when `bankRoom` is false: the caller found that room would cut another place's name) and is
+     named only when its width holds it, so a themed name ("Coin bank", upper case, wide letters) is never cut to "COIN B…". */
+  const BANK_FIT_MAX=150;
+  function lobbyFit(aw,places,addButton,post,iw,extra,bankNeed,bankRoom){
+    const I=iw>INIT_W?iw:INIT_W, bn=bankRoom===false?0:Math.min(BANK_FIT_MAX,Math.ceil(Number(bankNeed)||0)), SW={...SPECIAL_W,boss:[230,bossMin(I)],coffee:[160,Math.max(96,I+40)],bank:[Math.max(130,bn),Math.max(96,I+40,bn)]}; /* a wider short name (a wide font) widens the minimums that hold three entries, or an entry and "+N" (delta 2026-11-23) */
     const n=Math.max(1,Math.floor(Number(places)||0)), width=Number(aw)>0?Number(aw):800, withPost=post!==false;
     const keys=Object.keys(SW).filter(k=>withPost||k!=='post');
     const gaps=8*(n+keys.length-1)+(addButton?26+8:0), avail=width-gaps;
@@ -239,7 +242,7 @@
       tile=Math.max(0,(avail-keys.reduce((t,k)=>t+w[k],0))/n);
     }
     const box=(k,named)=>w[k]===undefined?null:{width:w[k],named,chips:chipsIn(w[k],I)};
-    return {boss:w.boss===undefined?null:{...box('boss',true),wait:w.boss>=BOSS_WAIT},coffee:box('coffee',w.coffee>=COFFEE_NAMED),bank:box('bank',w.bank>=BANK_NAMED),post:w.post===undefined?null:{...box('post',w.post>=POST_NAMED),long:w.post>=POST_LONG},tile,tileNamed:tile>=PLACE_NAMED,caps:chipsIn(tile,I)};
+    return {boss:w.boss===undefined?null:{...box('boss',true),wait:w.boss>=BOSS_WAIT},coffee:box('coffee',w.coffee>=COFFEE_NAMED),bank:box('bank',w.bank>=BANK_NAMED&&w.bank>=(Number(bankNeed)||0)),post:w.post===undefined?null:{...box('post',w.post>=POST_NAMED),long:w.post>=POST_LONG},tile,tileNamed:tile>=PLACE_NAMED,caps:chipsIn(tile,I)};
   }
   /* Spec 001 FR-039 (delta 2026-11-23, issues 2018 and 2041): the row of places shares its width by need. `tile` = the equal width lobbyFit gives; `items` = [{need, give}]
      per place: `need` = the px its content wants (icon, whole name, count), `give` = nobody is there, so it may go down to its need. A tile that gives keeps its need
