@@ -85,6 +85,16 @@ for (const platform of ['win32', 'linux', 'darwin'] as NodeJS.Platform[]) {
   eq(nodeAtomicIo(fs, 'win32').flushDir, undefined, 'Windows: no folder flush'); ok(typeof nodeAtomicIo(fs, 'linux').flushDir === 'function', 'POSIX: folder flush');
 }
 
+// REAL fs (every OS, so the windows-latest shard runs it too): a 0o400 file is removed through the real helper. Windows may refuse the plain unlink of a
+// read-only file (then the chmod fallback runs) or clear the attribute itself; the line below says which. The assert is the same everywhere: the file is gone, nothing is left.
+{
+  const rd = path.join(root, 'readonly'); fs.mkdirSync(rd);
+  const ro = path.join(rd, 'ro.tmp'); fs.writeFileSync(ro, 'x'); fs.chmodSync(ro, 0o400);
+  let chmodRan = false;
+  nodeAtomicIo({ ...fs, chmodSync: (p: string, m: number) => { chmodRan = true; fs.chmodSync(p, m); } } as never).rmSync(ro, { force: true });
+  console.log(`unlinkFile: ${process.platform} read-only: ${chmodRan ? 'chmod fallback used' : 'plain unlink ok'}`);
+  eq(listing(rd), [], 'a read-only file is removed through the real helper (real fs), nothing is left'); n++;
+}
 // helper pins, run on the real module and on mutant copies of its compiled file. A mutant must fail with the pin's own text: a throw from the
 // helper is turned into that text (a kill by an uncaught crash is not a kill).
 type Api = typeof import('../src/main/atomicwrite');
@@ -141,7 +151,7 @@ const pins = (api: Api, dir: string): void => {
     return { log, fs: {
       unlinkSync: () => { log.push('unlink'); if (persistent || !cleared) throw Object.assign(new Error(code), { code }); },
       chmodSync: (_p: string, mode: number) => { log.push('chmod ' + mode.toString(8)); cleared = true; },
-      lstatSync: () => ({ isDirectory: () => dir }),
+      lstatSync: () => ({ isFile: () => !dir, isDirectory: () => dir }),
     } };
   };
   const run = (r: { fs: Parameters<Api['unlinkFile']>[0] }, plat: NodeJS.Platform): string => { try { api.unlinkFile(r.fs, plat, 'x'); return ''; } catch (e) { return (e as Error).message; } };
@@ -153,6 +163,16 @@ const pins = (api: Api, dir: string): void => {
   { const r = fakeFs('EPERM', false, true); assert.strictEqual(run(r, 'win32'), 'EPERM', 'win32: a folder is never chmod-ed or retried'); assert.deepStrictEqual(r.log, ['unlink'], 'win32: a folder is never chmod-ed or retried'); }
   { const r = fakeFs('EBUSY'); assert.strictEqual(run(r, 'win32'), 'EBUSY', 'win32: only EPERM and EACCES are retried'); assert.deepStrictEqual(r.log, ['unlink'], 'win32: only EPERM and EACCES are retried'); }
   { const r = fakeFs(); api.nodeAtomicIo({ ...fs, ...r.fs } as never, 'win32').rmSync('x', { force: true }); assert.deepStrictEqual(r.log, CHM, 'win32: the helper\'s own removal clears a read-only temp'); }
+  // a symlink at the path (win32 forced, real lstat and chmod): chmod would follow it and clear the TARGET's read-only flag; it is never chmod-ed, the error is thrown, the link and the target stay
+  if (posix) {
+    fs.writeFileSync(f('ro-target'), 'keep'); fs.chmodSync(f('ro-target'), 0o400); fs.symlinkSync(f('ro-target'), f('ro-link'));
+    const SYM = 'win32: a symlink is never chmod-ed (its target keeps its mode)';
+    const symFs = { unlinkSync: () => { throw Object.assign(new Error('EPERM'), { code: 'EPERM' }); }, chmodSync: (p: string, m: number) => fs.chmodSync(p, m), lstatSync: (p: string) => fs.lstatSync(p) };
+    let msg = ''; try { api.unlinkFile(symFs, 'win32', f('ro-link')); } catch (e) { msg = (e as Error).message; }
+    assert.strictEqual(msg, 'EPERM', SYM);
+    assert.strictEqual(fs.statSync(f('ro-target')).mode & 0o777, 0o400, SYM);
+    assert.ok(fs.lstatSync(f('ro-link')).isSymbolicLink(), 'win32: the link is left when the unlink is refused');
+  }
   // near-miss names are kept (the exact shape only), a matching folder with contents is kept, a matching link goes and its target stays
   const near = ['sweep3.json.90000001.AAAAAAAAAAAA.tmp', 'sweep3.json.90000001.aaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaaa.tmp', 'sweep3.json.090000001.aaaaaaaaaaaa.tmp',
     'sweep3.json.90000001000.aaaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaa.bak', 'sweep3.json.-5.aaaaaaaaaaaa.tmp', 'sweep3.json.90000001.aaaaaaaaaaaa.tmp.x', 'xsweep3.json.90000001.aaaaaaaaaaaa.tmp'];
@@ -201,7 +221,8 @@ const pins = (api: Api, dir: string): void => {
     { name: 'removal is a recursive rmSync again', from: /fs\.unlinkSync\(p\);/, to: 'fs.rmSync(p, { recursive: true, force: true });', says: 'rmSync of a folder keeps the folder and its content' },
     { name: 'no chmod before the retry', from: /fs\.chmodSync\(p, 0o666\);/, to: '', says: 'win32: a read-only file is chmod-ed and unlinked once more' },
     { name: 'the retry is retried', from: /catch \{\s*throw e;\s*\}\s*once\(\);/, to: 'catch { throw e; } try { once(); } catch { once(); }', says: 'win32: a second failure does not loop' },
-    { name: 'a folder is chmod-ed too', from: /if \(fs\.lstatSync\?\.\(p\)\.isDirectory\(\)\)\s*throw e;/, to: '', says: 'win32: a folder is never chmod-ed or retried' },
+    { name: 'a folder is chmod-ed too', from: /if \(!fs\.lstatSync\?\.\(p\)\.isFile\(\)\)\s*throw e;/, to: '', says: 'win32: a folder is never chmod-ed or retried' },
+    { name: 'folder-only guard (a link is chmod-ed)', from: /if \(!fs\.lstatSync\?\.\(p\)\.isFile\(\)\)\s*throw e;/, to: 'if (fs.lstatSync?.(p).isDirectory()) throw e;', says: 'win32: a symlink is never chmod-ed' },
     { name: 'the retry on every OS', from: /platform !== 'win32' \|\| /, to: '', says: 'linux: an EPERM unlink is not retried' },
     { name: 'a missing file is an error', from: /code !== 'ENOENT'/, to: "code !== 'XX'", says: 'rmSync of a missing file is not an error' },
     { name: 'sweep looks at the first 1000 names only', from: /io\.readdirSync\(dir\)\)/, to: 'io.readdirSync(dir).slice(0, 1000))', says: 'a leftover past the 1000th name is still found' },

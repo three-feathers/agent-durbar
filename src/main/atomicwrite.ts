@@ -39,11 +39,11 @@ export interface AtomicOptions {
 export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { unlinkSync?: typeof nodeFs.unlinkSync; chmodSync?: typeof nodeFs.chmodSync; lstatSync?: (p: string) => { isDirectory(): boolean }; fchmodSync?: typeof nodeFs.fchmodSync; readdirSync?: (dir: string) => string[] };
 
 /** What `unlinkFile` needs from `fs`. */
-export type UnlinkFs = { unlinkSync: (p: string) => void; chmodSync?: (p: string, mode: number) => void; lstatSync?: (p: string) => { isDirectory(): boolean } };
+export type UnlinkFs = { unlinkSync: (p: string) => void; chmodSync?: (p: string, mode: number) => void; lstatSync?: (p: string) => { isFile(): boolean } };
 
 /**
  * Removes one file or link, never a folder's content: a missing file is fine (ENOENT, by its code). Windows: a read-only file (a temp made from a
- * 0o400 target) refuses the unlink with EPERM or EACCES, which `rmSync` used to clear; the flag is cleared (`chmod 0o666`, not on a folder) and
+ * 0o400 target) refuses the unlink with EPERM or EACCES, which `rmSync` used to clear; the flag is cleared (`chmod 0o666`, only when `lstat` says a plain file: not a folder, link or FIFO) and
  * the unlink is tried ONCE more; a second failure is thrown like any other (the cleanup paths swallow it).
  */
 export function unlinkFile(fs: UnlinkFs, platform: NodeJS.Platform, p: string): void {
@@ -52,7 +52,7 @@ export function unlinkFile(fs: UnlinkFs, platform: NodeJS.Platform, p: string): 
     const code = (e as NodeJS.ErrnoException)?.code ?? '';
     if (platform !== 'win32' || !['EPERM', 'EACCES'].includes(code) || !fs.chmodSync) throw e;
     try {
-      if (fs.lstatSync?.(p).isDirectory()) throw e;
+      if (!fs.lstatSync?.(p).isFile()) throw e; // only a plain file: chmod follows a link (it would clear the TARGET's flag), a folder or FIFO is none of our business
       fs.chmodSync(p, 0o666);
     } catch { throw e; }
     once();

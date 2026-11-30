@@ -456,7 +456,7 @@ const scenario2211 = (mod: IoMod): void => {
   assert.ok(w3.ok && tries === 2 && paused === 1 && fs.readFileSync(f3, 'utf8') === 'a = 2\n', `FR-492: win32 rename retry ${JSON.stringify(w3)} tries=${tries}`);
   assert.deepStrictEqual(files(d3), ['config.toml']);
 };
-type SweepMod = { sweepOldTemp: (file: string, nowMs?: number, platform?: NodeJS.Platform, io?: { unlinkSync: (p: string) => void; chmodSync?: (p: string, mode: number) => void; lstatSync?: (p: string) => { isDirectory(): boolean } }) => void };
+type SweepMod = { sweepOldTemp: (file: string, nowMs?: number, platform?: NodeJS.Platform, io?: { unlinkSync: (p: string) => void; chmodSync?: (p: string, mode: number) => void; lstatSync?: (p: string) => { isFile(): boolean } }) => void };
 const sweep2211 = (mod: SweepMod): void => {
   const posix = process.platform !== 'win32';
   const d = tmp(), f = path.join(d, '.claude.json'), old = f + '.durbar-tmp';
