@@ -503,6 +503,16 @@ function lobbyInitW(){
   let m=0; for(const a of agents){const w=LOBBY_CTX.measureText(D.shortName(a.name)).width; if(w>m)m=w;}
   return Math.ceil(23+m+1);
 }
+/* issue 2229: the px a place's whole name (and its count, when people are there) needs in the lobby's own type: the same measure lobbyShares uses for the other tiles */
+function lobbyNeed(pid,count){
+  if(!lobbyMeasure())return 0;
+  const pl=LOBBY_M.firstChild, pn=pl.querySelector('.pn'), pc=pl.querySelector('.pc'), cs=getComputedStyle(pn), cp=getComputedStyle(pc), cl=getComputedStyle(pl);
+  const frame=parseFloat(cl.paddingLeft)+parseFloat(cl.paddingRight)+parseFloat(cl.borderLeftWidth)+parseFloat(cl.borderRightWidth)+18+7;
+  const t=cs.textTransform==='uppercase'?placeLabel(pid).toUpperCase():placeLabel(pid), f=c=>c.fontStyle+' '+c.fontWeight+' '+c.fontSize+' '+c.fontFamily;
+  LOBBY_CTX.font=f(cs); let need=frame+LOBBY_CTX.measureText(t).width+(parseFloat(cs.letterSpacing)||0)*Array.from(t).length+1;
+  if(count>0){LOBBY_CTX.font=f(cp);need+=7+LOBBY_CTX.measureText(String(count)).width;}
+  return Math.ceil(need);
+}
 function lobbyShares(all,fit,iw){
   const D=window.DurbarPlaces, rest=all.filter(p=>p.id!==D.BOSS&&p.id!==D.COFFEE&&p.id!==D.BANK&&p.id!==D.POSTBOX);
   if(!rest.length||!lobbyMeasure())return null;
@@ -522,8 +532,9 @@ function lobbyShares(all,fit,iw){
 function lobbyHTML(aw){
   if(!lobbyOn())return '';
   const D=window.DurbarPlaces, all=lobbyPlaces(), add=canAddPlace(), iw=lobbyInitW(), np=D.allPlaces(CUSTOM).length, ps=postShown();
-  let fit=D.lobbyFit(aw,np,add,ps,iw), sh=fit.tileNamed?lobbyShares(all,fit,iw):null;
-  if(sh&&sh.short>0){const f2=D.lobbyFit(aw,np,add,ps,iw,sh.short), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums */
+  const bn=lobbyNeed(D.BANK,placeVisitors(D.BANK).length);
+  let fit=D.lobbyFit(aw,np,add,ps,iw,0,bn), sh=fit.tileNamed?lobbyShares(all,fit,iw):null;
+  if(sh&&sh.short>0){const f2=D.lobbyFit(aw,np,add,ps,iw,sh.short,bn), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums */
   const share=sh&&sh.map;
   const own={[D.BOSS]:fit.boss,[D.COFFEE]:fit.coffee,[D.BANK]:fit.bank,[D.POSTBOX]:fit.post}; /* FR-039: the fixed tiles' own widths */
   return `<section class="lobby" data-key="lobby"${iw>54?` style="--iw:${iw}px"`:''} aria-label="${esc(wordOf('lobby-label'))}">${all.map(p=>{
@@ -2224,7 +2235,9 @@ function fitUsage(root,dirty){
     if(dirty&&!dirty.has(u))continue;
     u.classList.remove(...USE_STEPS);
     const cost=u.querySelector('.aiu');
-    const fits=()=>{if(!cost||!cost.getClientRects().length)return u.scrollWidth<=u.clientWidth+0.5;const c=cost.getBoundingClientRect(),b=u.getBoundingClientRect();return u.scrollWidth<=u.clientWidth+0.5&&c.right<=b.right+0.5&&c.left>=b.left-0.5;};
+    const tok=u.querySelector('.tok'); /* issue 2229: the token count is its own clipped box (min-width 0, ellipsis): a card whose pill is wide (a warning mark) cut it to "3…" while the line as a whole fitted, so it counts here */
+    const tokCut=()=>!!tok&&tok.getClientRects().length>0&&tok.scrollWidth>tok.clientWidth+0.5;
+    const fits=()=>{if(tokCut())return false;if(!cost||!cost.getClientRects().length)return u.scrollWidth<=u.clientWidth+0.5;const c=cost.getBoundingClientRect(),b=u.getBoundingClientRect();return u.scrollWidth<=u.clientWidth+0.5&&c.right<=b.right+0.5&&c.left>=b.left-0.5;};
     for(const st of USE_STEPS){if(fits())break;u.classList.add(st);}
   }
   /* the same for room headers: a name cut (even by a pixel, which shows an ellipsis) while its path still shows hides the path (also in the tooltip) */
