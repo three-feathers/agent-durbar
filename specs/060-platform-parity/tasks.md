@@ -22,4 +22,4 @@
 - [x] T632 Docs: spec 111 KNOWN GAP text updated (the agent-notes budget is full: no line added) [FR-482]
 - [ ] T633 Move the other temp-and-rename stores onto `atomicWriteSync` (the list in FR-482, nine files left after T657), one small PR each [FR-482]
 - [x] T656 Slice B (#1620): `daily.ts`, `mcpcosts.ts`, `summarydays.ts`, `usagetotalsstore.ts`, `usagestore.ts` write through the helper; `scripts/test-atomicstores.ts` (`npm run test:atomicstores`, 50 asserts, 11 mutants) [FR-496]
-- [x] T657 Slice C (#1620): `settings.ts`, `folders.ts`, `doormigrate.ts` write through the helper; `test:atomicstores` extended (80 asserts, 20 mutants) [FR-497]
+- [x] T657 Slice C (#1620): `settings.ts`, `folders.ts`, `doormigrate.ts` write through the helper; `test:atomicstores` extended (88 asserts, 21 mutants) [FR-497]
