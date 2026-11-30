@@ -513,4 +513,7 @@ async function shotWithView(win, view, file) {
    keep running and do not count). One text for the pencil-ease driver's waits and the release clip's one capture (scripts/release-video.js `glide`). */
 const STILL_STAGE = `!(document.getElementById('stage')||document.body).getAnimations({subtree:true}).some(a=>!a.animationName&&a.playState==='running')`;
 
-module.exports = { STILL_STAGE, waits, helpers, pointerLog, crewDiagLines, crewTimeout, CREW_PROBE_READ, ERR_ARM, CREW_LINE_MAX, POINTER_LOG_MAX, DOM_LOG_MAX, guardWindow, jsLiteral, shotWithView, LIMIT, INDEX, CHECK_DARK, CHECK_DARK_QUERY, darkFixtureProblem, darkProblem };
+/* Spec 102 T650 (issues 2218, 2220): what each running animation of the room is, as a page expression for a failure's text. Every field is a string, a number, a boolean or null: the result is
+   structured-cloned out of the page, and an SVG target's `className` is an SVGAnimatedString, which would reject the whole read ("could not be cloned") at the moment the text is wanted. */
+const runningDetail = (room) => room + '.map(a=>{const t=a.effect.target,r=document.querySelector(\'#stage .ro\');return {n:String(a.animationName||\'waapi\'),t:String(t.getAttribute&&t.getAttribute(\'class\')||\'\'),pe:a.effect.pseudoElement?String(a.effect.pseudoElement):null,ms:Math.round(Number(a.currentTime))||0,fc:matchMedia(\'(forced-colors: active)\').matches===true,go:r&&r.dataset.go?String(r.dataset.go):null,ready:!!(r&&r._ready)};})';
+module.exports = { runningDetail, STILL_STAGE, waits, helpers, pointerLog, crewDiagLines, crewTimeout, CREW_PROBE_READ, ERR_ARM, CREW_LINE_MAX, POINTER_LOG_MAX, DOM_LOG_MAX, guardWindow, jsLiteral, shotWithView, LIMIT, INDEX, CHECK_DARK, CHECK_DARK_QUERY, darkFixtureProblem, darkProblem };
