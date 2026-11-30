@@ -109,6 +109,7 @@ import { registerMcpIpc, safeStorageCodec } from './mcpipc';
 import { MCP_SIGNIN_REFRESH_DEFAULT } from './mcpsigninrefresh';
 import { McpCostStore } from './mcpcosts';
 import { appServerUrls } from './mcpsignin';
+import { tokenEntryOfCodex } from './mcptoken';
 import { globalFiles } from './mcpglobal';
 import { GlobalLists, sessionGlobalFor } from './mcpglobalio';
 import { register as registerMcpGlobalIpc } from './ipc/mcpglobal';
@@ -248,6 +249,7 @@ const mcp = registerMcpIpc({
   log: (a, action) => logActivity(a, 'mcp-restart', action),
   openUrl: (url) => shell.openExternal(url), // spec 058 FR-065: the held sign-in page, only after the user's click
   globalNames: () => Object.fromEntries(globalLists.state(() => []).apps.map((x) => [x.app, x.servers.map((v) => v.name)])),
+  codexEntry: (name) => tokenEntryOfCodex(globalLists.entryValues('codex', name)), // spec 058 FR-489: the token fields of Codex's entry, values stay in main
   codexServers: () => appServerUrls(globalLists.state(() => []).apps, 'codex'), // spec 058 FR-185: the values-free view, addresses only (the "different site" line)
   orgMcp: (id, s) => orgPolicies.mcp(appIdOf(id), s), // spec 076 FR-202/FR-203
   orgMcpNow: (id, s) => orgPolicies.mcpNow(appIdOf(id), s),

@@ -35,6 +35,7 @@ const RUNNING = [
   { name: 'agent365-teams', status: 'connected', transport: 'http', source: 'user' },
   { name: 'crm', status: 'connected', transport: 'http', source: 'user' },
   { name: 'tidy', status: 'connected', transport: 'stdio', source: 'user' },
+  { name: 'team-api', status: 'connected', transport: 'http', source: 'user' }, // FR-490: the simulator knows its entry (a token header, an unset ${TEAM_API_TOKEN})
 ];
 
 module.exports = async (ctx) => {
@@ -79,6 +80,7 @@ module.exports = async (ctx) => {
     await report(id, RUNNING);
     await failedCall(id, 'agent365-teams', POLICY, 'c1');
     await failedCall(id, 'crm', 'The server answered 401 Unauthorized', 'c2');
+    await failedCall(id, 'team-api', 'MCP tool call failed: HTTP 403 Forbidden', 'c2b');
     await settle();
 
     // ---- A: the words on a Running row; opening the dialog reads the list once ----
@@ -94,6 +96,11 @@ module.exports = async (ctx) => {
     const c = await row('crm');
     assert.strictEqual(c.call, AUTH_WORDS, `${w}: the sign-in words ${JSON.stringify(c)}`);
     assert.match(c.hint, /missing sign-in/);
+    const team = await row('team-api');
+    assert.strictEqual(team.word, 'Running', `${w}: a token server is still Running ${JSON.stringify(team)}`);
+    assert.strictEqual(team.call, '· last call refused the token', `${w}: FR-490 a 403 call on a token server says the token was refused ${JSON.stringify(team)}`);
+    assert.ok(team.hint.startsWith('The server refused the token. Check the header or its variable; Sign in does not change it.') && team.hint.includes('does not see TEAM_API_TOKEN:'), `${w}: FR-490 the hint names the unset variable ${JSON.stringify(team)}`);
+    assert.ok(!/sign in again|needs sign-in/i.test(team.call + team.hint), `${w}: FR-490 no sign-in words on a refused token ${JSON.stringify(team)}`);
     const tidy = await row('tidy');
     assert.ok(tidy.word === 'Running' && tidy.call === '' && tidy.hint === '', `${w}: a Running server with no failed call says nothing ${JSON.stringify(tidy)}`);
     const text = await js(`document.getElementById('scrDlg').textContent`);
@@ -102,6 +109,9 @@ module.exports = async (ctx) => {
     const mf = await minFont();
     assert.ok(mf.min >= 10.5, `${w}: dialog text >= 10.5px ${JSON.stringify(mf)}`);
     await js(`document.querySelectorAll('#toasts .toast').forEach(x=>x.remove());document.activeElement&&document.activeElement.blur();true`);
+    // the shot shows the last rows, the refused-token one included: scroll after the last settle, then assert it is in view above the buttons (review of PR 2216)
+    await js(`document.querySelector('#agMcp li.srv[data-n="team-api"]').scrollIntoView({block:'end'});true`);
+    assert.ok(await until(`(()=>{const li=document.querySelector('#agMcp li.srv[data-n="team-api"]');const b=document.querySelector('#scrDlg .dbtn');const d=document.querySelector('#scrDlg .dlg');if(!li||!b||!d)return false;const r=li.getBoundingClientRect(),bt=b.getBoundingClientRect().top,dr=d.getBoundingClientRect();return r.top>=dr.top&&r.bottom<=bt+1&&r.height>0;})()`), `${w}: FR-490 the team-api row is fully in view above the buttons for the picture`);
     await shot(`058-mcp-lastcall-${w}x${h}.png`);
 
     // ---- B: Refresh is a button, in the tab order, and reads the list again ----

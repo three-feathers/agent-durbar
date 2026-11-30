@@ -247,6 +247,12 @@ export class GlobalLists {
     return out;
   }
 
+  /** Spec 058 FR-489: one entry of an app's list as written (values included, main only; never sent to the window), or undefined. */
+  entryValues(app: GlobalApp, name: string): Record<string, unknown> | undefined {
+    const { parsed: g } = this.parsedOf(app, this.files()[app].file);
+    return g && g.ok ? g.values.get(name) : undefined;
+  }
+
   private apps(list: unknown): GlobalApp[] {
     return Array.isArray(list) ? GLOBAL_APPS.filter((a) => list.includes(a)) : [];
   }

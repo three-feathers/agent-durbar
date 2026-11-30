@@ -861,7 +861,7 @@ interface SimAgent {
   /** Spec 058 (simulator): servers under a canned Restart, and failed servers a Restart brought back. */
   mcpRestarting?: Set<string>;
   mcpFixed?: Set<string>;
-  mcpCalls?: Map<string, 'auth' | 'policy'>; /* spec 058 FR-187: the class of each server's last failed tool call (a word only) */
+  mcpCalls?: Map<string, 'auth' | 'policy' | 'token'>; /* spec 058 FR-187: the class of each server's last failed tool call (a word only) */
   /** Spec 058 FR-071 (simmcpauth): servers with a sign-in open (Sign in pressed); `opened` after Open sign-in page. Dropped by End session and Restart session. */
   mcpSign?: Map<string, { opened: boolean; at: number; again?: boolean }>;
   /** The last `mcp` event emitted for this session, like main's `live` list: the dialog's reply reads it (a driver can emit its own). */
@@ -1388,6 +1388,8 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
       const t = text.slice(0, 2000);
       return /\b403\b|forbidden/i.test(t) && !/\b401\b|unauthori[sz]ed/i.test(t);
     };
+    /* FR-490: src/main/mcptoken.ts `isForbiddenCall` (an HTTP-shaped 403 in a call's text), copied */
+    const simForbiddenCall = (text: unknown): boolean => typeof text === 'string' && /\b(?:http(?:\/\d(?:\.\d)?)?|status(?: code)?|code|error|response)[\s:=(-]{0,4}403\b/i.test(text.slice(0, 2000)) && !/\b401\b|unauthori[sz]ed/i.test(text.slice(0, 2000));
     /* spec 058 FR-232: what main would know of a driver's servers' entries (fixed, names only): `team-api` sends `Authorization: Bearer
        ${TEAM_API_TOKEN}` and the variable is not in Durbar's environment; `docs-api` sends a written `X-Api-Key`; `paste-api` has a (fake)
        key pasted inside `${...}`, sent as if main had named it, so the window's own re-check (`envVarName`) is what hides it (review of PR
@@ -1446,7 +1448,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
       if (e.type === 'toolCall' && e.mcpServer) {
         const q = sims.find((x) => x.info.id === e.sessionId);
         if (q && e.phase === 'complete') q.mcpCalls?.delete(e.mcpServer);
-        else if (q && e.phase === 'failed') { const c = simCallClass(e.output, e.mcpAuth === true); if (c) (q.mcpCalls ??= new Map()).set(e.mcpServer, c); else q.mcpCalls?.delete(e.mcpServer); }
+        else if (q && e.phase === 'failed') { /* FR-490: a 403 on a known token server is the word `token` (main: `lastCallForbidden` + a token entry) */ const c = Object.prototype.hasOwnProperty.call(SIM_TOKEN_ENTRIES, e.mcpServer) && simCallClass(e.output) !== 'policy' && e.mcpAuth !== true && simForbiddenCall(e.output) ? 'token' as const : simCallClass(e.output, e.mcpAuth === true); if (c) (q.mcpCalls ??= new Map()).set(e.mcpServer, c); else q.mcpCalls?.delete(e.mcpServer); }
       }
       if (e.type === 'status' && e.status === 'stopped') { const q = sims.find((x) => x.info.id === e.sessionId); if (q) q.mcpCalls = undefined; }
       if (e.type === 'toolCall' && e.phase === 'failed' && e.mcpServer && simCallClass(e.output) === 'policy') e = { ...e, mcpCall: 'policy' }; // FR-193: like maskMcpEvent, the word only
@@ -2706,7 +2708,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
           Object.assign(x, { tokenRefused: true, ...(te.vars.length ? { tokenVars: [...te.vars] } : {}) });
         }
         /* spec 058 FR-188: a Running (connected), switched-on server in a running session says how its last call failed (the class only) */
-        for (const x of servers) { const c = s.mcpCalls?.get(x.name); if (live && c && !s.mcpOff?.has(x.name) && (x as { status?: string }).status === 'connected') Object.assign(x, { lastCall: c }); }
+        for (const x of servers) { const c = s.mcpCalls?.get(x.name); if (live && c && !s.mcpOff?.has(x.name) && (x as { status?: string }).status === 'connected') Object.assign(x, { lastCall: c, ...(c === 'token' && SIM_TOKEN_ENTRIES[x.name]?.vars.length ? { tokenVars: [...SIM_TOKEN_ENTRIES[x.name].vars] } : {}) }); }
         /* spec 058 FR-220: "Renewed 12:40" on a connected, switched-on server Durbar renewed in the background */
         for (const x of servers) { const t = s.mcpRenewed?.get(x.name); if (live && typeof t === 'number' && !s.mcpOff?.has(x.name) && (x as { status?: string }).status === 'connected') Object.assign(x, { renewedAt: t }); }
         return { ok: true, servers, live, app: SIM_APP_NAME[s.info.adapterId ?? 'copilot'] ?? 'GitHub Copilot', ...(kc.mcpStart ? { start: kc.mcpStart } : {}), ...(kc.mcpToggleApplies ? { toggleApplies: kc.mcpToggleApplies } : {}), canRestartSession: live && kc.resume, canListTools: true, toolFilter: true, ...(live && simSignApp(s) ? { canRefresh: true } : {}) };
