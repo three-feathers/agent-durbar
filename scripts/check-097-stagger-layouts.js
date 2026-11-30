@@ -6,8 +6,8 @@
  * At 40 agents, 1440x900 and 1280x800, in Real office, every main agent starts a web_fetch at the same moment (a crowd of about 37 visitor chips at the Web place);
  * the page's layouts are counted by the DevTools Performance domain (`LayoutCount`, a count: no timing is asserted, spec 021 FR-048b) over the next 3 s.
  * It fails (exit 1) when the crowd costs more than LAYOUT_MAX layouts at either size: before the fix `stagger` wrote a chip, then read its box, once per chip (and after
- * each shorter form of a name): 223 and 242 layouts measured on macOS; after it 67 and 77. LAYOUT_MAX is 130, about midway on a log scale, so another machine's extra
- * layouts (a font arriving, a resize) do not fail it and a read after every write does.
+ * each shorter form of a name): 223 and 242 layouts measured on macOS; after it 67 and 77 (macOS) and 73 to 81 (Linux, Noto and DejaVu, 3 runs each). The perchip mutant gives 151 (macOS) and 139, 140 (Linux). the best of up to 3 pages counts (a loaded machine drew a clean crowd at 108 and a mutant at 195 once). LAYOUT_MAX is 105, about midway on a log scale
+ * between the largest clean count (81) and the smallest mutant count (139), 24 and 34 away, so another machine's extra layouts (a font arriving, a resize) do not fail it and a read after every write does.
  * Then, at 1440x900, a mixed lobby (issue #2242, review of #2243): half the agents wait (their chips are `.ro-chip.wait`, font-weight 600, the others 400) and every name is long, growing (up to 90 letters, a fresh page each) until a
  * waiting chip is shortened (a bound; the check fails loudly if none ever is), so it holds in any font; every chip's measured width (`c._w`, what the placement used) must be within 1 px of its drawn width, so a shorter form measured in another chip's font fails.
  * Mutants (a patched copy of dist, each loud when its line is not found once; one line each, so no CRLF case):
@@ -19,7 +19,7 @@ const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { helpers, waits, jsLiteral } = require('./driver-helpers');
-const LAYOUT_MAX = 130;
+const LAYOUT_MAX = 105;
 const MUTANT = process.env.STAGGER_MUTANT || '';
 module.exports = async (ctx) => {
   const H = helpers(ctx);
@@ -45,17 +45,24 @@ module.exports = async (ctx) => {
   await dbg.sendCommand('Performance.enable');
   const layouts = async () => { const { metrics } = await dbg.sendCommand('Performance.getMetrics'); const m = metrics.find((x) => x.name === 'LayoutCount'); assert.ok(m && Number.isFinite(m.value), 'the Performance domain gives LayoutCount'); return m.value; };
   for (const [w, h] of [[1440, 900], [1280, 800]]) {
-    await H.load({ w, h, query: { sim: '40', officeview: 'real', simfreeze: '1' }, ready: `!!document.querySelector('#stage .ro .ro-plate')`, readyMs: 30000, settle: false, ...(INDEX ? { index: INDEX } : {}) });
-    await settle(2500);
-    const before = await layouts();
-    const n = await js(`(()=>{const U=window.__durbarSimUi,e=window.__durbarSimEmit,A=U.agents().filter(x=>!x.parent);A.forEach((x,i)=>{e({type:'status',sessionId:x.id,timestamp:Date.now(),status:'working'});e({type:'toolCall',sessionId:x.id,timestamp:Date.now(),callId:'c'+i,tool:'web_fetch',phase:'start',args:{url:'https://example.test/'}});});return A.length;})()`);
-    assert.ok(n >= 30, `${w}x${h}: 40 agents are in the office (${n})`);
-    await new Promise((r) => setTimeout(r, 3000));
-    const chips = await js(`document.querySelectorAll('#stage .ro-chip').length`);
-    assert.ok(chips >= 20, `${w}x${h}: the crowd draws name chips (${chips}), so the count measures their placement`);
-    const used = (await layouts()) - before;
-    console.log(`[097-stagger-layouts] ${w}x${h}: ${used} layouts for ${chips} chips (max ${LAYOUT_MAX})`);
-    assert.ok(used <= LAYOUT_MAX, `${w}x${h}: the crowd's layouts: ${used} for ${chips} chips is over ${LAYOUT_MAX} (the lobby's name chips are measured once, not after each write; issue #2242)`);
+    /* the crowd's layouts all come in the first second (clean 73 to 81 on Linux, 67 and 77 on macOS; the perchip mutant 131 to 140 there); a loaded machine (other jobs) sometimes draws the crowd twice (a clean 108 and a mutant 195 were seen),
+       so the best of up to TRIES fresh pages counts: a read after every write is over the limit on every page, a loaded machine's one extra draw is not */
+    const TRIES = 3, seen = []; let chips = 0;
+    for (let t = 0; t < TRIES; t++) {
+      await H.load({ w, h, query: { sim: '40', officeview: 'real', simfreeze: '1' }, ready: `!!document.querySelector('#stage .ro .ro-plate')`, readyMs: 30000, settle: false, ...(INDEX ? { index: INDEX } : {}) });
+      await settle(2500);
+      const before = await layouts();
+      const n = await js(`(()=>{const U=window.__durbarSimUi,e=window.__durbarSimEmit,A=U.agents().filter(x=>!x.parent);A.forEach((x,i)=>{e({type:'status',sessionId:x.id,timestamp:Date.now(),status:'working'});e({type:'toolCall',sessionId:x.id,timestamp:Date.now(),callId:'c'+i,tool:'web_fetch',phase:'start',args:{url:'https://example.test/'}});});return A.length;})()`);
+      assert.ok(n >= 30, `${w}x${h}: 40 agents are in the office (${n})`);
+      await new Promise((r) => setTimeout(r, 3000));
+      chips = await js(`document.querySelectorAll('#stage .ro-chip').length`);
+      assert.ok(chips >= 20, `${w}x${h}: the crowd draws name chips (${chips}), so the count measures their placement`);
+      seen.push((await layouts()) - before);
+      if (seen[t] <= LAYOUT_MAX) break;
+    }
+    const used = Math.min(...seen);
+    console.log(`[097-stagger-layouts] ${w}x${h}: ${seen.join(', ')} layouts for ${chips} chips (best counts, max ${LAYOUT_MAX})`);
+    assert.ok(used <= LAYOUT_MAX, `${w}x${h}: the crowd's layouts: ${seen.join(', ')} for ${chips} chips is over ${LAYOUT_MAX} on every page (the lobby's name chips are measured once, not after each write; issue #2242)`);
   }
   {
     /* the crowd is derived from the measured widths, not tuned on one machine's fonts (macOS shortened a waiting chip at the first length, Linux's DejaVu did not): names grow (PADS) until a waiting chip
