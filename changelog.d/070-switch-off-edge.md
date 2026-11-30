@@ -1,1 +1,0 @@
-- **Settings switches easier to see when off** (spec 070, issue #2175): the edge of an off switch is now at least 3:1 against its card in every office look (it was 1.6:1 in Flat and 1.8:1 in the Real office). Checked in the simulator in Flat, Real and Retro at 1440x900 and 1280x800 (Linux); Windows and macOS not run.

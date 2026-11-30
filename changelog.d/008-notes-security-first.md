@@ -1,1 +1,0 @@
-- **Security fixes first in the release notes** (spec 008): a fragment that ends with the line `  Security: yes` now leads the release notes and the CHANGELOG section, then the other fragments by file name as before; fragments without the line fold exactly as they did. Checked by `npm run test:changelog` (a mixed fixture and a mutant that drops the sort).
