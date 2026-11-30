@@ -58,7 +58,7 @@ npm run groups:build     # offline, needs python3 + Pillow 11.3.0 (CI's pin: oth
 
 ## CI apt packages
 
-CI installs a few OS packages with `apt-get` on GitHub's Ubuntu runner (spec 008 FR-501, issue #1781). They are not pinned on purpose: the runner image and its apt archive are GitHub's and move, so an exact version would break a run on the day the archive drops it, and the packages are test tooling only: nothing here is in the installer, the app or a release artifact. The risk is a silent change, so the list is closed: `npm run test:ciaptpackages` (part of `npm test`) fails when a file under `.github/` installs a package missing from this table, or the table lists one nothing installs. A new package is a reviewed change to this table and the workflow (`CODEOWNERS`).
+CI installs a few OS packages with `apt-get` on GitHub's Ubuntu runner (spec 008 FR-501, issue #1781). They are not pinned on purpose: the runner image and its apt archive are GitHub's and move, so an exact version would break a run on the day the archive drops it, and the packages are test tooling only: nothing here is in the installer, the app or a release artifact. The risk is a silent change, so the list is closed: `npm run test:ciaptpackages` (part of `npm test`) fails when a file under `.github/` or `scripts/`, or `package.json`, installs a package missing from this table, or the table lists one nothing installs. A new package is a reviewed change to this table and the workflow (`CODEOWNERS`).
 
 | Package | Where | Why |
 |---|---|---|

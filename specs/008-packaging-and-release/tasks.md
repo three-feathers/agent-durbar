@@ -282,4 +282,4 @@
 
 ## 2026-11-29: security fixes first in the release notes (issue #2127)
 
-- [x] T640 (delta 2026-11-29, issue #2127, FR-486) `scripts/changelog.js`: the `Security: yes` fragment field and `securityFirst` ordering in `pending()` (shared by `build` and `notes`); `scripts/test-changelog.js`: a mixed fixture proves the order and the fold equals the notes, old fragments keep their order, a text mutant (Windows-line-end safe, loud when not applied, require cache cleared) dies at "FAIL security-order"; `changelog.d/README.md` documents the field
+- [x] T640 (delta 2026-11-29, issue #2127, FR-486) `scripts/changelog.js`: the `Security: yes` fragment field and `securityFirst` ordering in `pending()` (shared by `build` and `notes`); `scripts/test-changelog.js`: a mixed fixture proves the order and the fold equals the notes, old fragments keep their order, a text mutant (CRLF-safe, loud when not applied, require cache cleared) dies at "FAIL security-order"; `changelog.d/README.md` documents the field
