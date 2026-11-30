@@ -1207,8 +1207,9 @@
     ro.addEventListener('pointermove', (e) => {
       PT = e.clientX + ',' + e.clientY;
       if (ZOOM && ZOOM.held && ZOOM.held !== PT) { ZOOM.held = false; if (ZOOM.hover && hid(e.target) !== ZOOM.id) leaveZoom('hover'); } /* the browser repeats a move at the same place after the room changed: not the person moving (as QUIET_AT below) */
+      else if (ZOOM && ZOOM.hover && !ZOOM.held && hid(e.target) !== ZOOM.id) leaveZoom('hover'); /* #2244: a card the pointer no longer lies on (the layout moved the agent away, a reload kept the pointer where it was) closes on the next move; pointerout never fires from bare floor */
     }, true);
-    ro.addEventListener('pointerleave', () => { if (ZOOM && ZOOM.held) { ZOOM.held = false; if (ZOOM.hover) leaveZoom('hover'); } });
+    ro.addEventListener('pointerleave', () => { if (ZOOM) { ZOOM.held = false; if (ZOOM.hover) leaveZoom('hover'); } }); /* #2244: leaving the office closes a hover card, held or not */
     ro.addEventListener('pointermove', (e) => {
       if (!QUIET_POINTER) return;
       const at = e.clientX + ',' + e.clientY;

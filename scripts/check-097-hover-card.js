@@ -17,6 +17,8 @@
  *   ownFocus turned into `focusPage()`, run with `plate`, fails "the asleep agent's plate holds the keyboard focus"; with `refill`, "no window blur during the 700 ms rest".
  *   SHOTS_OUT=<dir>   where its pictures go (097-hover-<what>-<w>x<h>.png; a temporary folder by default)
  *
+ *   #2244 mutants (HOVERCARD_STALE=nomove|noleave, a patched copy of dist/renderer/realoffice.js; it fails at its own label): nomove drops the close on a move over bare floor
+ *   ("a card the pointer no longer lies on closes on the next move"), noleave drops the close on leaving the office ("leaving the office closes a card the pointer no longer lies on").
  * At 1440x900 and 1280x800, 15 agents, by real pointer moves, it fails (exit 1) when:
  *   - hovering a working desk's person, desk or plate (not only its monitor) does not open that agent's zoom, or moving between those parts of the same desk
  *     closes and reopens it (the panel node changes), or leaving the desk does not close it (FR-327);
@@ -32,6 +34,7 @@
  *     once, or a card opens when no place leaves the focused slip free (FR-330, round 3 of #1313; mutant: the focused slip skipped in placeZoom's avoid list, see below);
  *   - with no free place for the card (the room tiled with slips) a slip under the card is not inert, a slip not under it is, or one stays inert after the card moved or Esc closed it (FR-330);
  *   - keyboard focus on an asleep agent's plate does not open the same card, or Esc does not close it (FR-328).
+ *   - a card stays open after its agent's parts were redrawn away from under a resting pointer (no pointerout reaches the page) and the pointer moves over bare floor or leaves the office (#2244).
  */
 const os = require('os');
 const fs = require('fs');
@@ -121,13 +124,33 @@ module.exports = async (ctx) => {
   const BLUR = process.env.HOVERCARD_BLUR !== '0' && process.env.HOVERCARD_MUTANT !== 'nofocus';
   const steal = async () => { ctx.win.blur(); await js(`new Promise(r=>setTimeout(r,300))`); console.log('[hover-card] focus stolen; page hasFocus', await js(`document.hasFocus()`)); };
   const shots = [];
+  const STALE = String(process.env.HOVERCARD_STALE || '');
+  const PATCH = {
+    nomove: ["else if (ZOOM && ZOOM.hover && !ZOOM.held && hid(e.target) !== ZOOM.id) leaveZoom('hover');", ''],
+    noleave: ["ro.addEventListener('pointerleave', () => { if (ZOOM) { ZOOM.held = false;", "ro.addEventListener('pointerleave', () => { if (ZOOM && ZOOM.held) { ZOOM.held = false;"],
+  };
+  let INDEX;
+  if (STALE) {
+    assert.ok(PATCH[STALE], `HOVERCARD_STALE is nomove or noleave, not ${STALE}`);
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-hover-stale-'));
+    fs.cpSync(path.join(__dirname, '..', 'dist'), copy, { recursive: true });
+    const f = path.join(copy, 'renderer', 'realoffice.js'); const src = fs.readFileSync(f, 'utf8'); const [from, to] = PATCH[STALE];
+    assert.strictEqual(src.split(from).length - 1, 1, `the ${STALE} mutant finds its text in realoffice.js once (a no-op mutant would pass)`);
+    fs.writeFileSync(f, src.replace(from, () => to));
+    INDEX = path.join(copy, 'renderer', 'index.html');
+  }
   for (const [w, h] of SIZES) {
     const tag = `${w}x${h}`;
-    await H.load({ w, h, query: { officeview: 'real', simfreeze: '1', romotion: '1', simsummary: '1' }, ready: REAL, settle: false });
+    /* #2244: a reload keeps the pointer where the last size left it, and in this layout that can be a desk: the pointer starts on neutral ground (over the top bar) at each size */
+    wc().sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
+    await H.load({ w, h, query: { officeview: 'real', simfreeze: '1', romotion: '1', simsummary: '1' }, ready: REAL, settle: false, ...(INDEX ? { index: INDEX } : {}) });
     await must(PICS, 'the pictures');
     await must(`${sim}.visitsSettled()`, `${tag}: no visit about to start or end`);
     await refocus();
     await ownFocus(tag);
+    /* #2244: the pointer is parked on neutral ground now (the one before the load may be dropped): a card a stale pointer opened at load closes as the pointer leaves the office */
+    await moveTo(2, 2);
+    await must(NONE, `${tag}: no card is left open from where the last size left the pointer`);
     /* ---- FR-327: any part of a working desk opens its zoom ---- */
     let wk = await js(PICKW([]));
     const desks = await js(`${sim}.realLayout().zones.flatMap(z=>z.desks).map(d=>d.id+':'+d.state+(d.away?'@':''))`);
@@ -157,6 +180,32 @@ module.exports = async (ctx) => {
     await moveTo(pa.x - 2, pa.y); await moveTo(pa.x, pa.y); await moveTo(1, 1);
     await js(`new Promise(r=>setTimeout(r,300))`);
     assert.ok(await js(NONE), `${tag}: a pass over a person within 120 ms opens nothing`);
+
+    /* ---- #2244: the agent's parts are redrawn away from under a resting pointer (a layout move, a re-render): no pointerout reaches the page, as in any font ---- */
+    const lose = (id) => js(`(()=>{const S=CSS.escape(${jsLiteral(id)});const n=[...document.querySelectorAll('#stage .ro [data-for="'+S+'"], #stage .ro .ro-plate[data-id="'+S+'"]')].filter(e=>e.id!=='roZoom');n.forEach(e=>e.remove());return n.length})()`);
+    const agentAt = (x, y) => js(`(()=>{const t=document.elementFromPoint(${jsLiteral(x)},${jsLiteral(y)}),a=t&&t.closest&&t.closest('.ro-screen, .ro-person, .ro-person2, .ro-rig, .ro-initials, .ro-marquee, .ro-desk, .ro-ltable, .ro-plate');return a?(a.dataset.for||a.dataset.id||'?'):''})()`);
+    for (const how of ['moves over bare floor', 'leaves the office']) {
+      let st;
+      await H.pointerStep('check-097-hover-card', `${tag} stale pointer: ${how}`, async () => {
+        wk = await hoverWork('person', wk, [], `${tag} stale`);
+        assert.ok(wk, `${tag}: a working desk's person opens its card before the agent is redrawn away`);
+        st = await spot('person', wk);
+        assert.ok(await lose(wk) >= 3, `${tag}: the agent's person, desk and plate are removed from under the pointer`);
+        assert.strictEqual(await agentAt(st.x + 5, st.y + 3), '', `${tag}: the pointer lies on no agent once the parts are gone (so no other desk takes it)`);
+        if (how === 'leaves the office') await moveTo(1, 1);
+        else await moveTo(st.x + 5, st.y + 3);
+        await must(NONE, how === 'leaves the office' ? `${tag}: leaving the office closes a card the pointer no longer lies on (#2244)` : `${tag}: a card the pointer no longer lies on closes on the next move over bare floor (#2244)`);
+      });
+      /* the redrawn office does not put the removed parts back: a fresh load at this size, the pointer on neutral ground again */
+      wc().sendInputEvent({ type: 'mouseMove', x: 2, y: 2 });
+      await H.load({ w, h, query: { officeview: 'real', simfreeze: '1', romotion: '1', simsummary: '1' }, ready: REAL, settle: false, ...(INDEX ? { index: INDEX } : {}) });
+      await must(PICS, 'the pictures');
+      await must(`${sim}.visitsSettled()`, `${tag}: no visit about to start or end`);
+      await refocus();
+      await ownFocus(tag);
+      wk = null; for (let u = 0; u < 40 && !wk; u++) { wk = await js(PICKW([])); if (!wk) await js(`new Promise(r=>setTimeout(r,200))`); }
+      assert.ok(wk, `${tag}: a working desk again after the fresh load`);
+    }
 
     /* ---- FR-328, FR-329: the lounge: a resting and an asleep agent, with their numbers known (simsummary: sim-4 and sim-15) ---- */
     const pick = await js(`(()=>{const A=${sim}.agents(),M=A.filter(a=>!a.parent),fin=a=>['done','idle'].includes(a.state)&&!a.paused&&!a.limit;
