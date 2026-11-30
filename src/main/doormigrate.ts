@@ -8,6 +8,7 @@
  * update lock still apply. Nothing in here sends by itself: a Send in progress lives in memory only and is gone after a restart.
  */
 import * as fs from 'fs';
+import { unlinkFile } from './atomicwrite';
 import { MAX_PROMPT } from './schedules';
 
 /** One prompt held behind a door before the update. */
@@ -126,7 +127,7 @@ export function discardAside(file: string): boolean {
   let ok = true;
   for (const f of asideNames(file)) {
     try {
-      fs.rmSync(f, { force: true });
+      unlinkFile(fs, process.platform, f);
     } catch {
       ok = false;
     }
