@@ -61,7 +61,7 @@ module.exports = async (ctx) => {
       await emit({ type: 'status', status: 'idle' });
       assert.ok(await until(`(()=>{const r=document.getElementById('runSpin');return !!r&&r.hidden;})()`, 8000), `${w}: the chat is not running before the ${flag} turn`);
       if (flag === 'error') { await emit({ type: 'status', status: 'error', intent: 'Failed' }); await until(`(()=>{const a=window.__durbarSimUi.agents().find(a=>a.id===${jsLiteral(A)});return a&&a.state==='error';})()`, 8000); }
-      else await js(`(()=>{const a=window.__durbarSimUi.agents().find(a=>a.id===${jsLiteral(A)});a[${jsLiteral(flag)}]=${flag === 'limit' ? 'true' : "'x'"};return 0;})()`);
+      else await js(`(()=>{const a=window.__durbarSimUi.agents().find(a=>a.id===${jsLiteral(A)});a[${jsLiteral(flag)}]=${jsLiteral(flag === 'limit' ? true : 'x')};return 0;})()`);
       await js(`window.__seq.length=0;0`);
       await emit({ type: 'status', status: 'working', intent: 'Working' });
       assert.ok(await settled('Working'), `${w}: a turn that starts with ${flag} set says "Working…" (history ${jsLiteral(await seq())})`);
