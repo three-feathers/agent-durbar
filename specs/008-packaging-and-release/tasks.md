@@ -272,10 +272,14 @@
 - [x] T583 (delta 2026-11-25, issue #1853, part 4) `scripts/test-teamcreate.ts`: the two wall-clock `<` limits (`Date.now() - t0 < 1500` for 200,000 `rows` keys, `< 10_000` for a 30,000-member record) assert a count through a Proxy (at most 32 property reads, at most 64 members looked at) with a 30 s hang backstop; mutants `the rows object is counted by reading every key` (section `arguments`) and `the members list is not cut before it is read` (section `folders`).
 - [x] T603 (delta 2026-11-26, issue #1623, FR-190 amended) `scripts/ui-suite.js` (`evidenceLines`, `driverLogText`, `writeDriverLog`: a passing driver's `[evidence]` lines printed, capped at 8 of 240 characters through `printable`; every driver's log written to `<out>/logs/<label>.log`), `scripts/check-097-pencil-ease.js` (the `motion:` line as evidence), `scripts/test-ui-suite.ts` (the cases and five mutants).
 
+## 2026-11-30: the apt packages CI installs (issue #1781)
+
+- [x] T667 (delta 2026-11-30, issue #1781, FR-501) `docs/development.md` "CI apt packages" table (package, where, why, why unpinned); `scripts/test-ci-apt-packages.ts` + `test:ciaptpackages` in `package.json`: every apt/dpkg install under `.github/` must be in the table and every row installed; Windows-line-end safe, loud on no-op, mutants.
+
 ## 2026-11-29: the memory-wait scenario no longer reads dist/ (issue #2164)
 
 - [x] T620 (delta 2026-11-29, issue #2164, FR-211, FR-125) `scripts/test-check-parallel.js`: the low-memory and worker-0 scenarios inject `build: () => ''` (they returned the job count when `dist/` was missing); a missing-build mutant is killed at "no job failed under low memory"
 
 ## 2026-11-29: security fixes first in the release notes (issue #2127)
 
-- [x] T640 (delta 2026-11-29, issue #2127, FR-486) `scripts/changelog.js`: the `Security: yes` fragment field and `securityFirst` ordering in `pending()` (shared by `build` and `notes`); `scripts/test-changelog.js`: a mixed fixture proves the order and the fold equals the notes, old fragments keep their order, a text mutant (CRLF-safe, loud when not applied, require cache cleared) dies at "FAIL security-order"; `changelog.d/README.md` documents the field
+- [x] T640 (delta 2026-11-29, issue #2127, FR-486) `scripts/changelog.js`: the `Security: yes` fragment field and `securityFirst` ordering in `pending()` (shared by `build` and `notes`); `scripts/test-changelog.js`: a mixed fixture proves the order and the fold equals the notes, old fragments keep their order, a text mutant (Windows-line-end safe, loud when not applied, require cache cleared) dies at "FAIL security-order"; `changelog.d/README.md` documents the field

@@ -56,6 +56,18 @@ npm run groups:build     # offline, needs python3 + Pillow 11.3.0 (CI's pin: oth
 
 **Adding a test suite** (spec 021 FR-086): add its `"test:<name>"` script to `package.json` in its sorted place among the other `test:*` scripts (plain code-unit order, not locale; `npm run fragments:fix` sorts them, and `npm test` fails with the first misplaced key when they are out of order), so two PRs collide only when their names sort next to each other. Then add `test:<name>` to `scripts/test-suites.txt` on its own line in the middle of the list, not at the end (two PRs appending at the end conflict).
 
+## CI apt packages
+
+CI installs a few OS packages with `apt-get` on GitHub's Ubuntu runner (spec 008 FR-501, issue #1781). They are not pinned on purpose: the runner image and its apt archive are GitHub's and move, so an exact version would break a run on the day the archive drops it, and the packages are test tooling only: nothing here is in the installer, the app or a release artifact. The risk is a silent change, so the list is closed: `npm run test:ciaptpackages` (part of `npm test`) fails when a file under `.github/` installs a package missing from this table, or the table lists one nothing installs. A new package is a reviewed change to this table and the workflow (`CODEOWNERS`).
+
+| Package | Where | Why |
+|---|---|---|
+| `xvfb` | `ci.yml`, `packaged-check.yml`, `ui-platforms.yml`, `world-matrix.yml`, `installed-app.yml` | A virtual display so Electron drivers, the office layout check and the packed-app launch run headless. |
+| `libfuse2t64` | `installed-app.yml` | FUSE 2 runtime the AppImage needs (Ubuntu 24.04 name). |
+| `libfuse2` | `installed-app.yml` | Same, the fallback name on older runner images. |
+| `bubblewrap` | `e2e-real.yml` | The Linux OS sandbox of Claude Code (spec 087), so the sandboxed path is the one tested (manual workflow, no PR trigger). |
+| `socat` | `e2e-real.yml` | Socket relay the same sandbox needs; without it the sandbox cannot start. |
+
 ## How we work
 
 Agent Durbar is spec-driven with [GitHub Spec Kit](https://github.com/github/spec-kit): **no code without a spec, a plan and tasks.**
