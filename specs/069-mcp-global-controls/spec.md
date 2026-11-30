@@ -186,7 +186,7 @@ loading, empty ("This server lists no tools"), not running ("Start the session t
   `mcp:globalRemovePreview(name, apps)` / `mcp:globalRemoveApply(token)` do the same for a remove. Unknown, used or expired tokens are
   refused.
 - **FR-006** `[IMPLEMENTED]` **Safe write**: backup first (Q3: `<file>.durbar-<YYYYMMDDTHHMMSSZ>.bak`, mode 0600, the oldest Durbar backups beyond 3 per
-  file deleted, never another app's backup), then write `<file>.durbar-tmp` and
+  file deleted, never another app's backup), then write a temp file of its own (`<file>.<pid>.<hex>.tmp`, spec 058 FR-492; an older Durbar's `<file>.durbar-tmp` leftover is swept by age) and
   `rename` over the file. Mode (change 2026-10-22, review 1 on #489 and 1 on #492): every file Durbar writes is **owner-only**: the
   original mode with the group and other bits removed (a 0644 file becomes 0600, a stricter 0600 or 0400 stays), 0600 for a new file;
   the temporary file is created with that mode (`wx`, a stale one removed first), so plain values never sit in a group- or

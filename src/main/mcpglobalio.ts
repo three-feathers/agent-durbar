@@ -8,6 +8,7 @@ import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { atomicWriteSync, nodeAtomicIo } from './atomicwrite';
+import type { AtomicIo } from './atomicwrite';
 import { NAME_RE, claudeOAuthOf, validateInput } from '../shared/mcp';
 import type { McpServerSpec } from '../shared/mcp';
 import type { GlobalApp, GlobalApplyItem, GlobalDiff, GlobalDiffItem, GlobalApplyResult, GlobalAppState, GlobalPreview, GlobalPreviewItem, GlobalSecretMode, GlobalState } from '../shared/api';
@@ -101,12 +102,22 @@ export function writeTarget(file: string): string | undefined {
  */
 export const ownerOnlyMode = (mode: number | undefined): number => (mode === undefined ? 0o600 : mode & 0o700 || 0o600);
 
+/** Spec 058 FR-492: the fixed temp name older Durbar versions used; a leftover of theirs is removed when it is a file or link untouched for this long (a live writer holds it for milliseconds). */
+export const OLD_TMP_STALE_MS = 60_000;
+export function sweepOldTemp(file: string, nowMs: number = Date.now()): void {
+  const old = `${file}.durbar-tmp`;
+  try {
+    const st = fs.lstatSync(old);
+    if ((st.isFile() || st.isSymbolicLink()) && nowMs - st.mtimeMs > OLD_TMP_STALE_MS) fs.rmSync(old, { force: true });
+  } catch { /* none, or held: kept */ }
+}
+
 /**
- * FR-006: back up (when the file exists), then write through `<file>.durbar-tmp` and a rename. `expect` is the hash of the text that was
+ * FR-006: back up (when the file exists), then write through a temp file of its own (`<file>.<pid>.<hex>.tmp`, spec 058 FR-492) and a rename. `expect` is the hash of the text that was
  * reviewed: a file that changed since is not written (checked before the backup and again right before the rename). Returns the
  * backup's file name.
  */
-export function backupAndWrite(link: string, text: string, expect: string, now: number): { ok: true; backup?: string } | { ok: false; error: string } {
+export function backupAndWrite(link: string, text: string, expect: string, now: number, io: AtomicIo = nodeAtomicIo(fs)): { ok: true; backup?: string } | { ok: false; error: string } {
   // Spec 069 change 2026-10-22 (review on #489): a symlinked file (dotfile managers link ~/.claude.json or ~/.codex/config.toml) is
   // written through the link: backup, temporary file and rename happen next to the real file, and the link stays a link.
   const file = writeTarget(link);
@@ -128,12 +139,14 @@ export function backupAndWrite(link: string, text: string, expect: string, now: 
   } catch {
     return { ok: false, error: 'Could not make a backup, so nothing was written.' };
   }
-  // the shared helper (spec 060 FR-482) writes `<file>.durbar-tmp` new (`wx`, the file's own owner-only mode, set exactly) and renames it;
-  // right before the rename, narrow the window in which the agent app itself rewrites the file (Claude Code rewrites ~/.claude.json) between review and rename
+  // the shared helper (spec 060 FR-482) writes a temp file of its own for each write (random name: two Durbar instances never share one; the
+  // helper sweeps a dead process's), new (`wx`, the file's own owner-only mode, set exactly) and renames it; right before the rename, narrow
+  // the window in which the agent app itself rewrites the file (Claude Code rewrites ~/.claude.json) between review and rename: the target
+  // as read now must still hash like the target as it was reviewed (`expect`)
+  sweepOldTemp(file);
   const changed = new Error('changed');
   try {
-    atomicWriteSync(file, text, nodeAtomicIo(fs), {
-      tmp: `${file}.durbar-tmp`,
+    atomicWriteSync(file, text, io, {
       mode,
       beforeRename: () => {
         const again = readFileSafe(file);

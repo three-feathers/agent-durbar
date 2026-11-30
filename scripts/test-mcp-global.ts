@@ -18,6 +18,8 @@ import { backupAndWrite, COPILOT_REF_NOTE, GlobalLists, KEEP_BACKUPS, ownerOnlyM
 import type { AgentInfo } from '../src/shared/api';
 import { McpStore } from '../src/main/mcpstore';
 import type { McpServerInput } from '../src/shared/mcp';
+import { nodeAtomicIo } from '../src/main/atomicwrite';
+import type { AtomicIo } from '../src/main/atomicwrite';
 import { tmpDir } from './test-tmp';
 
 const SECRET = 'sk-planted-SECRET-0123456789abcdef';
@@ -360,9 +362,12 @@ ok('owner-only writes (review 1 on #489): 0644 becomes 0600, a stricter mode is 
   fs.chmodSync(f, 0o644);
   fs.writeFileSync(f + '.durbar-tmp', 'stale');
   fs.chmodSync(f + '.durbar-tmp', 0o666);
+  const hourAgo = new Date(Date.now() - 3600_000); // an older Durbar's leftover (FR-492): swept by age, never lends its mode
+  fs.utimesSync(f + '.durbar-tmp', hourAgo, hourAgo);
   const w = backupAndWrite(f, 'model = "o3"\nsecret = "x"\n', textHash('model = "o3"\n'), Date.now());
   assert.ok(w.ok, JSON.stringify(w));
   assert.strictEqual(fs.statSync(f).mode & 0o777, 0o600);
+  assert.ok(!fs.existsSync(f + '.durbar-tmp'), 'the old-name leftover is gone');
   fs.chmodSync(f, 0o400);
   assert.ok(backupAndWrite(f, 'a = 1\n', textHash('model = "o3"\nsecret = "x"\n'), Date.now()).ok);
   assert.strictEqual(fs.statSync(f).mode & 0o777, 0o400, 'a stricter mode is kept');
@@ -391,6 +396,88 @@ ok('hash checked again right before the rename (review 6 on #489): a rewrite dur
   assert.ok(!w.ok && /changed while/.test(w.error), JSON.stringify(w));
   assert.strictEqual(fs.readFileSync(f, 'utf8'), '{"a":1,"firstStartTime":"now"}\n', 'the app\'s own write is kept');
   assert.ok(!fs.existsSync(f + '.durbar-tmp'));
+});
+
+// ---------------------------------------------------------------- spec 058 FR-492 (#2211): a temp name of its own per write
+type IoMod = { backupAndWrite: typeof backupAndWrite };
+const scenario2211 = (mod: IoMod): void => {
+  const base = nodeAtomicIo(fs);
+  const files = (d: string): string[] => fs.readdirSync(d).filter((x) => !x.endsWith('.bak'));
+  // a plain write still works, and leaves nothing else beside the file
+  const d0 = tmp(), f0 = path.join(d0, '.claude.json');
+  fs.writeFileSync(f0, '{"a":1}\n');
+  const w0 = mod.backupAndWrite(f0, '{"a":2}\n', textHash('{"a":1}\n'), 1_000_000);
+  assert.ok(w0.ok && fs.readFileSync(f0, 'utf8') === '{"a":2}\n', `FR-492: a plain write works ${JSON.stringify(w0)}`);
+  assert.deepStrictEqual(files(d0), ['.claude.json'], 'FR-492: no temp file is left');
+  // two writers interleaved: B runs completely between A's temp write and A's rename
+  const d = tmp(), f = path.join(d, '.claude.json');
+  fs.writeFileSync(f, '{"a":1}\n');
+  const log: string[] = [];
+  const own = (who: string, hook?: () => void): AtomicIo => ({
+    ...base,
+    writeNew(t, data, mode) { log.push(`${who} write ${path.basename(t)}`); base.writeNew(t, data, mode); hook?.(); },
+    renameSync(a, b) { log.push(`${who} rename ${path.basename(a)}`); base.renameSync(a, b); },
+  });
+  let bResult: ReturnType<typeof backupAndWrite> | undefined;
+  const aResult = mod.backupAndWrite(f, '{"a":"A"}\n', textHash('{"a":1}\n'), 4_000_000, own('A', () => {
+    if (!bResult) bResult = mod.backupAndWrite(f, '{"a":"B"}\n', textHash('{"a":1}\n'), 5_000_000, own('B'));
+  }));
+  const tmpOf = (who: string): string => (log.find((l) => l.startsWith(`${who} write `)) ?? '').slice(`${who} write `.length);
+  assert.ok(tmpOf('A') && tmpOf('B') && tmpOf('A') !== tmpOf('B'), `FR-492: two writers use different temp names (${log.join(' | ')})`);
+  for (const who of ['A', 'B']) for (const l of log.filter((x) => x.startsWith(`${who} rename `))) assert.strictEqual(l, `${who} rename ${tmpOf(who)}`, `FR-492: each writer renames its own temp (${log.join(' | ')})`);
+  assert.ok(bResult?.ok && fs.readFileSync(f, 'utf8') === '{"a":"B"}\n', 'FR-492: the second writer wrote its text whole');
+  assert.ok(!aResult.ok && /changed while/.test(aResult.error), `FR-492: the first writer sees the file changed and writes nothing ${JSON.stringify(aResult)}`);
+  assert.deepStrictEqual(files(d), ['.claude.json'], 'FR-492: both temp files are gone');
+  // an older Durbar's fixed-name leftover: removed when stale, kept while it could belong to a live writer
+  const old = f0 + '.durbar-tmp';
+  fs.writeFileSync(old, 'half');
+  assert.ok(mod.backupAndWrite(f0, '{"a":3}\n', textHash('{"a":2}\n'), 2_000_000).ok);
+  assert.ok(fs.existsSync(old), 'FR-492: a fresh old-name temp is kept (a live older writer)');
+  const hourAgo = new Date(Date.now() - 3600_000);
+  fs.utimesSync(old, hourAgo, hourAgo);
+  assert.ok(mod.backupAndWrite(f0, '{"a":4}\n', textHash('{"a":3}\n'), 3_000_000).ok);
+  assert.ok(!fs.existsSync(old), 'FR-492: a stale old-name temp is cleaned');
+  // the changed-while-writing check: the target as read at the start versus at rename time
+  const d2 = tmp(), f2 = path.join(d2, '.claude.json');
+  fs.writeFileSync(f2, '{"a":1}\n');
+  const w2 = mod.backupAndWrite(f2, '{"a":2}\n', textHash('{"a":1}\n'), 6_000_000, { ...base, writeNew(t, data, mode) { base.writeNew(t, data, mode); fs.writeFileSync(f2, '{"a":1,"x":1}\n'); } });
+  assert.ok(!w2.ok && /changed while/.test(w2.error), 'FR-492: a rewrite while writing is refused');
+  assert.strictEqual(fs.readFileSync(f2, 'utf8'), '{"a":1,"x":1}\n');
+  assert.deepStrictEqual(files(d2), ['.claude.json'], 'FR-492: the temp is removed after a refusal');
+  // Windows semantics (forced platform): a busy rename is retried once, and the random temp is the one renamed
+  const d3 = tmp(), f3 = path.join(d3, 'config.toml');
+  fs.writeFileSync(f3, 'a = 1\n');
+  let tries = 0, paused = 0;
+  const w3 = mod.backupAndWrite(f3, 'a = 2\n', textHash('a = 1\n'), 7_000_000, {
+    ...base, platform: 'win32', flushDir: undefined, pause: () => { paused++; },
+    renameSync(a, b) { if (tries++ === 0) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); base.renameSync(a, b); },
+  });
+  assert.ok(w3.ok && tries === 2 && paused === 1 && fs.readFileSync(f3, 'utf8') === 'a = 2\n', `FR-492: win32 rename retry ${JSON.stringify(w3)} tries=${tries}`);
+  assert.deepStrictEqual(files(d3), ['config.toml']);
+};
+ok('FR-492 (#2211): a temp name of its own per write; two interleaved writers; stale old-name temp; changed-while-writing; win32 retry', () => {
+  scenario2211(require('../src/main/mcpglobalio') as IoMod);
+});
+ok('FR-492 mutants: the fixed name back, the temp hashed instead of the target, no old-name sweep, a sweep without the age', () => {
+  const dir = path.join(__dirname, '..', 'src', 'main');
+  const srcJs = fs.readFileSync(path.join(dir, 'mcpglobalio.js'), 'utf8');
+  const mfile = path.join(dir, 'mcpglobalio.mutant.js');
+  const MUT: { name: string; from: RegExp; to: string; says: string }[] = [
+    { name: 'fixed temp name back', from: /\(0, atomicwrite_1\.atomicWriteSync\)\(file, text, io, \{/, to: "$&\r\n tmp: `${file}.durbar-tmp`,", says: 'FR-492: two writers use different temp names' },
+    { name: 'temp hashed instead of the target', from: /const again = readFileSafe\(file\)/, to: "const again = readFileSafe(fs.readdirSync(path.dirname(file)).map((x) => path.join(path.dirname(file), x)).find((x) => x.endsWith('.tmp')) || file)", says: 'FR-492: a plain write works' },
+    { name: 'old-name sweep dropped', from: /\bsweepOldTemp\(file\);/, to: '', says: 'FR-492: a stale old-name temp is cleaned' },
+    { name: 'old-name sweep ignores the age', from: /nowMs - st\.mtimeMs > exports\.OLD_TMP_STALE_MS/, to: 'true', says: 'FR-492: a fresh old-name temp is kept' },
+  ];
+  for (const m of MUT) {
+    const mutated = srcJs.replace(m.from, m.to);
+    if (mutated === srcJs) throw new Error(`mutation did not apply: ${m.name}`);
+    fs.writeFileSync(mfile, mutated);
+    delete require.cache[mfile];
+    let msg = '';
+    try { scenario2211(require(mfile) as IoMod); } catch (e) { msg = (e as Error).message; }
+    finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+    assert.ok(msg.includes(m.says), `mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'})`);
+  }
 });
 
 function fixtureHome(): { home: string; lists: GlobalLists; clock: { t: number } } {
