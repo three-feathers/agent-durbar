@@ -9,3 +9,13 @@ export const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 
 
 /** A non-empty string, or undefined. */
 export const nonEmptyStr = (v: unknown): string | undefined => (typeof v === 'string' && v ? v : undefined);
+
+/**
+ * Spec 058 (#2217): a map keyed by a server, tool or folder name is read and written as an OWN key, so `constructor`, `toString`,
+ * `hasOwnProperty`, `valueOf` read as "not there" (not as the inherited function) and `__proto__` is an ordinary key (not the prototype).
+ */
+export const hasOwn = (o: object | null | undefined, key: string): boolean => o != null && Object.prototype.hasOwnProperty.call(o, key);
+export const ownGet = <T>(o: Readonly<Record<string, T>> | null | undefined, key: string): T | undefined => (hasOwn(o, key) ? (o as Record<string, T>)[key] : undefined);
+export const setOwn = <T>(o: Record<string, T>, key: string, value: T): void => {
+  Object.defineProperty(o, key, { value, writable: true, enumerable: true, configurable: true });
+};

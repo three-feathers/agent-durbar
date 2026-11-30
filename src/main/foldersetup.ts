@@ -15,6 +15,7 @@ import { maskBareTokenShapes, secretFlag, shQuote } from '../shared/redact';
 import type { McpServerSpec } from '../shared/mcp';
 import { isBroadRule } from '../shared/foldersetup';
 import { stripTomlComment, tomlStringArray, tomlUnquote as unq } from './codextoml';
+import { hasOwn, setOwn } from '../shared/guards';
 import type { FolderSetupApp, FolderSetupItem, RuleKind } from '../shared/foldersetup';
 
 export const MAX_FILE_BYTES = 256 * 1024;
@@ -447,7 +448,7 @@ export function acceptedFor(scan: ScanResult, accepted: ReadonlySet<string>, app
     if (!r) continue;
     if (r.kind === 'hook' && r.app === app) out.hooks.push(r);
     else if (r.kind === 'rule' && app === 'claude') out.rules[r.ruleKind].push(r.rule);
-    else if (r.kind === 'mcp' && (it.app === 'any' || it.app === app) && !takenNames.has(r.name) && !out.mcpServers[r.name]) out.mcpServers[r.name] = r.spec;
+    else if (r.kind === 'mcp' && (it.app === 'any' || it.app === app) && !takenNames.has(r.name) && !hasOwn(out.mcpServers, r.name)) setOwn(out.mcpServers, r.name, r.spec);
   }
   return out;
 }

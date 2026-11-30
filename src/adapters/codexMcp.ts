@@ -5,7 +5,7 @@
  */
 import type { McpServerSpec } from '../shared/mcp';
 import type { McpServerStatus } from './types';
-import { isObj } from '../shared/guards';
+import { isObj, ownGet, setOwn } from '../shared/guards';
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
@@ -16,23 +16,23 @@ export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> 
     if (!NAME.test(name) || !isObj(s)) continue;
     const tools = Array.isArray(s.tools) && s.tools.length && !s.tools.includes('*') ? { enabled_tools: s.tools.filter((t) => typeof t === 'string').slice(0, 200) } : {};
     if (typeof s.command === 'string' && s.command && (s.type === 'stdio' || !s.url)) {
-      out[name] = {
+      setOwn(out, name, {
         command: s.command,
         ...(Array.isArray(s.args) ? { args: s.args.filter((a) => typeof a === 'string') } : {}),
         ...(isObj(s.env) ? { env: s.env } : {}),
         ...(typeof s.workingDirectory === 'string' && s.workingDirectory ? { cwd: s.workingDirectory } : {}),
         ...tools,
-      };
+      });
     } else if (typeof s.url === 'string' && /^https?:\/\//i.test(s.url)) {
-      out[name] = { url: s.url, ...(isObj(s.headers) ? { http_headers: s.headers } : {}), ...tools };
+      setOwn(out, name, { url: s.url, ...(isObj(s.headers) ? { http_headers: s.headers } : {}), ...tools });
     }
   }
-  for (const name of disabled) if (NAME.test(name)) out[name] = { ...(out[name] ?? {}), enabled: false };
+  for (const name of disabled) if (NAME.test(name)) setOwn(out, name, { ...(ownGet(out, name) ?? {}), enabled: false });
   // spec 069 FR-062: single tools turned off in Durbar, for Durbar's own servers and as an override of the user's (real: codex-cli 0.163.0,
   // 2026-10-22: a `-c` override of `disabled_tools` hides the tool in `mcpServerStatus/list`; this thread/start path not run)
   for (const [name, tools] of Object.entries(toolsOff)) {
     const list = (tools ?? []).filter((t) => typeof t === 'string' && t).slice(0, 500);
-    if (NAME.test(name) && list.length) out[name] = { ...(out[name] ?? {}), disabled_tools: list };
+    if (NAME.test(name) && list.length) setOwn(out, name, { ...(ownGet(out, name) ?? {}), disabled_tools: list });
   }
   return Object.keys(out).length ? { mcp_servers: out } : undefined;
 }

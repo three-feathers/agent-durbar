@@ -18,6 +18,7 @@ import * as fs from 'fs';
 import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { redact } from '../shared/redact';
+import { hasOwn } from '../shared/guards';
 import { MAX_SERVERS, MCP_TOOL_OFF_RE, NAME_RE, trustHash, validateInput } from '../shared/mcp';
 import type { McpSecretKey, McpServerInput, McpServerSpec, McpServerView, McpTransport, McpTrustInfo } from '../shared/mcp';
 
@@ -500,7 +501,7 @@ export class McpStore {
     const m = { ...(this.toolsOff.get(key) ?? {}) };
     if (list.length) m[server] = list;
     else delete m[server];
-    if (!(server in m) && !Object.keys(m).length) this.toolsOff.delete(key);
+    if (!hasOwn(m, server) && !Object.keys(m).length) this.toolsOff.delete(key);
     else {
       if (Object.keys(m).length > MAX_TOOL_SERVERS) return { ok: false, error: 'Too many servers with tools turned off in this folder.' };
       if (!this.toolsOff.has(key) && this.toolsOff.size >= MAX_FOLDERS) return { ok: false, error: `Kept for at most ${MAX_FOLDERS} folders.` };

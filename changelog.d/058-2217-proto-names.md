@@ -1,0 +1,1 @@
+- **MCP: a server named like a built-in word no longer breaks the reply** (spec 058): a server called `constructor`, `toString`, `valueOf` or `hasOwnProperty` made the chat's MCP dialog fail to load; such names now work like any other, and `__proto__` is no longer dropped from the session, Codex and sign-in lists. Unit tests only; not checked against a real agent app.
