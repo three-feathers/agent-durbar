@@ -23,4 +23,4 @@
 - [ ] T633 Move the other temp-and-rename stores onto `atomicWriteSync` (the list in FR-482, seven files left after T665), one small PR each [FR-482]
 - [x] T656 Slice B (#1620): `daily.ts`, `mcpcosts.ts`, `summarydays.ts`, `usagetotalsstore.ts`, `usagestore.ts` write through the helper; `scripts/test-atomicstores.ts` (`npm run test:atomicstores`, 50 asserts, 11 mutants) [FR-496]
 - [x] T657 Slice C (#1620): `settings.ts`, `folders.ts`, `doormigrate.ts` write through the helper; `test:atomicstores` extended (88 asserts, 21 mutants) [FR-497]
-- [x] T665 Slice D (#1620): `charstore.ts` (rename) and `mcp/auth.ts` (key file, mode 0600 kept) write through the helper; `test:atomicstores` extended (113 asserts, 28 mutants) [FR-499]
+- [x] T665 Slice D (#1620): `charstore.ts` (rename) and `mcp/auth.ts` (key file, mode 0600 kept) write through the helper; `test:atomicstores` extended (120 asserts, 30 mutants) [FR-499]

@@ -82,6 +82,13 @@ function scenarios(c: Case, mod: unknown): void {
     assert.strictEqual(calls, 2, `${t}: exactly one retry (${calls} renames)`); n++;
     assert.deepStrictEqual(tmps(dir), [], `${t}: no temp file after the retry`); n++;
   }
+  if (c.failTest && posix) { // under a umask that takes owner bits away, the file is still exactly 0600 (the helper sets the mode on the descriptor; a plain wx create would leave 0400)
+    const { file } = fresh(c.base);
+    const go = c.make(mod, file);
+    const old = process.umask(0o277);
+    try { go(); } finally { process.umask(old); }
+    assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600, `${t}: the file is exactly 0600 under a umask`); n++;
+  }
   if (c.failTest) { // a rename that fails for good (EXDEV: no retry): the failure is reported, the old file is whole, no temp is left
     const { dir, file } = fresh(c.base);
     const go = c.make(mod, file);
@@ -109,6 +116,27 @@ function scenarios(c: Case, mod: unknown): void {
 
 try {
   for (const c of CASES) scenarios(c, require(path.join(srcDir, c.mod)));
+  { // FR-499: the key file's random temp name (here fixed by an injected random) already taken: a link there is unlinked, never followed; a folder there fails the write
+    const auth = require(path.join(srcDir, 'mcp', 'auth')) as typeof import('../src/main/mcp/auth');
+    const mk = (file: string) => () => auth.createKeyFile({ fs: auth.nodeMcpFs(), mcpDir: path.dirname(file), keyFile: file, uid: posix ? process.getuid!() : null, platform: process.platform, random: (len) => Buffer.alloc(len, 0xab) });
+    const tmpName = (file: string): string => `${file}.${Buffer.alloc(8, 0xab).toString('hex')}.tmp`;
+    const link = fresh('connection.json');
+    const victim = path.join(link.dir, 'victim.txt');
+    fs.writeFileSync(victim, 'keep');
+    let linked = true;
+    try { fs.symlinkSync(victim, tmpName(link.file)); } catch { linked = false; console.log('atomicstores: no link rights here, the link case is skipped'); }
+    if (linked) {
+      mk(link.file)();
+      assert.strictEqual(fs.readFileSync(victim, 'utf8'), 'keep', 'FR-499 mcpauth: a link at the temp name is not followed'); n++;
+      assert.ok(fs.lstatSync(link.file).isFile() && tmps(link.dir).length === 0, 'FR-499 mcpauth: the link was unlinked and the key file written'); n++;
+    }
+    const dirCase = fresh('connection.json');
+    fs.mkdirSync(tmpName(dirCase.file));
+    fs.writeFileSync(path.join(tmpName(dirCase.file), 'keep.txt'), 'content');
+    assert.throws(mk(dirCase.file), /Could not write the connection key file/, 'FR-499 mcpauth: a folder at the temp name fails the write'); n++;
+    assert.strictEqual(fs.readFileSync(path.join(tmpName(dirCase.file), 'keep.txt'), 'utf8'), 'content', 'FR-499 mcpauth: that folder is left alone'); n++;
+    assert.ok(!fs.existsSync(dirCase.file), 'FR-499 mcpauth: and no key file is written'); n++;
+  }
   console.log(`atomicstores: ${n} asserts ok`);
 
   // mutants: each restores or breaks one thing; each must die at its own pin text
@@ -147,6 +175,8 @@ try {
     { store: 'charstore', name: 'mode 0644', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\)`), to: 'atomicwrite_1.atomicWriteSync(path.join(dir, JSON_FILE), $1, undefined, { mode: 0o644 })', says: 'FR-499 charstore: the file is private (0600)', posixOnly: true },
     { store: 'charstore', name: 'a failed write is swallowed', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\);`), to: 'try { atomicwrite_1.atomicWriteSync(path.join(dir, JSON_FILE), $1); } catch { /* swallowed */ }', says: 'FR-499 charstore: a failed write reports failure' },
     { store: 'mcpauth', name: 'hand-rolled write back', from: /\(0, atomicwrite_1\.atomicWriteSync\)\(d\.keyFile, serialize\(m\), authIo\(d\), \{ mode: 0o600, tmp \}\);/, to: 'd.fs.writeNew(tmp, serialize(m), 0o600); d.fs.rename(tmp, d.keyFile);', says: 'FR-499 mcpauth: a failed write leaves no temp file' },
+    { store: 'charstore', name: 'old wx write back (mode left to the umask)', from: new RegExp(`${wc}(JSON\\.stringify\\(\\{ v: 1, id: e\\.id[^;]*?, null, 2\\))\\);`), to: 'atomicwrite_1.atomicWriteSync(path.join(dir, JSON_FILE), $1, { ...atomicwrite_1.nodeAtomicIo(), writeNew: (t, d, m) => fs.writeFileSync(t, d, { flag: "wx", mode: m }) });', says: 'FR-499 charstore: the file is exactly 0600 under a umask', posixOnly: true },
+    { store: 'mcpauth', name: 'old wx write back (mode left to the umask)', from: /\(0, atomicwrite_1\.atomicWriteSync\)\(d\.keyFile, serialize\(m\), authIo\(d\), \{ mode: 0o600, tmp \}\);/, to: 'atomicwrite_1.atomicWriteSync(d.keyFile, serialize(m), { ...authIo(d), writeNew: (t, x, md) => require("fs").writeFileSync(t, x, { flag: "wx", mode: md }) }, { mode: 0o600, tmp });', says: 'FR-499 mcpauth: the file is exactly 0600 under a umask', posixOnly: true },
     { store: 'mcpauth', name: 'mode 0644', from: /\{ mode: 0o600, tmp \}\)/, to: '{ mode: 0o644, tmp })', says: 'FR-499 mcpauth: the file is private (0600)', posixOnly: true },
     { store: 'mcpauth', name: 'a failed write is swallowed', from: /(\(0, atomicwrite_1\.atomicWriteSync\)\(d\.keyFile, serialize\(m\), authIo\(d\), \{ mode: 0o600, tmp \}\));/, to: 'try { $1; } catch { /* swallowed */ }', says: 'FR-499 mcpauth: a failed write throws to the caller' },
   ];
