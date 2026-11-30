@@ -147,18 +147,26 @@ try {
     } finally { delete require.cache[file]; fs.rmSync(file, { force: true }); }
   }
 
-  // 4. sites with no reachable swap in a test (a failed write's cleanup): the source must not remove a file with rmSync(force)
+  // 4. sites with no reachable swap in a test (a failed write's cleanup): the source must not remove a file with rmSync(force).
+  // The whole text is scanned (CRLF or LF, a call may span lines), not line by line.
   const srcDir = path.join(__dirname, '..', '..', 'src', 'main');
-  for (const f of ['settings.ts', 'charstore.ts', 'teamstore.ts', 'schedules.ts', 'crashmarker.ts', 'doormigrate.ts', 'usagestore.ts']) {
+  const forceCalls = (text: string): string[] => (text.match(/\brmSync\s*\((?:[^()]|\([^()]*\))*\)/g) ?? []).filter((c) => /force/.test(c) && !/recursive/.test(c));
+  const pin = (f: string, text: string): void => assert.deepStrictEqual(forceCalls(text), [], `${f} removes a file with rmSync(force)`);
+  for (const f of ['settings.ts', 'charstore.ts', 'teamstore.ts', 'schedules.ts', 'crashmarker.ts', 'doormigrate.ts', 'usagestore.ts']) { pin(f, fs.readFileSync(path.join(srcDir, f), 'utf8')); n++; }
+  const from = 'try { unlinkFile(fs, process.platform, tmp); }';
+  const pinMutants: [string, string, string][] = [
+    ['settings.ts', 'one line', 'try { fs.rmSync(tmp, { force: true }); }'],
+    ['charstore.ts', 'one line', 'try { fs.rmSync(tmp, { force: true }); }'],
+    ['settings.ts', 'two lines LF', 'try { fs.rmSync(tmp,\n  { force: true }); }'],
+    ['charstore.ts', 'two lines CRLF', 'try { fs.rmSync(\r\n  tmp, { force: true }); }'],
+  ];
+  for (const [f, how, to] of pinMutants) {
     const text = fs.readFileSync(path.join(srcDir, f), 'utf8');
-    const lines = text.split(/\r?\n/).filter((l) => /\brmSync\(/.test(l) && !/recursive/.test(l) && /force: true/.test(l));
-    assert.deepStrictEqual(lines, [], `${f} removes a file with rmSync(force)`); n++;
-  }
-  for (const [f, from] of [['settings.ts', 'try { unlinkFile(fs, process.platform, tmp); }'], ['charstore.ts', 'try { unlinkFile(fs, process.platform, tmp); }']] as const) {
-    const text = fs.readFileSync(path.join(srcDir, f), 'utf8');
-    const mutated = text.split(from).join('try { fs.rmSync(tmp, { force: true }); }');
-    if (mutated === text) throw new Error(`mutation did not apply: ${f} cleanup`);
-    assert.ok(mutated.split(/\r?\n/).some((l) => /\brmSync\(/.test(l) && !/recursive/.test(l) && /force: true/.test(l)), `${f}: the pin sees a restored rmSync(force)`);
+    const mutated = text.split(from).join(to);
+    if (mutated === text) throw new Error(`mutation did not apply: ${f} ${how}`);
+    let died = '';
+    try { pin(f, mutated); } catch (e) { died = String((e as Error).message); }
+    assert.ok(new RegExp(`${f.replace('.', '\\.')} removes a file with rmSync\\(force\\)`).test(died), `pin mutant NOT killed at the intended assert: ${f} ${how} (got: ${died || 'no failure'})`);
     killed++;
   }
   console.log(`test-unlinksites: ${n} checks passed, ${killed} mutants killed`);
