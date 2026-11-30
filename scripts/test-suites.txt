@@ -160,7 +160,7 @@ test:skeleton
 test:teamtemplate
 test:teamstore
 test:teamstore-fs
-test:removefile
+test:unlinksites
 test:teams-editor
 test:teams-ui
 test:teamsipc

@@ -4,8 +4,7 @@
  * says which sessions were in the middle of a turn. Principle III: ids only, no prompt, reply, title, path or token; mode 0600.
  */
 import * as fs from 'fs';
-import { removeFile } from './removefile';
-import { atomicWriteSync, pidAlive } from './atomicwrite';
+import { atomicWriteSync, pidAlive, unlinkFile } from './atomicwrite';
 import * as os from 'os';
 import * as path from 'path';
 import { sessionIdOk } from '../shared/sessionid';
@@ -270,7 +269,7 @@ export class CrashMarker {
       this.refresh = undefined;
     }
     try {
-      removeFile(fs, this.file);
+      unlinkFile(fs, process.platform, this.file);
     } catch {
       /* read-only profile: nothing to do */
     }
@@ -278,7 +277,7 @@ export class CrashMarker {
 
   private remove(file: string): void {
     try {
-      removeFile(fs, file);
+      unlinkFile(fs, process.platform, file);
     } catch {
       /* read-only profile */
     }

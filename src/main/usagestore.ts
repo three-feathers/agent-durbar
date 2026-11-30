@@ -3,7 +3,7 @@
  * Writes are atomic (tmp + rename), debounced, and flushed on quit. A missing, corrupt or oversized file is an empty document.
  */
 import * as fs from 'fs';
-import { removeFile } from './removefile';
+import { unlinkFile } from './atomicwrite';
 import * as path from 'path';
 import { emptyDoc, recordEvent, sanitizeDoc } from '../shared/toolusage';
 import type { UsageDoc } from '../shared/toolusage';
@@ -41,7 +41,7 @@ export class UsageStore {
 
   /** A leftover `.tmp` (a crash, or a rename that failed) can hold a document from before the name mask: it is removed (review of #1294). */
   private removeTmp(): void {
-    try { removeFile(fs, `${this.file}.tmp`); } catch { /* best effort */ }
+    try { unlinkFile(fs, process.platform, `${this.file}.tmp`); } catch { /* best effort */ }
   }
 
   load(): void {

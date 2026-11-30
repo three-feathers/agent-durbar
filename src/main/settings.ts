@@ -4,7 +4,7 @@
  * token). Tolerant read, atomic write, failures swallowed (like FolderStore).
  */
 import * as fs from 'fs';
-import { removeFile } from './removefile';
+import { unlinkFile } from './atomicwrite';
 import * as path from 'path';
 import { randomInt } from 'crypto';
 import { parseNewFolderParent } from '../shared/newfolder';
@@ -594,7 +594,7 @@ export class SettingsStore {
       /* read-only profile, disk full, ...: keep working without persistence */
       return false;
     } finally {
-      if (tmp) { try { removeFile(fs, tmp); } catch { /* best effort (issue #1047) */ } } // a partial write or a failed rename leaves no .tmp
+      if (tmp) { try { unlinkFile(fs, process.platform, tmp); } catch { /* best effort (issue #1047) */ } } // a partial write or a failed rename leaves no .tmp
     }
   }
 }

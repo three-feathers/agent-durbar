@@ -1,5 +1,5 @@
 /**
- * Spec 111 FR-494 (T654): a file of Durbar's own folder is removed with `unlink`, never `rmSync(p, { force: true })`, which on Node 22
+ * Spec 111 FR-494 (T654), the sites of `unlinkFile` (atomicwrite.ts): a file of Durbar's own folder is removed with `unlink`, never `rmSync(p, { force: true })`, which on Node 22
  * removes a folder swapped in at the path. Real file system in a temp folder; text mutants restore `rmSync` at each fixed site.
  * `fs.rmSync` is replaced for the whole run by what Node 22 does for a folder (a recursive delete), so the result does not depend on the
  * Node version running the test (Node 24 refuses the folder, which would let a mutant survive). No credits.
@@ -8,11 +8,11 @@ import assert from 'assert';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { removeFile } from '../src/main/removefile';
+import { unlinkFile } from '../src/main/atomicwrite';
 
 const realRm = fs.rmSync;
 (fs as { rmSync: typeof fs.rmSync }).rmSync = ((p: fs.PathLike, o?: fs.RmOptions) => realRm(p, { ...o, recursive: true })) as typeof fs.rmSync; // Node 22's fallback
-const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-111-removefile-'));
+const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-111-unlinksites-'));
 const dir = path.join(__dirname, '..', 'src', 'main'); // dist-scripts/src/main: the compiled modules
 let n = 0;
 
@@ -105,16 +105,16 @@ const scenarios: [Scenario, string][] = [[teamBadPrune, 'teamstore.js'], [teamOw
 try {
   // 1. the helper itself, on the real file system
   const f = path.join(root, 'one.txt'); fs.writeFileSync(f, 'x');
-  removeFile(fs, f); assert.ok(!fs.existsSync(f), 'a file is removed'); n++;
-  removeFile(fs, f); n++; // missing: no error
+  unlinkFile(fs, process.platform, f); assert.ok(!fs.existsSync(f), 'a file is removed'); n++;
+  unlinkFile(fs, process.platform, f); n++; // missing: no error
   const child = swapped(path.join(root, 'folder'));
-  assert.throws(() => removeFile(fs, path.join(root, 'folder')), (e: NodeJS.ErrnoException) => ['EISDIR', 'EPERM', 'EACCES'].includes(String(e.code)), 'a folder: refused, not removed'); n++;
-  intact(child, 'removeFile on a folder');
-  assert.throws(() => removeFile({ unlinkSync: () => { throw Object.assign(new Error('x'), { code: 'EBUSY' }); } }, f), /x/, 'another error is thrown'); n++;
-  assert.throws(() => removeFile({ unlinkSync: () => { throw new Error('no code'); } }, f), /no code/, 'an error without a code is thrown'); n++;
+  assert.throws(() => unlinkFile(fs, process.platform, path.join(root, 'folder')), (e: NodeJS.ErrnoException) => ['EISDIR', 'EPERM', 'EACCES'].includes(String(e.code)), 'a folder: refused, not removed'); n++;
+  intact(child, 'unlinkFile on a folder');
+  assert.throws(() => unlinkFile({ unlinkSync: () => { throw Object.assign(new Error('x'), { code: 'EBUSY' }); } }, 'win32', f), /x/, 'another error is thrown'); n++;
+  assert.throws(() => unlinkFile({ unlinkSync: () => { throw new Error('no code'); } }, 'linux', f), /no code/, 'an error without a code is thrown'); n++;
   if (process.platform !== 'win32') {
     const target = path.join(root, 'tdir'); const tc = swapped(target); const link = path.join(root, 'dirlink'); fs.symlinkSync(target, link, 'dir');
-    removeFile(fs, link); assert.ok(!fs.existsSync(link), 'a link is removed as a link'); n++;
+    unlinkFile(fs, process.platform, link); assert.ok(!fs.existsSync(link), 'a link is removed as a link'); n++;
     intact(tc, 'the link target');
   }
 
@@ -125,18 +125,18 @@ try {
   const mutants: { name: string; mod: string; from: string; to: string; scenario: Scenario; dies: RegExp }[] = [
     { name: 'teamstore pruning with rmSync', mod: 'teamstore.js', from: 'this.removeFile(path.join(dir, f.name));', to: 'this.fs.rmSync(path.join(dir, f.name), { force: true });', scenario: teamBadPrune, dies: /set-aside pruning: the folder's content is intact/ },
     { name: 'teamstore atomic io with rmSync', mod: 'teamstore.js', from: 'rmSync: (p) => this.removeFile(p),', to: 'rmSync: (p, o) => this.fs.rmSync(p, o),', scenario: teamOwnTemp, dies: /a folder at the temp name: the save fails/ },
-    { name: 'stale temp with rmSync (schedules)', mod: 'schedules.js', from: 'removeFile)(io.fs, path.join(dir, name));', to: 'removeFile)({ unlinkSync: (p) => io.fs.rmSync(p, { force: true }) }, path.join(dir, name));', scenario: schedulesStale, dies: /schedules stale temp: the folder's content is intact/ },
-    { name: 'discardAside with rmSync', mod: 'doormigrate.js', from: '(0, removefile_1.removeFile)(fs, f);', to: 'fs.rmSync(f, { force: true });', scenario: doorDiscard, dies: /a folder is not discarded, and says so/ },
-    { name: 'usage store temp with rmSync', mod: 'usagestore.js', from: '(0, removefile_1.removeFile)(fs, `${this.file}.tmp`);', to: 'fs.rmSync(`${this.file}.tmp`, { force: true });', scenario: usageTmp, dies: /usage \.tmp: the folder's content is intact/ },
-    { name: 'crash marker sweep with rmSync', mod: 'crashmarker.js', from: '(0, removefile_1.removeFile)(fs, file);', to: 'fs.rmSync(file, { force: true });', scenario: crashTmp, dies: /crash marker temp of a dead run: the folder's content is intact/ },
-    { name: 'crash marker clear with rmSync', mod: 'crashmarker.js', from: '(0, removefile_1.removeFile)(fs, this.file);', to: 'fs.rmSync(this.file, { force: true });', scenario: crashTmp, dies: /crash marker clear: the folder's content is intact/ },
+    { name: 'stale temp with rmSync (schedules)', mod: 'schedules.js', from: 'unlinkFile)(io.fs, process.platform, path.join(dir, name));', to: 'unlinkFile)({ unlinkSync: (p) => io.fs.rmSync(p, { force: true }) }, process.platform, path.join(dir, name));', scenario: schedulesStale, dies: /schedules stale temp: the folder's content is intact/ },
+    { name: 'discardAside with rmSync', mod: 'doormigrate.js', from: '(0, atomicwrite_1.unlinkFile)(fs, process.platform, f);', to: 'fs.rmSync(f, { force: true });', scenario: doorDiscard, dies: /a folder is not discarded, and says so/ },
+    { name: 'usage store temp with rmSync', mod: 'usagestore.js', from: '(0, atomicwrite_1.unlinkFile)(fs, process.platform, `${this.file}.tmp`);', to: 'fs.rmSync(`${this.file}.tmp`, { force: true });', scenario: usageTmp, dies: /usage \.tmp: the folder's content is intact/ },
+    { name: 'crash marker sweep with rmSync', mod: 'crashmarker.js', from: '(0, atomicwrite_1.unlinkFile)(fs, process.platform, file);', to: 'fs.rmSync(file, { force: true });', scenario: crashTmp, dies: /crash marker temp of a dead run: the folder's content is intact/ },
+    { name: 'crash marker clear with rmSync', mod: 'crashmarker.js', from: '(0, atomicwrite_1.unlinkFile)(fs, process.platform, this.file);', to: 'fs.rmSync(this.file, { force: true });', scenario: crashTmp, dies: /crash marker clear: the folder's content is intact/ },
   ];
   let killed = 0;
   for (const m of mutants) {
     const src = fs.readFileSync(real(m.mod), 'utf8');
     const mutated = src.split(m.from).join(m.to);
     if (mutated === src) throw new Error(`mutation did not apply: ${m.name}`);
-    const file = real(m.mod.replace(/\.js$/, '.mutant-removefile.js'));
+    const file = real(m.mod.replace(/\.js$/, '.mutant-unlinksites.js'));
     fs.writeFileSync(file, mutated);
     try {
       delete require.cache[file];
@@ -154,14 +154,14 @@ try {
     const lines = text.split(/\r?\n/).filter((l) => /\brmSync\(/.test(l) && !/recursive/.test(l) && /force: true/.test(l));
     assert.deepStrictEqual(lines, [], `${f} removes a file with rmSync(force)`); n++;
   }
-  for (const [f, from] of [['settings.ts', 'try { removeFile(fs, tmp); }'], ['charstore.ts', 'try { removeFile(fs, tmp); }']] as const) {
+  for (const [f, from] of [['settings.ts', 'try { unlinkFile(fs, process.platform, tmp); }'], ['charstore.ts', 'try { unlinkFile(fs, process.platform, tmp); }']] as const) {
     const text = fs.readFileSync(path.join(srcDir, f), 'utf8');
     const mutated = text.split(from).join('try { fs.rmSync(tmp, { force: true }); }');
     if (mutated === text) throw new Error(`mutation did not apply: ${f} cleanup`);
     assert.ok(mutated.split(/\r?\n/).some((l) => /\brmSync\(/.test(l) && !/recursive/.test(l) && /force: true/.test(l)), `${f}: the pin sees a restored rmSync(force)`);
     killed++;
   }
-  console.log(`test-removefile: ${n} checks passed, ${killed} mutants killed`);
+  console.log(`test-unlinksites: ${n} checks passed, ${killed} mutants killed`);
 } finally {
   (fs as { rmSync: typeof fs.rmSync }).rmSync = realRm;
   fs.rmSync(root, { recursive: true, force: true });

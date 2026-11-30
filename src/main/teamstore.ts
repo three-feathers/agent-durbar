@@ -13,7 +13,7 @@
  * Not run on Windows or macOS here (the paths use `path.join`/`path.extname` only).
  */
 import * as nodeFs from 'fs';
-import { atomicWriteSync, pauseSync, pidAlive, renameRetrying } from './atomicwrite';
+import { atomicWriteSync, pauseSync, pidAlive, renameRetrying, unlinkFile } from './atomicwrite';
 import type { AtomicIo } from './atomicwrite';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -21,7 +21,6 @@ import { readCapped, type CappedFs, type CappedFlags } from '../shared/cappedrea
 import { checkTeamTemplate, copyName, LIMITS, type TeamMember, type TeamTemplate } from '../shared/teamtemplate';
 import { nameKey } from '../shared/skeleton';
 import { removeStaleTemps } from './schedules';
-import { removeFile } from './removefile';
 
 /** 50 templates of 8 members of 4,000 characters (up to 4 bytes each) stay far below this; a bigger file is not ours. */
 export const MAX_STORE_BYTES = 16 * 1024 * 1024;
@@ -40,6 +39,8 @@ export interface TeamFs extends CappedFs {
   renameSync(from: string, to: string): void;
   /** removes ONE file (`unlink`): a folder or a link to one is never removed, so a folder swapped in at the path keeps its content (Node 22's `rmSync` falls back to a recursive delete) */
   unlinkSync(p: string): void;
+  /** Windows only: `unlinkFile` clears a read-only flag of a plain file once, then unlinks again */
+  chmodSync?(p: string, mode: number): void;
 }
 export interface TeamStoreDeps {
   fs?: TeamFs; flags?: CappedFlags; now?: () => number; newId?: () => string; newMemberId?: () => string; pid?: number; alive?: (pid: number) => boolean;
@@ -53,7 +54,7 @@ export type StoreResult<T> = ({ ok: true } & T) | { ok: false; errors: string[] 
 const realFs: TeamFs = {
   openSync: (f, fl) => nodeFs.openSync(f, fl), fstatSync: (fd) => nodeFs.fstatSync(fd), readSync: (fd, b, o, l, p) => nodeFs.readSync(fd, b, o, l, p), closeSync: (fd) => nodeFs.closeSync(fd),
   mkdirSync: (d, o) => nodeFs.mkdirSync(d, o), lstatSync: (p) => nodeFs.lstatSync(p), writeFileSync: (f, d, o) => nodeFs.writeFileSync(f, d, o),
-  renameSync: (a, b) => nodeFs.renameSync(a, b), unlinkSync: (p) => nodeFs.unlinkSync(p), readdirSync: (d) => nodeFs.readdirSync(d),
+  renameSync: (a, b) => nodeFs.renameSync(a, b), unlinkSync: (p) => nodeFs.unlinkSync(p), chmodSync: (p, m) => nodeFs.chmodSync(p, m), readdirSync: (d) => nodeFs.readdirSync(d),
   fsyncFile: (f) => { const fd = nodeFs.openSync(f, 'r+'); try { nodeFs.fsyncSync(fd); } finally { nodeFs.closeSync(fd); } },
   flushDir: process.platform === 'win32' ? undefined : (d) => { const fd = nodeFs.openSync(d, 'r'); try { nodeFs.fsyncSync(fd); } finally { nodeFs.closeSync(fd); } },
 };
@@ -325,7 +326,7 @@ export class TeamTemplateStore {
   }
 
   /** Removes one file with `unlink`, never a folder or a recursive delete; a file that is not there (ENOENT, by code only) is fine, anything else throws. */
-  private removeFile(p: string): void { removeFile(this.fs, p); }
+  private removeFile(p: string): void { unlinkFile(this.fs, this.platform, p); }
 
   private isRegular(p: string): boolean {
     try { return this.fs.lstatSync(p).isFile(); } catch { return false; }
