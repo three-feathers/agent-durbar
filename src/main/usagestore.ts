@@ -3,7 +3,7 @@
  * Writes are atomic (tmp + rename), debounced, and flushed on quit. A missing, corrupt or oversized file is an empty document.
  */
 import * as fs from 'fs';
-import { unlinkFile } from './atomicwrite';
+import { atomicWriteSync, unlinkFile } from './atomicwrite';
 import * as path from 'path';
 import { emptyDoc, recordEvent, sanitizeDoc } from '../shared/toolusage';
 import type { UsageDoc } from '../shared/toolusage';
@@ -73,9 +73,7 @@ export class UsageStore {
     if (!this.dirty) return;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.doc), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify(this.doc), undefined, { tmp: `${this.file}.tmp` }); // the fixed name: load() removes a leftover of it (review of #1294)
       this.dirty = false;
       this.lastError = undefined;
     } catch (err) {
