@@ -138,7 +138,7 @@ module.exports = async (ctx) => {
   await js(`window.__durbarSimEmit({type:'toolCall',sessionId:${jsLiteral(who)},timestamp:Date.now(),callId:'shots-024-3',tool:'github-mcp-server-search_issues',phase:'complete',mcpServer:'github-mcp-server',mcpTool:'search_issues'})`);
 
   // Demo mode hides the lobby and every figure
-  await js(`document.getElementById('demoToggle').click()`); await ctx.sleep(800);
-  assert.deepStrictEqual(await js(`({lobby:!!document.querySelector('.lobby'),walkers:document.querySelectorAll('#walkers .walker').length})`), { lobby: false, walkers: 0 }, 'Demo mode: no lobby');
+  await js(`(()=>{const t=document.getElementById('demoToggle');t.checked=true;t.dispatchEvent(new Event('change'))})()`); await ctx.sleep(800); // the item sits in the top bar's More menu (spec 052): set it and fire its change, as the other drivers do
+  assert.deepStrictEqual(await js(`({lobby:!!document.querySelector('#stage .lobby'),walkers:document.querySelectorAll('#walkers .walker').length})`), { lobby: false, walkers: 0 }, 'Demo mode: no lobby');
   console.log('[024] all checks passed');
 };
