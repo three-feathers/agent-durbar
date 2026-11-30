@@ -77,7 +77,11 @@ class MemFs {
     this.dangling.delete(to);
     this.files.delete(from); this.files.set(to, f);
   }
-  rmSync(p: string): void { this.files.delete(p); this.dirs.delete(p); this.dangling.delete(p); }
+  /** ENOENT when nothing is there, as the real `unlink`. A folder is removed here (the old fake's rule, which lets the 'prune counts and removes folders' mutant show); the real folder case (EISDIR, kept) is in test-removefile. */
+  unlinkSync(p: string): void {
+    if (!this.files.has(p) && !this.dirs.has(p) && !this.dangling.has(p)) throw Object.assign(new Error('missing'), { code: 'ENOENT' });
+    this.files.delete(p); this.dirs.delete(p); this.dangling.delete(p);
+  }
   openSync(file: string): number {
     this.deny();
     if (this.dangling.has(file)) throw Object.assign(new Error(this.followLinks ? 'missing' : 'loop'), { code: this.followLinks ? 'ENOENT' : 'ELOOP' });

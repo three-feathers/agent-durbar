@@ -12,6 +12,7 @@
  */
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
+import { removeFile } from './removefile';
 import * as path from 'path';
 import { CHARACTER_ID_RE, cleanCharacterName, isStoredFace } from '../shared/charrules';
 import type { FaceSet, FrameSet } from '../shared/charrules';
@@ -195,7 +196,7 @@ export class CharacterStore {
       fs.renameSync(tmp, path.join(dir, JSON_FILE));
       return { ok: true, id: e.id, name: checked.name };
     } catch {
-      try { fs.rmSync(tmp, { force: true }); } catch { /* nothing to remove */ }
+      try { removeFile(fs, tmp); } catch { /* nothing to remove */ }
       return { ok: false, error: SAVE_FAILED };
     }
   }

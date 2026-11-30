@@ -5,6 +5,7 @@
  */
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
+import { removeFile } from './removefile';
 import * as path from 'path';
 import { atomicWriteSync, nodeAtomicIo, pauseSync, pidAlive } from './atomicwrite';
 import { localTime, nextRuleRun, parseRule } from '../shared/schedrules';
@@ -1266,7 +1267,7 @@ export class Scheduler {
 
 /** What `loadSchedules` needs from the system; tests inject failures. */
 export interface LoadIo {
-  fs: Pick<typeof fs, 'readFileSync' | 'renameSync' | 'existsSync' | 'readdirSync' | 'rmSync'>;
+  fs: Pick<typeof fs, 'readFileSync' | 'renameSync' | 'existsSync' | 'readdirSync' | 'unlinkSync'>;
   pause(ms: number): void;
   alive(pid: number): boolean;
   pid: number;
@@ -1324,14 +1325,14 @@ function setAside(file: string, now: number, io: { fs: Pick<typeof fs, 'existsSy
 }
 
 /** Temp files of a process that died mid-save may hold prompt text: removed at load. Exact name `<file>.<pid>.tmp`, never our own pid, never a running process. */
-export function removeStaleTemps(file: string, io: Pick<LoadIo, 'pid' | 'alive'> & { fs: { readdirSync(dir: string): string[]; rmSync(p: string, o: { force: true }): void } }): void {
+export function removeStaleTemps(file: string, io: Pick<LoadIo, 'pid' | 'alive'> & { fs: { readdirSync(dir: string): string[]; unlinkSync(p: string): void } }): void {
   try {
     const dir = path.dirname(file), base = path.basename(file);
     for (const name of io.fs.readdirSync(dir)) {
       const m = name.startsWith(base + '.') && name.endsWith('.tmp') ? /^(\d{1,10})$/.exec(name.slice(base.length + 1, -4)) : null;
       const pid = m ? Number(m[1]) : 0;
       if (!m || pid <= 0 || pid === io.pid || io.alive(pid)) continue;
-      try { io.fs.rmSync(path.join(dir, name), { force: true }); } catch { /* next start */ }
+      try { removeFile(io.fs, path.join(dir, name)); } catch { /* next start */ }
     }
   } catch { /* no folder yet */ }
 }

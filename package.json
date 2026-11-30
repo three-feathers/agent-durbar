@@ -257,6 +257,7 @@
     "test:releaseuigate": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-release-ui-gate.js",
     "test:releasevideo": "node scripts/test-release-video.js",
     "test:remote": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-remote.js",
+    "test:removefile": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-removefile.js",
     "test:renameadapters": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rename-adapters.js",
     "test:rendersyntax": "node scripts/test-renderer-syntax.js",
     "test:retry": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-retry.js",

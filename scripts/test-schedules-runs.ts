@@ -590,7 +590,7 @@ async function main(): Promise<void> {
     const doc: SchedulesDoc = { pausedAll: false, schedules: [mkSched({ id: ID })] };
     const ebusy = (): never => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); };
     fs.writeFileSync(file, 'CORRUPT {');
-    const lio: LoadIo = { fs: { readFileSync: fs.readFileSync, existsSync: fs.existsSync, readdirSync: fs.readdirSync, rmSync: fs.rmSync, renameSync: ebusy as typeof fs.renameSync }, pause: () => undefined, alive: () => true, pid: process.pid };
+    const lio: LoadIo = { fs: { readFileSync: fs.readFileSync, existsSync: fs.existsSync, readdirSync: fs.readdirSync, unlinkSync: fs.unlinkSync, renameSync: ebusy as typeof fs.renameSync }, pause: () => undefined, alive: () => true, pid: process.pid };
     assert.deepStrictEqual(loadSchedules(file, T0, lio), { pausedAll: false, schedules: [] }, 'loaded empty');
     assert.strictEqual(fs.readFileSync(file, 'utf8'), 'CORRUPT {', 'the move failed: the file is still there');
     let renames = 0, opened = 0, exists = 0;
@@ -618,7 +618,7 @@ async function main(): Promise<void> {
     const names = [`${dead}`, `${live}`, `${mine}`, '0', '999999999999'].map((x) => `durbar-schedules.json.${x}.tmp`)
       .concat(['durbar-schedules.json.tmp', 'durbar-schedules.json.abc.tmp', `durbar-schedules.json.${dead}.tmp.bak`, `other.json.${dead}.tmp`, `x-durbar-schedules.json.${dead}.tmp`, `durbar-schedules.json.${dead}x.tmp`]);
     for (const n of names) fs.writeFileSync(path.join(dir, n), 'PROMPT');
-    const lio: LoadIo = { fs: { readFileSync: fs.readFileSync, existsSync: fs.existsSync, readdirSync: fs.readdirSync, renameSync: fs.renameSync, rmSync: fs.rmSync }, pause: () => undefined, alive: (p) => p === live, pid: mine };
+    const lio: LoadIo = { fs: { readFileSync: fs.readFileSync, existsSync: fs.existsSync, readdirSync: fs.readdirSync, renameSync: fs.renameSync, unlinkSync: fs.unlinkSync }, pause: () => undefined, alive: (p) => p === live, pid: mine };
     loadSchedules(file, T0, lio);
     const left = fs.readdirSync(dir);
     assert.ok(!left.includes(`durbar-schedules.json.${dead}.tmp`), 'a dead process\'s temp file is removed');
@@ -637,7 +637,7 @@ async function main(): Promise<void> {
       fs.writeFileSync(file, good);
       for (const f of fs.readdirSync(dir)) if (f !== 'durbar-schedules.json') fs.rmSync(path.join(dir, f));
       let reads = 0, paused = 0;
-      const lio: LoadIo = { fs: { existsSync: fs.existsSync, readdirSync: fs.readdirSync, renameSync: fs.renameSync, rmSync: fs.rmSync, readFileSync: ((f: string, e: BufferEncoding) => { if (++reads <= fails) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return fs.readFileSync(f, e); }) as typeof fs.readFileSync }, pause: (ms) => { paused += ms; }, alive: () => true, pid: process.pid };
+      const lio: LoadIo = { fs: { existsSync: fs.existsSync, readdirSync: fs.readdirSync, renameSync: fs.renameSync, unlinkSync: fs.unlinkSync, readFileSync: ((f: string, e: BufferEncoding) => { if (++reads <= fails) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return fs.readFileSync(f, e); }) as typeof fs.readFileSync }, pause: (ms) => { paused += ms; }, alive: () => true, pid: process.pid };
       const d = loadSchedules(file, T0, lio);
       assert.strictEqual(paused, 200, 'one short pause');
       assert.strictEqual(d.pausedAll, !moved, moved ? 'two failures: empty' : 'one failure: the good file loaded');
@@ -646,7 +646,7 @@ async function main(): Promise<void> {
     // invalid content is not retried
     fs.writeFileSync(file, '{');
     let p = 0;
-    loadSchedules(file, T0, { fs: { readFileSync: fs.readFileSync, existsSync: fs.existsSync, readdirSync: fs.readdirSync, renameSync: fs.renameSync, rmSync: fs.rmSync }, pause: () => { p++; }, alive: () => true, pid: process.pid });
+    loadSchedules(file, T0, { fs: { readFileSync: fs.readFileSync, existsSync: fs.existsSync, readdirSync: fs.readdirSync, renameSync: fs.renameSync, unlinkSync: fs.unlinkSync }, pause: () => { p++; }, alive: () => true, pid: process.pid });
     assert.strictEqual(p, 0, 'invalid content is set aside at once');
     fs.rmSync(dir, { recursive: true, force: true });
   }

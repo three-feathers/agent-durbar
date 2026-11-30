@@ -65,6 +65,8 @@
 - [ ] T028 [G10] README (status, *Safety model* line on imported briefs and Allow all), `docs/features.md`, `docs/safety.md` (threat model summary), `docs/limits.md` (FR-150..FR-157), `docs/feature-inventory.md` rows per world, changelog fragments, `npm run shots:docs` for linked pictures. Acceptance: `npm test` (inventory check), docs check passes. [FR-150..FR-157]
 - [ ] T029 [G10] `/speckit.converge`: every FR tagged `[IMPLEMENTED]`, `[KNOWN GAP]`, `test:`, `sim:` or `read:`; specs-index status and note current. Acceptance: `npm run specs:check`, `npm run specs:index -- --check`. [all]
 
+- [x] T654 Issue #2225 (2026-11-30 *Changes*, FR-494): files of Durbar's own folder are removed with `unlink` (`removeFile` in `src/main/removefile.ts`) at the team store, the stale-temp sweep of schedules, charstore, crashmarker, doormigrate, settings and usagestore. Test: `scripts/test-removefile.ts` (`test:removefile`), a swapped folder through the real fs and one text mutant per site. Known gap: `atomicwrite.ts` (#2222).
+
 ## Platform and adapter checks (P2)
 
 
