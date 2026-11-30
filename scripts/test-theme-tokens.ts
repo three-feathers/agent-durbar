@@ -506,7 +506,7 @@ function worldCssProblems(cssIn: string): string[] {
         if (pid === 'retro') assert.notStrictEqual(nrm(before.get('--c-working')), nrm(m.get('--c-working')), 'Retro Pixel\'s own status colour does not show in a world (measured, FR-350)');
         // shadows, UI style, dark flag
         for (const k of ['--shadow-card', '--shadow-pop']) { assert.ok(WANT[wid].shadow.test(String(m.get(k))), `${label}: ${k} is the world's (${m.get(k)})`); if (!wShadow[wid]) wShadow[wid] = {}; if (!wShadow[wid][k]) wShadow[wid][k] = nrm(m.get(k)); assert.strictEqual(nrm(m.get(k)), wShadow[wid][k], `${label}: ${k} equals the world's value under the first theme (a theme's shadow does not reach it)`); }
-        // spec 097 FR-231 (T664): the Photo office and the cave take the room's corners, the arcade keeps the theme's
+        // spec 097 FR-231 (T666): the Photo office and the cave take the room's corners, the arcade keeps the theme's
         for (const [k, v] of [['--r-sm', '3px'], ['--r-md', '4px'], ['--r-lg', '6px'], ['--r-xl', '8px']]) assert.strictEqual(nrm(m.get(k)), wid === 'retro' ? nrm(before.get(k)) : v, `${label}: ${k} is ${wid === 'retro' ? 'the theme\'s' : 'the room\'s ' + v}`);
         assert.strictEqual(ds.world, wid, `${label}: data-world`);
         assert.strictEqual(ds.ui, WANT[wid].ui, `${label}: the world's own UI style`);
