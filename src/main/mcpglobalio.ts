@@ -14,6 +14,7 @@ import type { GlobalApp, GlobalApplyItem, GlobalDiff, GlobalDiffItem, GlobalAppl
 import { addToText, APP_LABEL, differences, uncopyable, GLOBAL_APPS, neededVars, neutralFrom, offOf, previewText, readGlobal, removeFromText, textHash } from './mcpglobal';
 import type { GlobalInput } from './mcpglobal';
 import type { GlobalFile } from './mcpglobal';
+import { setOwn } from '../shared/guards';
 
 const MAX_BYTES = 8 * 1024 * 1024; // ~/.claude.json also keeps Claude Code's project state and can be a few MiB
 export const TOKEN_MS = 5 * 60 * 1000;
@@ -242,7 +243,7 @@ export class GlobalLists {
     for (const [name, e] of g.values) {
       if (off.has(name)) continue;
       const s = specOf(e, app);
-      if (s) out[name] = s;
+      if (s) setOwn(out, name, s);
     }
     return out;
   }

@@ -322,7 +322,7 @@ function readCodex(text: string | undefined): ReadResult {
     if (sub === 'env' || sub === 'http_headers' || sub === 'env_http_headers') {
       const s = unq(v);
       if (s === undefined) odd(`${sub}.${k}`); // a number, a multi-line string, ...: never copied as ""
-      ((cur[sub] ??= {}) as Record<string, unknown>)[k] = s ?? '';
+      setOwn((cur[sub] ??= {}) as Record<string, unknown>, k, s ?? '');
     } else if (sub) odd(`[${sub}]`);
     else if (k === 'command' || k === 'url' || k === 'bearer_token_env_var' || k === 'cwd') {
       cur[k] = unq(v);

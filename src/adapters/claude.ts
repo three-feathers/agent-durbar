@@ -72,6 +72,7 @@ import type { GoalTextResult } from './autopilot';
 import { AUTOPILOT_NOT_ALLOW, AUTOPILOT_NO_PLAN, AUTOPILOT_ONE_RUN, AUTOPILOT_TEXT_ONLY, AUTOPILOT_WAIT_TURN, AUTOPILOT_WIRED, AutopilotState, CLEAR_WAIT_MS, LINE_CLOSED, LINE_SELF_STARTED, LINE_UNCONFIRMED, capInForce, emitAutoAnswered, goalRefusal, lineNotCleared, within } from './autopilotHost';
 import type { AutopilotTuning } from './autopilotHost';
 import { ShownError } from '../shared/shownerror';
+import { setOwn } from '../shared/guards';
 
 export const CLAUDE_ID = 'claude';
 export const CLAUDE_NAME = 'Claude Code';
@@ -261,11 +262,11 @@ export function mcpConfigOf(servers: Record<string, McpServerSpec> | undefined, 
   const out: Record<string, unknown> = {};
   for (const [name, spec] of Object.entries(servers)) {
     if (!spec || disabled.includes(name)) continue;
-    if (spec.type === 'stdio' && spec.command) out[name] = { type: 'stdio', command: spec.command, args: spec.args ?? [], ...(spec.env ? { env: spec.env } : {}) };
+    if (spec.type === 'stdio' && spec.command) setOwn(out, name, { type: 'stdio', command: spec.command, args: spec.args ?? [], ...(spec.env ? { env: spec.env } : {}) });
     else if ((spec.type === 'http' || spec.type === 'sse') && spec.url) {
       // spec 058 FR-186: only the allow-listed oauth fields, picked again here (never a client secret, whatever the spec object holds)
       const oauth = spec.oauth ? claudeOAuthOf(spec.oauth) : undefined;
-      out[name] = { type: spec.type, url: spec.url, ...(spec.headers ? { headers: spec.headers } : {}), ...(oauth ? { oauth } : {}) };
+      setOwn(out, name, { type: spec.type, url: spec.url, ...(spec.headers ? { headers: spec.headers } : {}), ...(oauth ? { oauth } : {}) });
     }
   }
   return Object.keys(out).length ? JSON.stringify({ mcpServers: out }) : undefined;

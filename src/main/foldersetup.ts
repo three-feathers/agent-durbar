@@ -237,7 +237,7 @@ export function readCodexMcpToml(text: string): { name: string; spec: McpServerS
     const kv = /^([A-Za-z0-9_-]+)\s*=\s*(.+)$/.exec(line);
     if (!kv) continue;
     const [, k, v] = kv;
-    if (inEnv) { const s = unq(v); if (s !== undefined) (cur.env ??= {})[k] = s; continue; }
+    if (inEnv) { const s = unq(v); if (s !== undefined) setOwn((cur.env ??= {}), k, s); continue; }
     if (k === 'command') cur.command = unq(v);
     else if (k === 'url') cur.url = unq(v);
     else if (k === 'args') {

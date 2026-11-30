@@ -555,7 +555,7 @@ export class McpStore {
           : { type: r.transport, url: r.url, headers: kv(r.headers), tools: r.tools ?? ['*'] };
     }
     // A name that is passed inline is not also listed as disabled (disabling a name would switch the inline server off too).
-    const disabledMcpServers = [...new Set([...this.disabledAmbient, ...off])].filter((n) => !(n in mcpServers) && !n.startsWith('claude:'));
+    const disabledMcpServers = [...new Set([...this.disabledAmbient, ...off])].filter((n) => !hasOwn(mcpServers, n) && !n.startsWith('claude:'));
     return { mcpServers, disabledMcpServers, skipped };
   }
 }
