@@ -2367,6 +2367,16 @@ Issue #1424 listed what #1172 did not show for four chat-level rows of the featu
 - Run on Linux, 2026-11-29 (simulator, DejaVu fonts, DPR 1 and 2): all three looks, both sizes, pass; pictures read by eye. A single frame in which the follow lagged by 140 px behind a landing message was seen once; the check uses spec 005's rule (two frames running), as `check-chat-visibility` does.
 - `[KNOWN GAP]` Windows, and a person's look at a real Mac or Windows screen, are not run (#1424 stays open, `Refs`). The sign-in refresh row (`shots-058-mcp-signin-refresh`) is not run with these looks. Pictures are not committed.
 
+## Changes 2026-11-30: the pencil-ease driver prints the frames of a failure in lines the CI log keeps (issue #1627, FR-365, T659)
+
+Request (tracker #1627): `check-097-pencil-ease` has failed on the macOS nightly shard 2/4 in the made-mid-ease cases with two eases (photo 976x658 at 200 ms; arcade 1280x800 at 120 ms on the retry; the nightlies of 2026-11-24, 11-27, 11-29 and 11-30, first run and retry; ubuntu and windows pass), "highest 1 in 44 frames". The cause is not known: it did not appear on a real Mac in 14 runs of the driver under ten busy loops and under 4x and 8x CPU throttling (the painted end-frame check, which fails on this Mac even on unchanged `main`, was skipped with `PENCIL_EASE_SKIP_PAINTED=1`). The nightly's log cuts each line at about 400 characters, and the failure text carried the frames in one line, so the frames that show it were lost.
+
+- **FR-365, no change of behaviour.** `check-097-pencil-ease`: each sampled frame also records the hold's state (playState and time of `_hide`), whether the pencil left the page, has the focus, or the document is hidden; a failing opacity assert first prints the frames around the first frame the pencil was shown while an ease ran, in lines of at most 380 characters (`evidence`), then fails as before; `PENCIL_EASE_THROTTLE=<n>` slows the page's main thread n times (CDP), to look for a slow runner's failure on a fast machine.
+- **Test:** the `firstonly` mutant fails the two-ease case and prints the `evidence` lines (checked on macOS: the shown frame is the one after the hold ended, 17 of 43). The driver's checks are unchanged.
+- `[KNOWN GAP]` the macOS nightly failure of #1627 is not explained or fixed; this change only keeps its evidence. #1627 stays open.
+
+**Numbers** (`npm run specs:numbers`): T659 (no FR).
+
 ## Changes 2026-11-30: the context frame's full-window pictures, as JPEG (issue #1335, FR-322..FR-326, T660)
 
 Request (issue #1335, left by the review of #1299): full-window pictures of the context frame at both sizes in all three worlds. `ctx.shot` writes a JPEG now (spec 008, `quality`), so the 0.3 to 1.4 MB PNGs are not needed.

@@ -40,6 +40,34 @@ module.exports = async (ctx) => {
     assert.ok((await seq()).some((x) => /needs your OK/.test(x[1])), `${w}: the request is announced ${jsLiteral(await seq())}`);
     assert.ok(/needs your OK: Run the first request/.test(await end()), `${w}: #srAnnounce ends on the request, not on a status (ends on ${jsLiteral(await end())}; history ${jsLiteral(await seq())})`);
 
+    // ---- 1b. the same, but the page draws late (slow machine, issue #2236): the draw that says "Working…" runs after the request's 60 ms window ----
+    await js(`window.__seq.length=0;0`);
+    await emit({ type: 'status', status: 'idle' });
+    assert.ok(await until(`(()=>{const r=document.getElementById('runSpin');return !!r&&r.hidden;})()`, 8000), `${w}: the chat is not running before the late case`);
+    await js(`window.__seq.length=0;0`);
+    await js(`(()=>{window.__raf=window.requestAnimationFrame;window.requestAnimationFrame=(f)=>window.__raf.call(window,()=>setTimeout(()=>f(performance.now()),150));return 0;})()`); // a draw that comes 150 ms late: after the request's 60 ms timer
+    await emitAll({ type: 'status', status: 'working', intent: 'Working' },
+      { type: 'status', status: 'needs-permission', intent: 'Waiting', permission: { requestId: 'r1b-' + w, kind: 'shell', summary: 'Run the late request', state: 'pending' } });
+    assert.ok(await until(`[...document.querySelectorAll('#chat .note.perm.pending')].some(n=>/Run the late request/.test(n.textContent))`, 8000), `${w}: the late permission card is in the chat`);
+    assert.ok(await until(`(()=>{const r=document.getElementById('runSpin');return !!r&&!r.hidden;})()`, 8000), `${w}: the late draw has run (the turn shows as running)`); // the draw that would say "Working…"
+    assert.ok(await settled('Run the late request'), `${w}: the late request is announced and #srAnnounce settles`);
+    await js(`window.requestAnimationFrame=window.__raf;0`);
+    await trace('late permission');
+    assert.ok(/Run the late request/.test(await end()), `${w}: a draw after the 60 ms window does not say "Working…" over the request (ends on ${jsLiteral(await end())}; history ${jsLiteral(await seq())})`);
+
+    // ---- 1c. a turn that starts with the inbox flags set (apEnded, limit) or after an error, the agent not waiting, still says "Working…" ----
+    for (const flag of ['apEnded', 'limit', 'error']) {
+      await js(`window.__seq.length=0;0`);
+      await emit({ type: 'status', status: 'idle' });
+      assert.ok(await until(`(()=>{const r=document.getElementById('runSpin');return !!r&&r.hidden;})()`, 8000), `${w}: the chat is not running before the ${flag} turn`);
+      if (flag === 'error') { await emit({ type: 'status', status: 'error', intent: 'Failed' }); await until(`(()=>{const a=window.__durbarSimUi.agents().find(a=>a.id===${jsLiteral(A)});return a&&a.state==='error';})()`, 8000); }
+      else await js(`(()=>{const a=window.__durbarSimUi.agents().find(a=>a.id===${jsLiteral(A)});a[${jsLiteral(flag)}]=${jsLiteral(flag === 'limit' ? true : 'x')};return 0;})()`);
+      await js(`window.__seq.length=0;0`);
+      await emit({ type: 'status', status: 'working', intent: 'Working' });
+      assert.ok(await settled('Working'), `${w}: a turn that starts with ${flag} set says "Working…" (history ${jsLiteral(await seq())})`);
+      await js(`(()=>{const a=window.__durbarSimUi.agents().find(a=>a.id===${jsLiteral(A)});delete a.apEnded;delete a.limit;return 0;})()`);
+    }
+
     // ---- 2. the same turn start in one tick with a question ----
     await js(`window.__seq.length=0;0`);
     await emit({ type: 'status', status: 'idle' });
