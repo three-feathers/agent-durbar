@@ -101,13 +101,11 @@ async function run(ws: string): Promise<void> {
   // ---- codexMcpConfig ----
   const CODEX = 'codexMcpConfig keeps every prototype-like name as its own entry';
   const checkCodex = (M: { codexMcpConfig: typeof codexMcpConfig }): void => {
-    W(CODEX, () => {
-      const specs = JSON.parse('{"__proto__":{"url":"https://a.example/mcp"},"constructor":{"command":"x"},"toString":{"url":"https://b.example/mcp"}}') as Record<string, McpServerSpec>;
-      const c = M.codexMcpConfig(specs, ['hasOwnProperty'], { valueOf: ['t'] })!.mcp_servers;
-      assert.deepStrictEqual(Object.keys(c).sort(), ['__proto__', 'constructor', 'hasOwnProperty', 'toString', 'valueOf'], `${CODEX}: servers`);
-      assert.deepStrictEqual(c.hasOwnProperty, { enabled: false }, `${CODEX}: disabled`);
-      assert.deepStrictEqual(c.valueOf, { disabled_tools: ['t'] }, `${CODEX}: tools off`);
-    });
+    const specs = JSON.parse('{"__proto__":{"url":"https://a.example/mcp"},"constructor":{"command":"x"},"toString":{"url":"https://b.example/mcp"}}') as Record<string, McpServerSpec>;
+    const c = M.codexMcpConfig(specs, ['hasOwnProperty'], { valueOf: ['t'] })!.mcp_servers;
+    assert.deepStrictEqual(Object.keys(c).sort(), ['__proto__', 'constructor', 'hasOwnProperty', 'toString', 'valueOf'], `${CODEX}: servers`);
+    assert.deepStrictEqual(c.hasOwnProperty, { enabled: false }, `${CODEX}: disabled`);
+    assert.deepStrictEqual(c.valueOf, { disabled_tools: ['t'] }, `${CODEX}: tools off`);
     const only = (name: string, f: () => ReturnType<typeof codexMcpConfig>): void => {
       assert.deepStrictEqual(Object.keys(f()!.mcp_servers).sort(), ['__proto__', 'constructor'], `${CODEX}: ${name}`);
     };
