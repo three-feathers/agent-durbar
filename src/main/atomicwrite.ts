@@ -36,7 +36,29 @@ export interface AtomicOptions {
 }
 
 /** What `nodeAtomicIo` needs from `fs`; a store's own narrower fs fits. */
-export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { fchmodSync?: typeof nodeFs.fchmodSync; readdirSync?: (dir: string) => string[] };
+export type AtomicFs = Pick<typeof nodeFs, 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'rmSync'> & { unlinkSync?: typeof nodeFs.unlinkSync; chmodSync?: typeof nodeFs.chmodSync; lstatSync?: (p: string) => { isDirectory(): boolean }; fchmodSync?: typeof nodeFs.fchmodSync; readdirSync?: (dir: string) => string[] };
+
+/** What `unlinkFile` needs from `fs`. */
+export type UnlinkFs = { unlinkSync: (p: string) => void; chmodSync?: (p: string, mode: number) => void; lstatSync?: (p: string) => { isFile(): boolean } };
+
+/**
+ * Removes one file or link, never a folder's content: a missing file is fine (ENOENT, by its code). Windows: a read-only file (a temp made from a
+ * 0o400 target) may refuse the unlink with EPERM or EACCES; then the flag is cleared (`chmod 0o666`, only when `lstat` says a plain file: not a folder, link or FIFO)
+ * and the unlink is tried ONCE more; a second failure is thrown like any other (the cleanup paths swallow it). The retry is a fallback: on the
+ * windows-latest runner the plain unlink of a 0o400 file succeeded (test-atomicwrite logs `unlinkFile: win32 read-only: plain unlink ok` or `chmod fallback used`).
+ */
+export function unlinkFile(fs: UnlinkFs, platform: NodeJS.Platform, p: string): void {
+  const once = (): void => { try { fs.unlinkSync(p); } catch (e) { if ((e as NodeJS.ErrnoException)?.code !== 'ENOENT') throw e; } };
+  try { once(); } catch (e) {
+    const code = (e as NodeJS.ErrnoException)?.code ?? '';
+    if (platform !== 'win32' || !['EPERM', 'EACCES'].includes(code) || !fs.chmodSync) throw e;
+    try {
+      if (!fs.lstatSync?.(p).isFile()) throw e; // only a plain file: chmod follows a link (it would clear the TARGET's flag), a folder or FIFO is none of our business
+      fs.chmodSync(p, 0o666);
+    } catch { throw e; }
+    once();
+  }
+}
 
 /** Whether a process with this id runs now (EPERM: it runs, as another user). Works on Windows, macOS and Linux. The one copy (crashmarker re-exports it). */
 export function pidAlive(pid: number, kill: (pid: number, sig: 0) => unknown = (p, sig) => process.kill(p, sig)): boolean {
@@ -58,7 +80,12 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
     readdirSync: fs.readdirSync ? (d) => fs.readdirSync!(d) : undefined,
     alive: (pid) => pidAlive(pid),
     renameSync: (a, b) => fs.renameSync(a, b),
-    rmSync: (p, o) => fs.rmSync(p, o),
+    // unlink, never rmSync: a folder swapped in between a check and the removal must not be emptied (Node's rmSync falls back to a recursive rmdir);
+    // a missing file is fine (ENOENT, named here, not `force`); a store's own narrower fs without unlinkSync (a test double) keeps its rmSync
+    rmSync: (p, o) => {
+      if (!fs.unlinkSync) return fs.rmSync(p, o);
+      unlinkFile(fs as UnlinkFs, platform, p);
+    },
     writeNew(tmp, data, mode) {
       const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
       const fd = fs.openSync(tmp, 'wx', mode);
