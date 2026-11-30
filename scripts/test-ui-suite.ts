@@ -1305,5 +1305,24 @@ console.log('ui-suite: check-parallel and ui-suite install Electron once before 
       fs.rmSync(evOut, { recursive: true, force: true });
     }
   }
+// ---- spec 102 T650 (issues 2218, 2220): the failure text's read of the running animations returns only values that clone out of the page ----
+{
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { runningDetail } = require(path.join(ROOT, 'scripts', 'driver-helpers.js')) as { runningDetail: (room: string) => string };
+  const vm = require('vm') as typeof import('vm');
+  const plain = (v: unknown): boolean => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+  /* a page of one running animation whose target is an SVG element: className is an SVGAnimatedString (an object that does not clone), the class lives in the attribute */
+  const read = (code: string) => {
+    const svgTarget = { className: { baseVal: 'ro-ck', animVal: 'ro-ck', fn() { /* not cloneable */ } }, getAttribute: (n: string) => (n === 'class' ? 'ro-ck' : null) };
+    const room = { dataset: { go: '1' }, _ready: true };
+    const anim = { animationName: 'ro-arc-flash', currentTime: 1234.5, effect: { target: svgTarget, pseudoElement: '::after' } };
+    return vm.runInNewContext(code, { document: { querySelector: () => room }, matchMedia: () => ({ matches: true }), ROOMLIST: [anim] }) as Array<Record<string, unknown>>;
+  };
+  const check = (code: string, tag: string) => { const r = read(code); assert.strictEqual(r.length, 1, tag + ': one animation read'); for (const [k, v] of Object.entries(r[0])) assert.ok(plain(v), tag + ': running detail: every field is a string, number, boolean or null; "' + k + '" is not (an SVG target\'s className is not cloneable)'); return r[0]; };
+  const good = check(runningDetail('ROOMLIST'), 'as built');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(good)), { n: 'ro-arc-flash', t: 'ro-ck', pe: '::after', ms: 1235, fc: true, go: '1', ready: true }, 'running detail: the fields read');
+  const mutant = (from: string, to: string, name: string) => { const src = runningDetail('ROOMLIST'); const m = src.replace(from, to); if (m === src) throw new Error('mutation did not apply: ' + name); return m; };
+  assert.throws(() => check(mutant("String(t.getAttribute&&t.getAttribute('class')||'')", 't.className', 'className'), 'mutant className'), /running detail: every field is a string, number, boolean or null; "t" is not/, 'the className mutant dies at the intended assert');
+}
   console.log('ui-suite signals: ok');
 })().catch((e) => { console.error(e); process.exitCode = 1; });
