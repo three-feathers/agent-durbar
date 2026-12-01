@@ -1836,3 +1836,15 @@ Tests: mutant `ANSWER_SAFETY_MUTANT=latepaint` (the bar's buttons go and come ba
 - **Tests:** mutant: removing those three declarations from `.mtag` fails "640x700 zoom 2 folder setup dialog in a wide font: nothing in the dialog's body sticks out of its box" (`mtag src:.claude/settings.local.json`); mutant: the Trust case dropped from the run fails "every wide dialog (issue 2140 part 1) is opened at 320 px". Run 3 times in CI's DejaVu-only fonts and 3 times in the machine's fonts: pass.
 - **Part 2 of the issue (not done, owner decision):** the page behind a dialog still scrolls sideways at a 320 px page (473 px of content: the office and the chat panel do not fit); a minimum zoom or window, or a narrower layout, is for the owner to decide, spec first.
 - **Not verified:** Windows and macOS fonts; the dialogs' lower parts are covered by the asserts but the pictures show only the top of each scrolling body.
+
+## Changes 2026-12-01: what the page does behind a dialog at 320 px, measured (issue #2140 part 2, no FR, no code)
+
+Request (issue #2140 part 2, owner question pending): the 2026-11-25 delta said the page behind a dialog "still scrolls sideways at a 320 px page (473 px of content)". Re-measured on macOS (Apple M4, Electron window 640x700, `setZoomFactor(2)`, so 320 x 350 CSS px, the simulator with 15 agents, main at 78630272d), once with the folder's agent setup dialog open (`?simfoldersetup=1`) and once with no dialog:
+
+- **The page does not scroll sideways.** `documentElement`, `body` and `document.scrollingElement` report `scrollWidth` 320 and `clientWidth` 320, `scrollX` 0, with and without the dialog (the Linux session reported the same on 78630272d). The dialog is whole and inside the window (pictures `docs/screenshots/052-2140-320px-foldersetup.jpg` and `052-2140-320px-office-nodialog.jpg`, window as it is, 640x700 px).
+- **The office area is wider than the page and clips itself.** `#floor` reports `scrollWidth` 381 and `clientWidth` 320 with `overflow-x: hidden`; `#stage` 365 and 288; the widest element is the Postbox plate (`.place.postbox`, right edge at 448 CSS px, so 128 px past the page), then the room (381). The part past 320 px is cut, not scrolled: a person cannot reach it. The top bar wraps to five rows and the office starts below the fold at this height.
+- **So the number 473 is not reproduced** (448 at most here; it may have been an older content state) and **nothing scrolls sideways**; what is left of "part 2" is that the office does not fit a 320 px page and the part past the edge is unreachable. A minimum window or zoom, or a narrower layout, is the owner's decision (unchanged).
+
+`[KNOWN GAP]` Windows not run; not measured with a real pointer or a trackpad (a sideways swipe on the clipped office area was not tried). Evidence only: no code, no FR or task.
+
+**Numbers** (`npm run specs:numbers`): none.
