@@ -2411,6 +2411,15 @@ Request (issue #2244, found by `check-097-hover-card` failing at 1280x800 on a M
 
 **Numbers** (`npm run specs:numbers`): FR-498, T664.
 
+## Changes 2026-12-01 (park the pointer): `check-097-hover-card` parks the pointer by the page's state and nudges it when the move was dropped (bug, issue #2250's CI; T668; no new FR, driver only)
+
+Request: the Windows UI shard failed twice at "no card is left open from where the last size left the pointer" (`window.__mv==="2,2"` timed out at 3000 ms, the card still open 15 s later). Cause (read from the log and the code, not reproduced: no Windows here): the driver sends a `mouseMove` to 2,2 before the load and again after it; the browser process already holds 2,2 as the pointer's place, so the second move is dropped and the new page gets no `mousemove`, no `pointermove`, so FR-498's close never has an event to run on. The product code is right (a real pointer that leaves the office sends a move or `pointerleave`); the driver ignored the failed wait.
+
+- Driver: `moveTo` waits on `window.__mv` (state, not a time); when the move did not land it sends the pointer one pixel off, waits for that to land, and sends the target again, up to three times; the park step asserts it landed and prints `window.__mv` when not. No fixed shared temp name is added.
+- `[KNOWN GAP]` Windows not run; the dropped duplicate move is the reading that fits the log (the page's `__mv` never changed), not a captured trace.
+
+**Numbers:** T668 (no FR).
+
 ## Changes 2026-11-30 (stagger): the lobby's name chips are placed without a forced layout for each chip (issue #2242, FR-186..FR-188, T663)
 
 Request (issue #2242, found by the real-GPU run of #1879, T662): Real office at 40 agents with the simulator at 10x speed held about 40 fps with 66 to 70 long tasks (8 s of 20 s, the longest 158 ms) on a real Mac, where the flat office held 58 to 60 fps with none; the rows were main-thread bound (GPU 0.2 % of a core).

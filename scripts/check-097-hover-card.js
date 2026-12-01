@@ -56,7 +56,16 @@ module.exports = async (ctx) => {
   const REAL = `!!document.querySelector('#stage .ro .ro-plate')&&document.getElementById('stage').dataset.d==='real'`;
   const PICS = `[...document.querySelectorAll('#stage .ro img')].every(i=>i.complete)`;
   const arm = () => js(`(()=>{if(window.__blurs!==undefined)return;window.__blurs=0;window.__mv='';addEventListener('blur',()=>{window.__blurs++;});addEventListener('mousemove',(e)=>{window.__mv=e.clientX+','+e.clientY;},true);window.__zlog=[];new MutationObserver((ms)=>{for(const m of ms){for(const n of m.addedNodes)if(n.id==='roZoom')window.__zlog.push('+'+Math.round(performance.now()));for(const n of m.removedNodes)if(n.id==='roZoom')window.__zlog.push('-'+Math.round(performance.now())+' blurs='+window.__blurs);}}).observe(document.getElementById('stage'),{childList:true,subtree:true});})();0`);
-  const moveTo = async (x, y) => { await arm(); const X = Math.round(x), Y = Math.round(y); wc().sendInputEvent({ type: 'mouseMove', x: X, y: Y }); return H.until(`window.__mv===${jsLiteral(X + ',' + Y)}`, 3000); };
+  /* #2250: the browser drops a mouseMove to the place it already thinks the pointer is at (the move sent before the load was taken by the browser process, the new page saw none), so the page's mousemove never fires. The wait is on the page's own state; when the move did not land, the pointer is nudged one pixel off and sent back, up to three times */
+  const moveTo = async (x, y) => {
+    await arm(); const X = Math.round(x), Y = Math.round(y);
+    for (let k = 0; k < 4; k++) {
+      if (k) { wc().sendInputEvent({ type: 'mouseMove', x: X + 1, y: Y + 1 }); await H.until(`window.__mv===${jsLiteral((X + 1) + ',' + (Y + 1))}`, 1500); }
+      wc().sendInputEvent({ type: 'mouseMove', x: X, y: Y });
+      if (await H.until(`window.__mv===${jsLiteral(X + ',' + Y)}`, k ? 3000 : 1500)) return true;
+    }
+    return false;
+  };
   const refocus = async () => { ctx.win.show(); ctx.win.focus(); wc().focus(); await must(`document.hasFocus()&&!document.hidden`, 'the window active', 8000); };
   /* #1408: three drivers share one Windows desktop and a neighbour takes the OS focus; a script focus() then fires no focusin and a window blur closes the card
      (FR-034), so a step that tests no blur would test the environment. The shared focus emulation holds the page focus; loseFocus() ends it for the FR-330 blur step */
@@ -149,7 +158,8 @@ module.exports = async (ctx) => {
     await refocus();
     await ownFocus(tag);
     /* #2244: the pointer is parked on neutral ground now (the one before the load may be dropped): a card a stale pointer opened at load closes as the pointer leaves the office */
-    await moveTo(2, 2);
+    const parked = await moveTo(2, 2), at = await js('window.__mv');
+    assert.ok(parked, tag + ': the pointer reached the park place (window.__mv ' + at + ')');
     await must(NONE, `${tag}: no card is left open from where the last size left the pointer`);
     /* ---- FR-327: any part of a working desk opens its zoom ---- */
     let wk = await js(PICKW([]));
