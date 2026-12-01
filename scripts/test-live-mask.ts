@@ -480,7 +480,7 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
     openCapDialog: { m: 1, g: { dialog: 1 } }, showLimit: { m: 2 }, showPlan: { m: 2 }, qMdHTML: { x: { attribute: 1 } }, showQuestion: { m: 1 }, showElicitation: { m: 1, x: { field: 7 } },
     startCoffee: { m: 1 }, paintCoffeeBar: { m: 1 }, showPerm: { m: 1 }, roAskAfterSwitch: { m: 1 }, ctxRingHTML: { x: { label: 1 } }, updateCtxChip: { x: { comment: 1 } },
     repaintName: { m: 2, x: { write: 1 } }, brainLoad: { g: { views: 1 } }, brainFeed: { g: { views: 2 } }, brainDoorPaint: { m: 1, v: 2 }, onLiveEvent: { x: { profile: 1, model: 1 } },
-    sendLive: { x: { file: 1 } }, stopLive: { m: 1 }, endLive: { m: 1 }, railRow: { g: { rows: 4 } }, renderStrip: { x: { folder: 3 } }, apComposer: { m: 1 },
+    sendLive: { x: { file: 1 } }, stopLive: { m: 1 }, endLive: { m: 1 }, railRow: { g: { rows: 3 } }, railToggleFav: { m: 1 }, railMove: { m: 1 }, openRailRowMenu: { m: 1 }, railRowButton: { g: { rows: 2 } }, renderStrip: { x: { folder: 3 } }, apComposer: { m: 1 },
     autopilotFlow: { m: 1, g: { dialog: 1 }, x: { folder: 1 } }, openModeMenu: { m: 1 }, cardOp: { g: { dialog: 2 } }, submitSessionName: { x: { rename: 2 } },
     renameSessionUi: { x: { rename: 2 } }, changeModeInner: { m: 1, g: { dialog: 2 } }, openFolderMenu: { x: { folder: 3, floor: 2 } }, moveFolderByMenu: { x: { floor: 2, folder: 2 } },
     modelLabel: { x: { model: 1 } }, fillModelSelect: { x: { model: 1 } }, kindTitle: { x: { app: 1 } }, kindOptions: { x: { app: 1 } }, aboutKinds: { x: { app: 1 } }, pendLabel: { x: { model: 1 } },
