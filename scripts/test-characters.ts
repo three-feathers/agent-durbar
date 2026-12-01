@@ -37,6 +37,7 @@ assert.strictEqual(CHARACTER_KITS.mine, 'crew', 'spec 096 FR-040: My characters 
   assert.ok(offered.length > 0 && !offered.includes('mine'), "the list line holds the choices that are always offered, not 'mine'");
   assert.ok(/if\(mineN>=0\)list\.push\(\{id:'mine'/.test(screens), 'and mine, when the app can list characters (spec 096 T044)');
   assert.ok(!/T\.CHARACTERS|THEME\.CHARACTERS/.test(screens), 'and does not list from theme.js');
+  assert.ok(/<small title="\$\{esc\(c\.sub\)\}">\$\{esc\(c\.sub\)\}<\/small>/.test(screens), 'issue 2277: a Characters row\'s second line gives its full text in a title (macOS cuts it)');
   const appJs = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   assert.ok(/THEME\.setCharacters\(drawableCharacters\(CHARS_CHOSEN\)\)/.test(appJs) && /const drawableCharacters=c=>c==='mine'&&!\(CREW&&CREW\.idsFor\('mine'\)\.length\)\?'theme':c;/.test(appJs), "a stored mine with no character draws the theme's own");
 }

@@ -147,3 +147,7 @@ Q2-Q8 are answered; **Q1 (art format) is open again** (2026-10-23). Tasks are ma
 
 - [x] T385 Spec delta (spec 077, `## Changes 2026-11-19`: cause named, change, test) [spec]
 - [x] T386 `app.js` (`OFFICE_OWED` set when `renderOffice` returns on a floor with no width; a `afterClose` hook of `DurbarScreens.init` draws the office with `relayoutNow` if it is set), `screens.js` `close()` calls the hook after the screen's class is off; `check-characters`: the reduced-motion step and its patched-`dist` mutant [FR-068]
+
+## A Characters row's second line gives its full text in a title (delta 2026-12-01, issue #2277)
+
+- [x] T679 `screens.js` (the `<small>` of each Characters row gets `title`), `test-characters.ts` (pins it), changelog fragment [FR-068]
