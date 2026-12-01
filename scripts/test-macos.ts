@@ -123,6 +123,14 @@ assert.ok(appIpc.includes("app.dock?.bounce('informational')"), 'ipc/app.ts wire
 for (const f of ['Menu.setApplicationMenu(menu ? Menu.buildFromTemplate(menu) : null)', "toRenderer('menu:settings', null)", 'hideOnClose(process.platform, quitting)', 'quitting = true;', '...windowChrome(process.platform)', "toRenderer('window:fullScreen', true)", 'remoteReleased = true;'])
   assert.ok(main.includes(f), `main.ts wires: ${f}`);
 assert.ok(/window-all-closed[\s\S]*process\.platform !== 'darwin'\) app\.quit\(\)/.test(main), 'Windows/Linux still quit when the window closes');
+// spec 052 FR-503 (issue #2140 part 2, owner decision 2026-12-01): the smallest supported layout is the window minimum 640x480 at 100 % zoom
+const winOpts = /function createWindow\(\)[\s\S]*?new BrowserWindow\(\{([\s\S]*?)\n {2}\}\);/.exec(main)?.[1] ?? '';
+assert.ok(/\n\s*minWidth: 640,/.test(winOpts) && /\n\s*minHeight: 480,/.test(winOpts), 'FR-503: the window minimum is 640x480 (minWidth, minHeight)');
+// FR-503: zoom is not capped (low-vision users zoom in): main and preload never set or limit the page zoom
+for (const f of ['main/main.ts', 'main/appmenu.ts', 'preload/preload.ts']) {
+  const t = fs.readFileSync(path.join(ROOT, 'src', ...f.split('/')), 'utf8');
+  assert.ok(!/setZoomFactor|setZoomLevel|setVisualZoomLevelLimits|zoomFactor\s*:/.test(t), `FR-503: zoom is not capped or set in src/${f}`);
+}
 const preload = fs.readFileSync(path.join(ROOT, 'src', 'preload', 'preload.ts'), 'utf8');
 assert.ok(preload.includes("sub<null>('menu:settings'") && preload.includes('platform: process.platform') && preload.includes("'window:fullScreen'"), 'preload exposes onMenuSettings, onFullScreen and platform');
 const sim = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'sim.ts'), 'utf8');
