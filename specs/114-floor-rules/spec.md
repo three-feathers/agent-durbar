@@ -4,7 +4,7 @@
 group: 046
 title: Floor and general rules (issue #1959, owner 2026-11-20): one plain-text instruction for the whole office and one per floor, edited in Settings and the Floors panel, sent framed in front of the first typed message of each session, the same way for Copilot, Claude Code and Codex; masked, shown before and after sending, carried by the setup export
 status: building
-note: spec, plan and tasks committed; Q1..Q8 decided; P1 built (T002-T009: store, IPC, simulator fake, Settings > General rules, floor row control); nothing is sent to an agent yet (P2)
+note: Q1..Q8 decided; P1 built (T002-T009: store, IPC, fake, Settings section, floor row control); nothing is sent to an agent yet (P2)
 -->
 
 **Feature Branch**: `114-floor-rules` (spec, plan and tasks committed; nothing in `src/` yet).
@@ -235,6 +235,6 @@ Spec only. FR, task and question numbers are new to this spec; `npm run specs:nu
 
 - **T008 fit check, variant taken: the row control (the plan's primary), not the fallback.** `scripts/shots-114-floors.js` measured, in Open office, Photo office and Retro arcade, at 1440x900 and 1280x800, in the top-bar Floors panel and in Settings > Floors, with the browser's own report of the font in use (`CSS.getPlatformFontsForNode`: DejaVu Sans): on every row no control overflows the row or the box, no two controls overlap, each control is at least 24 px, no sideways overflow of the page, and a floor named "Client A dev" (12 characters) is shown with no ellipsis. All passed, so the third `.fl-t` line of FR-011's fallback was **not** built. The *Rules…* control is an icon button after *Rename* (`app.js` `rulesBtn`, `floorsBodyHTML`), named "Rules of <floor>: set" or "none" (its title the same) and drawn with a different icon when set, so the state is not colour alone. Pictures: `114-floors-<world>-<panel|settings>-<w>x<h>.png` (taken by the driver; not committed). `[KNOWN GAP]` `read:` not run on Windows or macOS fonts (Segoe UI, SF); the panel is a fixed 660 px and Settings > Floors at most 640 px, so the extra 38 px had room here, but a wider font was not measured.
 - **T005's window half done**: the delete confirmation of a floor that has rules adds "Its rules are deleted too." (`app.js`, `floorAction`); `shots-114-floors` checks it with and without rules and that `rulesGet` no longer lists the floor.
-- **Q7 (a) built**: with one floor there is no top-bar Floors button; Settings > Floors has the *Rules…* control of the Ground floor (`shots-114-floors`).
+- **One floor only is built**, as decided in the clarification above (a): with one floor there is no top-bar Floors button; Settings > Floors has the *Rules…* control of the Ground floor (`shots-114-floors`).
 - **Editor decisions (the junior's, listed for review)**: *Remove rules* needs two presses (the first changes the label to "Press again to remove" and is announced), because the shared dialog cannot nest a second one; Esc cancels without a "discard changes?" question (the task says Esc cancels); *Save* with an empty text removes the rules (the store's meaning of empty). The Settings section is shown wherever `rulesGet` and `rulesPut` exist (simulator and real window); it says nothing is sent yet.
 - **Not built here (P2)**: the chain text in *Preview what an agent gets* (P1 shows the two texts in order), the cost sentence of FR-081, anything sent to an agent.
