@@ -315,15 +315,15 @@
       "date": "2026-12-01",
       "version": "v0.1.35",
       "models": {
-        "claude-opus-5-5": 6372.98,
-        "claude-sonnet-5-5": 2584.18,
-        "claude-haiku-5-5": 9.05,
+        "claude-opus-5-5": 6557.72,
+        "claude-sonnet-5-5": 2903.43,
+        "claude-haiku-5-5": 9.68,
         "claude-fable-5-2": 490.71
       },
       "machines": {
-        "linux": 8695.59,
+        "linux": 8698.14,
         "mac": 236.4,
-        "ruben-server": 524.93
+        "ruben-server": 1027
       }
     }
   ]
