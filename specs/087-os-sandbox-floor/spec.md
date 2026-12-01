@@ -442,7 +442,7 @@ The `status:` of the specs-index block used to read (moved here unchanged; the b
 
 ### 2026-12-01: the switch probe on macOS a second time: verdict A again, on the same runtime (Refs #834)
 
-**The run** (`real:` 2026-12-01, approved for this one run by Vikram, asked in the Mac session's terminal; the question named the cost and the cap). Host: macOS 26, Apple M4, the floor's mechanism `seatbelt`. Runtime: **CLI 1.0.101, SDK 1.0.24**: the probe runs the SDK's own CLI, not the installed one, so the installed `copilot` 1.0.105 was **not** the runtime under test (the issue asked for 1.0.105). Script: `scripts/sandbox-floor-real.js copilot out.json switch --spend` (a dry run on 2026-11-30 passed first; the harness's `TMPDIR` was unset because the script requires the system temp folder). **Cost: 3 prompts, 0.0937773 AIU**, under the script's 1 AIU cap.
+**The run** (`real:` 2026-12-01, approved for this one run by Vikram, asked in the Mac session's terminal; the question named the cost and the cap). Host: macOS 26, Apple M4, the floor's mechanism `seatbelt`. Runtime: **CLI 1.0.101, SDK 1.0.24**: the probe runs the SDK's own CLI, not the installed one, so the installed `copilot` 1.0.105 was **not** the runtime under test (the issue asked for 1.0.105). Script: source `scripts/sandbox-floor-real.ts`, run as `node dist-scripts/scripts/sandbox-floor-real.js copilot out.json switch --spend` (built with `tsc -p tsconfig.scripts.json`; a dry run on 2026-11-30 passed first; `TMPDIR` was unset for the run because the script refuses to start when it is set and needs the system temp folder). **Cost: 3 prompts, 0.0937773 AIU**, under the script's 1 AIU cap.
 
 | Step | Result |
 |---|---|
