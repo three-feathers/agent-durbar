@@ -2411,6 +2411,15 @@ Request (issue #2244, found by `check-097-hover-card` failing at 1280x800 on a M
 
 **Numbers** (`npm run specs:numbers`): FR-498, T664.
 
+## Changes 2026-12-01 (park the pointer): `check-097-hover-card` parks the pointer by the page's state and nudges it when the move was dropped (bug, issue #2250's CI; T668; no new FR, driver only)
+
+Request: the Windows UI shard failed twice at "no card is left open from where the last size left the pointer" (`window.__mv==="2,2"` timed out at 3000 ms, the card still open 15 s later). Cause (read from the log and the code, not reproduced: no Windows here): the driver sends a `mouseMove` to 2,2 before the load and again after it; the browser process already holds 2,2 as the pointer's place, so the second move is dropped and the new page gets no `mousemove`, no `pointermove`, so FR-498's close never has an event to run on. The product code is right (a real pointer that leaves the office sends a move or `pointerleave`); the driver ignored the failed wait.
+
+- Driver: `moveTo` waits on `window.__mv` (state, not a time); when the move did not land it sends the pointer one pixel off, waits for that to land, and sends the target again, up to three times; the park step asserts it landed and prints `window.__mv` when not. No fixed shared temp name is added.
+- `[KNOWN GAP]` Windows not run; the dropped duplicate move is the reading that fits the log (the page's `__mv` never changed), not a captured trace.
+
+**Numbers:** T668 (no FR).
+
 ## Changes 2026-11-30 (stagger): the lobby's name chips are placed without a forced layout for each chip (issue #2242, FR-186..FR-188, T663)
 
 Request (issue #2242, found by the real-GPU run of #1879, T662): Real office at 40 agents with the simulator at 10x speed held about 40 fps with 66 to 70 long tasks (8 s of 20 s, the longest 158 ms) on a real Mac, where the flat office held 58 to 60 fps with none; the rows were main-thread bound (GPU 0.2 % of a core).
@@ -2422,3 +2431,11 @@ Request (issue #2242, found by the real-GPU run of #1879, T662): Real office at 
 - `[KNOWN GAP]` Windows and Linux not run; the shortened-name path is covered by few chips (the identical-placement comparison is a sample, not a proof); the remaining cost of `fitPlates` (0.46 s of the 20 s) and `drawSlips` (0.6 s) is not touched; the flat office's own `renderAll` (1.9 s of 20 s) is not touched.
 
 **Numbers** (`npm run specs:numbers`): T663 (no FR).
+
+## Changes 2026-12-01: `check-097-drag` prints what the press landed on when the drag never begins (bug, issue #2252; T669; no FR, no app change; driver only)
+
+**Found on the Windows UI shard 2/4 of PR #2250** (run 46548139101, job 142304328230): `photo 1440x900: the drag is on mid-way: the page did not reach the state (waited 5047 ms, 8 moves sent, 9 seen)`; it passed on the retry. The log shows no late arrival (the case of #2132, already waited for): the press reached the page at 604,674, all 8 moves followed, the last at 997,674, and the page saw them all, yet `reo-dragging` never came on in 5 s. So the page's drag did not begin although the pointer events arrived. `reorder.js` ignores a press (`live`, `isPrimary`, no matching plate) or drops it at `begin` when the pressed plate is no longer in its group; the log does not say which. **Cause not shown by the log; not reproduced.**
+
+- **No fix is guessed.** The driver records, at the press, what is under the pointer (the plate or sign and its id) and, in the `[drag-wait]` line of a timeout, prints, in four short lines (the suite's log keeps 240 characters of a line; the T590 line was cut before `lifted`), `the press {id, hit, stillInPage, sameUnderPointer, plates, otherLifted}`: whether the pressed plate is still in the page, whether the same plate is under the press point now (a redraw replaced it; false is expected once the plate is lifted), the plate count and any plate still lifted (a drag that never ended). Every assert is as before.
+- Existing capability reused (FR-031): the `[drag-wait]` line of T590 and `H.pointerStep`.
+- **Not verified:** the cause; Windows (CI runs it).
