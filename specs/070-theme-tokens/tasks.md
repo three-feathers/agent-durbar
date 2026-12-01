@@ -48,7 +48,7 @@
 - [~] T036 (slice, behind the flag: Send follows the primary tokens, `--btn-primary-hover` in Flat is `--flat-accent-hover`; NOT done: the secondary outline, the roles list of FR-062, the mutant of a second primary in one dialog) `--btn-primary-*`, Send, secondary outline, and the list of roles changed, in the PR description. Test: acceptance 1; mutant: a second primary in one dialog [FR-062]
 - [ ] T037 T020's literals, file by file, after #948 and #954; ratchet lowered. Test: acceptance 4, 5 [FR-065]
 - [ ] T038 Contrast pairs and mutants [FR-067]
-- [~] T039 (pictures taken by `shots-070-flat-look.js`, flag off and on; the owner's look is pending) Pictures at 1440x900 and 1280x800, before and after: office, chat, Settings, a dialog, inbox, in Flat and Real office; `npm run shots:docs` retakes linked pictures. The owner looks and says yes before the merge; `real:` no AI credits [FR-061, FR-063, FR-066]
+- [~] T039 (pictures taken by `shots-070-flat-look.js`, flag off and on, office and chat at both sizes retaken on the Mac 2026-12-01, `docs/screenshots/070-flat-look-*.jpg`; Settings, dialog, inbox and the Real office not committed; the owner's look is pending) Pictures at 1440x900 and 1280x800, before and after: office, chat, Settings, a dialog, inbox, in Flat and Real office; `npm run shots:docs` retakes linked pictures. The owner looks and says yes before the merge; `real:` no AI credits [FR-061, FR-063, FR-066]
 
 ## World surfaces further from Flat (2026-11-02, owner; FR-068..FR-074). PRs A15..A17 of spec 005's plan
 
