@@ -8,10 +8,10 @@ const { execFileSync } = require('child_process');
 /** Spec 021 FR-095: no test-helper git child may hang for ever (issue #1631: a `git hash-object` held the heavy test lock for 37 minutes). */
 const GIT_TIMEOUT_MS = 60000;
 
-/** `git <args>` in `dir`, killed after `timeoutMs` (SIGKILL; on POSIX the child leads its own process group and the whole group is killed, so a grandchild dies too: FR-095). On a timeout it throws an Error naming the git subcommand and the timeout (never the
+/** One attempt of `gitRun`: `git <args>` in `dir`, killed after `timeoutMs` (SIGKILL; on POSIX the child leads its own process group and the whole group is killed, so a grandchild dies too: FR-095). On a timeout it throws an Error naming the git subcommand and the timeout (never the
  * arguments or the input). `gitCmd` is the binary and its leading arguments (default `['git']`): a test passes a sleeping stand-in
  * (`[process.execPath, script]`), which runs the same on Windows. Returns stdout (a string, or a Buffer when `encoding` is null). */
-function gitRun(dir, args, { input, env, encoding = 'utf8', gitCmd = ['git'], timeoutMs = GIT_TIMEOUT_MS } = {}) {
+function gitRunOnce(dir, args, { input, env, encoding = 'utf8', gitCmd = ['git'], timeoutMs = GIT_TIMEOUT_MS } = {}) {
   try {
     return execFileSync(gitCmd[0], [...gitCmd.slice(1), ...args], { cwd: dir, env, input, encoding, stdio: ['pipe', 'pipe', 'pipe'], timeout: timeoutMs, killSignal: 'SIGKILL', windowsHide: true, detached: process.platform !== 'win32' });
   } catch (e) {
@@ -26,6 +26,19 @@ function gitRun(dir, args, { input, env, encoding = 'utf8', gitCmd = ['git'], ti
       throw t;
     }
     throw e;
+  }
+}
+
+/** `gitRun` with ONE capped retry (spec 021 FR-488, issue #2212): a child killed by the timeout (code ETIMEDOUT, nothing else) is run once more, after one stderr line naming the git
+ * subcommand and the timeout (no paths, no input). `input` is a string or Buffer held by the caller, so the retry resends the same bytes. A second timeout throws the same error as
+ * before (FR-095), so the worst case is 2 x `timeoutMs` (120 s by default) and a hung child never blocks beyond that. Any other failure (an exit code, a missing binary) is thrown at once. */
+function gitRun(dir, args, opts = {}) {
+  try {
+    return gitRunOnce(dir, args, opts);
+  } catch (e) {
+    if (!(e && e.code === 'ETIMEDOUT')) throw e;
+    process.stderr.write(`git-index-helper: ${e.message}; retrying once (FR-488)\n`);
+    return gitRunOnce(dir, args, opts);
   }
 }
 

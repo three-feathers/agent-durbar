@@ -15,8 +15,10 @@
  */
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { redact } from '../shared/redact';
+import { hasOwn } from '../shared/guards';
 import { MAX_SERVERS, MCP_TOOL_OFF_RE, NAME_RE, trustHash, validateInput } from '../shared/mcp';
 import type { McpSecretKey, McpServerInput, McpServerSpec, McpServerView, McpTransport, McpTrustInfo } from '../shared/mcp';
 
@@ -312,9 +314,7 @@ export class McpStore {
     for (const [k, m] of this.toolsOff) if (Object.keys(m).length) toolsOff[k] = m;
     const doc = { version: 3, folders, ...this.oldLists, disabledAmbient: [...this.disabledAmbient], ...(Object.keys(toolsOff).length ? { toolsOff } : {}), ...(vault !== undefined ? { vault } : {}) };
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = `${this.file}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(doc, null, 1), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    atomicWriteSync(this.file, JSON.stringify(doc, null, 1)); // spec 060 FR-482: temp file, flush, rename, owner-only
   }
 
   private isTrusted(r: Rec): boolean {
@@ -501,7 +501,7 @@ export class McpStore {
     const m = { ...(this.toolsOff.get(key) ?? {}) };
     if (list.length) m[server] = list;
     else delete m[server];
-    if (!(server in m) && !Object.keys(m).length) this.toolsOff.delete(key);
+    if (!hasOwn(m, server) && !Object.keys(m).length) this.toolsOff.delete(key);
     else {
       if (Object.keys(m).length > MAX_TOOL_SERVERS) return { ok: false, error: 'Too many servers with tools turned off in this folder.' };
       if (!this.toolsOff.has(key) && this.toolsOff.size >= MAX_FOLDERS) return { ok: false, error: `Kept for at most ${MAX_FOLDERS} folders.` };
@@ -555,7 +555,7 @@ export class McpStore {
           : { type: r.transport, url: r.url, headers: kv(r.headers), tools: r.tools ?? ['*'] };
     }
     // A name that is passed inline is not also listed as disabled (disabling a name would switch the inline server off too).
-    const disabledMcpServers = [...new Set([...this.disabledAmbient, ...off])].filter((n) => !(n in mcpServers) && !n.startsWith('claude:'));
+    const disabledMcpServers = [...new Set([...this.disabledAmbient, ...off])].filter((n) => !hasOwn(mcpServers, n) && !n.startsWith('claude:'));
     return { mcpServers, disabledMcpServers, skipped };
   }
 }

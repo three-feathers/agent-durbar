@@ -68,6 +68,8 @@ export interface AgentInfo {
   permRestored?: boolean;
   /** Spec 099 FR-002: this session is on Autopilot (Allow all plus a goal loop). Main memory only: never saved, never restored (FR-005). */
   autopilot?: { limit: number; cap?: number; hours?: number; run?: { continuation: number; startedAt: number } };
+  /** Spec 003 FR-121: Ask first with the agent app's reviewer on (*Ask first + review*). Main memory only: never saved, never restored (FR-129). */
+  assisted?: { on: true };
   /**
    * Spec 003 (2026-10-21): where the mode of a session that came back (restart or Previous sessions) was taken from, so the chat
    * can say it: `session` = the mode last chosen for this very session; `folder` = the folder's saved mode (nothing remembered for
@@ -197,6 +199,24 @@ export interface CustomPlaceResult {
   customPlaces: CustomPlaceView[];
   placeMap: Record<string, string>;
 }
+
+import type { RemoteAnswer } from './memoryfolder';
+/** Spec 116 FR-001, FR-002, FR-004: the office memory, as main answers. Fixed words; `path` is shown with `~`; the window never sends a path. */
+export interface MemoryStatus {
+  on: boolean;
+  path?: string;
+  state: 'on' | 'off' | 'notFound' | 'refused';
+  /** a fixed sentence of `checkMemoryFolder` */
+  reason?: string;
+  keepInGit: boolean;
+}
+export type MemoryPicked =
+  | { ok: true; token: string; expiresAt: number; path: string; remote: RemoteAnswer }
+  | { ok: false; error: 'cancelled' | 'failed' }
+  | { ok: false; error: 'refused'; reason: string; path: string };
+export type MemoryFail = { ok: false; error: 'invalid' | 'noFolder' | 'failed' } | { ok: false; error: 'refused'; reason: string };
+export type MemoryApplied = { ok: true; path: string } | MemoryFail;
+export type MemoryResult = { ok: true } | MemoryFail;
 
 export interface AppSettingsView {
   /** Spec 100 FR-020: when the MCP warning shows. */
@@ -737,8 +757,8 @@ export interface AgentMcpEntry {
   error?: string;
   /** Spec 058 FR-011/FR-020: what kind of failure the adapter said it was (only when the vendor said so). */
   errorClass?: McpServerStatus['errorClass'];
-  /** Spec 058 FR-187 (issue #779 A): a Running server whose last tool call failed with a refused sign-in (`auth`) or an organization access policy (`policy`). The class only, never the text. */
-  lastCall?: 'auth' | 'policy';
+  /** Spec 058 FR-187 (issue #779 A): a Running server whose last tool call failed with a refused sign-in (`auth`) or an organization access policy (`policy`). The class only, never the text. FR-490 (issue #1638): `token` = the last call was refused with a 403 on a token server (a header or `${NAME}`, no OAuth, no sign-in Durbar knows of): not a sign-in. */
+  lastCall?: 'auth' | 'policy' | 'token';
   /** Spec 058 FR-092: when Agent Durbar first saw this state (epoch ms); only for a reported state. */
   since?: number;
   /** Spec 058 FR-092: a failed or needs-sign-in state that came after the server was Running in this session. */
@@ -905,6 +925,26 @@ export interface UpdatesView {
   announce?: { app: string; version: string; name: string };
 }
 
+/** Spec 118 T014 (FR-024, FR-464): Durbar's own update state as main shows it to the window: versions, booleans, times, the source slug and closed codes. */
+export interface SelfUpdateWindowView {
+  shown: boolean; blocked: boolean; canCheck: boolean; dailyCheck: boolean; checking: boolean; running: string;
+  source?: string; sourceBy?: 'built-in' | 'organization' | 'you'; origin?: 'env' | 'ci' | 'local';
+  checkedAt?: number; latest?: string;
+  state: 'none' | 'up-to-date' | 'newer' | 'update' | 'failed';
+  target?: string; versions?: string[]; breaking?: 'breaking' | 'unknown' | 'no'; gap?: boolean; notice?: 'show' | 'snoozed' | 'skipped';
+  reason?: string;
+  /** When a snooze ends (review of PR 2128, item 6: the About line names the days left). */
+  snoozeUntil?: number;
+  /** Only on `selfupdate:changed`: the version to toast, once (FR-463). */
+  announce?: string;
+}
+/** Spec 118 T014 (FR-010, FR-464): the dialog's text, cleaned and capped in main; shown with textContent only. */
+export interface SelfUpdateWindowNotes {
+  running: string; target?: string; breaking?: 'breaking' | 'unknown' | 'no'; gap?: boolean; source?: string; sourceBy?: 'built-in' | 'organization' | 'you';
+  releases: { version: string; date: string; text: string; clipped: boolean }[];
+  marks: { version: string; notes: string; action: string }[];
+}
+
 /**
  * Spec 095 FR-031, FR-033 (search conversations): what main sends the window about a scan. Masked text, ids main already knows, a folder's
  * display name, times and mark offsets only: never a path, a transcript or raw text. `kind` tells `search:batch` from `search:done`.
@@ -1023,7 +1063,7 @@ export interface DurbarApi {
   /** Open an http(s) link in the system browser (anything else is refused in the main process). */
   openExternal?(url: string): Promise<{ ok: boolean }>;
   /** Change the permission mode of agent `id` now (applies to the next request). `clearGrants`: forget "Approve for this session"; `approvePending`: approve what is waiting. */
-  setPermMode?(id: string, mode: PermMode, opts?: { clearGrants?: boolean; approvePending?: boolean }): Promise<{ ok: boolean; error?: string; mode?: PermMode; pending?: number }>;
+  setPermMode?(id: string, mode: PermMode, opts?: { clearGrants?: boolean; approvePending?: boolean; assisted?: boolean }): Promise<{ ok: boolean; error?: string; mode?: PermMode; pending?: number; assisted?: boolean }>;
   /** Spec 087 FR-007a/FR-007c: *Continue without the OS sandbox* for this session (`always`: on this computer, where offered). Nothing is sent. */
   sandboxContinue?(id: string, opts?: { always?: boolean }): Promise<{ ok: boolean; error?: string; alwaysSaved?: false }>;
   /** Spec 087 FR-012: per ready agent app, whether its OS sandbox can run here (Settings > Agent apps). */
@@ -1151,6 +1191,15 @@ export interface DurbarApi {
   /** Spec 081 FR-016: whether Settings > Agent apps is on screen (then the card is the announcement and no toast is shown). */
   harnessVisible?(on: boolean): Promise<boolean>;
   setCheckUpdatesAtStart?(on: boolean): Promise<{ ok: boolean; checkUpdatesAtStart?: boolean }>;
+  /* Spec 118 T014 (FR-024, FR-462..FR-464): Durbar's own update check. Version strings, one boolean or nothing: main decides every URL and source. */
+  selfUpdateGet?(): Promise<SelfUpdateWindowView>;
+  selfUpdateCheck?(): Promise<SelfUpdateWindowView>;
+  selfUpdateSetDaily?(on: boolean): Promise<{ ok: boolean; update: SelfUpdateWindowView }>;
+  selfUpdateSnooze?(version: string): Promise<{ ok: boolean; reason?: 'policy-off'; update: SelfUpdateWindowView }>;
+  selfUpdateSkip?(version: string): Promise<{ ok: boolean; reason?: 'policy-off'; update: SelfUpdateWindowView }>;
+  selfUpdateNotes?(): Promise<SelfUpdateWindowNotes>;
+  selfUpdateOpenPage?(version: string): Promise<{ ok: boolean; reason?: 'policy-off' }>;
+  onSelfUpdate?(cb: (v: SelfUpdateWindowView) => void): () => void;
   /** Spec 058 FR-213: *Refresh MCP sign-ins automatically*. */
   setMcpSignInRefresh?(on: boolean): Promise<{ ok: boolean; mcpSignInRefresh?: boolean }>;
   /** Spec 058 FR-227: Settings > Diagnostics (off by default). */
@@ -1328,7 +1377,8 @@ export interface DurbarApi {
   /** `slash` (spec 073 FR-005): the message started with a folder or user entry and its text was sent; the value says where it came from.
    *  `slashNote` (a VS Code prompt file): the settings not applied and the variables left as written. */
   /** `notSent` (spec 058 FR-208): Stop ended the MCP sign-in wait before the message went: nothing was sent. */
-  send(id: string, text: string, attachments: PickedFile[], opts?: { plan?: boolean }): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string; notSent?: boolean }>;
+  /** `typed` + `noteId` (spec 116 T009): the person's own typed message and the id of the memory note preview shown for it; `memoryNote` is the exact text that went in front of it. */
+  send(id: string, text: string, attachments: PickedFile[], opts?: { plan?: boolean; typed?: boolean; noteId?: string }): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string; notSent?: boolean; memoryNote?: string }>;
   /** Spec 073 FR-010: the "/" entries of the agent's app in its folder (folder, user, app). */
   slashCommands?(id: string): Promise<{ ok: boolean; error?: string; entries: SlashCommandInfo[] }>;
   /**
@@ -1348,6 +1398,15 @@ export interface DurbarApi {
   notesExport?(id: string): Promise<NotesExport>;
   /** A folder's notes changed (another chat, another process): refetch the open folder's notes when the fingerprint is its own. */
   onNotesChanged?(cb: (v: { fingerprint: string }) => void): () => void;
+  /** Spec 116 T003: Settings > Office memory. `memoryPick` opens main's own folder dialog and answers a 10-minute token; `memoryApply(token)` re-checks and saves; `memoryStop` clears the setting and touches no file. */
+  memoryStatus?(): Promise<MemoryStatus>;
+  memoryPick?(): Promise<MemoryPicked>;
+  memoryApply?(token: string): Promise<MemoryApplied>;
+  memorySetOn?(on: boolean): Promise<MemoryResult>;
+  memoryStop?(): Promise<MemoryResult>;
+  /** Spec 116 T009: the memory note shown above the composer for a session's first typed message (`{ id, text }`), or `{ ok: true, none: true }`. */
+  memoryNotePreview?(agentId: string): Promise<{ id: string; text: string } | { ok: boolean; none?: true }>;
+  onMemoryChanged?(cb: (v: MemoryStatus) => void): () => void;
   /**
    * Spec 111 T007 (FR-010, FR-023, FR-100): the person's team templates, window only; main checks every argument and keeps `memberId` and `briefFrom` itself.
    * `teamsPut`: no `id` creates (always `own`, no `memberId` or `briefFrom` allowed), an `id` updates (a member keeps its brief mark by `memberId`).

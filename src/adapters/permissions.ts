@@ -35,9 +35,19 @@ export interface PermissionLike {
   cardSummary?: string;
   /** Spec 087 FR-021: the card's own line about the OS sandbox (see `PermissionInfo.sandboxNote`). */
   sandboxNote?: string;
+  /**
+   * Spec 003 FR-124: the agent app's own reviewer recommends approving this request. Set only by an adapter, only with its switch on, a
+   * verdict of exactly `approve`, no managed-human marker and no lookalike finding (or failed check). The broker approves it once, and only
+   * where Ask first would otherwise show a card.
+   */
+  appReview?: 'approve';
+  /** Spec 003 FR-130: why the reviewer did not approve it (`PermissionInfo.review`), for the pending card only. */
+  appReviewNote?: 'declined' | 'never' | 'undecided';
 }
 
-export type Decision = { kind: 'approve-once' } | { kind: 'reject'; feedback: string };
+/** `by: 'app-review'` (spec 003 FR-125): approved once on the agent app's reviewer's recommendation, so the adapter can say who decided. */
+export type Decision = { kind: 'approve-once'; by?: 'app-review' } | { kind: 'reject'; feedback: string };
+const REVIEW_NOTES: ReadonlySet<unknown> = new Set(['declined', 'never', 'undecided']);
 
 /** Short human summary of a permission request (for the needs-permission card). */
 export function summarize(req: PermissionLike): string {
@@ -171,39 +181,99 @@ export interface PathCheckOptions {
   caseInsensitive?: boolean;
 }
 
-/** Real path of `p`; when it does not exist yet, the real path of its nearest existing ancestor plus the rest. */
-function realOrNearest(p: string, o: Required<Pick<PathCheckOptions, 'flavor' | 'realpath'>>): string {
+/**
+ * The default resolver of the path check (spec 003 FR-319): native, so the long Windows form. A missing path throws as before (the caller
+ * walks up); any other native failure (some Windows volumes: RAM disks, FUSE and network drives) falls back to the JS resolver, which
+ * follows links, so a link pointing outside is never left unresolved and read as inside.
+ */
+export function brokerRealpath(x: string): string {
+  try {
+    return fs.realpathSync.native(x);
+  } catch (e) {
+    const code = (e as NodeJS.ErrnoException | undefined)?.code;
+    if (code === 'ENOENT' || code === 'ENOTDIR') throw e;
+    // the JS resolver reads a path differently from the OS: it is the fallback on Windows only, elsewhere the path counts as outside (spec 003 FR-320)
+    if (process.platform !== 'win32') throw e;
+    return fs.realpathSync(x);
+  }
+}
+
+const MAX_WALK = 64;
+const MAX_LINKS = 40;
+
+/** Join without collapsing anything: the OS resolves the path itself (spec 003 FR-320). */
+function rawJoin(base: string, p: string, pm: PathCheckOptions['flavor'] & object): string {
+  // Windows: a path with no drive (`\tmp\a`, `C:a`) belongs to the drive or folder of `base`; the OS reads it as text, so resolving it here loses nothing
+  if (pm.sep === '\\' && !/^[\\/]{2}/.test(p) && (/^[\\/]/.test(p) || /^[A-Za-z]:(?![\\/])/.test(p))) return pm.resolve(base, p);
+  return pm.isAbsolute(p) ? p : base.replace(/[\\/]+$/, '') + pm.sep + p;
+}
+
+const codeOf = (e: unknown): string | undefined => (e as NodeJS.ErrnoException | undefined)?.code;
+const isMissing = (e: unknown): boolean => codeOf(e) === 'ENOENT' || codeOf(e) === 'ENOTDIR';
+
+/**
+ * Real path of `p`, or `undefined` when it cannot be resolved (the caller counts that as outside, fail closed; spec 003 FR-320).
+ * Only a missing tail under a resolved folder stays inside; anything else that cannot be resolved is `undefined`.
+ */
+function realOrNearest(p: string, o: Required<Pick<PathCheckOptions, 'flavor' | 'realpath'>>): string | undefined {
   const pm = o.flavor;
   let cur = p;
-  const rest: string[] = [];
-  for (let i = 0; i < 64; i++) {
+  let rest: string[] = [];
+  let links = 0;
+  let steps = 0;
+  for (;;) {
     try {
       const real = o.realpath(cur);
-      return rest.length ? pm.resolve(real, ...rest.reverse()) : real;
-    } catch {
-      const up = pm.dirname(cur);
-      if (up === cur) break;
-      rest.push(cur.slice(up.length).replace(/^[\\/]+/, ''));
-      cur = up;
+      if (rest.includes('..')) return undefined; // a remaining path that would climb back is outside (spec 003 FR-320)
+      return pm.resolve(real, ...rest);
+    } catch (e) {
+      if (!isMissing(e)) return undefined;
     }
+    const up = pm.dirname(cur);
+    let target: string | undefined;
+    // a trailing separator makes the OS follow the link: look at the link itself (a bare root stays as it is)
+    const sepEnd = pm.sep === '\\' ? /[\\/]+$/ : /\/+$/;
+    const bare = cur.replace(sepEnd, '');
+    const linkPath = bare === '' || /^[A-Za-z]:$/.test(bare) ? cur : bare;
+    try {
+      if (fs.lstatSync(linkPath).isSymbolicLink()) {
+        if (++links > MAX_LINKS) return undefined;
+        const t = fs.readlinkSync(linkPath);
+        target = pm.isAbsolute(t) ? t : pm.dirname(linkPath).replace(sepEnd, '') + pm.sep + t;
+      }
+    } catch (e) {
+      if (!isMissing(e)) return undefined;
+    }
+    if (target !== undefined) {
+      cur = target;
+      steps = 0;
+      continue;
+    }
+    if (up === cur || ++steps > MAX_WALK) return undefined;
+    rest = [cur.slice(up.length).replace(pm.sep === '\\' ? /^[\\/]+/ : /^\/+/, ''), ...rest];
+    cur = up;
   }
-  return p;
 }
 
 /**
- * Is `p` inside one of `roots`? Relative paths resolve against the first root; `..` is collapsed and symlinks are resolved
- * (a link inside a root that points outside counts as outside). A missing or empty path is outside.
+ * Is `p` inside one of `roots`? Relative paths resolve against the first root; symlinks are resolved
+ * (a link inside a root that points outside counts as outside). A missing or empty path, or one whose real location cannot be resolved, is outside.
  */
 export function isInsideRoots(p: string | undefined, roots: readonly string[], opts: PathCheckOptions = {}): boolean {
   if (!p || !roots.length) return false;
   const flavor = opts.flavor ?? path;
-  const realpath = opts.realpath ?? ((x: string) => fs.realpathSync(x));
+  // Native, not the JS `fs.realpathSync`: it keeps Windows 8.3 short names (`RUNNER~1`), while the roots built elsewhere (`addkey`, `memoryops`, Codex, `main`) are the long form (spec 003 FR-319). The path and every root go through this one function.
+  const realpath = opts.realpath ?? brokerRealpath;
   const ci = opts.caseInsensitive ?? process.platform === 'win32';
   const o = { flavor, realpath };
   const norm = (x: string): string => (ci ? x.toLowerCase() : x);
-  const target = norm(realOrNearest(flavor.resolve(roots[0], p), o));
+  const real = realOrNearest(rawJoin(flavor.resolve(roots[0]), p, flavor), o);
+  if (real === undefined) return false;
+  const target = norm(real);
   return roots.some((r) => {
-    const root = norm(realOrNearest(flavor.resolve(r), o));
+    const resolved = realOrNearest(rawJoin(flavor.resolve('.'), r, flavor), o);
+    if (resolved === undefined) return false;
+    const root = norm(resolved);
     const rel = flavor.relative(root, target);
     return rel === '' || (rel !== '..' && !rel.startsWith('..' + flavor.sep) && !flavor.isAbsolute(rel));
   });
@@ -325,13 +395,25 @@ export class PermissionBroker {
   private mode: BrokerMode;
   /** Files the user attached in this session: reading them is the user's own request. */
   private extraRoots: string[] = [];
+  /** Spec 116 FR-020: the office memory folder, read-only: reads inside it are allowed with the reason `in-memory`; never consulted for a write. */
+  private memoryRoots: string[] = [];
   constructor(private readonly opts: BrokerOptions) {
     this.mode = opts.mode ?? (opts.allow ? 'allow' : opts.ask ? 'ask' : 'read-only');
   }
 
   /** The user attached these files to a message: the runtime may read them even when they are outside the roots. */
-  allowReadPaths(paths: readonly string[]): void {
-    for (const p of paths) if (p && !this.extraRoots.includes(p)) this.extraRoots.push(p);
+  allowReadPaths(paths: readonly string[], reason: 'attachment' | 'in-memory' = 'attachment'): void {
+    const list = reason === 'in-memory' ? this.memoryRoots : this.extraRoots;
+    for (const p of paths) {
+      if (typeof p !== 'string' || !p) continue;
+      if (reason === 'in-memory' && !path.isAbsolute(p) && !path.win32.isAbsolute(p)) continue; // a memory root is a real, absolute path
+      if (!list.includes(p)) list.push(p);
+    }
+  }
+
+  /** The memory read roots this broker accepted (absolute, deduped); Claude Code's hook reads the same list. */
+  memoryReadRoots(): string[] {
+    return [...this.memoryRoots];
   }
 
   /** Spec 003 FR-099: why a read that needs no question was allowed, from what the broker itself checked (undefined = nothing to claim). */
@@ -340,13 +422,14 @@ export class PermissionBroker {
     const roots = this.opts.roots;
     if (roots && roots.length && isInsideRoots(req.path, roots, this.opts.pathCheck)) return { kind: 'in-folder' };
     if (this.extraRoots.length && isInsideRoots(req.path, this.extraRoots, this.opts.pathCheck)) return { kind: 'attachment' };
+    if (this.memoryRoots.length && isInsideRoots(req.path, this.memoryRoots, this.opts.pathCheck)) return { kind: 'in-memory' };
     return undefined;
   }
 
   private readIsOutside(req: PermissionLike): boolean {
     const roots = this.opts.roots;
     if (!roots || !roots.length) return false;
-    return !isInsideRoots(req.path, [...roots, ...this.extraRoots], this.opts.pathCheck);
+    return !isInsideRoots(req.path, [...roots, ...this.extraRoots, ...this.memoryRoots], this.opts.pathCheck);
   }
 
   getMode(): BrokerMode {
@@ -453,7 +536,15 @@ export class PermissionBroker {
       this.opts.emit({ type: 'resolved', permission: { ...base, state: 'approved', via: 'session', allowedBy: { kind: 'session-grant', key: keys[0], label, keys: keys.slice(0, ALLOWED_BY_KEYS_MAX), ...(tooMany ? { noUndo: true } : {}), ...(keys.length > ALLOWED_BY_KEYS_MAX ? { more: keys.length - ALLOWED_BY_KEYS_MAX } : {}) } } });
       return this.approveWrite(req);
     }
-    const info: PermissionInfo = { ...base, state: 'pending', ...(typeof req.diff === 'string' && req.diff ? { diff: req.diff } : {}), ...(typeof req.sandboxNote === 'string' && req.sandboxNote ? { sandboxNote: req.sandboxNote.slice(0, 300) } : {}) }; // spec 052 FR-063: the diff rides on the pending request only; spec 087 FR-021: so does the sandbox line
+    // spec 003 FR-124: only now, where Ask first would show a card, may the app's reviewer approve, once: nothing is remembered, the write
+    // guard still runs, and a read outside the session's folders always gets its card (C5)
+    if (req.appReview === 'approve' && !outsideRead) {
+      this.opts.emit({ type: 'auto', permission: { requestId, kind, summary, state: 'approved', via: 'app-review', allowedBy: { kind: 'app', source: 'classifier' } } });
+      const d = await this.approveWrite(req);
+      return d.kind === 'approve-once' ? { kind: 'approve-once', by: 'app-review' } : d;
+    }
+    const review = REVIEW_NOTES.has(req.appReviewNote) ? { review: req.appReviewNote } : {};
+    const info: PermissionInfo = { ...base, state: 'pending', ...(typeof req.diff === 'string' && req.diff ? { diff: req.diff } : {}), ...(typeof req.sandboxNote === 'string' && req.sandboxNote ? { sandboxNote: req.sandboxNote.slice(0, 300) } : {}), ...review }; // spec 052 FR-063: the diff rides on the pending request only; spec 087 FR-021: so does the sandbox line; spec 003 FR-130: so does the reviewer's closed word
     this.opts.emit({ type: 'pending', permission: info });
     const r = await new Promise<Answer>((resolve) => this.pending.set(requestId, { info, resolve }));
     this.pending.delete(requestId);

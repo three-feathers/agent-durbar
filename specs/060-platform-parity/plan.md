@@ -10,3 +10,5 @@ Order (Q6, recommended); each step is its own PR with tests, docs and screenshot
 6. **Tests per OS** (FR-008). The unit tests above run on all three runners in `ci.yml` already; a manual workflow runs the real install and detection on clean runners (Q5).
 
 Constitution: III (no shell strings, a fixed host list, the user confirms), VI (one code path per OS, tested on all three), VIII (each check recorded as `real:` or `read:`).
+
+Atomic write (FR-482, #1620, 2026-11-29): `src/main/atomicwrite.ts` takes an `AtomicIo` (create-new-and-flush, rename, remove, folder flush, platform, pause), so each store keeps its own fs test double; `nodeAtomicIo(fs, platform, pause)` is the real one. Reused, not new: the team store's retry, schedules' temp-file write and the `pauseSync` idiom move into it (FR-031). One commit per store (T626-T632); constitution I (no secrets logged) and III (no shell, no user-built path) hold by construction.

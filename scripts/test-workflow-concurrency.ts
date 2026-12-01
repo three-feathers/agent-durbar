@@ -42,7 +42,7 @@ const files = fs.readdirSync(DIR).filter((f) => /\.ya?ml$/.test(f)).sort();
 const read = (f: string): string => fs.readFileSync(path.join(DIR, f), 'utf8').replace(/\r\n/g, '\n');
 const prFiles = files.filter((f) => prTriggered(read(f)));
 assert.ok(prFiles.length >= 8, `the guard sees the pull_request workflows (found ${prFiles.length})`);
-for (const never of ['e2e-real.yml', 'mcp-oauth-real.yml']) assert.ok(!prFiles.includes(never), `${never} says "never on pull_request" in a comment only: not a trigger`);
+for (const never of ['e2e-real.yml', 'mcp-oauth-real.yml', 'sandbox-probe-windows-dry-run.yml']) assert.ok(!prFiles.includes(never), `${never} says "never on pull_request" in a comment only: not a trigger`);
 for (const f of prFiles) assert.deepStrictEqual(concurrencyProblems(read(f)), [], `${f}: PR-triggered workflow needs a PR-number concurrency group that cancels on pull_request`);
 
 // mutants on ui-platforms.yml: each must be seen

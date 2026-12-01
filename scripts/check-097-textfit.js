@@ -15,12 +15,16 @@
  *   - (#2014) (Flat) the Postbox tile has no visible name ("Postbox" or the theme's word) at its minimum width, or the name is cut;
  *   - (#2018, #2041) (Flat) a place name in the lobby row cut while another tile has free width, or a people chip of fewer than 3 letters (whole names shorter than that excepted);
  *   - a text under 10.5 px in what it reads, or the office scrolls.
- * Mutants (edit the file, `npm run build`, run, `git checkout -- <file>`; each must fail its assert):
+ * Page mutants (TEXTFIT_MUTANT=<name>, a style added to the loaded page: no file is patched, so no CRLF case; each must die at its own assert text, and the run fails loudly when the mutant
+ * finds nothing to cut): `bank` squeezes the Bank's name to 40 px              -> "the Bank's name is whole, or not drawn" (#2229)
+ *                         `tok`  squeezes every card's token count to 14 px     -> "a card's token count is whole, or not drawn" (#2229)
+ * Source mutants (edit the file, `npm run build`, run, `git checkout -- <file>`; each must fail its assert):
  *   cutchild   in app.js nameCut() drop the two `.rn-h`/`.rn-t` lines          -> "a cut name hides its path" (Flat 1440x900)
  *   chipcut    in realoffice.js stagger() drop the `c.dataset.full` restore in the last-resort branch -> "name chips are whole"
  *   nofigure   in realoffice-layout.ts roLobby() put back `chipY = Lb - CHIP_H` for a visitor without a figure   -> "name chips stay clear of the frame line"
  *   nokey      in realoffice.js fitSigns() take `'|' + sg._sc.textContent` out of the key   -> "a sign whose counts grew is measured again" (photo 1440x900)
  *   postnamed  in places.js set POST_NAMED back to 240                       -> "the Postbox tile shows its name"
+ *   bossgive   in places.js lobbyFit make the Boss's give below bossMin 0 (`Math.min(Math.ceil(Number(extra)),w.boss-bossGive(I,bossHead))` -> `0`; the Boss gives nothing below three entries)   -> "a place name in the lobby row is whole at 1280x800 and 1440x900" (Flat, Retro Pixel, 1280x800; in a wider font such as DejaVu Sans also "Software library"). Apply with a script that fails when the text is not found (CRLF: match without the line end)
  *   noshare    in places.js lobbyShare() return null at its top                -> "a place name is whole while the row has room" (Flat, both sizes)
  *   twoletters in places.js shortName() cut to 2 (`cutText(name,2,`)            -> "a people chip shows 3 letters or the whole name"
  */
@@ -31,7 +35,9 @@ const assert = require('assert');
 const { helpers, jsLiteral } = require('./driver-helpers');
 
 const SIZES = [[1440, 900], [1280, 800]];
-const WORLDS = [['flat', null], ['photo', {}], ['cave', { worldflags: 'cave', world: 'cave' }], ['retro', { worldflags: 'retro', world: 'retro' }]];
+const MUTANT = process.env.TEXTFIT_MUTANT || '';
+const MUTANT_CSS = { bank: '#stage .place.bank .pn{max-width:40px!important;overflow:hidden!important;text-overflow:ellipsis!important}', tok: '#stage .desk .use .tok{max-width:14px!important;display:inline-block!important;overflow:hidden!important;text-overflow:ellipsis!important}' };
+const WORLDS = [['flat', null], ['flat-retro', null, { theme: 'retro' }], ['photo', {}], ['cave', { worldflags: 'cave', world: 'cave' }], ['retro', { worldflags: 'retro', world: 'retro' }]];
 
 /* in the page: a text is cut when its text is wider than its box, even by a fraction of a pixel (the browser then draws an ellipsis; scrollWidth is a whole number and misses it) */
 const CUT = (e) => { if (e.scrollWidth > e.clientWidth + 0.5) return true; const cs = getComputedStyle(e), r = document.createRange(); r.selectNodeContents(e); return r.getBoundingClientRect().width > e.getBoundingClientRect().width - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight) + 0.01; };
@@ -50,13 +56,20 @@ module.exports = async (ctx) => {
   const { js } = H;
   const problems = [];
   const bad = (m) => { problems.push(m); console.log('[textfit] FAIL', m); };
-  for (const [w, h] of SIZES) for (const [world, wq] of WORLDS) {
+  for (const [w, h] of SIZES) for (const [world, wq, theme] of WORLDS) {
     const tag = `${world} ${w}x${h}`;
-    if (wq === null) await H.load({ w, h, query: { officeview: undefined } });
+    if (wq === null) await H.load({ w, h, query: { officeview: undefined, ...(theme || {}) }, ...(theme ? { ready: `document.querySelectorAll('#stage .desk').length>=10&&document.documentElement.dataset.ui==='retro'`, readyMs: 30000 } : {}) });
     else {
       await H.load({ w, h, query: { officeview: 'real', ...wq }, ready: `!!document.querySelector('#stage .ro .ro-plate')&&document.getElementById('stage').dataset.d==='real'`, readyMs: 30000, settle: false });
       assert.ok(await H.until(`[...document.querySelectorAll('#stage .ro img')].every(i=>i.complete)`, 15000), `${tag}: the pictures load`);
       await ctx.sleep(1200); /* the lobby's chips are placed after the pictures */
+    }
+    if (MUTANT && wq === null) {
+      const css = MUTANT_CSS[MUTANT];
+      assert.ok(css, `known TEXTFIT_MUTANT: ${MUTANT}`);
+      await js(`(()=>{const s=document.createElement('style');s.id='tfMutant';s.textContent=${jsLiteral(css)};document.head.appendChild(s);return 1})()`);
+      await ctx.sleep(300);
+      assert.ok(await js(`getComputedStyle(document.querySelector(${jsLiteral(MUTANT === 'bank' ? '#stage .place.bank .pn' : '#stage .desk .use .tok')})||document.body).maxWidth!=='none'`), `TEXTFIT_MUTANT=${MUTANT} applied to nothing (a no-op mutant proves nothing)`);
     }
     const heads = await js(`(()=>{const CUT=${CUT},HEADS=${HEADS};return (${wq === null ? FLAT_HEADS : SIGNS})();})()`);
     assert.ok(heads.length >= 4, `${tag}: room headers are drawn (${heads.length})`);
@@ -66,18 +79,25 @@ module.exports = async (ctx) => {
       if (hd.font < 10.5) bad(`${tag}: head text under 10.5 px: ${hd.font}`);
     }
     if (wq === null) {
+      /* (#2229) a card's token count is whole or not drawn: a card with a warning mark in its pill (a wide pill) showed "3…" while the line as a whole fitted */
+      const toks = await js(`(()=>{const r=document.createRange();return [...document.querySelectorAll('#stage .desk .use .tok')].filter(t=>t.getClientRects().length&&t.textContent).map(t=>{r.selectNodeContents(t);return {id:t.closest('.desk').dataset.id,text:t.textContent,cut:t.scrollWidth>t.clientWidth+0.5||r.getBoundingClientRect().width>t.getBoundingClientRect().width+0.05,pill:t.closest('.desk').querySelector('.pill').textContent.trim()}})})()`);
+      for (const t of toks) if (t.cut) bad(`${tag}: a card's token count is whole, or not drawn: "${t.text}" on ${t.id} (pill "${t.pill}") is cut (#2229)`);
+      if (w === 1440) assert.ok(await js(`[...document.querySelectorAll('#stage .desk .pill')].some(p=>p.textContent.includes('\u26a0'))`), `${tag}: a card with a warning mark is drawn (the case of #2229)`);
       const pb = await js(`(()=>{const p=document.querySelector('#stage .place.postbox'),n=p&&p.querySelector('.pn');return {named:!!n&&n.getClientRects().length>0,cut:!!n&&n.scrollWidth>n.clientWidth+0.5,w:p?p.getBoundingClientRect().width:0}})()`);
       if (!pb.named || pb.cut) bad(`${tag}: the Postbox tile shows its name, whole: ${JSON.stringify(pb)} (#2014)`);
       /* (#2018, #2041) the row of places shares its width by need: a place name is whole while the row has free width (a tile whose content leaves 8 px or more of its width unused),
          and a people chip never reads as fewer than 3 letters plus the ellipsis unless the whole name is shorter; the whole name is in the chip's title and label */
       const row = await js(`(()=>{const R=[...document.querySelectorAll('#stage .lobby .place:not(.postbox)')].filter(p=>p.getClientRects().length).map(p=>{const n=p.querySelector('.pn'),pb=p.getBoundingClientRect(),cs=getComputedStyle(p),inner=pb.width-parseFloat(cs.paddingLeft)-parseFloat(cs.paddingRight)-2,used=n?[...p.querySelectorAll('.plh>*')].reduce((t,e)=>t+e.getBoundingClientRect().width,0)+7*(p.querySelectorAll('.plh>*').length-1):0,fs=n?parseFloat(getComputedStyle(n).fontSize):99;
         const r=document.createRange();if(n)r.selectNodeContents(n);
-        return {id:p.dataset.place,full:n?n.textContent:'',cut:!!n&&(n.scrollWidth>n.clientWidth||r.getBoundingClientRect().width>n.getBoundingClientRect().width+0.05),slack:p.dataset.place==='boss'||p.classList.contains('postbox')?0:inner-used,font:fs,
+        const bw=p.querySelector('.bw');return {id:p.dataset.place,full:n?n.textContent:'',waitCut:!!bw&&bw.scrollWidth>bw.clientWidth+0.5,cut:!!n&&(n.scrollWidth>n.clientWidth||r.getBoundingClientRect().width>n.getBoundingClientRect().width+0.05),slack:p.dataset.place==='boss'||p.classList.contains('postbox')?0:inner-used,font:fs,
           chips:[...p.querySelectorAll('.pv:not(.pv-more)')].map(c=>{const t=c.querySelector('.pv-n');return {shown:t?t.textContent:'',cut:!!t&&t.scrollWidth>t.clientWidth+0.5,title:c.title||'',label:c.getAttribute('aria-label')||c.title||''}})};});
         const bo=document.querySelector('#stage .lobby .place.boss'),iw=parseFloat(((document.querySelector('#stage .lobby')||{}).style||{}).getPropertyValue('--iw'))||54;
-        return {tiles:R,bossGive:bo?Math.floor(bo.getBoundingClientRect().width)-window.DurbarPlaces.bossMin(iw):0,slackMax:Math.max(0,...R.filter(t=>!t.chips.length&&!/^(boss|coffee|bank)$/.test(t.id)).map(t=>t.slack))}})()`);
+        return {tiles:R,bossW:bo?Math.floor(bo.getBoundingClientRect().width):0,bossGive:bo?Math.floor(bo.getBoundingClientRect().width)-window.DurbarPlaces.bossMin(iw):0,slackMax:Math.max(0,...R.filter(t=>!t.chips.length&&!/^(boss|coffee|bank)$/.test(t.id)).map(t=>t.slack))}})()`);
       for (const t of row.tiles) {
+        if (t.id === 'bank' && t.cut) bad(`${tag}: the Bank's name is whole, or not drawn: "${t.full}" is cut (#2229)`);
         if (t.font < 10.5) bad(`${tag}: lobby text under 10.5 px: ${t.font}`);
+        if (t.cut && t.id !== 'bank' && w >= 1280) bad(`${tag}: a place name in the lobby row is whole at 1280x800 and 1440x900 with 15 agents: "${t.full}" is cut (the Boss is ${row.bossGive} px above its three-entry minimum, ${row.bossW} px wide; #2233)`);
+        if (t.id === 'boss' && t.waitCut) bad(`${tag}: the Boss's wait and name are whole: its wait is cut (#2233)`);
         if (t.cut && row.bossGive >= 1) bad(`${tag}: a place name is whole while the Boss tile can still give: "${t.full}" is cut and the Boss is ${row.bossGive} px above its minimum (#2078)`);
         if (t.cut && row.slackMax >= 8) bad(`${tag}: a place name is whole while the row has room: "${t.full}" is cut and a tile beside it has ${row.slackMax.toFixed(0)} px unused (#2018, #2041)`);
         for (const c of t.chips) {

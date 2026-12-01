@@ -95,6 +95,7 @@
  "test:floors": 1.5,
  "test:folders": 1.4,
  "test:foldersetup": 4.3,
+ "test:gitretry": 4.0,
  "test:gitstatus": 6.3,
  "test:globals": 0.1,
  "test:grantlabel": 0.1,

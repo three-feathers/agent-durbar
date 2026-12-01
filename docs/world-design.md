@@ -126,7 +126,7 @@ Spec 097 FR-178 and after hold the budgets. In short:
 
 ## Chrome around the room
 
-A world's chat, lift and cards take the world's look in CSS tokens (the arcade: square corners, 2 to 3 px edges, hard shadows, mono capitals, stepped motion), not new pictures. `test:momentsregistry` fails when one of the arcade's rules leaves the arcade's `world.css`. A surface no world has (a floor display on a ride, a building preview) is not a gap of one world (spec 102, 2026-11-19, #1892).
+A world's chat, lift and cards take the world's look in CSS tokens (the arcade: square corners, 2 to 3 px edges, hard shadows, mono capitals, stepped motion), not new pictures. `test:momentsregistry` fails when one of the arcade's rules leaves the arcade's `world.css`. The floor display and the All button's building preview are text and CSS in the page's tokens, the same in every world (spec 097 FR-483, FR-484, 2026-11-29, #1892); a drawn building per world is new art and waits for the owner's written yes.
 
 ## Review a world like this
 

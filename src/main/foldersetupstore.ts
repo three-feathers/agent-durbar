@@ -4,6 +4,7 @@
  * so it is neither accepted nor declined: pending, never applied until the person answers again. No Electron import (testable).
  */
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import type { FolderSetupDecision } from '../shared/foldersetup';
 
@@ -36,9 +37,7 @@ export class FolderSetupStore {
 
   private save(): void {
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
-    const tmp = this.file + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify({ version: 1, folders: this.data }, null, 1), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    atomicWriteSync(this.file, JSON.stringify({ version: 1, folders: this.data }, null, 1)); // spec 060 FR-482
   }
 
   get(key: string): Entry {

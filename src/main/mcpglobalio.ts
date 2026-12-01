@@ -7,12 +7,15 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteSync, nodeAtomicIo, unlinkFile } from './atomicwrite';
+import type { AtomicIo } from './atomicwrite';
 import { NAME_RE, claudeOAuthOf, validateInput } from '../shared/mcp';
 import type { McpServerSpec } from '../shared/mcp';
 import type { GlobalApp, GlobalApplyItem, GlobalDiff, GlobalDiffItem, GlobalApplyResult, GlobalAppState, GlobalPreview, GlobalPreviewItem, GlobalSecretMode, GlobalState } from '../shared/api';
 import { addToText, APP_LABEL, differences, uncopyable, GLOBAL_APPS, neededVars, neutralFrom, offOf, previewText, readGlobal, removeFromText, textHash } from './mcpglobal';
 import type { GlobalInput } from './mcpglobal';
 import type { GlobalFile } from './mcpglobal';
+import { setOwn } from '../shared/guards';
 
 const MAX_BYTES = 8 * 1024 * 1024; // ~/.claude.json also keeps Claude Code's project state and can be a few MiB
 export const TOKEN_MS = 5 * 60 * 1000;
@@ -100,12 +103,22 @@ export function writeTarget(file: string): string | undefined {
  */
 export const ownerOnlyMode = (mode: number | undefined): number => (mode === undefined ? 0o600 : mode & 0o700 || 0o600);
 
+/** Spec 058 FR-492: the fixed temp name older Durbar versions used; a leftover of theirs is removed when it is a file or link untouched for this long (a live writer holds it for milliseconds). */
+export const OLD_TMP_STALE_MS = 60_000;
+export function sweepOldTemp(file: string, nowMs: number = Date.now(), platform: NodeJS.Platform = process.platform, io: Parameters<typeof unlinkFile>[0] = fs): void {
+  const old = `${file}.durbar-tmp`;
+  try {
+    const st = fs.lstatSync(old);
+    if ((st.isFile() || st.isSymbolicLink()) && nowMs - st.mtimeMs > OLD_TMP_STALE_MS) unlinkFile(io, platform, old); // unlink, never rmSync: a folder swapped in after the check must not be emptied; a read-only one (Windows) is cleared once
+  } catch { /* none, or held: kept */ }
+}
+
 /**
- * FR-006: back up (when the file exists), then write through `<file>.durbar-tmp` and a rename. `expect` is the hash of the text that was
+ * FR-006: back up (when the file exists), then write through a temp file of its own (`<file>.<pid>.<hex>.tmp`, spec 058 FR-492) and a rename. `expect` is the hash of the text that was
  * reviewed: a file that changed since is not written (checked before the backup and again right before the rename). Returns the
  * backup's file name.
  */
-export function backupAndWrite(link: string, text: string, expect: string, now: number): { ok: true; backup?: string } | { ok: false; error: string } {
+export function backupAndWrite(link: string, text: string, expect: string, now: number, io: AtomicIo = nodeAtomicIo(fs)): { ok: true; backup?: string } | { ok: false; error: string } {
   // Spec 069 change 2026-10-22 (review on #489): a symlinked file (dotfile managers link ~/.claude.json or ~/.codex/config.toml) is
   // written through the link: backup, temporary file and rename happen next to the real file, and the link stays a link.
   const file = writeTarget(link);
@@ -127,32 +140,22 @@ export function backupAndWrite(link: string, text: string, expect: string, now: 
   } catch {
     return { ok: false, error: 'Could not make a backup, so nothing was written.' };
   }
-  const tmp = `${file}.durbar-tmp`;
-  const drop = (): void => {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* nothing to clean */
-    }
-  };
+  // the shared helper (spec 060 FR-482) writes a temp file of its own for each write (random name: two Durbar instances never share one; the
+  // helper sweeps a dead process's), new (`wx`, the file's own owner-only mode, set exactly) and renames it; right before the rename, narrow
+  // the window in which the agent app itself rewrites the file (Claude Code rewrites ~/.claude.json) between review and rename: the target
+  // as read now must still hash like the target as it was reviewed (`expect`)
+  sweepOldTemp(file);
+  const changed = new Error('changed');
   try {
-    drop(); // a stale temporary file would keep its own mode: always create a new one (`wx`) with the owner-only mode
-    fs.writeFileSync(tmp, text, { mode, flag: 'wx' });
-    if (process.platform !== 'win32') fs.chmodSync(tmp, mode); // the umask may have taken bits away; never adds group or other
-  } catch {
-    drop();
-    return { ok: false, error: 'Could not write the file; it was left as it was.' };
-  }
-  // narrow the window in which the agent app itself rewrites the file (Claude Code rewrites ~/.claude.json) between review and rename
-  const again = readFileSafe(file);
-  if (!again.ok || textHash(again.text) !== expect) {
-    drop();
-    return { ok: false, error: 'The file changed while it was being written. Nothing was written; review again.' };
-  }
-  try {
-    fs.renameSync(tmp, file);
-  } catch {
-    drop();
+    atomicWriteSync(file, text, io, {
+      mode,
+      beforeRename: () => {
+        const again = readFileSafe(file);
+        if (!again.ok || textHash(again.text) !== expect) throw changed;
+      },
+    });
+  } catch (e) {
+    if (e === changed) return { ok: false, error: 'The file changed while it was being written. Nothing was written; review again.' };
     return { ok: false, error: 'Could not write the file; it was left as it was.' };
   }
   pruneBackups(file);
@@ -253,9 +256,15 @@ export class GlobalLists {
     for (const [name, e] of g.values) {
       if (off.has(name)) continue;
       const s = specOf(e, app);
-      if (s) out[name] = s;
+      if (s) setOwn(out, name, s);
     }
     return out;
+  }
+
+  /** Spec 058 FR-489: one entry of an app's list as written (values included, main only; never sent to the window), or undefined. */
+  entryValues(app: GlobalApp, name: string): Record<string, unknown> | undefined {
+    const { parsed: g } = this.parsedOf(app, this.files()[app].file);
+    return g && g.ok ? g.values.get(name) : undefined;
   }
 
   private apps(list: unknown): GlobalApp[] {
