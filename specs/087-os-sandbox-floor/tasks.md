@@ -101,6 +101,7 @@ the OS sandbox can stop it.
   - AC1: as T060 AC1, macOS entry.
 - [ ] T062 Windows: Copilot on a Windows 11 build with ProcessContainer (one prompt), and Claude's *Not sandboxed* note recorded with no prompt. [FR-020, SC-004, K9]
   - AC1: as T060 AC1, Windows entry for Copilot only.
+  - 2026-12-01 (#834): the free Windows part is T671 (dry run on a runner); the prompt itself stays open here.
 - ~~T063 Ask first network prompt shape for Claude (K3)~~ dropped: decision Q2 = network off (2026-10-25). K3 stays a `[KNOWN GAP]` for a later per-host ask.
 - [x] T064 Copilot Ask first approval card line and tooltip sentence after K15 (FR-021a): `COPILOT_SANDBOX_NOTE_COMMAND` on a shell request while the state is `on`, `approvedMayLeave` on the Ask first state, the tooltip sentence. [FR-021a, K15]
   - AC1: tests show the line on a shell card with the floor on, none on a file edit or with the floor off, the state flag only in Ask first, and the tooltip sentence with the not-verified ending; each fails when its code is removed (done 2026-10-25, PR #753).
@@ -217,3 +218,7 @@ Phase 7: T066 is owner-approved and ran 2026-10-28 (verdict A); T067-T071 did no
 - [x] T074 Raise `CLAUDE_SANDBOX_MIN_VERSION` to 2.1.309 (FR-003a): constant, README, spec, plan; boundary test 2.1.308 below, 2.1.309 at, 2.1.312 above, `2.1.309 (Claude Code)` parsed, pre-release below.
 - [x] T075 The Copilot runtime's private `TMPDIR` is made under the short root (`/tmp`, resolved) on macOS and Linux when the OS temp root leaves no room for a Unix socket; Windows unchanged (issue #1173). [FR-024]
   - AC1: `scripts/test-copilot-tmpdir.ts` covers long, short and Windows roots, 0700 and the sweep; a mutant that keeps the OS root fails.
+- [x] T671 The `switch` probe's dry run starts on Windows (`--spend` still refused there) and a manual `windows-latest` workflow runs it, no secret, no prompt (owner OK 2026-12-01, #834). [FR-502]
+  - AC1: `scripts/test-sandbox-floor.ts` forces `win32` through `switchRunAllowed` and `preflightRefusal`; six source mutants die at their own `FR-502` assert text.
+  - AC2: `.github/workflows/sandbox-probe-windows-dry-run.yml` is pinned line by line by `checkProbeWorkflow` in `scripts/test-changelog.js` (the `checkWorkflowLines` allowlist shared with `mcp-oauth-real.yml`): `workflow_dispatch` with no inputs, `contents: read`, no `secrets.`, the three token variables empty, no `--spend` on any line, `persist-credentials: false`, SHA pins; one mutant per property. `scripts/test-workflow-concurrency.ts` lists it as never on `pull_request`. The run itself is the owner's, after the merge (not run here).
+  - AC3 (review of PR #2262): the guards that keep a dry run at 0 prompts (the CI `--spend` refusal, the dry-spawn replace rule, the dry return before any step, the `runStep` guard) have source asserts in `scripts/test-sandbox-floor.ts`, five mutants each dying at their own `zero-prompt` assert text, with Unix and Windows line endings.

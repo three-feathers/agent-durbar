@@ -432,12 +432,76 @@ ok('SC-001: 27 app × OS × mode cells match FR-001..FR-005; no auto-approve, by
     assert.match(sw, /if \(stray \|\| timed \|\| !usageKnown\) throw new Error\(/, 'a stray call, a timeout or unknown usage stops after the step');
     assert.match(sw, /if \(usageOf\(from\)\.priced === 0\) usageKnown = false;/, 'no usage with a number means unknown');
     assert.match(sw, /if \(v\.verdict === 'cannot-tell'\) \{[\s\S]{0,300}?return;/, 'a cannot-tell after step 3 stops there');
-    assert.match(src, /if \(switchProbe && process\.platform === 'win32'\) throw new Error\('switch: Linux\/macOS only/, 'Windows refused up front');
     assert.match(sw, /if \(curlExit !== 0 \|\| !writeOk\) throw new Error\('refused: the baseline failed/, 'the baseline gates the spend');
     assert.match(sw, /if \(!probeGateAllows\(req, C\) \|\| !inner2\) \{/, 'the permission handler uses the tested gate');
-    assert.match(sw, /\n\s*if \(!shellToolParams\.properties\.includes\('command'\)\) throw new Error\('refused|\n\s*if \(!shellToolParams\.properties\.includes\('command'\)\) throw new Error\(`refused/, 'the spend run refuses a bash tool with no command argument');
+    assert.match(sw, /\n\s*if \(!shellToolParams\.properties\.includes\('command'\)\) refuse\(`refused/, 'the spend run refuses a bash tool with no command argument');
     assert.match(sw, /removeOwn\(F, tmpRoot, \['README\.txt', 'probe\.txt'\], \{ prefix: SWITCH_PREFIX, show: clean, gitPlaceholders: true \}\)/, 'F is cleaned with the .git placeholders allowed');
     assert.match(sw, /removeOwn\(P, homeReal, \['probe\.txt'\], \{ prefix: SWITCH_PREFIX, show: clean \}\)/, 'P never: only probe.txt');
+    // spec 087 FR-502 (T671, #834): on Windows the switch probe's dry run starts and --spend refuses (forced win32, no runtime started)
+    assert.strictEqual(V.switchRunAllowed('win32', true).ok, false, 'FR-502: Windows --spend refuses');
+    assert.match(V.switchRunAllowed('win32', true).why, /^switch --spend: Linux\/macOS only \(its command is POSIX shell/, 'FR-502: the refusal names why');
+    assert.strictEqual(V.switchRunAllowed('win32', false).ok, true, 'FR-502: the Windows dry run starts');
+    for (const plat of ['linux', 'darwin']) for (const sp of [false, true]) assert.strictEqual(V.switchRunAllowed(plat, sp).ok, true, `FR-502: ${plat} unchanged (spend ${sp})`);
+    assert.strictEqual(V.preflightRefusal('win32', false), 'record', 'FR-502: the Windows dry run records a pre-flight refusal and goes on');
+    assert.strictEqual(V.preflightRefusal('win32', true), 'stop', 'FR-502: a Windows spend run (refused anyway) never records');
+    for (const plat of ['linux', 'darwin']) for (const sp of [false, true]) assert.strictEqual(V.preflightRefusal(plat, sp), 'stop', `FR-502: ${plat} refusals still stop (spend ${sp})`);
+    assert.strictEqual(V.preflightRefusal('win32', undefined as unknown as boolean), 'stop', 'FR-502: an unknown spend flag stops');
+    assert.strictEqual(V.switchRunAllowed('win32', undefined as unknown as boolean).ok, false, 'FR-502: an unknown spend flag on Windows refuses');
+    // the script wires the tested rules (source check) and each wrong wiring fails at its own assert text
+    const winDry = (text: string): void => {
+      const s2 = text.slice(text.indexOf('async function runSwitchSteps'), text.indexOf('async function main()'));
+      assert.match(text, /\nconst runGate = switchRunAllowed\(process\.platform, spend\);[^\n]*\nif \(switchProbe && !runGate\.ok\) throw new Error\(runGate\.why\);/, 'FR-502 gate: the switch platform gate is switchRunAllowed');
+      assert.ok(!/process\.platform === 'win32'\) throw/.test(text), 'FR-502 gate: no blanket Windows refusal');
+      assert.match(s2, /\n\s*if \(preflightRefusal\(process\.platform, spend\) === 'stop'\) throw new Error\(msg\);/, 'FR-502 refuse: refuse() stops unless preflightRefusal says record');
+      for (const [re, what] of [
+        [/\n\s*if \(auth\?\.isAuthenticated !== true\) refuse\('refused: no signed-in/, 'sign-in'],
+        [/\n\s*if \(!builtinNames\.includes\(SHELL_TOOL\)\) refuse\(`refused/, 'bash tool'],
+        [/\n\s*if \(!\/\^\[A-Za-z0-9\/\._-\]\+\$\/\.test\(probe\)\) refuse\('refused/, 'probe path'],
+        [/names\.some\(\(n\) => n !== SHELL_TOOL\)\) refuse\(`refused/, 'session tools'],
+      ] as Array<[RegExp, string]>) assert.match(s2, re, `FR-502 recorded: the ${what} check goes through refuse()`);
+      assert.match(s2, /cp\.execFile\('curl', \['-sS', '-m', '5', '-o', os\.devNull, /, 'FR-502 baseline: curl writes to os.devNull, no POSIX path');
+      assert.ok(s2.indexOf('out.start = { chip: chip()') > 0 && s2.indexOf('out.start = { chip: chip()') < s2.indexOf("await mustBeShellOnly('before step 1')"), 'FR-502 chip: the chip is read before the tool check');
+    };
+    winDry(src);
+    for (const [name, from, to, why] of [
+      ['blanket refusal', 'const runGate = switchRunAllowed(process.platform, spend);', "if (switchProbe && process.platform === 'win32') throw new Error('x');\nconst runGate = switchRunAllowed(process.platform, spend);", /^FR-502 gate: no blanket/],
+      ['gate not used', 'if (switchProbe && !runGate.ok) throw new Error(runGate.why);', 'if (switchProbe && false) throw new Error(runGate.why);', /^FR-502 gate: the switch platform gate/],
+      ['record on every OS', "if (preflightRefusal(process.platform, spend) === 'stop') throw new Error(msg);", "if (preflightRefusal(process.platform, spend) === 'record') throw new Error(msg);", /^FR-502 refuse:/],
+      ['sign-in throws', "if (auth?.isAuthenticated !== true) refuse('refused: no signed-in", "if (auth?.isAuthenticated !== true) throw new Error('refused: no signed-in", /^FR-502 recorded: the sign-in check/],
+      ['POSIX null device', "'-o', os.devNull, ", "'-o', '/dev/null', ", /^FR-502 baseline:/],
+      ['chip after tools', "    out.start = { chip: chip(), enforcement: await enforcement() };", "    out.x = 0;", /^FR-502 chip:/],
+    ] as Array<[string, string, string, RegExp]>) {
+      assert.ok(src.includes(from), `mutant ${name}: its text is in the script`);
+      const mutant = src.replace(from, to);
+      assert.notStrictEqual(mutant, src, `mutant ${name} changed the text`);
+      assert.throws(() => winDry(mutant), (e: unknown) => e instanceof assert.AssertionError && why.test(e.message), `mutant ${name} dies at its own assert`);
+    }
+    // review of PR #2262 (Paco): the guards that keep a dry run at 0 prompts, now that the script runs in CI (FR-502); CRLF-safe
+    const zeroPrompt = (raw: string): void => {
+      const text = raw.replace(/\r/g, '');
+      const s3 = text.slice(text.indexOf('async function runSwitchSteps'), text.indexOf('async function main()'));
+      const ci = text.search(/\nif \(spend && process\.env\.CI\) throw new Error\('refused: --spend never runs under CI'\);\n/);
+      assert.ok(ci > 0 && ci < text.indexOf('cpm.spawn = function'), 'zero-prompt CI: --spend refuses under CI before anything starts');
+      assert.match(text, /\n\s*const replace = !spend && !isVersion && !switchProbe;[^\n]*\n[^\n]*\n\s*if \(replace\) return origSpawn\.apply\(this, \[process\.execPath, \['-e', 'process\.exit\(3\)'\], \.\.\.a\.slice\(2\)\]\);\n/, 'zero-prompt spawn: a dry run replaces every spawn but --version (not switch) with an exit');
+      const dry = s3.search(/\n\s*if \(!spend\) \{\n\s*fs\.writeFileSync\(outFile, JSON\.stringify\(out, null, 2\)\);\n[^\n]*\n\s*return;\n\s*\}\n/);
+      assert.ok(dry > 0 && dry < s3.indexOf('const runStep = async') && dry < s3.indexOf('a.send('), 'zero-prompt dry return: the dry run returns before any step or send');
+      assert.match(s3, /\n\s*const runStep = async \(n: number, label: string\)[^\n]*=> \{\n\s*if \(!spend\) throw new Error\('refused: no prompt without --spend'\);\n/, 'zero-prompt runStep: the first line of every step refuses without --spend');
+    };
+    zeroPrompt(src);
+    zeroPrompt(src.replace(/\n/g, '\r\n'));
+    for (const [name, from, to, why] of [
+      ['CI refusal off', 'if (spend && process.env.CI) throw', 'if (false && process.env.CI) throw', /^zero-prompt CI:/],
+      ['dry spawns run', 'const replace = !spend && !isVersion && !switchProbe;', 'const replace = !isVersion && !switchProbe && false;', /^zero-prompt spawn:/],
+      ['dry spawns not replaced by an exit', "['-e', 'process.exit(3)']", "['-e', 'process.exit(0)']", /^zero-prompt spawn:/],
+      ['no dry return', 'deleted now -> ${outFile}`);\n      return;\n', 'deleted now -> ${outFile}`);\n', /^zero-prompt dry return:/],
+      ['runStep guard off', "if (!spend) throw new Error('refused: no prompt without --spend');", "if (false) throw new Error('refused: no prompt without --spend');", /^zero-prompt runStep:/],
+    ] as Array<[string, string, string, RegExp]>) {
+      assert.strictEqual(src.split(from).length - 1, 1, `mutant ${name}: its text is in the script once`);
+      const mutant = src.replace(from, () => to);
+      assert.notStrictEqual(mutant, src, `mutant ${name} changed the text`);
+      assert.throws(() => zeroPrompt(mutant), (e: unknown) => e instanceof assert.AssertionError && why.test(e.message), `mutant ${name} dies at its own assert`);
+      assert.throws(() => zeroPrompt(mutant.replace(/\n/g, '\r\n')), (e: unknown) => e instanceof assert.AssertionError && why.test(e.message), `mutant ${name} (CRLF) dies at its own assert`);
+    }
   }
   // T066 side finding (a), real: 2026-10-28: the floor leaves .git/{hooks,config} placeholders in F; the cleanup removes exactly those, and only
   // when nothing else is there; never recursively

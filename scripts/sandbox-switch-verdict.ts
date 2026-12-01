@@ -113,3 +113,22 @@ export function probeCalls(events: ReadonlyArray<{ callId?: unknown; phase?: unk
   }
   return { stray, exactRan, ...(output !== undefined ? { output } : {}) };
 }
+
+/**
+ * Spec 087 FR-502 (issue #834): which runs of the `switch` probe a platform allows. Linux and macOS: the dry run and `--spend`.
+ * Windows: the dry run only, because the probe command C is POSIX shell (review on PR #827) and is never run there; `--spend`
+ * refuses before anything starts.
+ */
+export function switchRunAllowed(platform: string, spend: boolean): { ok: boolean; why: string } {
+  if (platform === 'win32' && spend !== false) return { ok: false, why: 'switch --spend: Linux/macOS only (its command is POSIX shell; review on PR #827); Windows runs the dry run only (spec 087 FR-502)' };
+  return { ok: true, why: platform === 'win32' ? 'Windows: the dry run only' : 'the dry run, and --spend with the owner\'s OK' };
+}
+
+/**
+ * Spec 087 FR-502: what a pre-flight refusal does. It stops the run (`stop`), except in the Windows dry run (`record`): there no
+ * prompt can be sent (no `--spend`), so a missing sign-in, a runtime with no `bash` tool, a path C could not quote or a session
+ * whose tools are not exactly `bash` is written down and the run goes on to start the one session with no prompt and read its chip.
+ */
+export function preflightRefusal(platform: string, spend: boolean): 'stop' | 'record' {
+  return platform === 'win32' && spend === false ? 'record' : 'stop';
+}
