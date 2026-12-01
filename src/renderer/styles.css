@@ -978,7 +978,7 @@ body.panel-open #panel{flex-direction:row}
 .ptab:hover{color:var(--ink)}
 .ptab[aria-selected="true"]{color:var(--ink);border-bottom-color:var(--sage-ink);font-weight:650}
 .panel-in.on-browser #chat{flex:0 0 0;height:0;min-height:0;padding-block:0;overflow:hidden;visibility:hidden}
-.panel-in.on-browser .prev{display:none}
+.panel-in.on-browser .prev,.panel-in.on-browser .subpin{display:none} /* spec 005 FR-504: the pinned sub-agents panel belongs to the Chat tab, like Previous sessions */
 .bpane{flex:1;min-height:0;display:flex;flex-direction:column;background:var(--surface)}
 .bpane[hidden]{display:none}
 .bbar{flex:none;display:flex;align-items:center;gap:6px;padding:8px max(16px,calc((100% - 1240px)/2)) 4px}
@@ -1003,7 +1003,7 @@ body.panel-open #panel{flex-direction:row}
 .bshot{position:absolute;inset:0;width:100%;height:100%;object-fit:fill;pointer-events:none}
 /* spec 080 FR-135 (issue 1691): the big browser fills the chat panel. The rest of the chat is hidden, not removed (a draft, the scroll
    position and the message box's size stay); the notice strips above the panel and this session's answer bars stay in view. */
-body.browser-big #panel>.rail,body.browser-big #panel .panel-in>.ph,body.browser-big #panel #panelTabs,body.browser-big #panel #prev,body.browser-big #panel #notesDrawer,body.browser-big #panel .panel-in>.composer{display:none}
+body.browser-big #panel>.rail,body.browser-big #panel .panel-in>.ph,body.browser-big #panel #panelTabs,body.browser-big #panel #prev,body.browser-big #panel #subPin,body.browser-big #panel #notesDrawer,body.browser-big #panel .panel-in>.composer{display:none}
 body.browser-big #panel .bpane :is(.bstrip,.bbar,.bstat){padding-left:var(--s-4);padding-right:var(--s-4)} /* the bar lines up with the page's edges, not a centred column */
 .bnote[data-kind="dialog"] svg{color:var(--ink-2)}
 .dlg-mark{flex:none;display:inline-flex;align-items:center;justify-content:center;width:16px;height:16px;margin-right:5px;border:1px solid var(--tone-warn-line);border-radius:4px;background:var(--warn-bg);color:var(--amber-ink);font-size:var(--t5-size);font-weight:700;line-height:1}
@@ -1037,8 +1037,8 @@ body.browser-big #panel .bpane :is(.bstrip,.bbar,.bstat){padding-left:var(--s-4)
 /* previous sessions */
 /* spec 006 FR-033 (2026-10-21): a section of its own above the chat. Collapsed it is one slim row (a 28px toggle, 32px with its border):
    the shared chevron, the label, a count pill and a muted breakdown that is cut first; the whole row is the toggle. Open, the lists show under it. */
-.prev{flex:none;border-bottom:1px solid var(--line);background:var(--soft);padding:2px max(16px,calc((100% - 1240px)/2)) 1px}
-.prev[hidden]{display:none}
+.prev,.subpin{flex:none;border-bottom:1px solid var(--line);background:var(--soft);padding:2px max(16px,calc((100% - 1240px)/2)) 1px}
+.prev[hidden],.subpin[hidden]{display:none}
 .prev-bar{display:flex;min-width:0}
 .prev-toggle{display:flex;align-items:center;gap:var(--s-2);flex:1;min-width:0;height:28px;margin:0 -8px;padding:0 8px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--ink);font:inherit;font-size:var(--t4-size);text-align:left;cursor:pointer;white-space:nowrap}
 .prev-toggle:hover{background:var(--surface-2)}
@@ -2365,6 +2365,18 @@ body.strips-yield.strips-open .notice-strip:not(#stripBar):not([hidden]){display
 .mem-note[hidden]{display:none}
 .mem-note-text{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;user-select:text}
 .mem-note-toggle{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+
+
+/* spec 005 FR-504 (issue 1143): the sub-agents panel pinned above the chat log; the bar is the Previous sessions bar's own (.prev, .prev-toggle), a row is a sub-toggle (every world: the chat is one component) */
+.subpin-list{list-style:none;margin:0 0 var(--s-1);padding:0;max-height:132px;overflow-y:auto;display:flex;flex-direction:column}
+.subpin-list[hidden]{display:none}
+.panel-in:has(#notesDrawer:not([hidden])) .subpin{display:none} /* the Notes drawer covers the log and sizes itself from it: the pinned panel gives way while it is open, so the log keeps its height and the drawer never reaches the message box */
+.subpin-list .sub-toggle{width:100%;padding-block:var(--s-1);padding-left:var(--s-5);border-radius:var(--r-sm);color:var(--ink)}
+.subpin-list .sub-toggle:hover{background:var(--surface-2)}
+.subpin-item.running .sub-st::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:var(--s-1);animation:dotp 1.4s infinite}
+.subpin-item.done .sub-st{color:var(--tone-ok-ink);background:var(--tone-ok-bg)}.subpin-item.failed .sub-st{color:var(--red-ink);background:var(--pb-error)}
+@media (prefers-reduced-motion:reduce){.subpin-item.running .sub-st::before{animation:none}}
+html[data-motion-off] .subpin-item.running .sub-st::before{animation:none!important}
 
 
 html[data-flat-look]:not([data-ui]):not([data-world]){
