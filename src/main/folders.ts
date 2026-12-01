@@ -421,6 +421,8 @@ export class FolderStore {
   private floorsDoc: FloorsDoc = floorOps.defaultFloors();
   /** Spec 116 T008: runs after the saved list gained or lost a folder (main: `memoryOps.recheck()`); never throws into the caller. */
   onListChange: (() => void) | undefined;
+  /** How the last `load()` went (spec 114 review): `read` = the file was read and parsed; `missing` = no file (a fresh install); `failed` = a read or parse error, so the floors are the ground floor only and say nothing about the person's floors. */
+  lastLoad: 'read' | 'missing' | 'failed' | undefined;
   constructor(private readonly file: string) {}
   private listChanged(): void { try { this.onListChange?.(); } catch { /* the change already happened */ } }
 
@@ -432,7 +434,19 @@ export class FolderStore {
       this.floorsDoc = parseSavedFloors(text);
       legacy = hasLegacyClosed(text);
       this.orderDoc = parseSavedOrder(text);
-    } catch {
+      // the parsers above are tolerant (a damaged file, a newer version or a changed shape gives no folders and the ground floor): `read` only for a version 1 file whose
+      // `floors` list was kept in full (no entry dropped), so the floors are really the person's (spec 114 review); anything else is `failed` for `lastLoad`'s callers
+      let whole = false;
+      try {
+        const j = JSON.parse(text) as { version?: unknown; floors?: unknown } | null;
+        if (j && typeof j === 'object' && !Array.isArray(j) && j.version === 1 && Array.isArray(j.floors)) {
+          const hasGround = j.floors.some((f) => !!f && typeof f === 'object' && (f as { id?: unknown }).id === floorOps.GROUND);
+          whole = this.floorsDoc.floors.length === j.floors.length + (hasGround ? 0 : 1);
+        }
+      } catch { /* damaged */ }
+      this.lastLoad = whole ? 'read' : 'failed';
+    } catch (e) {
+      this.lastLoad = (e as { code?: unknown } | null)?.code === 'ENOENT' ? 'missing' : 'failed';
       this.folders = [];
       this.orderDoc = emptyOrder();
       this.floorsDoc = floorOps.defaultFloors();

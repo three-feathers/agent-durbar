@@ -167,6 +167,7 @@ export type FloorsResult = { ok: true; state: FloorsState } | { ok: false; error
 export type LimitChoice = { kind: 'add'; credits: number } | { kind: 'set'; credits: number } | { kind: 'unset' } | { kind: 'cancel' };
 
 import type { AboutView } from './about';
+import type { RulesState, RulesPutResult } from './rules';
 import type { AccountView } from './account';
 import type { QuotaMode, QuotaView } from './quota';
 import type { AutoTier, CompactResult, ContextTier, ManagedAutoTier, ModelControl, ModelPricing, ModelSwitchRequest, ModelSwitchResult, PriceClass } from './modelswitch';
@@ -1417,6 +1418,13 @@ export interface DurbarApi {
   teamsDelete?(id: string): Promise<TeamsRemoved>;
   teamsDuplicate?(id: string): Promise<TeamsOne>;
   teamsMarkMine?(templateId: string, memberId: string): Promise<TeamsOne>;
+  /**
+   * Spec 114 T004 (FR-007): general and floor rules, window only. `rulesPut(scope, text)`: `scope` is `general` or a floor id that exists; empty text removes the rules.
+   * `{ ok: false, masked }` means masking would change the text and nothing was written (offer *Use the masked text*); an error names the field and the line, never the text.
+   */
+  rulesGet?(): Promise<RulesState>;
+  rulesPut?(scope: string, text: string): Promise<RulesPutResult>;
+  onRulesChanged?(cb: (v: RulesState) => void): () => void;
   /** Spec 066: answer a proposed plan (window only). */
   resolvePlan?(id: string, requestId: string, answer: { kind: 'approve' | 'reject' | 'revise'; feedback?: string }): Promise<{ ok: boolean; error?: string }>;
   /** Interrupt the current turn only; the agent returns to Ready. */

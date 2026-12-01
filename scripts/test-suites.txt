@@ -138,6 +138,11 @@ test:cichanges
 test:ciossensitive
 test:uievents
 test:ciaptpackages
+test:instructiontext
+test:rulestext
+test:rulesstore
+test:rulesipc
+test:rules-ui
 test:workflowconcurrency
 test:fastlane
 test:pathdirs

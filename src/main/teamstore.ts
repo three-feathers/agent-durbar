@@ -51,7 +51,7 @@ export interface TeamStoreDeps {
 export type StoredTemplate = TeamTemplate & { id: string; origin: 'own' | 'imported'; createdAt: number; updatedAt: number };
 export type StoreResult<T> = ({ ok: true } & T) | { ok: false; errors: string[] };
 
-const realFs: TeamFs = {
+export const realFs: TeamFs = {
   openSync: (f, fl) => nodeFs.openSync(f, fl), fstatSync: (fd) => nodeFs.fstatSync(fd), readSync: (fd, b, o, l, p) => nodeFs.readSync(fd, b, o, l, p), closeSync: (fd) => nodeFs.closeSync(fd),
   mkdirSync: (d, o) => nodeFs.mkdirSync(d, o), lstatSync: (p) => nodeFs.lstatSync(p), writeFileSync: (f, d, o) => nodeFs.writeFileSync(f, d, o),
   renameSync: (a, b) => nodeFs.renameSync(a, b), unlinkSync: (p) => nodeFs.unlinkSync(p), chmodSync: (p, m) => nodeFs.chmodSync(p, m), readdirSync: (d) => nodeFs.readdirSync(d),
