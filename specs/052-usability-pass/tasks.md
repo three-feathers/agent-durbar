@@ -506,3 +506,6 @@
 
 ## 2026-11-25: the other wide dialogs at 320 px (issue #2140 part 1)
 - [x] T599 (delta 2026-11-25 third, issue #2140 part 1) spec 052 FR-471: `scripts/check-052-zoom-dialogs.js` opens the folder setup, Import from VS Code, Trust and global-file review dialogs at 640x700 zoom 2 in both fonts with the same five asserts, plus a list guard; `src/renderer/screens.css` `.mtag` (`max-width:100%;min-width:0;overflow-wrap:anywhere`, the folder setup's file tag stuck out in a wide font); changelog fragment. Part 2 (the page behind a dialog) stays open for the owner
+
+## 2026-12-01: the Needs you dialog at 320 px (issue #2263)
+- [x] T674 (delta 2026-12-01 second, issue #2263) spec 052 FR-471: `src/renderer/styles.css` one `@media (max-width:480px)` block (answer buttons, session label and wait label wrap in the Needs you rows); `scripts/check-052-zoom-dialogs.js` opens the dialog at 640x700 zoom 2 (both fonts) with a list-guard entry, skips elements inside inner scrollers, and has the `ZOOM_MUTANT=needs-nowrap` mutant; pictures `docs/screenshots/052-2263-*.jpg`

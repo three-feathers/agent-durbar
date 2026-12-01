@@ -1848,3 +1848,13 @@ Request (issue #2140 part 2, owner question pending): the 2026-11-25 delta said 
 `[KNOWN GAP]` Windows not run; not measured with a real pointer or a trackpad (a sideways swipe on the clipped office area was not tried). Evidence only: no code, no FR or task.
 
 **Numbers** (`npm run specs:numbers`): none.
+
+## Changes 2026-12-01 (second): the Needs you dialog fits a 320 px page (FR-471 amended, FR-076 related, bug, issue #2263, T674)
+
+Request (issue #2263): at a 320 x 350 CSS px page (a 640x700 window at zoom factor 2, simulator with 15 agents, Flat office) the Needs you dialog's body scrolled sideways (`scrollWidth` 347 against `clientWidth` 231): each row's context line and its Allow / Deny buttons stuck out. `check-052-zoom-dialogs` did not open this dialog (FR-471 says every dialog fits a 320 px page).
+
+- **FR-471 amended** `[IMPLEMENTED]` `sim:` `check-052-zoom-dialogs` the dialog (`#inboxDlg`, class `inbox-dlg`) is opened at 640x700 zoom 2 with every request of the simulator and gets the same asserts as the other wide dialogs (page 320 px wide, dialog inside the window, nothing in the body outside its content box, no sideways body scroll, every footer button whole), in the page's font and in the forced wide monospace font; the list guard now names it. Cause: FR-076's `.ib-ans{flex-wrap:nowrap}` kept Allow, session and Deny on one line, and the wait label is `white-space:nowrap`. Fix (`styles.css`, one `@media (max-width:480px)` block): the answer buttons wrap, a long "Allow ... for this session" label wraps inside its button instead of being cut, and the wait label wraps. FR-076 stands at every wider page: the block does not apply above 480 px (1440x900 and 1280x800 look as before; picture `docs/screenshots/052-2263-1280x800-needsyou.jpg`). The permission card's diff block keeps its own inner scroll; the driver's "sticks out" assert skips elements inside an inner scroller (the scroller itself is asserted).
+- **Tests:** mutant `ZOOM_MUTANT=needs-nowrap` (injects the old `nowrap` rules into the open dialog; it asserts it changed the computed styles, so it is never a silent no-op) fails "640x700 zoom 2 Needs you dialog: nothing in the dialog's body sticks out of its box" (bodyX 116, the Deny and Raise limit buttons). Pictures before and after at 320 px: `docs/screenshots/052-2263-320px-needsyou-before.jpg`, `052-2263-320px-needsyou-after.jpg`.
+- **Not verified:** macOS and Windows; the dialog inside Real office or other worlds at 320 px; only the Linux fonts (Noto, the DejaVu-only fontconfig) were run.
+
+**Numbers** (`npm run specs:numbers`): T674; no new FR.
