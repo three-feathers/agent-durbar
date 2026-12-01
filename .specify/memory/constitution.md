@@ -2,7 +2,31 @@
 
 <!--
 Sync Impact Report
-Version change: 1.1.1 -> 1.2.0 (MINOR: a rule in principle V widened), 2026-11-06, Amendment 3
+Version change: 1.2.0 -> 2.0.0 (MAJOR: principle III redefined: its heading and its core sentence "never reads, stores, logs
+  or transmits tokens or credentials" now say what Durbar keeps, and a rule is added), 2026-12-01, Amendment 4
+Modified principles: III Safe by default: the heading "secrets are never stored" becomes "secrets are never stored in plain
+  text"; "Agent Durbar never reads, stores, logs or transmits tokens or credentials" becomes "never reads, logs or transmits
+  tokens or credentials, and stores none except the two named below"; "Saved state (folder list) holds paths and choices
+  only" is replaced by what saved state holds and the only two secrets Durbar keeps (MCP values the person enters,
+  OS-encrypted; its own MCP connection key in a private file). Amendment 4 adds that the window shows agent output as sent,
+  unmasked, and that Durbar puts no agent output into its logs, saved state, diagnostics or anything that leaves the
+  machine except by an explicit user action and except the Undo copies. "Sign-in belongs to the vendor runtime" and "No
+  telemetry" stay. Replaces: the two untrue sentences above and masking as the screen-side reading of III (spec 120 section
+  4); no principle removed.
+  Reason: the three owners' written decision on spec 120 (option C, Q43 and Q45 option 1), recorded in spec 120 `## Changes`
+  2026-12-01 (PR #2121); MAJOR chosen by Vikram (2026-12-01 13:09 UTC, recorded on PR #2121) on the rule "MAJOR: a principle
+  removed or redefined"; the exact text is approved by each of the three owners in writing on its PR.
+Templates reviewed: plan, spec and tasks templates (no edit needed; the plan's Constitution Check reads this file), AGENTS.md
+  (does not restate III's sentence; its "Never store, log, print or commit tokens" is the contributors' rule and stays),
+  CLAUDE.md, .github/copilot-instructions.md (none restates III or names masking), docs/rules/review-rounds.md (names masking
+  twice: the daily masking batch and the heavy review profile; changed by the owners' rule line, spec 120 T546)
+Follow-ups (spec 120): stages 1 to 5, stage 1 first (E1 to E5 carry no agent text, with the planted-marker tests, FR-450);
+  docs/safety.md and README one line (FR-451, stage 5; docs/safety.md line 51 keeps "never reads, stores, logs or passes a
+  token" for MCP sign-in refresh, still true); older specs that quote the old wording (006 plan, 012, 056 research, 058
+  FR-214, 061 FR-003, 062, 083 research, 084 research, 103 plan) are dated records and get a delta only where stage 5 edits
+  that spec
+
+Previous: Version change: 1.1.1 -> 1.2.0 (MINOR: a rule in principle V widened), 2026-11-06, Amendment 3
 Modified principles: V Calm, legible UI: "Motion is CSS-only" now allows a canvas where CSS cannot do the job (for example
   thousands of animated points), on four conditions: reduced motion gives a still frame, the canvas has a frame budget, it
   pauses when the window is hidden, and it uses no per-frame filters.
@@ -85,15 +109,18 @@ Everything runtime-specific (Copilot today; Claude Code and Codex later) lives b
   second adapter can reuse it.
 - Pin the vendor SDK/runtime version; protocols here are still changing.
 
-### III. Safe by default; secrets are never stored (NON-NEGOTIABLE)
+### III. Safe by default; secrets are never stored in plain text (NON-NEGOTIABLE)
 
 - Default permission mode is **read-only**: reads are approved, everything that can change state (write, shell, URL,
   MCP, custom tools) is denied. **Ask** leaves each such request pending for the user. **Allow all** approves everything
   and must remain an explicit, per-agent opt-in, named honestly in the UI and docs.
 - "Approve for this session" grants are narrow (a folder, a simple command name, a host, a tool), visible as chips,
   revocable, and dropped when the session ends. Deny never remembers.
-- Agent Durbar never reads, stores, logs or transmits tokens or credentials. Sign-in belongs to the vendor runtime.
-  No telemetry. Saved state (folder list) holds paths and choices only.
+- Agent Durbar never reads, logs or transmits tokens or credentials, and stores none except the two named below.
+  Sign-in belongs to the vendor runtime. No telemetry.
+- Saved state holds paths, choices and the text the person asked Durbar to keep (prompts, notes, briefs, names). The only
+  secrets Durbar keeps are the values a person enters for an MCP server, kept only encrypted by the operating system's
+  secret store, and its own local connection key in a private file. Sign-in to the agent apps stays with the vendor runtime.
 - Never spawn a process through a shell with user-controlled text; the renderer only gets a narrow, typed preload
   bridge (context isolation on, sandbox on, no Node in the renderer, strict CSP).
 - Anything crossing the IPC boundary is validated in the main process, not trusted from the UI (file paths are looked up
@@ -105,6 +132,13 @@ Everything runtime-specific (Copilot today; Claude Code and Codex later) lives b
   unless the user turns it off. The UI says plainly that hooks and allow rules act without asking, even in Read-only.
   Durbar's own mode governs everything else. Why: a folder's setup is there for a reason, and blocking it would break real
   functionality; the goal is transparency, not restriction. Durbar still never runs anything the user has not seen listed.
+- **Amendment 4 (2026-12-01, the three owners, spec 120):** the window shows agent output as the agent app sent it; Durbar
+  does not search it for secrets and does not mask it. Durbar does not put agent output (replies, tool arguments and output,
+  commands, file contents, an agent app's error text, the agent's pace reason) into its logs, saved state, diagnostics or
+  anything that leaves the machine, except by an explicit user action (a Copy button, an export, saving a note, sending a
+  message, a switch that says what it writes) and except the Undo copies of edited files (local, emptied at the next start,
+  a feature the person sees). What the person sends to an agent app is theirs. Why: the agent apps and models own secret
+  handling in their output; Durbar's part is not to keep or forward it.
 
 ### IV. No AI-credit spend in tests (simulator first)
 
@@ -191,4 +225,4 @@ request that states the reason and bumps the version (MAJOR: a principle removed
 added; PATCH: wording). Every plan's Constitution Check and every pull request review verifies compliance; a violation
 needs a written, time-boxed justification in the plan's Complexity Tracking table.
 
-**Version**: 1.2.0 | **Ratified**: 2026-10-16 | **Last Amended**: 2026-11-06
+**Version**: 2.0.0 | **Ratified**: 2026-10-16 | **Last Amended**: 2026-12-01
