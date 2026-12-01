@@ -95,7 +95,7 @@
     const node=el('div','rl-ed');node.setAttribute('role','group');node.setAttribute('aria-label',general?'General rules':'Rules of '+name);
     const err=el('p','derr','');err.id='rlErr';err.tabIndex=-1;err.hidden=true;
     const lab=el('label',null,general?'General rules':'Rules for '+name);lab.htmlFor='rlText';
-    const ta=el('textarea','rl-text');ta.id='rlText';ta.rows=12;ta.value=startText;ta.spellcheck=false;ta.autocomplete='off';
+    const ta=el('textarea','rl-text');ta.id='rlText';ta.rows=12;ta.value=typeof o.draft==='string'?o.draft:startText;ta.spellcheck=false;ta.autocomplete='off';
     const hint=el('small','dhint','Plain text. Instructions to the agent, not permissions: Durbar’s mode, limits and approvals still apply. Nothing is sent yet.');hint.id='rlHint';
     const count=el('p','rl-count','');count.id='rlCount';
     const maskBox=el('div','rl-masked');maskBox.id='rlMasked';maskBox.hidden=true;
@@ -145,11 +145,17 @@
     const asked=X.askDialog({title:general?'General rules':'Rules for the floor '+name,
       body:general?'Sent to every agent, in front of the first message of each chat. Empty means no rules.':'Sent to agents of this floor, after the general rules. Empty means no rules.',
       size:'l',overlayClass:'rl-ed-ov',returnFocus:o.opener||null,
-      custom:{node,value:()=>null,valid:()=>true,confirm:()=>save(),dismiss:()=>!busy},
+      custom:{node,value:()=>null,valid:()=>true,confirm:()=>save(),dismiss:()=>{if(busy)return false;if(ta.value===startText)return true;if(closeIt)closeIt('discard?');return false;}},
       buttons:[{label:'Cancel',value:null},{label:'Save',value:'save',cls:'primary'}],
       auto:close=>{closeIt=close;return ()=>{};}});
     Promise.resolve().then(()=>focusEl(ta)); /* the text field first, once the dialog is in the page */
     const ans=await asked;
+    if(ans&&ans.value==='discard?'){ /* Esc, Cancel or the backdrop with a changed text: ask first, as the teams editor does (the editor is closed meanwhile, the text is kept) */
+      const q=await X.askDialog({title:'Discard changes?',body:'What you typed in these rules will be lost.',
+        buttons:[{label:'Cancel',value:null},{label:'Discard',value:'discard',cls:'primary danger'}],returnFocus:o.opener||null});
+      if(q&&q.value==='discard')return false;
+      return openEditor({...o,draft:ta.value});
+    }
     did=!!(ans&&(ans.value==='save'||ans.value==='removed'));
     return did;
   }

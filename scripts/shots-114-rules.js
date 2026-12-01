@@ -3,7 +3,8 @@
  * no AI credits). At 1440x900 and 1280x800, in Open office and Photo office (one run) or the Retro arcade (DRIVER_WORLD=retro):
  *  - the section is in the Settings list, just above Floors; it says "instructions to the agent, not permissions" and "nothing is sent yet";
  *  - seeded (simrules=on): the text read only, its count in words; Edit… by keyboard opens the editor (size l), focus on the text, the live count follows typing;
- *  - Esc cancels (nothing changed) and the focus is back on Edit…;
+ *  - a changed text: Esc asks "Discard changes?" (Cancel keeps editing, Discard closes); nothing changed: Esc closes at once, the focus is back on Edit…;
+ *  - markup in the text (<img onerror>, &amp;) shows literally in the view, the masked box and the preview, never as elements;
  *  - too many lines: Save is refused, the error is on the field (aria-invalid, aria-describedby, role=alert), the dialog stays open;
  *  - a text that holds a token (built at run time): Save is held, the masked text is shown with "Use the masked text"; using it then Save keeps only the masked text;
  *  - Remove rules asks to press again; the second press removes them and the view says none;
@@ -75,7 +76,21 @@ module.exports = async (ctx) => {
       const gd = await js(`(()=>{const d=document.querySelector('#modeDlg .dlg').getBoundingClientRect();let min=99;for(const e of document.querySelectorAll('#modeDlg .rl-ed *')){if(![...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()))continue;min=Math.min(min,parseFloat(getComputedStyle(e).fontSize));}return {fits:d.top>=0&&d.bottom<=innerHeight&&d.right<=innerWidth,min}})()`);
       assert.ok(gd.fits && gd.min >= 10.5, `${tag}: the dialog fits the window and its text is >= 10.5px ${JSON.stringify(gd)}`);
       await shot('editor');
-      // Esc cancels: nothing changed, the focus is back on Edit…
+      // a changed text: Esc asks "Discard changes?" first (like the teams editor); Cancel keeps editing with the typed text
+      await H.key('Escape');
+      assert.ok(await until(`document.getElementById('mdT')&&document.getElementById('mdT').textContent==='Discard changes?'&&!document.querySelector('#modeDlg .rl-ed')`), `${tag}: a dirty Esc asks before it discards`);
+      assert.ok(/will be lost/.test(await txt('#mdB')), `${tag}: the question says the text will be lost`);
+      await js(`[...document.querySelectorAll('#modeDlg .dbtn button')].find(b=>b.textContent==='Cancel').click();true`);
+      assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')&&document.getElementById('rlText').value.endsWith('!')`), `${tag}: keep editing brings the editor back with the typed text`);
+      // confirmed: Discard closes and keeps the old text
+      await H.key('Escape');
+      assert.ok(await until(`document.getElementById('mdT')&&document.getElementById('mdT').textContent==='Discard changes?'`), `${tag}: a dirty Esc asks again`);
+      await js(`[...document.querySelectorAll('#modeDlg .dbtn button')].find(b=>b.textContent==='Discard').click();true`);
+      assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag}: Discard closes the editor`);
+      assert.ok(!(await txt('#rlView')).includes('!'), `${tag}: Discard kept the old text`);
+      assert.strictEqual(await activeId(), 'rlEdit', `${tag}: the focus returns to Edit… after Discard`);
+      // nothing changed: Esc closes at once, no question
+      await H.key('Enter'); assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`));
       await H.key('Escape');
       assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag}: Esc closes the editor`);
       assert.ok(!(await txt('#rlView')).includes('!'), `${tag}: Esc kept the old text`);
@@ -122,6 +137,26 @@ module.exports = async (ctx) => {
       assert.ok(await until(`[...document.querySelectorAll('#rlPrev .rl-prevh')].map(x=>x.textContent).join()==='General rules'`), `${tag}: a floor without rules adds nothing`);
       await js(`document.getElementById('rlH').scrollIntoView({block:'start'});true`);
       await shot('preview');
+      await js(`document.getElementById('rlPreview').click();true`);
+
+      // text is text: markup and entities in the rules show literally in the view, the masked box and the preview, and never run (FR-070)
+      const evil = '<img src=x onerror=window.__x=1> &amp; <b>bold</b>';
+      await js(`document.getElementById('rlEdit').focus();true`);
+      await H.key('Enter'); assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`));
+      await setText(evil + ' ' + tok);
+      await js(`document.querySelector('#modeDlg .dbtn .primary').click();true`);
+      assert.ok(await until(`!document.getElementById('rlMasked').hidden`), `${tag}: the held save shows the masked text`);
+      assert.ok((await txt('#rlMaskText')).startsWith(evil), `${tag}: the masked box shows the markup literally`);
+      assert.ok(await js(`!document.querySelector('#rlMasked img,#rlMasked b')`), `${tag}: no element is built in the masked box`);
+      await js(`document.getElementById('rlUseMask').click();true`);
+      await js(`document.querySelector('#modeDlg .dbtn .primary').click();true`);
+      assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag}: the markup text is saved`);
+      assert.ok((await txt('#rlView')).startsWith(evil), `${tag}: #rlView shows the markup literally: ${await txt('#rlView')}`);
+      await js(`document.getElementById('rlPreview').click();true`);
+      assert.ok(await until(`!!document.getElementById('rlPrev')`), `${tag}: the preview opens`);
+      assert.ok(await js(`[...document.querySelectorAll('.rl-view')].some(e=>e.textContent.startsWith(${jsLiteral(evil)}))`), `${tag}: the preview shows the markup literally`);
+      assert.ok(await js(`!document.querySelector('.rl-view img,.rl-view b,#rlView img,#rlView b,#rlPrev img,#rlPrev b,#rulesBox img')`), `${tag}: no element is built from the text`);
+      assert.strictEqual(await js(`typeof window.__x`), 'undefined', `${tag}: nothing in the text ran`);
       await js(`document.getElementById('rlPreview').click();true`);
 
       // Remove rules: press twice
