@@ -13,7 +13,7 @@
  *   7. a hostile name and task (a fake token, a home folder) show raw in the panel.
  * Every wait is until() and its result is asserted. Pictures: 005-subpin-<world>-<w>x<h>.png in OUT.
  * Mutant (SUBPIN_MUTANT, a patched copy of dist, each dies at its own assert): `nopaint` (rows never change after the first draw) dies at the "row word" assert;
- * `noaria` (the toggle never sets aria-expanded) dies at the "aria-expanded" assert; `nohide` (the panel stays while the Notes drawer is open) dies at "with the Notes drawer open the log is ... and the panel shown is true".
+ * `noaria` (the toggle never sets aria-expanded) dies at the "aria-expanded" assert; `nobrowser` (the panel stays on the Browser tab) dies at "on the Browser tab the sub-agents panel is shown"; `nohide` (the panel stays while the Notes drawer is open) dies at "with the Notes drawer open the log is ... and the panel shown is true".
  *   8. with the Notes drawer open (Ctrl or Cmd+Shift+M) the drawer reaches the message box, the log is under 120 px high, or the panel is still shown.
  */
 const assert = require('assert');
@@ -25,6 +25,7 @@ const q = jsLiteral;
 const OUT = process.env.OUT || os.tmpdir();
 const MUTANT = process.env.SUBPIN_MUTANT || '';
 const PATCH = {
+  nobrowser: ['styles.css', '.panel-in.on-browser .prev,.panel-in.on-browser .subpin{display:none}', '.panel-in.on-browser .prev,.panel-in.on-browser .subpinx{display:none}'],
   nohide: ['styles.css', '.panel-in:has(#notesDrawer:not([hidden])) .subpin{display:none}', '.panel-in:has(#notesDrawer:not([hidden])) .subpinx{display:none}'],
   nopaint: ['app.js', "set('.sub-name',nm);set('.sub-task',tk);set('.sub-st',st);", "if(!li.dataset.drawn){set('.sub-name',nm);set('.sub-task',tk);set('.sub-st',st);li.dataset.drawn='1';}"],
   noaria: ['app.js', "tg.setAttribute('aria-expanded',String(open));ul.hidden=!open;", 'ul.hidden=!open;'],
@@ -32,7 +33,7 @@ const PATCH = {
 module.exports = async (ctx) => {
   let INDEX;
   if (MUTANT) {
-    assert.ok(PATCH[MUTANT], `SUBPIN_MUTANT is nopaint, noaria or nohide, not ${MUTANT}`);
+    assert.ok(PATCH[MUTANT], `SUBPIN_MUTANT is nopaint, noaria, nohide or nobrowser, not ${MUTANT}`);
     const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-subpin-'));
     fs.cpSync(path.join(__dirname, '..', 'dist'), copy, { recursive: true });
     const [file, from, to] = PATCH[MUTANT];
@@ -126,6 +127,17 @@ module.exports = async (ctx) => {
     await toggleNotes();
     assert.ok(await until(`document.getElementById('notesDrawer').hidden||!document.getElementById('notesDrawer').getClientRects().length`, 8000), 'the Notes drawer closes');
     assert.ok(await until(`(()=>{const p=document.getElementById('subPin');return !!p&&!p.hidden&&p.getClientRects().length>0})()`, 4000), 'the panel is back when the drawer closes');
+
+    console.log('[005-subpin] 9. browser '+w);
+    assert.ok(await js(`!!document.getElementById('tabBrowser')`), 'the chat has a Browser tab');
+    {
+      await js(`document.getElementById('tabBrowser').click()`);
+      assert.ok(await until(`document.querySelector('.panel-in').classList.contains('on-browser')`, 8000), 'the Browser tab opens');
+      const bp = await js(`(()=>{const p=document.getElementById('subPin');return !!p&&!p.hidden&&p.getClientRects().length>0})()`);
+      assert.ok(!bp, 'on the Browser tab the sub-agents panel is shown (it belongs to the Chat tab)');
+      await js(`document.getElementById('tabChat').click()`);
+      assert.ok(await until(`(()=>{const p=document.getElementById('subPin');return !!p&&!p.hidden&&p.getClientRects().length>0})()`, 8000), 'the panel is back on the Chat tab');
+    }
 
     console.log('[005-subpin] 5. Enter '+w);
     // 5. Enter on a row opens the helper's transcript; the helper's own chat has no panel
