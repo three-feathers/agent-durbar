@@ -1,6 +1,6 @@
 # Tasks: 115 Sound library
 
-**Input**: [spec.md](spec.md), [plan.md](plan.md). Write the tests first. A new `test:` suite is listed in `scripts/test-suites.txt`; a new `sim:` driver is registered in `scripts/ui-suite.js`. 0 AI credits (FR-073), 0 audio (FR-070, FR-071): simulator, Node, a fake `AudioContext` and the recording stub only (plan *Keeping sound out of tests and CI*). One PR per phase (P1..P4); each task is one issue (Refs #1960 until the last phase closes it). Numbers checked with `npm run specs:numbers` on 2026-11-21.
+**Input**: [spec.md](spec.md), [plan.md](plan.md). Write the tests first. A new `test:` suite goes in `package.json` in its sorted place among the `test:*` scripts (code-unit order) and on its own line in the middle of `scripts/test-suites.txt` (`docs/development.md:57`); a new `sim:` driver is a `{ name }` entry in `DRIVERS` in `scripts/ui-suite.js` (and `scripts/ui-suite-timings.json` only names existing drivers). Names checked free at 540291f98 (2026-12-01): `test:soundsettings`, `test:soundgate`, `test:sounds`, `check-115-sounds`, `shots-115-sounds`. Reconciled with main on 2026-12-01 (plan, top note): nothing in P1..P4 was already done on main, so no task is dropped. 0 AI credits (FR-073), 0 audio (FR-070, FR-071): simulator, Node, a fake `AudioContext` and the recording stub only (plan *Keeping sound out of tests and CI*). One PR per phase (P1..P4); each task is one issue (Refs #1960 until the last phase closes it). Numbers checked with `npm run specs:numbers` on 2026-11-21.
 
 Every task names its check:
 
@@ -16,28 +16,28 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
 
 ## P1: settings key (off), gate, Quiet pack, Settings section with preview
 
-- [ ] T002 [P1] `src/shared/soundsettings.ts` (plan *Module layout*): `SOUND_EVENTS`, `SOUND_DEFAULTS`, `parseSoundSettings`, `soundSettingsToStore`. Add `sounds?` to `AppSettings` (`src/shared/credits.ts:77`) and read it in `parseSettings` (`:145`); FR-063 says a bad value never stops the other settings from loading. **Accept**:
+- [ ] T002 [P1] `src/shared/soundsettings.ts` (plan *Module layout*): `SOUND_EVENTS`, `SOUND_DEFAULTS`, `parseSoundSettings`, `soundSettingsToStore`. Add `sounds?` to `AppSettings` (`src/shared/credits.ts:79`) and read it in `parseSettings` (`:157`, as `mcpWarnLevels` is); no imports in the new file, so the page can load it (T003); FR-063 says a bad value never stops the other settings from loading. **Accept**:
   - defaults write nothing;
   - every bad value in plan *Test plan* is clamped or dropped;
   - only own keys are copied, into new objects.
 
   `test:` `test:soundsettings`, `test:credits`. **Mutants**: `default-written`, `inherited-key`, `volume-unclamped`, `unknown-event-kept`. Who: senior. [FR-051, FR-063, FR-070]
-- [ ] T003 [P1] Store and IPC. `SettingsStore.sounds` and `setSounds(v)` follow the `notifyNeedsMe` pattern (`src/main/settings.ts:245-256`). `settings:setSounds` goes through the `setting()` helper (`src/main/ipc/settings.ts:25`), and `settings:get` (`:23`) returns the parsed value. Add the preload member (beside `src/preload/preload.ts:71`) and the bridge type (`src/shared/api.ts:1098`). The simulator setter and `getSettings` (`src/renderer/sim.ts:2824-2830`) use a `/* soundsettings:begin */` block compared with the shared code (`docs/agent-notes.md:67`). **Accept**:
+- [ ] T003 [P1] Store and IPC. `SettingsStore.sounds` and `setSounds(v)` follow the `notifyNeedsMe` pattern (`src/main/settings.ts:314-326`; `Saved<T>` at `:44`). `settings:setSounds` goes through the `setting()` helper (`src/main/ipc/settings.ts:26`), and `settings:get` (`:23`) returns the parsed value. Add the preload member (beside `src/preload/preload.ts:73`), the bridge type (`src/shared/api.ts:1143`) and the `AppSettings` mirror (`api.ts:252`). The simulator setter and `getSettings` (`src/renderer/sim.ts:2975-2983`) call `window.exports.parseSoundSettings`, loaded by a new `<script src="../shared/soundsettings.js">` in `index.html` beside `mcpcost.js` `:210`, as `setMcpWarnLevels` does (`sim.ts:2824`); no copied block. `test:soundsettings` also checks that tag exists. **Accept**:
   - the answer is `{ ok, sounds }`, and `ok` is true only when the write reached disk;
   - a non-object is refused;
   - the simulator starts off.
 
-  `test:` `test:soundsettings` (round trip through the helper, block equality), `test:ipcchannels`. **Mutants**: `ok-on-failed-write`, `sim-block-drift`. Who: senior. [FR-051]
-- [ ] T004 [P1] `src/renderer/soundgate.js` (UMD; added to `scripts/copy-assets.js:9` and `src/renderer/index.html` beside `attention.js` `:161`): `createSoundGate({ now })`, `kindToEvent`. It derives events (plan *Gate rules*): `p q w` give needs-you, `e` gives error, `l c` give limit, and `finished(id)` gives finished. **Accept**:
-  - nothing before `armed`;
-  - once per key, and a new card key is new;
+  `test:` `test:soundsettings` (round trip through the helper, the page loads the shared module), `test:ipcchannels`, `test:globals`. **Mutants**: `ok-on-failed-write`, `sim-parse-missing`. Who: senior. [FR-051]
+- [ ] T004 [P1] `src/renderer/soundgate.js` (UMD; added to `scripts/copy-assets.js:9` and `src/renderer/index.html` after `attention.js` `:163`, before `app.js` `:205`; `test:globals` checks its window global is new): `createSoundGate({ now, arrivals })`, `kindToEvent`. **Reuse (FR-031)**: `arrivals` is `ATT.createArrivals()` (`attention.js:77`); the gate does not re-write known keys, arming or the error retry throttle, and takes `doorItems(...)` items. It derives events (plan *Gate rules*): `p q w` give needs-you, `e` gives error, `l c` give limit, and `finished(id)` gives finished. **Accept**:
+  - nothing before `armed` (from `createArrivals`);
+  - once per key, and a new card key is new (`r:<request id>` keys);
   - dropped for `!on`, a hidden room, focused-and-shown, and a helper;
   - not focused but shown still plays (Q4 a);
   - focused, another agent's event plays (Q4 a);
-  - an unknown kind gives nothing, and a source test finds the gate called only from `syncAttention` and `noteCompleted` (FR-016: no terminal bell, MCP sign-in, toast or lift-badge path).
+  - an unknown kind gives nothing, and a source test finds the gate called only from `syncAttention` and `noteCompleted` (`app.js:4898`, `:3151`) (FR-016: no terminal bell, MCP sign-in, toast or lift-badge path).
 
   `test:` `test:soundgate`. **Mutants**: `arm`, `once`, `hidden`, `shown`, `helper`, `off`, `unknown-kind`. Who: junior. [FR-010..FR-016]
-- [ ] T005 [P1] Throttle in the same gate: a 1.5 s batch played by priority (`error` > `needs-you` > `limit` > `finished`); a key that leaves the list leaves the batch; a 5 s cooldown; at most 6 plays in any 60 s; anything dropped is discarded, never queued; `dueIn()` and `take()` use the injected monotonic clock (the `MONO` pattern, `src/renderer/attention.js:11`). **Accept**: 15 agents changing state in 60 s give at most 6 plays, at least 5 s apart (SC-002). `test:` `test:soundgate`. **Mutants**: `priority`, `stale`, `cooldown`, `cap`, `queue`. Who: junior. [FR-031, FR-032, FR-070]
+- [ ] T005 [P1] Throttle in the same gate: a 1.5 s batch played by priority (`error` > `needs-you` > `limit` > `finished`); a key that leaves the list leaves the batch; a 5 s cooldown; at most 6 plays in any 60 s; anything dropped is discarded, never queued; `dueIn()` and `take()` use the injected monotonic clock (the `MONO` pattern, `src/renderer/attention.js:10`). **Accept**: 15 agents changing state in 60 s give at most 6 plays, at least 5 s apart (SC-002). `test:` `test:soundgate`. **Mutants**: `priority`, `stale`, `cooldown`, `cap`, `queue`. Who: junior. [FR-031, FR-032, FR-070]
 - [ ] T006 [P1] `src/renderer/sounds.js` (UMD, wired as T004), catalog part: the recipe format, `validateRecipe`, `recipeLength`, `resolve(settings, event)`, and the **Quiet** pack's four recipes (plan *Synthesis design*). **Accept**:
   - every recipe is valid and at most 1.5 s;
   - the catalog in `sounds.js` is the only source of sounds: no theme, world or pack file elsewhere (FR-021, FR-061, FR-062);
@@ -56,34 +56,34 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
 
   Master gain plus compressor. **Accept**: all of it, with a fake `Ctx` that records calls and makes no sound. `test:` `test:sounds`. **Mutants**: `eager-context`, `no-resume`, `no-suspend`, `unavailable-never`, `throws`. Who: senior. [FR-052, FR-053, FR-055]
 - [ ] T008 [P1] Wiring in `src/renderer/app.js`:
-  - `GATE.observe(attentionItems(list,false), flags)` in `syncAttention` (`:4772`) beside `NOTIFIER.observe`;
-  - `GATE.finished` on `'marked'` in `noteCompleted` (`:3041`);
-  - the flags come from `ATT_ARMED` (`:4758`), `roomShown(roomOf(a))` (`:234`), `document.hasFocus()` and `chatShownNow` (`:3027`);
-  - a due timer like `attTimer` (`:4780`);
-  - settings read at `:10631`;
-  - the recording stub only when `SIM` (plan, the `__durbarSimUi` pattern `:10646`).
+  - `GATE.observe(doorItems(list), flags)` in `syncAttention` (`:4898`) beside `NOTIFIER.observe` (`:4905`);
+  - `GATE.finished` on `'marked'` in `noteCompleted` (`:3156`);
+  - the flags come from `ATT_ARMED` (`:4884`), `roomShown(roomOf(a))` (`:234`, `:210`), `document.hasFocus()` and `chatShownNow` (`:3142`);
+  - a due timer like `attTimer` (`:4906`);
+  - settings read in the `getSettings().then` at `:10949` (`APP_SETTINGS`, beside `NOTIFY=` for notifications);
+  - the recording stub only when `SIM` (plan, the `__durbarSimUi` pattern `:10964`).
 
-  **Accept**: sounds off gives nothing recorded and no context, and every existing check is unchanged (SC-001); an agent already waiting at load records nothing (FR-013); the scenario list of plan *Test plan* is recorded exactly; the `#srAnnounce` texts and the inbox count match a run with sounds off (FR-012, FR-040, FR-041). `sim:` `check-115-sounds` (`DURBAR_SIM=15`), with `SOUND_MUTANT` `arm`, `hidden`, `shown`, `off` (the pattern of `scripts/check-005-announce-error.js:10-25`). Who: junior. [FR-010..FR-015, FR-012, FR-040, FR-041, FR-072, SC-001]
-- [ ] T009 [P1] Settings > **Sounds** section in `src/renderer/screens.js`, after *Notifications* (`:410-412`), with the same parts:
+  **Accept**: sounds off gives nothing recorded and no context, and every existing check is unchanged (SC-001); an agent already waiting at load records nothing (FR-013); the scenario list of plan *Test plan* is recorded exactly; the `#srAnnounce` texts and the inbox count match a run with sounds off (FR-012, FR-040, FR-041). `sim:` `check-115-sounds` (`DURBAR_SIM=15`), with `SOUND_MUTANT` `arm`, `hidden`, `shown`, `off` (the pattern of `scripts/check-005-announce-error.js:8-25`). Who: junior. [FR-010..FR-015, FR-012, FR-040, FR-041, FR-072, SC-001]
+- [ ] T009 [P1] Settings > **Sounds** section in `src/renderer/screens.js`, after *Notifications* (`:410-412`; that section is built only when `X.bridge.setNotifyNeedsMe&&X.isNotify`, so *Sounds* is built when `X.bridge.setSounds` exists, and its state is read through new `X.sounds`/`X.setSounds` entries in the exports object at `app.js:10869`), with the same parts:
   - the FR-050 note, with the FR-054 sentence (OS mute and Do Not Disturb are not read);
   - a *Play sounds* switch (`sw()`, `:95`);
   - a *Pack* select (only Quiet in P1);
   - a *Volume* select with 10 steps (Q8 a; changing it plays the Needs you sound once);
   - one row per event with its sound's name and a *Play* button named "Play <sound>" (FR-034: it plays even when off, in quiet hours or in the cooldown);
-  - a status line with `saveFailed` (`:982`) and the "No sound device found" text from `onState`.
+  - a status line with `saveFailed` (`:997`) and the "No sound device found" text from `onState`.
 
-  Add the handler beside `:1170`. **Accept**:
+  Add the handler beside `:1208`. **Accept**:
   - text is at least 10.5 px;
   - it fits both sizes;
   - it works from the keyboard only;
-  - it is listed in the Settings nav and found by Settings search ("sound").
+  - it is listed in the Settings nav (`settingsnav.js` reads the `<h3>`s; Settings search, spec 112, is not built: add "found by search" only if it lands first).
 
   `sim:` `shots-115-sounds` (1440x900 and 1280x800, light and dark theme, the unavailable line forced), `check-settings-save.js` extended to `settings:setSounds`. Who: junior. [FR-030, FR-034, FR-041, FR-050, FR-054]
 - [ ] T010 [P1] Docs for P1:
   - `docs/features.md` (off by default; an extra, never the only sign);
   - `docs/limits.md` with the `[KNOWN GAP]`s: OS mute and Do Not Disturb are not read; how a sound sounds is untested; autoplay and background play are unchecked on macOS and Windows (T019);
-  - a *What's new* line (Q1 a);
-  - a CHANGELOG fragment;
+  - the *What's new* line (Q1 a) is the fragment's optional `  Highlight:` line (spec 107 reads the release notes; there is no separate list);
+  - a changelog fragment `changelog.d/115-sound-library.md` (`changelog.d/README.md`; not `CHANGELOG.md`; checked by `npm run changelog:check`);
   - spec tags.
 
   `test:` `npm run rules:check` and the docs-sync check. Who: junior. [FR-054, FR-071]
@@ -101,7 +101,7 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
   - the PR body carries the FR-025 recipe list and the reviewer's sentence.
 
   `test:` `test:sounds`. **Mutants**: `long-over`, `pluck-nan`, `pluck-unseeded`. Who: junior; reviewer checks FR-025. [FR-023..FR-025]
-- [ ] T012 [P2] Per-event mapping editor in the *Sounds* section. Each event row gets a select of every sound plus *None* and a *Play* button; a row that differs from the pack says "changed from the pack". Switching pack after own changes asks through `askDialog` (`src/renderer/dialog.js:65`): "Use the <pack> sounds? Your N changes go." (Q6 a). **Accept**:
+- [ ] T012 [P2] Per-event mapping editor in the *Sounds* section. Each event row gets a select of every sound plus *None* and a *Play* button; a row that differs from the pack says "changed from the pack". Switching pack after own changes asks through `askDialog` (`src/renderer/dialog.js:65`, unchanged): "Use the <pack> sounds? Your N changes go." (Q6 a). **Accept**:
   - only the changed event is stored, and the choices are the same after a page reload (US2);
   - choosing a sound in a row and pressing its *Play* is two actions, the driver counts them (SC-003);
   - *None* plays nothing (the FR-072 recording);
@@ -114,11 +114,11 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
   - `from === to` is never quiet.
 
   `test:` `test:soundgate`. **Mutants**: `midnight`, `equal-means-always`, `preview-blocked`. `sim:` `check-115-sounds` with `src/renderer/simclock.js` set inside the window. Who: junior. [FR-033, FR-034]
-- [ ] T014 [P2] Docs for P2 (the pack, the names with their Japanese words, quiet hours), CHANGELOG fragment, spec tags. Who: junior. [FR-023, FR-033]
+- [ ] T014 [P2] Docs for P2 (the pack, the names with their Japanese words, quiet hours), changelog fragment (`changelog.d/`), spec tags. Who: junior. [FR-023, FR-033]
 
 ## P3: the notification's own sound, and pointers
 
-- [ ] T015 [P3] `ATT.notificationOptions(body, soundsOn)` in `src/renderer/attention.js`, used at `src/renderer/app.js:4786`: `{ body, silent: true }` when sounds are on, `{ body }` otherwise (Q7 a). Add a dated delta to spec 052's *Changes* for FR-059. **Accept**: with sounds off nothing changes. `test:` `test:attention`. **Mutants**: `always-silent`, `never-silent`. Who: junior. [Q7]
+- [ ] T015 [P3] `ATT.notificationOptions(body, soundsOn)` in `src/renderer/attention.js`, used at `src/renderer/app.js:4912`: `{ body, silent: true }` when sounds are on, `{ body }` otherwise (Q7 a). Add a dated delta to spec 052's *Changes* for FR-059. **Accept**: with sounds off nothing changes. `test:` `test:attention`. **Mutants**: `always-silent`, `never-silent`. Who: junior. [Q7]
 - [ ] T016 [P3] Dated pointers:
   - spec 070's *Changes*: FR-050's "the app has none" is now out of date; themes still carry no sound;
   - spec 068's *Changes*: the coffee break has the *Limit* sound through spec 115;

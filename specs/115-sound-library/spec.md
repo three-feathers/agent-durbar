@@ -261,3 +261,7 @@ Spec only. FR, SC and Q numbers are new to this spec; `npm run specs:numbers` ru
 - **Four events.** *Finished* and *New reply* are one event, `finished` (Q2 (a)): the Summary, the specs-index title, FR-010, FR-023 (the Quiet tick is gone; *furin* is in the list for any event), FR-031, US2 and *Key Entities* say so.
 - **Audio context**: suspended when idle or hidden, resumed before each sound, so a hidden window still plays (FR-052; accepted by the coordinator).
 - **Analyze fixes**: FR-015 states Q4 (a); FR-026 states Q5 (a); FR-053 names the two failed resumes; FR-054 points to `docs/limits.md`; FR-072 lists the full scenario; US2 scenario 3 follows Q6 (a); US4 and US5 got acceptance scenarios; SC-003 and SC-005 are measurable; the 068 row points to FR-010; the header and *Clarifications* say the questions are decided.
+
+### 2026-12-01: reconciled with main at 540291f98 (analyst)
+
+No requirement changed and none is already met: no sound code exists on main. The `app.js`, `screens.js`, `sim.ts`, `settings.ts` and `main.ts` line numbers in *Context* are the 2026-11-21 snapshot and are stale; the current ones are in `plan.md` (*Existing capability check*). Two facts to keep in mind when reading FR-010 and FR-050: an Autopilot run that ended (spec 099 FR-056) is in `needsMe()` as kind `w`, so it gives `needs-you`; Settings search (spec 112) is not built, so FR-050 has no search clause to meet yet.

@@ -2,11 +2,18 @@
 
 **Branch**: `115-sound-library` | **Date**: 2026-11-21 | **Spec**: [spec.md](spec.md) | **Issue**: #1960
 
+> **2026-12-01: reconciled with main at 540291f98.** About 1,200 commits landed since the first draft; every path and line below is re-read at that commit.
+> - Still all new: no `AudioContext`, sound or pack code exists in `src/`; no `test:sound*`, `check-115-*` or `shots-115-*` name is taken in `package.json` or `scripts/ui-suite.js`.
+> - Moved: `app.js` grew by about 120 lines in the attention block (`needsMe` `:4865`, `syncAttention` `:4898`, `noteCompleted` `:3151`, `ATT_ARMED` set `:10928`); `main.ts` `webPreferences` is `:1126`; `screens.js` Notifications is `:410`; `sim.ts` setter `:2983`.
+> - Reuse found (FR-031): `ATT.createArrivals` (`attention.js:77`, spec 052 Your door) already does arming, once-per-key, paused-agent memory and the error retry throttle: the gate composes it instead of re-writing known keys (T004). `noteFailed` (`app.js:3161`) is the proven "enters error once" hook. Shared TS modules load in the page through `window.exports` (`index.html:199-210`), so the simulator no longer needs a copied `soundsettings:begin` block (T003).
+> - Not there yet: spec 109 (setup export) and spec 112 (Settings search) are specified, not built (P4 still waits; "found by Settings search" is dropped from T009). CHANGELOG entries are now fragments in `changelog.d/` (T010, T014). `ATT_ARMED` arms 3 s after start.
+> Q, FR and T numbers are unchanged.
+
 ## Summary
 
 An optional, calm sound for four agent moments, made live in the main window with Web Audio from recipes kept as data. No audio files, no new dependency, no change to the page CSP. Off by default.
 
-Q1..Q9 were decided on 2026-11-21, all option (a): Q1, Q2, Q4 and Q5 by the owner (Ruben), the rest by the coordinator under Ruben's delegation. **Q2 (a) merges *Finished* and *New reply***, so this plan has four events: `needs-you`, `finished`, `error` and `limit`. The spec says the same since the analyze pass of 2026-11-21. All references are to `115-sound-library` at `5aca5f142`, where `src/` is unchanged from `origin/main` `8eaf0ee68`. Line numbers are a snapshot; each task re-reads them.
+Q1..Q9 were decided on 2026-11-21, all option (a): Q1, Q2, Q4 and Q5 by the owner (Ruben), the rest by the coordinator under Ruben's delegation. **Q2 (a) merges *Finished* and *New reply***, so this plan has four events: `needs-you`, `finished`, `error` and `limit`. The spec says the same since the analyze pass of 2026-11-21. All references are to `115-sound-library` at `5aca5f142`, where `src/` was unchanged from `origin/main` `8eaf0ee68`; the line numbers below are those of `540291f98` (2026-12-01). They are a snapshot; each task re-reads them.
 
 ## Technical context
 
@@ -41,40 +48,41 @@ No violation; *Complexity tracking* is empty.
 
 | Need | Reused (path:line) | Change |
 |---|---|---|
-| Who needs you | `needsMe` (`src/renderer/app.js:4739`), `needsMeOrder` (`:4746`), `NEED_SINCE` (`:4740`) | none |
-| Stable item keys and kinds | `attentionItems(list, withText)` (`app.js:4761`): `id\|kind\|card`, kinds `p q w e l c` | none; the gate reads the keys and kinds (`withText` false) |
-| One place that sees every change | `syncAttention(list)` (`app.js:4772`), called by `renderInboxBtn` (`app.js:4793`) and on focus (`app.js:4790`) | one call into the gate beside `NOTIFIER.observe` (T008) |
-| Startup arming | `ATT_ARMED` (`app.js:4758`, set at `:10610`) | the gate takes the same flag |
-| Batch and throttle pattern | `createNotifier` (`src/renderer/attention.js:45`): known keys, batch, `dueAt`/`take`, injected monotonic clock `MONO` (`:11`) | `createSoundGate` follows it in a new file |
-| Due timer | `ATT.scheduleDue` and `attTimer` (`app.js:4779-4780`) | the same for the gate |
-| Finished, not seen | `noteCompleted` (`app.js:3036-3042`), `UNREAD.complete` (`src/renderer/unread.js:21`) answering `'marked'` | one call into the gate on `'marked'` (T008) |
-| Chat on screen | `chatShownNow(id)` (`app.js:3027`), `DurbarUnread.isShown` (`unread.js:11`) | none |
-| Hidden folder or floor off | `roomShown` (`app.js:234`), `roomOf` | none |
-| Simulator replay | the guard at `app.js:3038` | none |
-| Kind grouping for limit | `liftKind` (`app.js:6070`): spending limit and coffee break are both `limit` | the gate uses the same grouping |
-| OS notification | `showAttention` (`app.js:4782`), `new Notification(title, {body})` (`app.js:4786`) | P3: `silent` when sounds are on (T015) |
-| Settings value | `AppSettings` (`src/shared/credits.ts:77`), `parseSettings` (`:145`), the `notifyNeedsMe` field (`:96`) | new optional `sounds` |
-| Store | `SettingsStore` `notifyNeedsMe` getter and setter (`src/main/settings.ts:245-256`) | `sounds` getter and `setSounds` |
-| IPC | `setting()` helper (`src/main/ipc/settings.ts:25`), `settings:setNotifyNeedsMe` (`:40`), `settings:get` (`:23`); preload (`src/preload/preload.ts:71`); bridge type (`src/shared/api.ts:1098`) | `settings:setSounds` |
-| Simulator | setter `sim.ts:2830`, demo default `sim.ts:2691`, `getSettings` (`sim.ts:2824`); copied rules go in a marked block with an equality test (`docs/agent-notes.md:67`, the `simrecord:begin` block `sim.ts:1523`) | a `soundsettings:begin` block |
-| Settings screen | `paintSettings` (`src/renderer/screens.js:366`), *Notifications* section (`:410-412`) and handler (`:1170-1175`), `sw()` (`:95`), select row (`:408`), `saveFailed` (`:982`); section list `settingsnav.js` and Settings search (spec 112) read the `<h3>` | new *Sounds* section after *Notifications* |
-| Confirmation | `askDialog` (`src/renderer/dialog.js:65`) | pack switch confirmation (Q6, T012) |
-| Renderer module wiring | `scripts/copy-assets.js:9` list, `<script>` tags (`src/renderer/index.html:161`, `:170`) | `soundgate.js`, `sounds.js` added |
-| Simulator clock | `src/renderer/simclock.js` | quiet-hours driver (T013) |
-| Mutant pattern for drivers | `scripts/check-005-announce-error.js:10-25` (`ANNOUNCE_ERR_MUTANT`, each mutant fails at its own label) | `SOUND_MUTANT` in the T008 driver |
-| Settings save driver | `scripts/check-settings-save.js` | covers `settings:setSounds` (T009) |
-| Synthesis prior art | `docs/site/talk/level-up-architect/assets/talk.js:59-99` (spec 050: `tone`, `noise`, master gain, `resume()`) | pattern only; the site file is not imported |
-| Setup export (spec 109, **not built**) | 109 FR-013 allow-list (`specs/109-setup-export-import/spec.md:146`) | `sounds` added (P4) |
+| Who needs you | `needsMe` (`src/renderer/app.js:4865`; now also true for an Autopilot run that ended, spec 099 FR-056, kind `w`, so it gives `needs-you`), `needsMeOrder` (`:4872`), `NEED_SINCE` (`:4866`) | none |
+| Stable item keys and kinds | `attentionItems(list, withText)` (`app.js:4887`): `id\|kind\|card`, kinds `p q w e l c`; and `doorItems(list)` (`app.js:5043`): `{key, id, kind, card}` with one key per pending request id | none; the gate reads `doorItems(needsMeOrder())` (it has `kind` and `card`, which `createArrivals` needs) |
+| One place that sees every change | `syncAttention(list)` (`app.js:4898`), called by `renderInboxBtn` (`app.js:4919`) and on window focus (`app.js:4916`); `doorSync` (`app.js:5054`) is the same shape for the Door panel | one call into the gate beside `NOTIFIER.observe` (`:4905`) (T008) |
+| Startup arming | `ATT_ARMED` (`app.js:4884`, set at `:10928`, 3 s after start) | the gate takes the same flag |
+| Batch and throttle pattern | `createNotifier` (`src/renderer/attention.js:45`): batch, `dueAt`/`take`, injected monotonic clock `MONO` (`:10`); `createArrivals` (`attention.js:77`): arming, once per key, paused agents, error retry throttle (`THROTTLE_MS`), returns `{fresh, startup, flips}` | `createSoundGate` follows `createNotifier` for the batch and composes its own `ATT.createArrivals()` for `fresh` (injected, so Node tests load `attention.js` too) |
+| Due timer | `ATT.scheduleDue` (`attention.js:165`) and `attTimer` (`app.js:4906`) | the same for the gate |
+| Finished, not seen | `noteCompleted` (`app.js:3151-3158`, called at `:8155` only for a turn that did not fail: FR-245 keeps an errored turn out), `UNREAD.complete` (`src/renderer/unread.js:20`) answering `'marked'` | one call into the gate on `'marked'` (`:3156`) (T008) |
+| Chat on screen | `chatShownNow(id)` (`app.js:3142`), `DurbarUnread.isShown` (`unread.js:11`) | none |
+| Hidden folder or floor off | `roomShown` (`app.js:234`), `roomOf` (`:210`) | none |
+| Simulator replay | the guard at `app.js:3153` (`SIM&&!window.__durbarSimReplayed`) | none |
+| Entering error once | `noteFailed` (`app.js:3161`), called at `:7209` only on the change into `error` (spec 005 FR-244) | none; the gate's `error` key (`id\|e\|`) is new on the same change, and `createArrivals` keeps an error retry loop to one event |
+| Kind grouping for limit | `liftKind` (`app.js:6217`): spending limit and coffee break are both `limit` | the gate uses the same grouping |
+| OS notification | `showAttention` (`app.js:4908`), `new Notification(n.title,{body:n.body})` (`app.js:4912`) | P3: `silent` when sounds are on (T015) |
+| Settings value | `AppSettings` (`src/shared/credits.ts:79`), `parseSettings` (`:157`), the `notifyNeedsMe` field (`:106`); an object-valued precedent: `mcpWarnLevels` (`credits.ts:130`, parsed in `parseSettings` by `parseWarnLevels`) and `updates` (`credits.ts:134`) | new optional `sounds` |
+| Store | `SettingsStore` `notifyNeedsMe` getter and setter (`src/main/settings.ts:314-326`, `Saved<T>` at `:44`); object-valued pattern `mcpWarnLevels` / `setMcpWarnLevels` (`settings.ts:162-172`, answers `{ ok, levels }`) | `sounds` getter (a copy, never the stored object, issue 2066) and `setSounds` |
+| IPC | `setting()` helper (`src/main/ipc/settings.ts:26`), `settings:setNotifyNeedsMe` (`:42`), `settings:setMcpWarnLevels` (the object-valued handler), `settings:get` (`:23`, add `sounds`); preload (`src/preload/preload.ts:73`); bridge type (`src/shared/api.ts:1143`), `AppSettings` mirror (`api.ts:252`) | `settings:setSounds` |
+| Simulator | setter `sim.ts:2983`, demo default `sim.ts:2841`, `getSettings` (`sim.ts:2975`); **no copied block needed**: the simulator's `setMcpWarnLevels` (`sim.ts:2824-2829`) calls the shared rule through `window.exports.parseWarnLevels`, and `index.html:210` loads `../shared/mcpcost.js` for it | `sim.ts` calls `window.exports.parseSoundSettings` the same way; `index.html` gets `<script src="../shared/soundsettings.js">` (read at call time, like `mcpcost.js`); the copied-block pattern (`docs/agent-notes.md:67`) is the fallback only |
+| Settings screen | `paintSettings` (`src/renderer/screens.js:366`), *Notifications* section (`:410-412`, shown when `X.bridge.setNotifyNeedsMe&&X.isNotify`) and handler (`:1208-1213`), `sw()` (`:95`), select row (`:406-408`, chat links), `saveFailed` (`:997`); `X.isNotify`/`X.setNotify` are in the exports object at `app.js:10869`; section list `settingsnav.js` reads the `<h3>`s (Settings search, spec 112, is **not built**) | new *Sounds* section after *Notifications* |
+| Confirmation | `askDialog` (`src/renderer/dialog.js:65`, unchanged) | pack switch confirmation (Q6, T012) |
+| Renderer module wiring | `scripts/copy-assets.js:9` list, `<script>` tags (`src/renderer/index.html:163` `attention.js`, `:172` `unread.js`, `app.js` at `:205`); shared modules: `../shared/*.js` tags `:199-210` | `soundgate.js`, `sounds.js` added before `app.js`; `soundsettings.js` among the shared tags |
+| Simulator clock | `src/renderer/simclock.js` (`pinClock`, `?simclock=<ms>`, `DURBAR_SIM_CLOCK`) | quiet-hours driver (T013) |
+| Mutant pattern for drivers | `scripts/check-005-announce-error.js:8-25` (`ANNOUNCE_ERR_MUTANT`, each mutant fails at its own label; it also patches `noteFailed`) | `SOUND_MUTANT` in the T008 driver |
+| Settings save driver | `scripts/check-settings-save.js` (registered at `scripts/ui-suite.js:57`; `failing('setNotifyNeedsMe', ...)` at `:50`) | covers `settings:setSounds` (T009) |
+| Synthesis prior art | `docs/site/talk/level-up-architect/assets/talk.js:59-99` (checked present) (spec 050: `tone`, `noise`, master gain, `resume()`) | pattern only; the site file is not imported |
+| Setup export (spec 109, **not built**) | 109 FR-013 allow-list (`specs/109-setup-export-import/spec.md:146`; status `specified`, nothing built at 540291f98) | `sounds` added (P4) |
 
 ## Module layout
 
 | File | Kind | Content |
 |---|---|---|
-| `src/shared/soundsettings.ts` | pure TS, erasable (loadable by plain Node, `docs/agent-notes.md:10`) | `SOUND_EVENTS` (`needs-you`, `finished`, `error`, `limit`); `SOUND_DEFAULTS` (`on: false`, `pack: 'quiet'`, `volume: 40`, `events: {}`, `quiet: { on: false, from: '22:00', to: '08:00' }`); `parseSoundSettings(v)`, which returns a fresh object with known keys only (FR-063 clamps and drops); `soundSettingsToStore(v)`, which returns only the non-default fields, or `undefined` |
-| `src/renderer/soundgate.js` | pure UMD, no DOM, no timers | `createSoundGate({ now })` with `observe(items, flags)`, `finished(id, flags)`, `dueIn()`, `take()`, `played()`; `kindToEvent(kind)`; `inQuiet(date, from, to)` (P2) |
+| `src/shared/soundsettings.ts` | pure TS, erasable (loadable by plain Node, `docs/agent-notes.md:10`); **no imports** and CommonJS-safe, so it also loads in the page as `../shared/soundsettings.js` through `window.exports` (the `mcpcost.js` pattern); its exported names must not clash with another shared module's (`exports-shim.js:4`, `test:braindraw`) | `SOUND_EVENTS` (`needs-you`, `finished`, `error`, `limit`); `SOUND_DEFAULTS` (`on: false`, `pack: 'quiet'`, `volume: 40`, `events: {}`, `quiet: { on: false, from: '22:00', to: '08:00' }`); `parseSoundSettings(v)`, which returns a fresh object with known keys only (FR-063 clamps and drops); `soundSettingsToStore(v)`, which returns only the non-default fields, or `undefined` |
+| `src/renderer/soundgate.js` | pure UMD, no DOM, no timers | `createSoundGate({ now, arrivals })` (`arrivals` = `ATT.createArrivals()`) with `observe(items, flags)`, `finished(id, flags)`, `dueIn()`, `take()`, `played()`; `kindToEvent(kind)`; `inQuiet(date, from, to)` (P2) |
 | `src/renderer/sounds.js` | UMD: pure catalog and validator, plus a thin player | `PACKS`, `SOUNDS` (recipes as data), `validateRecipe(r)`, `recipeLength(r)`, `resolve(settings, event)` (gives a sound id or `null`), `pluckBuffer(n, rate, seed)` (pure Karplus-Strong samples, P2); `createPlayer({ Ctx, now, onState })` with `play(id, volume)`, `state()` (`idle`, `playing` or `unavailable`) and `close()`; the player is the only code that touches `AudioContext` |
 
-`app.js` gets only wiring: the gate instance, the calls from `syncAttention` and `noteCompleted`, the due timer, the settings read at `app.js:10631`, and a driver-only recording stub. `screens.js` gets the section.
+`app.js` gets only wiring: the gate instance, the calls from `syncAttention` and `noteCompleted`, the due timer, the settings read in the `getSettings().then` at `app.js:10949`, and a driver-only recording stub. `screens.js` gets the section.
 
 ## Synthesis design (FR-022..FR-026)
 
@@ -142,14 +150,14 @@ Japanese pack mapping:
 4. **Suspended when idle**: 1 s after the last sound ends, the player calls `suspend()`. It also suspends at once on `visibilitychange` to hidden when nothing is playing. A hidden window does not keep the audio thread running, but **an event while hidden still plays**: step 3 resumes the context. Playing while the window is in the background is the main use (Q4 (a)), so "suspend when hidden" never means "silent when hidden".
 5. **One at a time**: while `state() === 'playing'`, `play` returns `false` and does nothing. The gate (FR-031) already avoids this; the player double-checks.
 6. **No device**: if `new Ctx()` throws, or two `resume` calls in a row fail, the state becomes `unavailable` for this run. Events play nothing and nothing throws. `onState` tells the Settings section to show "No sound device found. Sounds are off for now." A *Play* press tries once more (one new context). Each failure is counted only in memory; nothing is logged.
-7. **Autoplay**: the main window's `webPreferences` set no `autoplayPolicy` (`src/main/main.ts:1027-1033`), so Electron's default allows audio without a user gesture (`read:` Electron docs). T019 checks this on devices. If a platform still needs a gesture, the first event sound may be lost until the person clicks once; that becomes a `[KNOWN GAP]` line, not a workaround. The session browser's `autoplayPolicy: 'user-gesture-required'` (`src/main/hardening.ts:83`) is for views and stays as it is.
+7. **Autoplay**: the main window's `webPreferences` set no `autoplayPolicy` (`src/main/main.ts:1126-1132`), so Electron's default allows audio without a user gesture (`read:` Electron docs). T019 checks this on devices. If a platform still needs a gesture, the first event sound may be lost until the person clicks once; that becomes a `[KNOWN GAP]` line, not a workaround. The session browser's `autoplayPolicy: 'user-gesture-required'` (`src/main/hardening.ts:83`, unchanged) is for views and stays as it is.
 
 ## Gate rules (FR-010..FR-016, FR-030..FR-034)
 
-`observe(items, f)` takes `attentionItems(needsMeOrder(), false)` and `f = { armed, on, focused, shownId(id), roomShown(id), quiet }`. `finished(id, f)` is called on `'marked'`.
+`observe(items, f)` takes `doorItems(needsMeOrder())` (`{key, id, kind, card}`) and `f = { armed, on, focused, shownId(id), roomShown(id), quiet }`. `finished(id, f)` is called on `'marked'`.
 
 - **Kind to event**: `p`, `q` and `w` give `needs-you`; `e` gives `error`; `l` and `c` give `limit`. An unknown kind gives nothing.
-- **Known keys** are kept as in `createNotifier`. Before `armed`, keys are only remembered (FR-013). A key seen again never plays (FR-011).
+- **Known keys** come from `ATT.createArrivals().observe(items, { armed, isPaused })` (`fresh`): before `armed` keys are only remembered (FR-013), a key seen again never plays (FR-011), a paused agent's card is not new when it comes back, and an error loop opens once per `THROTTLE_MS`. The gate then filters `fresh` with the drops below.
 - **Dropped at once** (remembered, never played): `!on`; `!roomShown(id)` (FR-014); `focused && shownId(id)` (FR-015); an item with a `parent` (Q3: `needsMe` already excludes them, and the gate re-checks).
 - **Batch**: the first new event opens a 1.5 s batch. A key that leaves the list leaves the batch. At `take()`, the batch's highest event plays, in the order `error`, `needs-you`, `limit`, `finished`, and the rest are discarded, not queued (FR-031, FR-032).
 - **Cooldown**: 5 s after a play; at most 6 plays in any 60 s (a sliding window of play times). An event that arrives in the cooldown is discarded.
@@ -159,13 +167,13 @@ Japanese pack mapping:
 ## Keeping sound out of tests and CI
 
 - Unit tests load `sounds.js` and `soundgate.js` in Node. The catalog, the validator, `resolve`, `pluckBuffer` and the gate are pure. The player is tested only with a **fake `Ctx`** that records node creation, parameter ramps, `resume` and `suspend`; it never makes sound.
-- Drivers (`DURBAR_SIM`, Electron under `xvfb-run` on Linux CI) set `window.__durbarSoundRec` before `app.js` runs. The player factory then returns a **recording stub** that pushes `{ event, soundId, at }` and creates no `AudioContext`. The stub is installed only when `SIM` is true (the `__durbarSimUi` pattern, `app.js:10646`), and a source test checks that the real page has no other way to install it.
+- Drivers (`DURBAR_SIM`, Electron under `xvfb-run` on Linux CI; registered in `scripts/ui-suite.js` `DRIVERS`) set `window.__durbarSoundRec` before `app.js` runs. The player factory then returns a **recording stub** that pushes `{ event, soundId, at }` and creates no `AudioContext`. The stub is installed only when `SIM` is true (the `__durbarSimUi` pattern, `app.js:10964`), and a source test checks that the real page has no other way to install it.
 - Screenshot drivers leave sounds off (the default) or use the stub.
 - **What no test proves**: how anything sounds, and that audio reaches a speaker. That is T018 (owner, by ear) and T019 (devices).
 
 ## Data flow
 
-1. Agent state changes -> `renderInboxBtn` -> `syncAttention(list)` -> `NOTIFIER.observe(...)` (unchanged) and `GATE.observe(attentionItems(list,false), flags())`. Then the gate's due timer is set if needed.
+1. Agent state changes -> `renderInboxBtn` -> `syncAttention(list)` -> `NOTIFIER.observe(...)` (unchanged) and `GATE.observe(doorItems(list), flags())`. Then the gate's due timer is set if needed.
 2. A turn ends unseen -> `noteCompleted` -> `UNREAD.complete === 'marked'` -> `GATE.finished(a.id, flags())`.
 3. Timer -> `GATE.take()` -> `{ event }` or `null` -> `SOUNDS.resolve(settings, event)` -> sound id or `null` -> `PLAYER.play(id, volume)`.
 4. Settings -> `settings:setSounds` -> main validates (`parseSoundSettings`) and stores (`soundSettingsToStore`) -> the answer `{ ok, sounds }` -> the window updates its copy (no restart).
@@ -196,8 +204,8 @@ Japanese pack mapping:
 - `test:soundgate` (T004, T005, T013): arming; once per key; a new card key plays again; hidden room; focused and shown; not focused and shown (plays, Q4 a); helper; off; batch priority; a key that leaves the batch; cooldown; 6 per 60 s with 15 agents; discarded, not queued; quiet hours (inside, outside, across midnight, `from === to`). Each rule has a named mutant: `arm`, `once`, `hidden`, `shown`, `helper`, `off`, `priority`, `stale`, `cooldown`, `cap`, `queue`, `midnight`. Each mutant fails at its own label.
 - `test:sounds` (T006, T007, T011): every built-in recipe passes `validateRecipe` and fits its length; `resolve` with `none`, an unknown id and an unknown pack (FR-063); `pluckBuffer` (length, no NaN, peak at most 1, decays, the same output for the same seed); player with a fake `Ctx`: no context before the first play; one context for many plays; `resume` before play; `suspend` after idle and on hidden; `unavailable` when the constructor throws or `resume` rejects twice; no throw; `play` while playing returns false. Source test: no `.mp3`, `.wav`, `.ogg`, `.m4a` or `.flac` under `src/`; no `<audio` and no `media-src` in `src/renderer/index.html`; no `AudioContext` outside `sounds.js`. **Mutants**: a recipe over the length; an attack under 5 ms; a context made eagerly; `unavailable` never set.
 - `sim: check-115-sounds` (T008): `DURBAR_SIM=15`, recording stub; sounds turned on; an agent already waiting when the page loads (nothing recorded for it); then a permission, a question, an error, a spending limit, a finish with the chat shown and focused, a finish with the chat closed, an agent on a floor that is off, and five finishes within 1 s. The driver checks the recorded list exactly, and that the `#srAnnounce` texts and the inbox count are the same as in a run with sounds off (FR-012, FR-040, FR-041). Run with sounds off: an empty list and no audio context. `SOUND_MUTANT` (`arm`, `hidden`, `shown`, `off`), each failing at its own label.
-- `sim: shots-115-sounds` (T009, T012, T013): the *Sounds* section at 1440x900 and 1280x800, in a light and a dark theme, with the "No sound device found" line forced; keyboard only (Tab, Space on the switch, Enter on *Play*); the section is listed in the Settings nav and found by Settings search ("sound").
-- `test:attention` (T015): `ATT.notificationOptions(body, soundsOn)` gives `silent: true` only when sounds are on. **Mutants**: always silent; never silent.
+- `sim: shots-115-sounds` (T009, T012, T013): the *Sounds* section at 1440x900 and 1280x800, in a light and a dark theme, with the "No sound device found" line forced; keyboard only (Tab, Space on the switch, Enter on *Play*); the section is listed in the Settings nav (`settingsnav.js`; Settings search, spec 112, is not built).
+- `test:attention` (T015, `package.json:46`): `ATT.notificationOptions(body, soundsOn)` gives `silent: true` only when sounds are on. **Mutants**: always silent; never silent.
 
 ## Real checks (separate; no AI credits; a person must listen)
 
