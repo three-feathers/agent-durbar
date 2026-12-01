@@ -129,6 +129,10 @@ const DRIVERS = [
   { name: 'shots-111-templates' }, // spec 111 T008 (FR-020, FR-021, FR-131): Settings > Team templates: starter and own rows, keyboard only, Delete asks, Export disabled, blocked/changed/failed seeds
   { name: 'shots-116-note' }, // spec 116 T009 (FR-022): the memory note preview and the Memory note sent line, once per session, a long chat (Flat and Real; DRIVER_WORLD=retro for the arcade)
   { name: 'shots-116-settings' }, // spec 116 T007 (FR-002, FR-003, FR-054, FR-070): Settings > Office memory: every element, seeded on/notfound/refused states, the confirmation with Cancel focused, keyboard only (Flat and Real; DRIVER_WORLD=retro for the arcade)
+  { name: 'shots-114-rules' }, // spec 114 T007 (FR-010, FR-012, FR-013): Settings > General rules and the editor: keyboard only, Esc and focus, errors on the field, the masked-text hold, Remove rules, the preview, three worlds (Flat and Real; DRIVER_WORLD=retro for the arcade)
+  { name: 'shots-114-rules', label: 'shots-114-rules retro', env: { DRIVER_WORLD: 'retro' } }, // spec 114 T007: the same in the Retro arcade
+  { name: 'shots-114-floors' }, // spec 114 T005, T008 (FR-011): the Rules… control of a floor row fits the panel and Settings > Floors (DejaVu Sans, both sizes), the 12-character name uncut, the delete sentence, one floor (Flat and Real)
+  { name: 'shots-114-floors', label: 'shots-114-floors retro', env: { DRIVER_WORLD: 'retro' } }, // spec 114 T008: the same in the Retro arcade
   { name: 'shots-111-editor' }, // spec 111 T009 (FR-022, FR-023, FR-131, FR-132): the member editor: keyboard only, errors with aria-describedby, limit cleared with the app, the limit of 8, Mark as mine asks, three worlds at both sizes
   { name: 'shots-043-editor' }, // spec 043 FR-014: the profile file editor (modes, split widths, save round trip, unsaved guard)
   { name: 'shots-043-ai' }, // spec 043 FR-026..FR-039: Create with AI (canned generation, Extra tools, Stop waiting, Cancel and reopen)
