@@ -80,7 +80,7 @@ No violation; *Complexity tracking* is empty.
 |---|---|---|
 | `src/shared/soundsettings.ts` | pure TS, erasable (loadable by plain Node, `docs/agent-notes.md:10`); **no imports** and CommonJS-safe, so it also loads in the page as `../shared/soundsettings.js` through `window.exports` (the `mcpcost.js` pattern); its exported names must not clash with another shared module's (`exports-shim.js:4`, `test:braindraw`) | `SOUND_EVENTS` (`needs-you`, `finished`, `error`, `limit`); `SOUND_DEFAULTS` (`on: false`, `pack: 'quiet'`, `volume: 40`, `events: {}`, `quiet: { on: false, from: '22:00', to: '08:00' }`); `parseSoundSettings(v)`, which returns a fresh object with known keys only (FR-063 clamps and drops); `soundSettingsToStore(v)`, which returns only the non-default fields, or `undefined` |
 | `src/renderer/soundgate.js` | pure UMD, no DOM, no timers | `createSoundGate({ now, arrivals })` (`arrivals` = `ATT.createArrivals()`) with `observe(items, flags)`, `finished(id, flags)`, `dueIn()`, `take()`, `played()`; `kindToEvent(kind)`; `inQuiet(date, from, to)` (P2) |
-| `src/renderer/sounds.js` | UMD: pure catalog and validator, plus a thin player | `PACKS`, `SOUNDS` (recipes as data), `validateRecipe(r)`, `recipeLength(r)`, `resolve(settings, event)` (gives a sound id or `null`), `pluckBuffer(n, rate, seed)` (pure Karplus-Strong samples, P2); `createPlayer({ Ctx, now, onState })` with `play(id, volume)`, `state()` (`idle`, `playing` or `unavailable`) and `close()`; the player is the only code that touches `AudioContext` |
+| `src/renderer/sounds.js` | UMD: pure catalog and validator, plus a thin player | `PACKS`, `SOUNDS` (recipes as data), `validateRecipe(r)`, `recipeLength(r)`, `resolve(settings, event)` (gives a sound id or `null`), `pluckBuffer(n, rate, seed)` (pure Karplus-Strong samples, P2); `createPlayer({ Ctx, now, onState })` with `play(id, volume)`, `preview(id, volume)`, `state()` (`idle`, `playing` or `unavailable`) and `close()`; the player is the only code that touches `AudioContext` |
 
 `app.js` gets only wiring: the gate instance, the calls from `syncAttention` and `noteCompleted`, the due timer, the settings read in the `getSettings().then` at `app.js:10949`, and a driver-only recording stub. `screens.js` gets the section.
 
@@ -98,7 +98,7 @@ Envelopes are linear attack then exponential decay to silence, using `setValueAt
 
 - every number is finite and positive where it must be;
 - `attack` is at least 0.005 s;
-- the sum of layer peaks is at most 1;
+- the **worst-case simultaneous sum of peaks** is at most 1.0: for each instant in the recipe, add the peak of every layer whose span (its `start` plus repeats and gaps, to `start + dur`, tails included) covers it, and take the largest sum. *Furin*'s overlapping strikes and *piyo piyo*'s repeats are counted. The limiter below stays only as a safety net;
 - the total length (`recipeLength`, which counts repeats and gaps) is at most 1.5 s, or 2.5 s for ids marked `long` (*rin*, *furin*);
 - frequencies are 40 Hz to 8 kHz;
 - at most 8 layers;
@@ -120,7 +120,7 @@ Envelopes are linear attack then exponential decay to silence, using `setValueAt
 |---|---|
 | *Piyo piyo* (crosswalk bird) | two sine chirps, each `f` 3,000 -> `f2` 2,200 Hz over 90 ms, a 60 ms gap, the pair repeated once |
 | *Kakko* (crosswalk cuckoo) | triangle at about 1,000 Hz for 150 ms, then about 800 Hz (a major third lower) for 200 ms |
-| *Furin* (wind chime) | sine partials at about 2,000 Hz x 1, 2.76, 5.4 with peaks 0.4/0.2/0.1, decay 1.8 s, detune +-8 cents random per strike, two strikes 300 ms apart (`long`) |
+| *Furin* (wind chime) | sine partials at about 2,000 Hz x 1, 2.76, 5.4 with peaks 0.25/0.12/0.06 (0.43 per strike, so the two overlapping strikes sum to 0.86 at most, under the 1.0 rule), detune +-8 cents random per strike, two strikes 300 ms apart (`long`) |
 | *Rin* (temple bowl) | sine at about 600 Hz plus partials x 2.7 and x 5.1; two partials 1.5 Hz apart so they beat slowly; decay 2.3 s (`long`) |
 | *Shishi-odoshi* (bamboo knock) | noise band-pass 1,000 Hz Q 4 for 60 ms, plus a sine at 150 Hz for 80 ms with a fast decay |
 | *Hyoshigi* (wooden clappers) | two noise clicks, band-pass 2,500 Hz Q 6, 25 ms each, 150 ms apart |
@@ -148,21 +148,21 @@ Japanese pack mapping:
 2. **One per window**, reused; `close()` only on page unload.
 3. **Before each play**: if `state === 'suspended'`, call `resume()` and wait for it, with a 500 ms timeout. A rejected or timed-out `resume` marks the sound as not played. That counts towards *unavailable* (step 6), and the gate's cooldown still starts, so a dead device is not retried in a burst.
 4. **Suspended when idle**: 1 s after the last sound ends, the player calls `suspend()`. It also suspends at once on `visibilitychange` to hidden when nothing is playing. A hidden window does not keep the audio thread running, but **an event while hidden still plays**: step 3 resumes the context. Playing while the window is in the background is the main use (Q4 (a)), so "suspend when hidden" never means "silent when hidden".
-5. **One at a time**: while `state() === 'playing'`, `play` returns `false` and does nothing. The gate (FR-031) already avoids this; the player double-checks.
+5. **One at a time**: while `state() === 'playing'`, `play(id, volume)` of an event returns `false` and does nothing. The gate (FR-031) already avoids this; the player double-checks. **A preview replaces it**: `preview(id, volume)` (the *Play* buttons and the volume sample) stops the playing sound (ramp to 0.0001 over 20 ms, no click) and starts its own; it ignores the cooldown, quiet hours and `on`.
 6. **No device**: if `new Ctx()` throws, or two `resume` calls in a row fail, the state becomes `unavailable` for this run. Events play nothing and nothing throws. `onState` tells the Settings section to show "No sound device found. Sounds are off for now." A *Play* press tries once more (one new context). Each failure is counted only in memory; nothing is logged.
 7. **Autoplay**: the main window's `webPreferences` set no `autoplayPolicy` (`src/main/main.ts:1126-1132`), so Electron's default allows audio without a user gesture (`read:` Electron docs). T019 checks this on devices. If a platform still needs a gesture, the first event sound may be lost until the person clicks once; that becomes a `[KNOWN GAP]` line, not a workaround. The session browser's `autoplayPolicy: 'user-gesture-required'` (`src/main/hardening.ts:83`, unchanged) is for views and stays as it is.
 
 ## Gate rules (FR-010..FR-016, FR-030..FR-034)
 
-`observe(items, f)` takes `doorItems(needsMeOrder())` (`{key, id, kind, card}`) and `f = { armed, on, focused, shownId(id), roomShown(id), quiet }`. `finished(id, f)` is called on `'marked'`.
+`observe(items, f)` takes `doorItems(needsMeOrder())` (`{key, id, kind, card}`) and `f = { armed, on, focused, shownId(id), roomShown(id), quiet, unread(id) }` (`unread` = `UNREAD.has`). `finished(id, f)` is called on `'marked'`; `UNREAD.complete` already answers `'seen'` (no call) for a shown chat **with or without window focus**, because `DurbarUnread.isShown` has no focus test (`unread.js:11`); this narrows Q4 (a) for `finished` only (spec Changes 2026-12-01).
 
-- **Kind to event**: `p`, `q` and `w` give `needs-you`; `e` gives `error`; `l` and `c` give `limit`. An unknown kind gives nothing.
+- **Kind to event**: `p`, `q` and `w` give `needs-you` (every item of the attention list, an ended Autopilot run included, one rule); `e` gives `error`; `l` and `c` give `limit`. An unknown kind gives nothing.
 - **Known keys** come from `ATT.createArrivals().observe(items, { armed, isPaused })` (`fresh`): before `armed` keys are only remembered (FR-013), a key seen again never plays (FR-011), a paused agent's card is not new when it comes back, and an error loop opens once per `THROTTLE_MS`. The gate then filters `fresh` with the drops below.
-- **Dropped at once** (remembered, never played): `!on`; `!roomShown(id)` (FR-014); `focused && shownId(id)` (FR-015); an item with a `parent` (Q3: `needsMe` already excludes them, and the gate re-checks).
-- **Batch**: the first new event opens a 1.5 s batch. A key that leaves the list leaves the batch. At `take()`, the batch's highest event plays, in the order `error`, `needs-you`, `limit`, `finished`, and the rest are discarded, not queued (FR-031, FR-032).
+- **Dropped at once** (remembered, never played): `!on`; `!roomShown(id)` (FR-014); for `needs-you`, `error` and `limit` only, `focused && shownId(id)` (FR-015); an item with a `parent` (Q3: `needsMe` already excludes them, and the gate re-checks).
+- **Batch**: the first new event opens a 1.5 s batch. A key that leaves the list leaves the batch. A `finished` entry is dropped at `take()` when `unread(id)` is false by then (read meanwhile). At `take()`, the batch's highest event plays, in the order `error`, `needs-you`, `limit`, `finished`, and the rest are discarded, not queued (FR-031, FR-032).
 - **Cooldown**: 5 s after a play; at most 6 plays in any 60 s (a sliding window of play times). An event that arrives in the cooldown is discarded.
 - **Quiet hours** (P2): `inQuiet(new Date(), from, to)`. `from === to` means never quiet. A window that crosses midnight is handled. Times are `HH:MM`, 24 h, local.
-- **Preview** (FR-034) never goes through the gate.
+- **Preview** (FR-034) never goes through the gate. The **volume sample** (FR-030) is a preview of `resolve`'s first non-`none` sound in event order (`needs-you`, `finished`, `error`, `limit`), else the fixed built-in tone `quiet-needs-you` of the Quiet pack's recipe; it plays with sounds off.
 
 ## Keeping sound out of tests and CI
 
@@ -182,7 +182,7 @@ Japanese pack mapping:
 
 - P1 needs nothing new.
 - P2 needs P1.
-- P3 needs P1. T015 needs the `on` flag.
+- P3 needs P1 and ships with it (or P1's Settings entry stays hidden until P3 is in). T015 needs the gate's `played` answer.
 - P4 needs spec 109's build. If 109 lands first, T017 is part of P1's T002 PR instead (109 FR-013's "a test fails when `AppSettings` gains a key" forces it).
 
 ## Phases (one small PR per phase; Refs #1960 until the last)
@@ -191,21 +191,21 @@ Japanese pack mapping:
 |---|---|---|---|---|
 | P1 | T002..T010 | `sounds` settings key (off), IPC, simulator; gate (events, arming, hiding, focus, batch, cooldown); Quiet pack recipes and validator; player with fake-context tests; app wiring and driver; Settings section with *Play* buttons; docs | Medium: senior for T002, T003, T007; junior for the rest; reviewer per author | spec, plan and tasks committed |
 | P2 | T011..T014 | Japanese street pack recipes and `pluckBuffer`; per-event mapping editor and pack switch confirmation; quiet hours; docs | Low: junior; T011 has the FR-025 review | P1 |
-| P3 | T015..T016 | `silent` on the OS notification when sounds are on (spec 052 FR-059 delta); pointers in specs 052, 068 and 070 | Low: junior | P1 |
+| P3 | T015..T016 | `silent` on the OS notification only when Durbar plays its own sound for it (spec 052 FR-059 delta); pointers in specs 052, 068 and 070 | Low: junior | P1; **lands in P1's PR, or P1's *Sounds* section stays hidden (no `setSounds` member on the bridge) until P3 is merged**, so nobody hears a double sound |
 | P4 | T017 | `sounds` in 109's allow-list, export and import validated by `parseSoundSettings` | Low-medium: junior; reviewer-senior because it is an import path | spec 109 built |
 | Owner | T018 | listening check | Ruben, by ear, no credits | P2 |
-| Devices | T019 | autoplay, background play and no-device checks on Windows and macOS | any owner with the device, no credits | P1 |
+| Devices | T019, T021 | autoplay, background play, no-device and `silent` checks on Windows and macOS (T021 waits for an owner OK) | any owner with the device, no credits | P1 |
 | Converge | T020 | spec text to four events, tags, index | coordinator | each phase |
 
 
 ## Test plan (zero AI credits, no audio)
 
 - `test:soundsettings` (T002, T003): defaults; `parseSoundSettings` on `null`, arrays, `__proto__`, `constructor`, unknown events, ids with spaces, upper case or more than 32 characters, volume `-1`, `101`, `NaN` and `"40"`, times `24:00`, `9:5` and `aa:bb`; `soundSettingsToStore` writes nothing for defaults; `settings:setSounds` round trip through the `setting()` helper; the simulator block equals the shared code. **Mutants**: a default written; an inherited key accepted; volume not clamped; an unknown event kept.
-- `test:soundgate` (T004, T005, T013): arming; once per key; a new card key plays again; hidden room; focused and shown; not focused and shown (plays, Q4 a); helper; off; batch priority; a key that leaves the batch; cooldown; 6 per 60 s with 15 agents; discarded, not queued; quiet hours (inside, outside, across midnight, `from === to`). Each rule has a named mutant: `arm`, `once`, `hidden`, `shown`, `helper`, `off`, `priority`, `stale`, `cooldown`, `cap`, `queue`, `midnight`. Each mutant fails at its own label.
-- `test:sounds` (T006, T007, T011): every built-in recipe passes `validateRecipe` and fits its length; `resolve` with `none`, an unknown id and an unknown pack (FR-063); `pluckBuffer` (length, no NaN, peak at most 1, decays, the same output for the same seed); player with a fake `Ctx`: no context before the first play; one context for many plays; `resume` before play; `suspend` after idle and on hidden; `unavailable` when the constructor throws or `resume` rejects twice; no throw; `play` while playing returns false. Source test: no `.mp3`, `.wav`, `.ogg`, `.m4a` or `.flac` under `src/`; no `<audio` and no `media-src` in `src/renderer/index.html`; no `AudioContext` outside `sounds.js`. **Mutants**: a recipe over the length; an attack under 5 ms; a context made eagerly; `unavailable` never set.
-- `sim: check-115-sounds` (T008): `DURBAR_SIM=15`, recording stub; sounds turned on; an agent already waiting when the page loads (nothing recorded for it); then a permission, a question, an error, a spending limit, a finish with the chat shown and focused, a finish with the chat closed, an agent on a floor that is off, and five finishes within 1 s. The driver checks the recorded list exactly, and that the `#srAnnounce` texts and the inbox count are the same as in a run with sounds off (FR-012, FR-040, FR-041). Run with sounds off: an empty list and no audio context. `SOUND_MUTANT` (`arm`, `hidden`, `shown`, `off`), each failing at its own label.
-- `sim: shots-115-sounds` (T009, T012, T013): the *Sounds* section at 1440x900 and 1280x800, in a light and a dark theme, with the "No sound device found" line forced; keyboard only (Tab, Space on the switch, Enter on *Play*); the section is listed in the Settings nav (`settingsnav.js`; Settings search, spec 112, is not built).
-- `test:attention` (T015, `package.json:46`): `ATT.notificationOptions(body, soundsOn)` gives `silent: true` only when sounds are on. **Mutants**: always silent; never silent.
+- `test:soundgate` (T004, T005, T013): arming; once per key; a new card key plays again; hidden room; focused and shown; focused and shown (silent for `needs-you`, `error`, `limit`); not focused and shown (those play; `finished` stays silent because `'seen'` has no focus test); two requests of one agent (two keys, one sound); `finished` read before `take()` (dropped); helper; off; batch priority; a key that leaves the batch; cooldown; 6 per 60 s with 15 agents; discarded, not queued; quiet hours (inside, outside, across midnight, `from === to`). Each rule has a named mutant: `arm`, `once`, `hidden`, `shown`, `helper`, `off`, `priority`, `stale`, `cooldown`, `cap`, `queue`, `midnight`, `finished-read`. Each mutant fails at its own label.
+- `test:sounds` (T006, T007, T011): every built-in recipe passes `validateRecipe` and fits its length; `resolve` with `none`, an unknown id and an unknown pack (FR-063); `pluckBuffer` (length, no NaN, peak at most 1, decays, the same output for the same seed); player with a fake `Ctx`: no context before the first play; one context for many plays; `resume` before play; `suspend` after idle and on hidden; `unavailable` when the constructor throws or `resume` rejects twice; no throw; `play` while playing returns false; `preview` while playing stops it and plays (one sound at the end); the volume sample falls back to the built-in tone when every event is `none`; `validateRecipe` refuses a recipe whose simultaneous peaks sum above 1.0 (a doubled *furin* strike, a *piyo piyo* with repeats at 0.6). Source test: no `.mp3`, `.wav`, `.ogg`, `.m4a` or `.flac` under `src/`; no `<audio` and no `media-src` in `src/renderer/index.html`; no `AudioContext` outside `sounds.js`. **Mutants**: a recipe over the length; an attack under 5 ms; a context made eagerly; `unavailable` never set; `peak-sum-per-layer` (only a single layer's peak checked); `preview-ignored-while-playing`.
+- `sim: check-115-sounds` (T008): `DURBAR_SIM=15`, recording stub; sounds turned on; an agent already waiting when the page loads (nothing recorded for it); then a permission, a question, an error, a spending limit, a finish with the chat shown and focused, a finish with the chat closed, an agent on a floor that is off, and five finishes within 1 s. The driver checks the recorded list exactly, in the default office, in the **Retro arcade** world and in a **Real office** (the same list in each, FR-055), and that the `#srAnnounce` texts and the inbox count are the same as in a run with sounds off (FR-012, FR-040, FR-041). Run with sounds off: an empty list and no audio context. `SOUND_MUTANT` (`arm`, `hidden`, `shown`, `off`), each failing at its own label.
+- `sim: shots-115-sounds` (T009, T012, T013): the *Sounds* section at 1440x900 and 1280x800, in the Retro arcade world and a Real office as well (world-independent), in a light and a dark theme, with the "No sound device found" line forced; keyboard only (Tab, Space on the switch, Enter on *Play*); the section is listed in the Settings nav (`settingsnav.js`; Settings search, spec 112, is not built).
+- `test:attention` (T015, `package.json:46`): `ATT.notificationOptions(body, played)` gives `silent: true` only when Durbar plays its own sound for that notification's event (sounds on, sound not `none`, not in quiet hours, not in the cooldown); otherwise `{ body }` as today. **Mutants**: always silent; never silent; `silent-in-quiet`.
 
 ## Real checks (separate; no AI credits; a person must listen)
 
@@ -214,7 +214,7 @@ Japanese pack mapping:
   - the first event sound plays without a click in the window;
   - sounds play while the window is minimized;
   - a machine with no output device, or with the output disabled, shows the line and does not throw;
-  - the OS notification is silent when sounds are on (T015).
+  - the OS notification is silent when Durbar plays its own sound for it, and keeps its own sound otherwise (T015, T021).
 
   Until then these are `[KNOWN GAP]`.
 
@@ -229,5 +229,5 @@ None.
 - **Suspend and resume latency**: resuming may add a short delay or cut the attack on some systems. The 500 ms timeout keeps it bounded. Not measured.
 - **OS mute and Do Not Disturb cannot be read**: `[KNOWN GAP]` (FR-054).
 - **Protected melodies**: the FR-025 review is a human rule; a test only stops files.
-- **Double sound**: until P3 lands, the OS notification may also make a sound on Windows and macOS.
+- **Double sound**: P3 ships with P1, or P1's Settings entry stays hidden until P3 is in; so no build lets a person turn sounds on while the OS notification still sounds. Whether Electron's HTML5 `Notification` honours `silent` on Windows and macOS is `read:` only: `[KNOWN GAP]` until T021.
 - **Spec 109 order**: if 109 lands first, its key-classification test forces T017 into P1.

@@ -32,29 +32,30 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
   - nothing before `armed` (from `createArrivals`);
   - once per key, and a new card key is new (`r:<request id>` keys);
   - dropped for `!on`, a hidden room, focused-and-shown, and a helper;
-  - not focused but shown still plays (Q4 a);
+  - for `needs-you`, `error` and `limit`: focused and shown is silent, not focused but shown plays (Q4 a); for `finished`, a shown chat is silent with or without focus (`UNREAD.complete` `'seen'`, spec Changes 2026-12-01);
   - focused, another agent's event plays (Q4 a);
+  - an agent with two pending requests has two keys and one batch sound;
   - an unknown kind gives nothing, and a source test finds the gate called only from `syncAttention` and `noteCompleted` (`app.js:4898`, `:3151`) (FR-016: no terminal bell, MCP sign-in, toast or lift-badge path).
 
   `test:` `test:soundgate`. **Mutants**: `arm`, `once`, `hidden`, `shown`, `helper`, `off`, `unknown-kind`. Who: junior. [FR-010..FR-016]
-- [ ] T005 [P1] Throttle in the same gate: a 1.5 s batch played by priority (`error` > `needs-you` > `limit` > `finished`); a key that leaves the list leaves the batch; a 5 s cooldown; at most 6 plays in any 60 s; anything dropped is discarded, never queued; `dueIn()` and `take()` use the injected monotonic clock (the `MONO` pattern, `src/renderer/attention.js:10`). **Accept**: 15 agents changing state in 60 s give at most 6 plays, at least 5 s apart (SC-002). `test:` `test:soundgate`. **Mutants**: `priority`, `stale`, `cooldown`, `cap`, `queue`. Who: junior. [FR-031, FR-032, FR-070]
+- [ ] T005 [P1] Throttle in the same gate: a 1.5 s batch played by priority (`error` > `needs-you` > `limit` > `finished`); a key that leaves the list leaves the batch; a 5 s cooldown; at most 6 plays in any 60 s; anything dropped is discarded, never queued; `dueIn()` and `take()` use the injected monotonic clock (the `MONO` pattern, `src/renderer/attention.js:10`). A `finished` entry is dropped at `take()` when `UNREAD.has(id)` is false by then (flag `unread(id)`). **Accept**: 15 agents changing state in 60 s give at most 6 plays, at least 5 s apart (SC-002); a finish read before `take()` plays nothing. `test:` `test:soundgate`. **Mutants**: `priority`, `stale`, `cooldown`, `cap`, `queue`, `finished-read`. Who: junior. [FR-031, FR-032, FR-070]
 - [ ] T006 [P1] `src/renderer/sounds.js` (UMD, wired as T004), catalog part: the recipe format, `validateRecipe`, `recipeLength`, `resolve(settings, event)`, and the **Quiet** pack's four recipes (plan *Synthesis design*). **Accept**:
-  - every recipe is valid and at most 1.5 s;
+  - every recipe is valid and at most 1.5 s, and its worst-case simultaneous peak sum is at most 1.0 (`validateRecipe`; mutant `peak-sum-per-layer`);
   - the catalog in `sounds.js` is the only source of sounds: no theme, world or pack file elsewhere (FR-021, FR-061, FR-062);
   - `none`, an unknown id and an unknown pack resolve as FR-063 says;
   - a source test finds no audio file under `src/`, no `<audio` or `media-src` in `index.html`, and no `AudioContext` outside `sounds.js` (SC-004).
 
-  `test:` `test:sounds`. **Mutants**: `long-recipe`, `click-attack`, `peak-over-1`, `none-plays`. Who: junior. [FR-020..FR-024, FR-026, FR-061, FR-062, SC-004]
+  `test:` `test:sounds`. **Mutants**: `long-recipe`, `click-attack`, `peak-over-1`, `peak-sum-per-layer`, `none-plays`. Who: junior. [FR-020..FR-024, FR-026, FR-061, FR-062, SC-004]
 - [ ] T007 [P1] Player in `sounds.js`: `createPlayer({ Ctx, now, onState })`, following plan *Audio context lifecycle* 1-6:
   - lazy;
   - one context;
   - resume before each play, with a 500 ms timeout;
   - suspend 1 s after idle and on hidden;
-  - one sound at a time;
+  - one sound at a time for events; `preview(id, volume)` replaces the playing sound (stop with a 20 ms ramp, then start), ignoring cooldown, quiet hours and `on`;
   - `unavailable` after a constructor throw or two failed resumes;
   - never throws.
 
-  Master gain plus compressor. **Accept**: all of it, with a fake `Ctx` that records calls and makes no sound. `test:` `test:sounds`. **Mutants**: `eager-context`, `no-resume`, `no-suspend`, `unavailable-never`, `throws`. Who: senior. [FR-052, FR-053, FR-055]
+  Master gain plus compressor. **Accept**: all of it, with a fake `Ctx` that records calls and makes no sound. `test:` `test:sounds`. **Mutants**: `eager-context`, `no-resume`, `no-suspend`, `unavailable-never`, `throws`, `preview-ignored-while-playing`. Who: senior. [FR-052, FR-053, FR-055]
 - [ ] T008 [P1] Wiring in `src/renderer/app.js`:
   - `GATE.observe(doorItems(list), flags)` in `syncAttention` (`:4898`) beside `NOTIFIER.observe` (`:4905`);
   - `GATE.finished` on `'marked'` in `noteCompleted` (`:3156`);
@@ -68,7 +69,7 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
   - the FR-050 note, with the FR-054 sentence (OS mute and Do Not Disturb are not read);
   - a *Play sounds* switch (`sw()`, `:95`);
   - a *Pack* select (only Quiet in P1);
-  - a *Volume* select with 10 steps (Q8 a; changing it plays the Needs you sound once);
+  - a *Volume* select with 10 steps (Q8 a; changing it plays the **volume sample** once: the first non-*None* sound of the pack in event order, else the built-in quiet tone; it plays with sounds off, as a preview, FR-034);
   - one row per event with its sound's name and a *Play* button named "Play <sound>" (FR-034: it plays even when off, in quiet hours or in the cooldown);
   - a status line with `saveFailed` (`:997`) and the "No sound device found" text from `onState`.
 
@@ -78,8 +79,8 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
   - it works from the keyboard only;
   - it is listed in the Settings nav (`settingsnav.js` reads the `<h3>`s; Settings search, spec 112, is not built: add "found by search" only if it lands first).
 
-  `sim:` `shots-115-sounds` (1440x900 and 1280x800, light and dark theme, the unavailable line forced), `check-settings-save.js` extended to `settings:setSounds`. Who: junior. [FR-030, FR-034, FR-041, FR-050, FR-054]
-- [ ] T010 [P1] Docs for P1:
+  `sim:` `shots-115-sounds` (1440x900 and 1280x800, light and dark theme, the unavailable line forced; the section also in the Retro arcade world and a Real office, which must look and behave the same), `check-settings-save.js` extended to `settings:setSounds`. Who: junior. [FR-030, FR-034, FR-041, FR-050, FR-054]
+- [ ] T010 [P1] Docs for P1 (the Settings entry is shown only once T015 is merged, in the same PR or earlier):
   - `docs/features.md` (off by default; an extra, never the only sign);
   - `docs/limits.md` with the `[KNOWN GAP]`s: OS mute and Do Not Disturb are not read; how a sound sounds is untested; autoplay and background play are unchecked on macOS and Windows (T019);
   - the *What's new* line (Q1 a) is the fragment's optional `  Highlight:` line (spec 107 reads the release notes; there is no separate list);
@@ -113,12 +114,12 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
   - a window across midnight works;
   - `from === to` is never quiet.
 
-  `test:` `test:soundgate`. **Mutants**: `midnight`, `equal-means-always`, `preview-blocked`. `sim:` `check-115-sounds` with `src/renderer/simclock.js` set inside the window. Who: junior. [FR-033, FR-034]
+  `test:` `test:soundgate`. **Mutants**: `midnight`, `equal-means-always`, `preview-blocked`. `sim:` `check-115-sounds` with `src/renderer/simclock.js` set inside the window. Times are `HH:MM`, the two selects step 30 minutes, `from === to` is never quiet (FR-033). Who: junior. [FR-033, FR-034]
 - [ ] T014 [P2] Docs for P2 (the pack, the names with their Japanese words, quiet hours), changelog fragment (`changelog.d/`), spec tags. Who: junior. [FR-023, FR-033]
 
 ## P3: the notification's own sound, and pointers
 
-- [ ] T015 [P3] `ATT.notificationOptions(body, soundsOn)` in `src/renderer/attention.js`, used at `src/renderer/app.js:4912`: `{ body, silent: true }` when sounds are on, `{ body }` otherwise (Q7 a). Add a dated delta to spec 052's *Changes* for FR-059. **Accept**: with sounds off nothing changes. `test:` `test:attention`. **Mutants**: `always-silent`, `never-silent`. Who: junior. [Q7]
+- [ ] T015 [P3] (**same PR as P1, or P1's Settings entry stays hidden until this is merged**) `ATT.notificationOptions(body, played)` in `src/renderer/attention.js`, used in `showAttention` (`app.js:4912`): `{ body, silent: true }` only when Durbar plays its own sound for that event (`played` comes from the gate: sounds on, sound not None, not in quiet hours, not in the cooldown), `{ body }` otherwise (Q7 a as narrowed, spec Changes 2026-12-01). Add a dated delta to spec 052's *Changes* for FR-059. **Accept**: with sounds off, or the event's sound None, or in quiet hours or the cooldown, nothing changes. `test:` `test:attention`. **Mutants**: `always-silent`, `never-silent`, `silent-in-quiet`. Who: junior. [Q7]
 - [ ] T016 [P3] Dated pointers:
   - spec 070's *Changes*: FR-050's "the app has none" is now out of date; themes still carry no sound;
   - spec 068's *Changes*: the coffee break has the *Limit* sound through spec 115;
@@ -141,9 +142,10 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
   - the first event sound plays without a click in the window;
   - sounds play while the window is minimized;
   - with no output device, the line shows and nothing throws;
-  - the OS notification is silent while sounds are on.
+  - the OS notification is silent only while Durbar plays its own sound for it (see T021).
 
   Record each result in the spec. 0 credits. [FR-053, FR-055]
+- [ ] T021 `real:` (needs T015; **waits for an owner OK**) On Windows and macOS, does Electron's HTML5 `Notification` with `silent: true` stay silent, and without it does it make the OS sound? Record each result in the spec. Until then it is a `[KNOWN GAP]`. 0 credits. [Q7]
 
 ## Converge
 
