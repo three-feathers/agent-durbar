@@ -52,6 +52,7 @@ The short version is in the README's status block; this is the full record.
   - **Running sessions keep access until they restart.** Turning the memory off or stopping it does not take the folder from a session that already started with it.
   - **A saved `.code-workspace` file edited on disk** is noticed at the next status read or session start, not at the moment of the edit.
   - **Screen reader:** the accessibility tree and focus order are checked; no real screen reader (VoiceOver, NVDA) has been listened to yet.
+- **Smallest supported window: 640 x 480 px at 100 % zoom** ([spec 052](../specs/052-usability-pass/spec.md) FR-503). Zoom is not limited, but a page made narrower than that by zooming in (for example the smallest window at 200 %) is not a supported layout: the page does not scroll sideways, the office is cut off at the right (Tab still reaches every desk and shows it, and the List view lists every agent), the top bar wraps, and the Needs you dialog scrolls sideways. Make the window wider when you zoom in.
 - **Moving targets:** harness protocols change, so versions are pinned and checked.
 
 ## Roadmap
