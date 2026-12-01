@@ -6403,7 +6403,7 @@ function updateFloorAttention(){
 function rulesBtn(f){
   const R=window.DurbarRules; if(!R||!R.shown())return '';
   const set=R.floorSet(f.id),lab=R.rulesLabel(f.name,set);
-  return `<button class="btn fl-ib fl-rules${set?' set':''}" type="button" data-fl="rules" data-floor="${esc(f.id)}" title="${esc(lab)}" aria-label="${esc(lab)}">${set?FL_IC.rulesSet:FL_IC.rulesNone}</button>`;
+  return `<button class="btn fl-ib" type="button" data-fl="rules" data-floor="${esc(f.id)}" title="${esc(lab)}" aria-label="${esc(lab)}">${set?FL_IC.rulesSet:FL_IC.rulesNone}</button>`;
 }
 /* The floors controls (FR-007, FR-023): one markup for the top-bar panel and the Settings section. `px` keeps ids unique per place. */
 function floorsBodyHTML(px){
