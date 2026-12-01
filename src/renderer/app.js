@@ -4518,7 +4518,7 @@ document.addEventListener('click',e=>{
     const done=()=>copiedLabel(cp);
     if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done,()=>toast('Could not copy.').classList.add('err'));else{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');done();}catch(_){toast('Could not copy.').classList.add('err');}ta.remove();}
     return;}
-  const sp=e.target.closest('.subpin-row');
+  const sp=e.target.closest('.subpin-list .sub-toggle[data-subpin]');
   if(sp){const par=ui.selected&&byId(ui.selected),card=par&&liveById(par.id+':'+sp.dataset.subpin);if(card)openPanel(card.id,false);return;} /* spec 005 FR-504 */
   const so=e.target.closest('.sub-open');
   if(so){const blk=so.closest('.subblk'),id=blk&&blk.dataset.sub,par=ui.selected&&byId(ui.selected),card=par&&liveById(par.id+':'+id);if(card)openPanel(card.id,false);return;}
@@ -7013,11 +7013,11 @@ function subPinPaint(){
   if(!list.length){el.hidden=true;el._for=null;return;}
   if(el._for!==a.id){
     el._for=a.id;el._rows=new Map();
-    el.innerHTML='<button class="subpin-toggle" type="button" aria-controls="subPinList">'+ICON('chev')+'<span class="sub-ic">'+SUBIC+'</span><b class="subpin-sum"></b></button><ul class="subpin-list" id="subPinList" aria-label="Sub-agents of this chat"></ul>';
-    const tg=el.querySelector('.subpin-toggle');
+    el.innerHTML='<div class="prev-bar"><button class="prev-toggle" type="button" aria-controls="subPinList">'+ICON('chev')+'<span class="sub-ic">'+SUBIC+'</span><b class="subpin-sum"></b></button></div><ul class="subpin-list" id="subPinList" aria-label="Sub-agents of this chat"></ul>';
+    const tg=el.querySelector('.prev-toggle');
     tg.onclick=()=>{a.subPinOpen=a.subPinOpen===false;subPinPaint();};
   }
-  const ul=el.querySelector('.subpin-list'),tg=el.querySelector('.subpin-toggle'),open=a.subPinOpen!==false;
+  const ul=el.querySelector('.subpin-list'),tg=el.querySelector('.prev-toggle'),open=a.subPinOpen!==false;
   tg.setAttribute('aria-expanded',String(open));ul.hidden=!open;
   const n={running:0,done:0,failed:0};
   for(const s of list){n[s.status]=(n[s.status]||0)+1;}
@@ -7026,7 +7026,7 @@ function subPinPaint(){
   const rows=el._rows,seen=new Set();let prev=null;
   for(const s of list){
     seen.add(s.id);let li=rows.get(s.id);
-    if(!li){li=document.createElement('li');li.innerHTML='<button class="subpin-row" type="button"><span class="sub-ic">'+SUBIC+'</span><b class="sub-name"></b><span class="sub-task"></span><span class="sub-st"></span></button>';li.dataset.sub=s.id;rows.set(s.id,li);}
+    if(!li){li=document.createElement('li');li.innerHTML='<button class="sub-toggle" type="button"><span class="sub-ic">'+SUBIC+'</span><b class="sub-name"></b><span class="sub-task"></span><span class="sub-st"></span></button>';li.dataset.sub=s.id;rows.set(s.id,li);}
     const b=li.firstChild,nm=helperMask(s.name)||'Sub-agent',st=subStatusText(s);
     const tk=s.status==='running'?safeExcerpt(homeMask(s.task||s.prompt),90):safeExcerpt(homeMask(s.result||s.lastFinal||s.error||s.task),110);
     const set=(q,t)=>{const x=b.querySelector(q);if(x.textContent!==t)x.textContent=t;};

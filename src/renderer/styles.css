@@ -1029,8 +1029,8 @@ body.browser-big #panel .bpane :is(.bstrip,.bbar,.bstat){padding-left:var(--s-4)
 /* previous sessions */
 /* spec 006 FR-033 (2026-10-21): a section of its own above the chat. Collapsed it is one slim row (a 28px toggle, 32px with its border):
    the shared chevron, the label, a count pill and a muted breakdown that is cut first; the whole row is the toggle. Open, the lists show under it. */
-.prev{flex:none;border-bottom:1px solid var(--line);background:var(--soft);padding:2px max(16px,calc((100% - 1240px)/2)) 1px}
-.prev[hidden]{display:none}
+.prev,.subpin{flex:none;border-bottom:1px solid var(--line);background:var(--soft);padding:2px max(16px,calc((100% - 1240px)/2)) 1px}
+.prev[hidden],.subpin[hidden]{display:none}
 .prev-bar{display:flex;min-width:0}
 .prev-toggle{display:flex;align-items:center;gap:var(--s-2);flex:1;min-width:0;height:28px;margin:0 -8px;padding:0 8px;border:0;border-radius:var(--r-sm);background:transparent;color:var(--ink);font:inherit;font-size:var(--t4-size);text-align:left;cursor:pointer;white-space:nowrap}
 .prev-toggle:hover{background:var(--surface-2)}
@@ -2359,6 +2359,17 @@ body.strips-yield.strips-open .notice-strip:not(#stripBar):not([hidden]){display
 .mem-note-toggle{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
 
 
+/* spec 005 FR-504 (issue 1143): the sub-agents panel pinned above the chat log; the bar is the Previous sessions bar's own (.prev, .prev-toggle), a row is a sub-toggle (every world: the chat is one component) */
+.subpin-list{list-style:none;margin:0 0 var(--s-1);padding:0;max-height:132px;overflow-y:auto;display:flex;flex-direction:column}
+.subpin-list[hidden]{display:none}
+.subpin-list .sub-toggle{width:100%;padding-block:var(--s-1);padding-left:var(--s-5);border-radius:var(--r-sm);color:var(--ink)}
+.subpin-list .sub-toggle:hover{background:var(--surface-2)}
+.subpin-item.running .sub-st::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:var(--s-1);animation:dotp 1.4s infinite}
+.subpin-item.done .sub-st{color:var(--tone-ok-ink);background:var(--tone-ok-bg)}.subpin-item.failed .sub-st{color:var(--red-ink);background:var(--pb-error)}
+@media (prefers-reduced-motion:reduce){.subpin-item.running .sub-st::before{animation:none}}
+html[data-motion-off] .subpin-item.running .sub-st::before{animation:none!important}
+
+
 html[data-flat-look]:not([data-ui]):not([data-world]){
   --bg:var(--flat-page)!important; --surface:var(--flat-page)!important; --raised:var(--flat-page)!important; --card:var(--flat-page)!important; --surface-2:var(--flat-page-2)!important; --note:var(--flat-page-2)!important;
   --line:var(--flat-line)!important; --line-2:var(--flat-line-2)!important; --line-ctl:var(--flat-line-ctl)!important; --sage-ink:var(--flat-accent)!important;
@@ -2368,18 +2379,3 @@ html[data-flat-look]:not([data-ui]):not([data-world]){
   --composer-pad:6px; --inbox-pad:4px;
 }
 html[data-flat-look]:not([data-ui]):not([data-world])[data-density="compact"] :is(#panel,#screen,.dlg,.dlg-ov,.more-menu,.mode-menu,#topMoreMenu){--h-ctl:24px; --h-chip:24px}
-
-/* spec 005 FR-504 (issue 1143): the sub-agents panel pinned above the chat log (every world: the chat is one component) */
-.subpin{flex:none;border-bottom:1px solid var(--line);background:var(--soft);padding:2px max(16px,calc((100% - 1240px)/2))}
-.subpin[hidden]{display:none}
-.subpin-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:6px 4px;border:0;background:transparent;cursor:pointer;text-align:left;font-size:12px;color:var(--ink)}
-.subpin-toggle .chev{width:12px;height:12px;flex:none;transition:transform .2s}.subpin-toggle[aria-expanded="true"] .chev{transform:rotate(90deg)}
-.subpin-sum{font-weight:650}
-.subpin-list{list-style:none;margin:0 0 4px;padding:0;max-height:132px;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
-.subpin-list[hidden]{display:none}
-.subpin-row{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:5px 8px 5px 24px;border:0;border-radius:var(--r-md);background:transparent;cursor:pointer;text-align:left;font-size:12px;color:var(--ink)}
-.subpin-row:hover{background:var(--surface-2)}
-.subpin-item.running .sub-st::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:5px;animation:dotp 1.4s infinite}
-.subpin-item.done .sub-st{color:var(--tone-ok-ink);background:var(--tone-ok-bg)}.subpin-item.failed .sub-st{color:var(--red-ink);background:var(--pb-error,#f6e2df)}
-@media (prefers-reduced-motion:reduce){.subpin-item.running .sub-st::before{animation:none}}
-html[data-motion-off] .subpin-item.running .sub-st::before{animation:none!important}

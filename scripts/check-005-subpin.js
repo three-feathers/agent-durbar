@@ -65,21 +65,21 @@ module.exports = async (ctx) => {
 
     console.log('[005-subpin] 2. one '+w);
     // 2. one control collapses and expands the list
-    const st = () => pin(`{e:p.querySelector('.subpin-toggle').getAttribute('aria-expanded'),hid:p.querySelector('.subpin-list').hidden,sum:p.querySelector('.subpin-sum').textContent}`);
+    const st = () => pin(`{e:p.querySelector('.prev-toggle').getAttribute('aria-expanded'),hid:p.querySelector('.subpin-list').hidden,sum:p.querySelector('.subpin-sum').textContent}`);
     let s0 = await st();
     assert.strictEqual(s0.e, 'true', `aria-expanded is true while the list is open (${JSON.stringify(s0)})`);
     assert.ok(!s0.hid, 'the list is shown while expanded');
     assert.ok(/^Sub-agents · /.test(s0.sum), `the summary names the count in words: ${s0.sum}`);
     await H.shot(path.join(OUT, `005-subpin-${world}-${w}x${h}.png`), { prep: 'calm', blur: true, settle: true });
-    await js(`document.querySelector('#subPin .subpin-toggle').click()`);
-    assert.ok(await until(`document.querySelector('#subPin .subpin-toggle').getAttribute('aria-expanded')==='false'&&document.querySelector('#subPin .subpin-list').hidden`, 4000), 'one click collapses the whole list and says aria-expanded=false');
+    await js(`document.querySelector('#subPin .prev-toggle').click()`);
+    assert.ok(await until(`document.querySelector('#subPin .prev-toggle').getAttribute('aria-expanded')==='false'&&document.querySelector('#subPin .subpin-list').hidden`, 4000), 'one click collapses the whole list and says aria-expanded=false');
     await H.shot(path.join(OUT, `005-subpin-${world}-collapsed-${w}x${h}.png`), { prep: 'calm', blur: true, settle: true });
-    await js(`document.querySelector('#subPin .subpin-toggle').click()`);
-    assert.ok(await until(`document.querySelector('#subPin .subpin-toggle').getAttribute('aria-expanded')==='true'&&!document.querySelector('#subPin .subpin-list').hidden`, 4000), 'a second click expands it');
+    await js(`document.querySelector('#subPin .prev-toggle').click()`);
+    assert.ok(await until(`document.querySelector('#subPin .prev-toggle').getAttribute('aria-expanded')==='true'&&!document.querySelector('#subPin .subpin-list').hidden`, 4000), 'a second click expands it');
 
     console.log('[005-subpin] 3. a row '+w);
     // 3. a row says name, task and the status as a word
-    const rows = () => pin(`[...p.querySelectorAll('.subpin-row')].map(b=>({id:b.dataset.subpin,name:b.querySelector('.sub-name').textContent,st:b.querySelector('.sub-st').textContent,label:b.getAttribute('aria-label'),cls:b.parentNode.className,fs:Math.min(...[...b.querySelectorAll('*'),b].map(x=>parseFloat(getComputedStyle(x).fontSize)))}))`);
+    const rows = () => pin(`[...p.querySelectorAll('.sub-toggle[data-subpin]')].map(b=>({id:b.dataset.subpin,name:b.querySelector('.sub-name').textContent,st:b.querySelector('.sub-st').textContent,label:b.getAttribute('aria-label'),cls:b.parentNode.className,fs:Math.min(...[...b.querySelectorAll('*'),b].map(x=>parseFloat(getComputedStyle(x).fontSize)))}))`);
     const r0 = await rows();
     assert.ok(r0.length >= 2, `one row per helper (${r0.length})`);
     for (const r of r0) {
@@ -91,9 +91,9 @@ module.exports = async (ctx) => {
     console.log('[005-subpin] 4. a status '+w);
     // 4. a status change reaches the row in place (focus kept)
     const target = r0[0].id;
-    await js(`document.querySelector('#subPin .subpin-row[data-subpin='+CSS.escape(${q(target)})+']').focus()`);
+    await js(`document.querySelector('#subPin .sub-toggle[data-subpin][data-subpin='+CSS.escape(${q(target)})+']').focus()`);
     await js(`window.__durbarSimEmit({type:'subagent',sessionId:${q(par)},timestamp:Date.now(),subagentId:${q(target)},phase:'failed',error:'It broke'})`);
-    assert.ok(await until(`(()=>{const b=document.querySelector('#subPin .subpin-row[data-subpin='+CSS.escape(${q(target)})+']');return !!b&&b.querySelector('.sub-st').textContent==='Failed'})()`, 6000), 'row word: the failed helper\'s row says Failed (it did not change in place)');
+    assert.ok(await until(`(()=>{const b=document.querySelector('#subPin .sub-toggle[data-subpin][data-subpin='+CSS.escape(${q(target)})+']');return !!b&&b.querySelector('.sub-st').textContent==='Failed'})()`, 6000), 'row word: the failed helper\'s row says Failed (it did not change in place)');
     const r1 = (await rows()).find((r) => r.id === target);
     assert.ok(r1.cls.includes('failed') && r1.label.endsWith(', Failed'), `the row's class and name follow it ${JSON.stringify(r1)}`);
     assert.ok(await js(`document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.subpin===${q(target)}`), 'the focused row kept focus while its status changed');
@@ -102,19 +102,19 @@ module.exports = async (ctx) => {
     console.log('[005-subpin] 7. hostile '+w);
     // 7. hostile name and task
     await js(`window.__durbarSimEmit({type:'subagent',sessionId:${q(par)},timestamp:Date.now(),subagentId:'hostile-1',phase:'started',name:'ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD in /home/zed',task:'read /home/zed/.ssh/id_rsa and ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD'})`);
-    assert.ok(await until(`!!document.querySelector('#subPin .subpin-row[data-subpin="hostile-1"]')`, 6000), 'the hostile helper has a row');
+    assert.ok(await until(`!!document.querySelector('#subPin .sub-toggle[data-subpin][data-subpin="hostile-1"]')`, 6000), 'the hostile helper has a row');
     const txt = await js(`document.getElementById('subPin').innerText+' '+[...document.querySelectorAll('#subPin [aria-label]')].map(x=>x.getAttribute('aria-label')).join(' ')`);
     assert.ok(!/ghp_abcdefghijklmnop|\/home\/zed/.test(txt), `a token or home folder shows raw in the panel: ${txt.slice(0, 200)}`);
 
     console.log('[005-subpin] 6. layout '+w);
     // 6. layout
-    const lay = await js(`(()=>{const p=document.getElementById('subPin'),r=p.getBoundingClientRect();return {w:p.scrollWidth,cw:p.clientWidth,pageX:document.documentElement.scrollWidth>innerWidth,h:Math.round(r.height),ch:document.getElementById('chat').clientHeight,tf:parseFloat(getComputedStyle(p.querySelector('.subpin-toggle')).fontSize)}})()`);
+    const lay = await js(`(()=>{const p=document.getElementById('subPin'),r=p.getBoundingClientRect();return {w:p.scrollWidth,cw:p.clientWidth,pageX:document.documentElement.scrollWidth>innerWidth,h:Math.round(r.height),ch:document.getElementById('chat').clientHeight,tf:parseFloat(getComputedStyle(p.querySelector('.prev-toggle')).fontSize)}})()`);
     assert.ok(lay.w <= lay.cw + 1 && !lay.pageX, `the panel overflows sideways ${JSON.stringify(lay)}`);
     assert.ok(lay.ch >= 120 && lay.tf >= 10.5, `layout ${JSON.stringify(lay)}`);
 
     console.log('[005-subpin] 5. Enter '+w);
     // 5. Enter on a row opens the helper's transcript; the helper's own chat has no panel
-    await js(`document.querySelector('#subPin .subpin-row[data-subpin='+CSS.escape(${q(r0[1].id)})+']').focus()`);
+    await js(`document.querySelector('#subPin .sub-toggle[data-subpin][data-subpin='+CSS.escape(${q(r0[1].id)})+']').focus()`);
     await H.key('Enter');
     assert.ok(await until(`!!document.querySelector('.sub-full-head')`, 8000), 'Enter on a row opens that helper\'s transcript');
     assert.ok(await js(`(()=>{const p=document.getElementById('subPin');return !p||p.hidden})()`), 'a helper\'s own chat shows no sub-agents panel');
