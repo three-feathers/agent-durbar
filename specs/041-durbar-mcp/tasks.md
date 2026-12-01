@@ -120,6 +120,16 @@ Order: after Phases 2 and 3.
   - After #511 and #552 (2026-10-23): the lobby tiles and their titles, the Boss queue and the navigator are covered by the driver (`.lobby .pv` text, title and aria-label; Ctrl+J, both levels); `deskMask` of #511 now calls `safeMask` (one mask, one order).
   - Review of #567 (2026-10-22): permission lines (`PERM_LINE` in the `setState` backstop, command and URL masks), the runtime title masked at the source (`applyTitle`, spawn), sub-agent name and type, Markdown-split tokens (unescape, plainKeep, mask, drop `_`; the mask never reads an earlier mask's output, which left the tail of a late-split token in clear), intents through the helper, `create().excerpt` without `n` not cut, a page without `safetext.js` or without redact stays closed. Driver feeds and `test-safetext.ts` cover each.
 
+## Connection key encrypted at rest (spec `## Changes` 2026-12-01; constitution III, PR #2274)
+
+Order: T682 first; T683 after T682 (and after the owner's answer if T682 fails on Windows). T684 goes with T017 and T685 with T018 (both after T683). T686 last. **T682 and T683 block T017 and T018**: nothing writes or reads a key file for a listening server before the key is encrypted.
+
+- [ ] T682 (unit) No-credit probe of `safeStorage` in a bridge process on the three CI runners (like T019): a normal Durbar process encrypts a random test value (never a real secret) with `safeStorageCodec`, a process started with the bridge setup of the plan (own `userData`, GPU off, no window) decrypts it; record per OS ok, different key, or unavailable (`sim:` per runner). Expected (`read:`): Windows fails while `userData` is redirected (`Local State`); Linux CI has no keyring (unavailable). A failure on Windows stops the work for the owner question of the 2026-12-01 entry [FR-512]
+- [ ] T683 (unit) `src/main/mcp/auth.ts` key file version 2: injected `SecretCodec`, `enc` blob instead of `key`, exact 64-hex check after decrypt, fixed texts, a `locked` result, v1 read as `invalid`; `safeStorageCodec` moved to one module main and the bridge import (`mcpipc.ts` re-exports it). Tests (1) to (7) of the entry in `scripts/test-mcp-auth.ts` with a counting fake codec, each mutant reported with the assert text that kills it [FR-508, FR-510, FR-511]
+- [ ] T684 (unit) With T017: a new key at every server start, the file deleted on off and `will-quit`, a crash leftover replaced, the server not started when the codec is unavailable or encrypt fails, with the fixed Settings text; test (8) [FR-509, FR-510]
+- [ ] T685 (unit) With T018: the bridge reads and decrypts the file at each connect attempt only after the socket or pipe answered, keeps the key only for that handshake, and gives the third offline answer when it cannot unlock; test (9) [FR-509, FR-510]
+- [ ] T686 (unit) Docs: plan *Transport, bridge and key file* (format, rotation per start, Q2 option (c) closed), README and `docs/limits.md` (the key is encrypted; Linux needs a keyring; a possible Keychain prompt from the bridge on a Mac; same-user programs can still ask the same store), and a link from constitution III's amendment record (PR #2274) to this entry [FR-508, FR-509, FR-510, FR-512]
+
 ## Backlog
 
 - [ ] T060 (needs-owner-approval) `[KNOWN GAP]` FR-056 peer-process refusal: refuse a connection whose peer process descends from one of Durbar's own runtime processes (Linux `SO_PEERCRED`, macOS `LOCAL_PEERPID`, Windows `GetNamedPipeClientProcessId`). Node `net` exposes none of these, so it needs a native module or a small per-OS helper: a new dependency, so owner approval first. Stronger than the FR-034 marker, which an agent can unset [FR-056, FR-034]
@@ -146,6 +156,11 @@ Order: after Phases 2 and 3.
 | FR-063 | T020 |
 | FR-064 | T013, T038 |
 | FR-065 | T069, T070, T071 |
+| FR-508 | T683, T686 |
+| FR-509 | T684, T685, T686 |
+| FR-510 | T683, T684, T685, T686 |
+| FR-511 | T683 |
+| FR-512 | T682, T686 |
 | SC-001 | T015, T016 |
 | SC-002 | T031, T038 |
 | SC-003 | T040 |
