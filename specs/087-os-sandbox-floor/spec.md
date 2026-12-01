@@ -374,6 +374,15 @@ PR ([#728 comment](https://github.com/three-feathers/agent-durbar/pull/728#issue
 
 ## Changes
 
+### 2026-12-01: the Windows dry run ran once; what it showed (FR-502, T671; Refs #834)
+
+- `real:` 2026-12-01, workflow `sandbox-probe-windows-dry-run.yml`, run 46617443444 on `main` at `ac4db1112`, `windows-latest`, `workflow_dispatch`, owner-approved, 0 prompts, 0 AIU, no secret. The run succeeded and the cleanup removed both probe folders.
+- `real:` pre-flight: `signedIn` false (the three empty token variables count as unset); Copilot CLI 1.0.101 with SDK 1.0.24; the signed-out runtime started a session (`session.start`, 0 prompts): chip state `off`, writes folders, `verified` false, enforcement not required, not blocked. Baseline: `curl.exe` exit 0 and the write ok, so the `os.devNull` path works.
+- `real:` `hostSupport`: `supported` false, reason `Windows sandboxing requires BaseContainer`: this runner's Windows does not meet it (so the `processcontainer` mapping in `copilotSandbox.ts` was not exercised on a supporting host).
+- `real:` builtin tools on Windows are `powershell`, `read_powershell`, `stop_powershell`, `list_powershell`; there is **no `bash` tool** (`shellTool` null). The probe's POSIX prompt (command C) therefore cannot run on Windows as written. A Windows variant would need a PowerShell prompt: a separate owner-approved step, not built.
+- `[KNOWN GAP]` The lift itself on Windows (K16: a floor cleared in place and put back) stays unverified: it needs a signed-in Copilot, a host that supports the sandbox and a PowerShell variant of the probe, none approved. #834 stays open.
+- Numbers: none new (T671 is ticked already; no FR added).
+
 ### 2026-12-01: the switch probe's dry run starts on Windows; a manual Windows runner workflow runs it (FR-502, T671; Refs #834)
 
 **Why.** Issue #834 asks how to probe Windows. The `switch` probe (`scripts/sandbox-floor-real.ts`, T066, K16) refused Windows up front: its command C is POSIX shell. Owner decision (Vikram, team chat, 2026-12-01 06:01 UTC, option 2): **one free dry run on a Windows GitHub runner is approved, nothing else**: no `--spend`, no prompt, no AI credits, no secret, no Copilot token, manual `workflow_dispatch` only.
@@ -384,7 +393,7 @@ PR ([#728 comment](https://github.com/three-feathers/agent-durbar/pull/728#issue
   - **Workflow** `.github/workflows/sandbox-probe-windows-dry-run.yml`: `workflow_dispatch` only, `permissions: contents: read`, `windows-latest`, 15 minutes, no secret, the token variables set empty, checkout without kept credentials, `npm ci --ignore-scripts`, the scripts build, the dry run, then the result file printed (versions, tool names, host support, chip, runner temp paths with the home masked; no token). `CI` is set on the runner, so `--spend` would refuse twice over.
   - **What the run can show:** that the dry run starts on a Windows host; the bundled runtime's version and tool names there; the sign-in state of a runner (expected: not signed in); `getHostSupport()`; whether a session starts without a sign-in, and if so the chip's state and mechanism (`copilotSandbox.ts` maps Windows to `processcontainer`) and the enforcement status; the baseline (curl, a write outside the sandbox).
   - **What it cannot show:** `[KNOWN GAP]` the lift itself (K16 on Windows: a floor cleared in place and put back) needs a signed-in Copilot and real prompts, which are not approved; a runner is not a person's Windows 11 build with ProcessContainer (T062); a signed-out runtime may refuse the session, then no chip is recorded. #834 stays open.
-  - **Not run yet:** the workflow has not run; the owner starts it once by hand after the merge. Its result is recorded here as `real:` then. Also unknown until then: whether the runtime treats an empty `GH_TOKEN` as unset, whether `npm ci --ignore-scripts` installs the win32 runtime package, whether `curl.exe` accepts `\\.\nul` as the output file, and whether a signed-out runtime starts a session at all.
+  - **Run once, 2026-12-01** (the four items that were open; see the delta below): an empty `GH_TOKEN` counts as unset (`signedIn` false with the three empty token variables, as observed); `npm ci --ignore-scripts` installs the Windows runtime package (CLI 1.0.101, SDK 1.0.24 present); `curl.exe` accepts the `os.devNull` output path (baseline `curlExit` 0, `writeToP` true); a signed-out runtime starts a session (`session.start`, 0 prompts, chip off, enforcement not required).
   - Numbers taken: FR-502, T671 (free on `main`, in open PRs and on remote branches on 2026-12-01, `npm run specs:numbers`).
 
 ### 2026-11-24: six more credential folders, one shared list (FR-031 of spec 021; review of PR 2116, spec 116 FR-004)
