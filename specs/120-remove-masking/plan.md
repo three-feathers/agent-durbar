@@ -1,8 +1,8 @@
-# Implementation Plan: Remove masking as app functionality (spec 120, proposal)
+# Implementation Plan: Remove masking as app functionality (spec 120, accepted 2026-12-01)
 
 **Branch**: `120-remove-masking` | **Date**: 2026-11-24 | **Spec**: [spec.md](spec.md)
 
-**Proposal.** This plan applies only if the three owners choose option C in writing. Until then nothing in it is built.
+**Accepted.** The three owners chose option C in writing (Q42 to Q45 option 1; spec `## Changes`, 2026-12-01). Nothing is built yet: stage 0 (the owners' rule line, T546, and the constitution amendment PR, T548) comes first.
 
 ## Summary
 

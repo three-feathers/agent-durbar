@@ -1,17 +1,17 @@
-# Feature Specification: Remove masking as app functionality (proposal for the three owners)
+# Feature Specification: Remove masking as app functionality (accepted by the three owners, 2026-12-01)
 
 <!-- specs-index (the row of the generated specs index; npm run specs:index shows it)
 group: 046
-title: Remove masking as app functionality (proposal, 2026-11-24): the screen shows what the agent sent; Durbar keeps agent text out of its own logs, saved state and anything that leaves the machine by structure, not by masking; options A, B, C, inventory, the principle III clarification and a staged deletion plan
-status: draft
-note: proposal only; nothing changes until all three owners agree in writing; the owner Vikram has answered Q42 to Q45 (all option 1); Paco and Ruben still have to agree in writing on the decision and on Q42 to Q45; facts checked by Paco's side (review of PR 2121)
+title: Remove masking as app functionality (proposal 2026-11-24, accepted 2026-12-01): the screen shows what the agent sent; Durbar keeps agent text out of its own logs, saved state and anything that leaves the machine by structure, not by masking; options A, B, C, inventory, the principle III clarification and a staged deletion plan
+status: specified
+note: option C accepted in writing by the three owners, Q42 to Q45 option 1 (2026-12-01, see Changes); nothing built; stage 0 (rule line, constitution PR) first
 -->
 
 **Feature Branch**: `120-remove-masking` (spec, plan and tasks only).
 
 **Created**: 2026-11-24
 
-**Status**: **Proposal. Nothing here changes behaviour until the three owners (Vikram, Paco, Ruben) agree in writing.** No file under `src/` changes in this PR, nothing is deleted, the constitution is not edited.
+**Status**: **Accepted (option C, Q42 to Q45 option 1) by the three owners in writing, 2026-12-01; see `## Changes`.** Written as a proposal on 2026-11-24; the text below keeps that wording where it records the history. No file under `src/` changes in this PR, nothing is deleted, the constitution is not edited: stage 0's constitution amendment PR comes first, then the stages of section 5 in order.
 
 **Input**: the owner Vikram, Telegram, 2026-11-24, after a day in which most review rounds were masking (#2098 five rounds, #2112, #2119, #2108, and masking-adjacent work on #2116):
 
@@ -25,7 +25,7 @@ and at 17:51 UTC, his reading of principle III:
 
 > "Never logging is correct and we actually don't log any user text in the app itself except what gets logged in agent apps; transmission is what the user explicitly sends to agent apps."
 
-Paco's bot suggested a middle option (mask only where text leaves the machine, freeze on-screen masking). Paco and Ruben have **not** decided.
+Paco's bot suggested a middle option (mask only where text leaves the machine, freeze on-screen masking). Paco and Ruben had not decided on 2026-11-24; by 2026-12-01 all three owners chose C (see `## Changes`).
 
 ## 1. The decision and the options
 
@@ -225,13 +225,27 @@ Line counts: `wc -l` of the files a stage deletes, plus the call lines of sectio
 
 ### Open questions for the owners (plain words)
 
-The owner Vikram has answered Q42 to Q45 (all option 1); Paco and Ruben still have to agree in writing on the decision and on Q42 to Q45.
+All three owners answered Q42 to Q45 with option 1 (Vikram 2026-11-24, Paco 2026-11-25 and 2026-12-01, Ruben 2026-11-28 for Q43; see `## Changes`).
 
-- **Q42** The activity log today keeps the command or tool request (first 160 characters, masked) across restarts. Option 1: keep only the kind of request, the tool name and the length (no command or URL text); the live chat still shows what was asked while the app runs. Option 2: keep the full request as today (local saved state, so FR-442 would need an exception). **Answered by the owner Vikram, 2026-11-24 (option 1); the other two owners still to agree in writing.** FR-443 uses option 1 as the proposed default.
-- **Q43** May *Copy diagnostics* (the MCP error copy) or *Copy details* (#2060 item 1) include the agent app's own error text, as shown on screen, when the person presses it? Option 1: yes, it copies what the person sees; their copy, their choice to paste it. Option 2: only Durbar's own facts (versions, OS, counts, codes). **Answered by the owner Vikram, 2026-11-24 (option 1); the other two owners still to agree in writing.** FR-447 uses option 1.
-- **Q44** Who tells existing users, and how? Option 1: the release notes (changelog) plus one plain line in docs/safety.md and the README ("the screen shows what the agent sent; do not share your screen with secrets on it"), no in-app popup. Option 2: also a one-time notice in the app. **Answered by the owner Vikram, 2026-11-24 (option 1); the other two owners still to agree in writing.** FR-451 uses option 1.
-- **Q45** Undo keeps copies of the files an agent edits (`checkpoints/` in userData: private, bounded, emptied at the next start, so a crash leaves them until then). Either (a) keep them as a **named exception** in FR-442 and the amendment ("copies for Undo, local, emptied at the next start, a feature the person sees"): no code cost, Undo works as today; or (b) Undo keeps only **hashes and paths**: no file content on disk, but Undo can then only tell that a file changed, not put it back, so spec 065's Undo is lost (or would need git, which spec 065 avoids). Which one? **Answered by the owner Vikram, 2026-11-24 (option 1; reason: local data like the agent apps' sessions); the other two owners still to agree in writing.** FR-442 and the amendment use option 1.
+- **Q42** The activity log today keeps the command or tool request (first 160 characters, masked) across restarts. Option 1: keep only the kind of request, the tool name and the length (no command or URL text); the live chat still shows what was asked while the app runs. Option 2: keep the full request as today (local saved state, so FR-442 would need an exception). **Answered: option 1, by all three owners in writing (2026-12-01, see `## Changes`).** FR-443 uses option 1 as the proposed default.
+- **Q43** May *Copy diagnostics* (the MCP error copy) or *Copy details* (#2060 item 1) include the agent app's own error text, as shown on screen, when the person presses it? Option 1: yes, it copies what the person sees; their copy, their choice to paste it. Option 2: only Durbar's own facts (versions, OS, counts, codes). **Answered: option 1, by all three owners in writing (2026-12-01, see `## Changes`).** FR-447 uses option 1.
+- **Q44** Who tells existing users, and how? Option 1: the release notes (changelog) plus one plain line in docs/safety.md and the README ("the screen shows what the agent sent; do not share your screen with secrets on it"), no in-app popup. Option 2: also a one-time notice in the app. **Answered: option 1, by all three owners in writing (2026-12-01, see `## Changes`).** FR-451 uses option 1.
+- **Q45** Undo keeps copies of the files an agent edits (`checkpoints/` in userData: private, bounded, emptied at the next start, so a crash leaves them until then). Either (a) keep them as a **named exception** in FR-442 and the amendment ("copies for Undo, local, emptied at the next start, a feature the person sees"): no code cost, Undo works as today; or (b) Undo keeps only **hashes and paths**: no file content on disk, but Undo can then only tell that a file changed, not put it back, so spec 065's Undo is lost (or would need git, which spec 065 avoids). Which one? **Answered: option 1, by all three owners in writing (Vikram's reason: local data like the agent apps' sessions; 2026-12-01, see `## Changes`).** FR-442 and the amendment use option 1.
 
 ## 7. What is not decided
 
-**Everything.** This is a proposal: nothing here changes behaviour until the three owners agree in writing. If they pick A or B, this spec is marked `superseded` with the decision; if C, stage 0 starts with the owners' rule line and the constitution amendment PR.
+The decision is made (option C, Q42 to Q45 option 1; `## Changes`, 2026-12-01). Still open, for the owners: the exact wording and version bump of the constitution III amendment (section 4 is the proposal; it is made with `/speckit.constitution` in its own PR, stage 0, T548), and the owners' rule line (T546). No stage from 1 on starts before both are merged.
+
+## Changes
+
+### 2026-12-01: accepted by the three owners (option C; Q42 to Q45 option 1)
+
+All three owners agreed in writing to option C (remove masking as app functionality) and to option 1 of Q42, Q43, Q44 and Q45, as written in sections 3.4 and 6. Where each said it (comments on PR #2121; each written by the owner's own account or relayed by the owner's agent from the owner's own channel):
+
+- **Vikram**: option C and Q42 to Q45 option 1 on 2026-11-24 (Telegram; recorded in [comment 7140479146](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7140479146), [7140845731](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7140845731), [7140874312](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7140874312)); Q43 option 1 confirmed on 2026-11-27 18:39 UTC ([7225730664](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7225730664)) and 2026-11-28 05:34 UTC ([7234752628](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7234752628)).
+- **Ruben**: "remove" on 2026-11-27 17:44 UTC ([7224743292](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7224743292); on-screen masking removed, not frozen; Q45 named exception); Q43 **unmasked** on 2026-11-28 09:32 UTC ([7237305991](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7237305991)), which replaces his earlier "copies stay masked".
+- **Paco**: yes to removal and to Q42 to Q45 option 1 on 2026-11-25 ([7171174562](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7171174562)); reconfirmed on 2026-12-01 12:27 UTC, Q43 unmasked included ([7311163378](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7311163378)).
+
+What this changes: the spec's status goes from `draft` to `specified` (the index's word for "spec, plan and tasks agreed, nothing built"); T545 and T549 are done. What it does not change: no FR, task or question number (FR-441..FR-453, T545..T568, Q42..Q45 stay, checked with `npm run specs:numbers` against `origin/main` and the open PR heads on 2026-12-01: no clash); nothing under `src/` and no test; the constitution file. Stage 0 comes next: the owners' rule line (T546) and the constitution III amendment in its own PR (T548), whose wording the three owners still set; no stage from 1 on starts before both merge.
+
+Open masking items since section 2.4 was written (2026-11-24): #2119 merged on 2026-11-24 (its "masked" wording goes in stage 2 or 3); #2109 (*Copy details* on error toasts, #2060 item 1 part 2) and #2141 (a network path's lead separators on the Markdown-read surfaces, #2113, edits `safetext.js`) are open and held, like #2108 and #2112. What happens to each is decided in the stage PRs, using section 2.4's rule: the UI part stays without the mask, a pure mask change is superseded.

@@ -1,14 +1,14 @@
-# Tasks: 120 Remove masking as app functionality (proposal)
+# Tasks: 120 Remove masking as app functionality (accepted 2026-12-01)
 
-**Input**: [spec.md](spec.md), [plan.md](plan.md). **No task starts until the three owners agree to option C in writing.** One PR per stage, in order; tests first; 0 AI credits. Numbers T545..T575, FR-441..FR-460 and Q42..Q45 were reserved for this spec by the coordinator on 2026-11-24 and checked with `npm run specs:numbers` against `origin/main` and the open PR heads.
+**Input**: [spec.md](spec.md), [plan.md](plan.md). **The three owners agreed to option C in writing (2026-12-01, spec `## Changes`); no stage from 1 on starts before T546 and T548 merge.** One PR per stage, in order; tests first; 0 AI credits. Numbers T545..T575, FR-441..FR-460 and Q42..Q45 were reserved for this spec by the coordinator on 2026-11-24 and checked with `npm run specs:numbers` against `origin/main` and the open PR heads.
 
 ## Stage 0: decision (owners)
 
-- [ ] T545 The three owners' written decision (A, B or C) recorded under `## Changes` with the date and where each said it; on A or B this spec is marked `superseded`. [section 7]
+- [x] T545 The three owners' written decision (A, B or C) recorded under `## Changes` with the date and where each said it; on A or B this spec is marked `superseded`. [section 7] Done 2026-12-01: option C, spec `## Changes`.
 - [ ] T546 Owners' rule line: no new masking work, no daily masking batch, spec 119 paused (a one-line `AGENTS.md` change by the owners, naming the rule it replaces, FR-063). [section 5 stage 0]
 - [ ] T547 Each stage PR (1 to 5) keeps the two advisory fixes untouched (#1383: `claudeMdPrompt`, `claudeMdNodeIo`, `notPath`; #1416: `agents:selectProfile`, `readAgentFile`, `hashAgentFile`, `shownSha`, `AgentTrustStore`, `claudeAgentOfBytes`, `listClaudeAgents`, `claudeAgentDirs`, `linkedInProject`, `linkedBelow` and the confirmation paths) and runs `test-agentconfirm.ts`, `test-adapter-contract.ts`, `test-claude-adapter.ts` and `test-agentprofiles.ts` green; a stage that edits `test-claude-adapter.ts` changes only its masking asserts. [FR-452]
 - [ ] T548 Constitution amendment PR with `/speckit.constitution` (principle III, version 1.2.0 to 1.3.0, Sync Impact Report), text of spec section 4. [section 4]
-- [ ] T549 Paco's and Ruben's written agreement on the decision and on Vikram's answers to Q42 to Q45 (all option 1, 2026-11-24), recorded in the spec. [section 6]
+- [x] T549 Paco's and Ruben's written agreement on the decision and on Vikram's answers to Q42 to Q45 (all option 1, 2026-11-24), recorded in the spec. [section 6] Done 2026-12-01: Paco 2026-11-25 and 2026-12-01, Ruben 2026-11-27 and 2026-11-28 (Q43 unmasked), links in spec `## Changes`.
 
 ## Stage 1: no agent text in logs, saved state or outbound sinks (depends on stage 0)
 
