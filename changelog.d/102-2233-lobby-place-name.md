@@ -1,1 +1,0 @@
-- **A lobby place name is no longer cut at 1280x800** (spec 102, issue 2233): "Cartridge Bay" (Retro Pixel) and "Software library" (in a wide font) show whole; when the row is that tight the Boss tile gives only the width a name needs and shows fewer people and a "+N".
