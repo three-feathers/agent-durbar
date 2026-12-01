@@ -78,6 +78,8 @@
   function refresh(){
     if(!cur)return;
     if(!cur.el.isConnected||(hov&&!hov.el.isConnected&&!foc)){hov=foc=null;hide();return;}
+    /* a redraw by morphHTML copies the attributes of the new markup, which has no aria-describedby: the element that stays keeps its place but loses the link to the tooltip, so it is put back here (an attribute write, no layout read; issue 1989) */
+    if(tip&&!tip.hidden)describe(cur.el,true);
     /* the same words on the same element: nothing to say and nothing to measure (placing the box reads the layout; a status update must add no layout reads, spec 097 FR-186; the box already stands where its element is, and a scroll or a resize hides it) */
     if(tip&&!tip.hidden&&cur.get(cur.el)===tip.textContent)return;
     show(cur);
@@ -114,6 +116,8 @@
     },true);
     window.addEventListener('scroll',()=>{if(cur)hide();},true);
     window.addEventListener('blur',()=>{hov=foc=dismissed=null;hide();});
+    /* spec 001 FR-270 (delta 2026-11-24, issue 2093): the window gets its focus back while a control that gives a tip under keyboard focus still has it: the tip comes back (the same rule as focusin; nothing for a pointer focus, which is not :focus-visible) */
+    window.addEventListener('focus',()=>{const a=document.activeElement,f=a&&find(a,true); if(!f||!focusVisible(a))return; foc=f; update();});
     window.addEventListener('resize',()=>{if(cur)hide();});
   }
   /* `text(el)` returns the tooltip text for an element that matches `selector` inside `rootEl` ('' for none) */

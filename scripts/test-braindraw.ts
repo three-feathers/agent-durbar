@@ -412,7 +412,7 @@ console.log('braindraw: page load ok');
   function fakeEl(): Record<string, unknown> {
     const kids = new Map<string, Record<string, unknown>>(), classes = new Set<string>(), attrs: Record<string, string> = {}, listeners: Record<string, Fn[]> = {};
     const e: Record<string, unknown> = {
-      className: '', textContent: '', innerHTML: '', style: {}, width: 0, height: 0, attrs, listeners, classes,
+      className: '', textContent: '', innerHTML: '', style: { setProperty: (k: string, v: string) => { attrs['style' + k] = v; } }, width: 0, height: 0, attrs, listeners, classes,
       setAttribute: (k: string, v: unknown) => { attrs[k] = String(v); }, getAttribute: (k: string) => attrs[k],
       addEventListener: (k: string, f: Fn) => { (listeners[k] = listeners[k] || []).push(f); }, appendChild: () => undefined,
       classList: { toggle: (c: string, on: boolean) => { if (on) classes.add(c); else classes.delete(c); }, add: (c: string) => classes.add(c), remove: (c: string) => classes.delete(c), contains: (c: string) => classes.has(c) },
@@ -482,6 +482,11 @@ console.log('braindraw: page load ok');
     assert.strictEqual((list.match(/<li>/g) || []).length, 24, 'the list holds the 24 newest steps');
     assert.ok(list.includes('<li>30 Read · src/f30.ts · done</li>') && !list.includes('f6.ts'), 'newest last, folder-relative, the oldest left out: ' + list.slice(-80));
     assert.ok(!/\/home\/ana/.test(list), 'no home path in the list');
+    const sb = q(p.host, '[data-bv=steps]'), ol = (p.host.el.querySelector as (s: string) => Record<string, unknown>)('.bv-list');
+    const hid = (): boolean => Boolean(ol.hidden);
+    assert.ok(hid() && sb.attrs['aria-expanded'] === 'false', 'Latest steps: the list starts closed (a real button, not a <details>)');
+    sb.listeners.click[0](); assert.ok(!hid() && String(sb.attrs['aria-expanded']) === 'true', 'Latest steps: the button opens the list');
+    sb.listeners.click[0](); assert.ok(hid(), 'Latest steps: and closes it');
   }
   // FR-014: the legend takes the brain area; the picture is not drawn behind it; one frame when it closes
   {
@@ -546,6 +551,7 @@ console.log('braindraw: page load ok');
     const css = readSrc(path.join(DIR, 'brain.css'));
     assert.ok(/#panel>\.brail\{flex:0 0 360px;width:360px/.test(css), 'brain.css: the right rail is 360 px beside the chat (FR-030)');
     assert.ok(/body\.brain-rail-off #panel>\.brail\{display:none\}/.test(css), 'brain.css: a collapsed rail is hidden (FR-031)');
+    assert.ok(/body\.browser-big #panel>\.brail\{display:none\}/.test(css), 'brain.css: the rail hides while the in-app browser fills the window (spec 080 FR-134, T426)');
     assert.ok(/\.bv-pic\[hidden\]\{display:none\}/.test(css), 'brain.css: the picture gives way to the legend (its display:flex would beat [hidden])');
   }
   // a removed agent's brain is forgotten; the dock is empty if it was the one shown
@@ -591,27 +597,82 @@ console.log('braindraw: page load ok');
     for (let i = 1; i <= 150; i++) { p.host.feed('0', 'Zero', p.ev(i * 2)); p.host.feed('id' + i, 'A' + i, p.ev(i * 2 + 1)); p.flush(); }
     assert.ok(p.host.count() <= 60, `at most 60 brains are kept (${p.host.count()})`);
   }
-  // reduced motion disables nothing the user is standing on: the Motion button keeps focus (aria-disabled) and ignores a click
+  // Settings > Brain motion (T426): the dock takes the choice from app.js; reduced motion, forced colours and the app's forced Still (Still highlights, Motion off, low battery) win
   {
-    const p = page(() => 'Ada'); const b = q(p.host, '[data-bv=motion]');
+    const p = page(() => 'Ada');
+    assert.strictEqual(p.host.motion(), 'full', 'motion: Full by default (an unset Settings value)');
+    assert.strictEqual(q(p.host, '[data-bv=motion]').attrs['aria-label'], undefined, 'the dock has no Motion button of its own any more (Settings has the choice)');
+    p.host.setMotion('calm'); assert.ok(p.host.motion() === 'calm' && p.host.draw.mode() === 'calm', 'Settings Calm: the dock draws Calm');
+    p.host.setMotion('nonsense'); assert.strictEqual(p.host.motion(), 'calm', 'junk is ignored');
+    p.host.setForceStill(true); assert.ok(p.host.motion() === 'still' && p.host.draw.mode() === 'still', 'forced Still (Still highlights, Motion off or a low battery): Still');
+    p.host.setForceStill(false); assert.strictEqual(p.host.draw.mode(), 'calm', 'forced Still ends: the Settings choice again');
     p.mqReduce.matches = true; p.mqReduce.listeners.forEach((f) => f());
-    assert.strictEqual(b.attrs['aria-disabled'], 'true', 'set by the system: aria-disabled');
-    assert.strictEqual((b as unknown as { disabled?: boolean }).disabled, undefined, 'not the disabled attribute, which would drop the keyboard focus');
-    const text = (p.host.el.querySelector as (s: string) => Record<string, unknown>)('[data-bv=motion]').textContent;
-    b.listeners.click[0](); assert.strictEqual((p.host.el.querySelector as (s: string) => Record<string, unknown>)('[data-bv=motion]').textContent, text, 'a click does nothing while the system decides');
-  }
-  // forced colours decide like reduced motion (PR 1282 review F1): the button says Still, (system), aria-disabled; a click does nothing
-  {
-    const p = page(() => 'Ada'); const el = p.host.el.querySelector as (s: string) => Record<string, unknown>; const b = q(p.host, '[data-bv=motion]');
-    assert.strictEqual(b.attrs['aria-disabled'], 'false', 'forced colours F1: free before forced colours');
+    assert.ok(p.host.motion() === 'still' && p.host.bySystem(), 'reduced motion: Still, and the dock says the system decides');
+    p.mqReduce.matches = false; p.mqReduce.listeners.forEach((f) => f());
     p.mqForced.matches = true; p.mqForced.listeners.forEach((f) => f());
-    assert.strictEqual(b.attrs['aria-disabled'], 'true', 'forced colours F1: the Motion button is aria-disabled');
-    const text = String(el('[data-bv=motion]').textContent);
-    assert.ok(/Still/.test(text) && /\(system\)/.test(text), `forced colours F1: the button says Still (system), not Full (${text})`);
-    assert.ok(/Still/.test(b.attrs['aria-label']) && /system/.test(b.attrs['aria-label']), 'forced colours F1: the spoken label says Still and the system');
-    b.listeners.click[0](); assert.strictEqual(el('[data-bv=motion]').textContent, text, 'forced colours F1: a click does nothing while the system decides');
+    assert.ok(p.host.draw.mode() === 'still' && p.host.bySystem(), 'forced colours F1: Still, set by the system');
     p.mqForced.matches = false; p.mqForced.listeners.forEach((f) => f());
-    assert.ok(/Full/.test(String(el('[data-bv=motion]').textContent)) && b.attrs['aria-disabled'] === 'false', 'forced colours F1: back to the chosen motion when forced colours end');
+    assert.strictEqual(p.host.draw.mode(), 'calm', 'forced colours end: the Settings choice again');
+  }
+  // FR-134..FR-136 (T476, owner 2026-11-23): the lobe words on the picture, the lit word, the lines line, the tooltip's count
+  {
+    const ANCH: Record<string, { x: number; y: number }> = {}; for (const g of H.LABEL_ORDER) ANCH[g] = P.ANCHORS[BS.GLYPHS[g].lobe];
+    assert.deepStrictEqual(H.LABEL_ORDER, Object.keys(BS.GLYPHS), 'the seven words, in the glyph table\'s order');
+    // 12 px bold advance widths of CI's fonts (DejaVu Sans Bold, and DejaVu Sans Mono Bold: the arcade's display font on Linux), plus 2 px padding and 1 px border a side
+    const FONTS: Record<string, Record<string, number>> = { sans: { think: 37.4, read: 34.1, edit: 26.6, shell: 33.5, web: 29.5, mcp: 29.5, you: 24.4 }, mono: { think: 36.1, read: 28.9, edit: 28.9, shell: 36.1, web: 21.7, mcp: 21.7, you: 21.7 } };
+    // the marker as draw.js draws it (review of PR 2061: never dock.js's own number, or a smaller clearance would test itself): the ring's radius and its whole line
+    assert.deepStrictEqual(D.MARKER, { r: 5, line: 1.5 }, 'draw.js\'s marker: a 5 px ring with a 1.5 px line (FR-016)');
+    const MARK = D.MARKER.r + D.MARKER.line;
+    assert.ok(H.MARK_R >= MARK && H.MARK_R >= 7, `dock.js keeps its words at least the marker's ${MARK} px from an anchor (MARK_R ${H.MARK_R})`);
+    const hit = (a: { l: number; t: number; r: number; b: number }, b: typeof a): boolean => a.l < b.r && b.l < a.r && a.t < b.b && b.t < a.b;
+    for (const [font, adv] of Object.entries(FONTS)) for (const grow of [1, 1.1]) for (const W of [H.W_COMPACT, 240, 325]) {
+      const Hh = Math.round(W / P.ASPECT), sizes: Record<string, { w: number; h: number }> = {};
+      for (const g of H.LABEL_ORDER) sizes[g] = { w: Math.ceil(adv[g] * grow) + 6, h: 17 };
+      const at = H.placeLabels(W, Hh, sizes, ANCH), tag = `${font} x${grow} at ${W}x${Hh}`;
+      assert.ok(at, `FR-134: the seven words fit the picture, ${tag}`);
+      const gs = Object.keys(at); assert.strictEqual(gs.length, 7, `seven words placed, ${tag}`);
+      for (const g of gs) {
+        const r = at[g];
+        assert.ok(r.l >= 0 && r.t >= 0 && r.r <= W && r.b <= Hh, `${g} inside the picture box, ${tag}: ${JSON.stringify(r)}`);
+        assert.ok(r.r - r.l >= sizes[g].w - 1 && r.b - r.t === 17, `${g} keeps its measured size, ${tag}`);
+        for (const m of gs) { const a = ANCH[m], k = MARK; assert.ok(!hit(r, { l: a.x * W - k, t: a.y * Hh - k, r: a.x * W + k, b: a.y * Hh + k }), `${g} is not on ${m}'s marker, ${tag}`); }
+        for (const o of gs) if (o !== g) assert.ok(!hit(r, at[o]), `${g} and ${o} do not overlap, ${tag}`);
+        const a = ANCH[g], cx = (r.l + r.r) / 2 - a.x * W, cy = (r.t + r.b) / 2 - a.y * Hh;
+        assert.ok(Math.abs(cx) <= sizes[g].w && Math.abs(cy) <= 17 + H.MARK_R + H.LABEL_GAP, `${g} sits beside its own lobe, ${tag}`);
+      }
+    }
+    assert.strictEqual(H.placeLabels(80, 53, Object.fromEntries(H.LABEL_ORDER.map((g: string) => [g, { w: 70, h: 17 }])), ANCH), null, 'no set fits: null (the words are hidden, never piled up)');
+    // FR-135: the lines line names FR-040's own cap
+    assert.strictEqual(H.linesText(BS), `Lines: the last ${TRAIL_MAX} steps, newest brightest`, 'FR-135: the lines line, with TRAIL_MAX');
+    // FR-136: counts per lobe over the turn's kept steps; the tooltip's sentence and count; Think is never a step
+    let s = BS.initBrain('Ada', mask);
+    const T: [string, Record<string, unknown>][] = [['bash', { command: 'ls' }], ['view', { path: 'a.ts' }], ['bash', { command: 'npm test' }], ['fetch', { url: 'https://example.test/' }]];
+    T.forEach(([tool, args], i) => { s = BS.brainState(s, { type: 'toolCall', sessionId: 'a', callId: 'n' + i, tool, args, phase: 'start', timestamp: i + 1 }, i + 1, mask); });
+    s = BS.brainState(s, { type: 'toolCall', sessionId: 'a', callId: 'm1', tool: 'list_channels', mcpServer: 'teams', args: {}, phase: 'start', timestamp: 9 }, 9, mask);
+    const c = H.lobeCounts(BS, s);
+    assert.deepStrictEqual(c, { think: 0, read: 1, edit: 0, shell: 2, web: 1, mcp: 1, you: 0 }, 'FR-136: the steps of this turn per lobe');
+    assert.deepStrictEqual(H.viewOf(BS, s, 'a').counts, c, 'the view carries the counts (no new IPC)');
+    assert.strictEqual(H.tipText(BS, 'shell', c, 0), 'back, low. Running a command, or any other tool. 2 steps this turn.', 'the tooltip: the sentence and the count');
+    assert.strictEqual(H.tipText(BS, 'edit', c, 0), 'top. Editing, writing or creating files. No steps this turn.', 'no step: said in words');
+    assert.strictEqual(H.tipText(BS, 'read', c, 3), `back. Reading, listing or searching files. 1 step this turn (of the last ${BS.STEP_CAP}).`, 'folded steps: the count says which steps it counts');
+    assert.strictEqual(H.tipText(BS, 'think', c, 0), 'front. Thinking between tools: never a tool step.', 'Think is never a step: no count');
+    // one source (FR-014): the legend's words and the words on the picture are GLYPHS'
+    const p = page(() => 'Ada'); p.host.feed('a', 'Ada', p.ev(1)); p.flush();
+    const labs = p.host.labels() as { textContent: string; classes: Set<string>; attrs: Record<string, string>;  }[];
+    const words = H.LABEL_ORDER.map((g: string) => BS.GLYPHS[g].word);
+    assert.deepStrictEqual(labs.map((l) => l.textContent), words, 'the labels are GLYPHS\' words');
+    assert.deepStrictEqual(H.legendRows(BS).slice(0, 7).map((r: { word: string }) => r.word), words, 'the legend says the same words, in the same order');
+    // the lit word and the one tab stop; every other word in the reading order; the count in each item's text
+    assert.deepStrictEqual(labs.map((l) => l.classes.has('is-lit')), H.LABEL_ORDER.map((g: string) => g === 'shell'), 'the lit word is the current step\'s (Shell)');
+    assert.deepStrictEqual(labs.map((l) => l.attrs.tabindex), H.LABEL_ORDER.map((g: string) => (g === 'shell' ? '0' : '-1')), 'one tab stop: the lit word');
+    assert.ok(labs.every((l) => l.attrs['aria-label'] === undefined && l.attrs['aria-describedby'] === 'bvLabDesc'), 'each word is named by its own text and described by the one description');
+    assert.strictEqual(txt(p.host, '.bv-desc'), 'Shell: back, low. Running a command, or any other tool. 1 step this turn.', 'the description: the lit word\'s place, sentence and count');
+    assert.ok(String((p.host.el.attrs as Record<string, string>)['style--bv-lit']).startsWith('#'), 'the lit colour reaches the caption chip and the frame');
+    assert.strictEqual(txt(p.host, '.bv-lines'), H.linesText(BS), 'the dock shows the lines line');
+    assert.strictEqual(txt(p.host, '.bv-lobe'), 'Shell', 'the caption names the tool only, no anatomical word (2026-11-23)');
+    // no label size or motion of its own: the dock's 12 px (FR-097) and nothing that animates (Still holds)
+    const css = readSrc(path.join(DIR, 'brain.css')), labCss = (css.match(/\.bv-lab[^{]*\{[^}]*\}/g) || []).join('\n');
+    assert.ok(labCss.length > 0 && !/font-size|transition|animation/.test(labCss), 'the words take the dock\'s font size and never animate: ' + labCss);
   }
   // the live world switch (G1): flipping html[data-world] repaints the brain with no reload; the data-world observer is what does it
   {

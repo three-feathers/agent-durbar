@@ -136,8 +136,8 @@ body.has-bridge #liveBar{display:flex}
 .note.signin .signin-details{margin-top:6px;font-size:11px;color:var(--muted)}
 .note.signin .signin-details pre{white-space:pre-wrap;word-break:break-word;margin:4px 0 0;font-size:11px}
 .note .btn{margin:0}
-.note.perm{flex:1 1 100%;max-width:100%;align-self:stretch}
-.chips>.note.perm{box-sizing:border-box}
+.note.perm{max-width:100%;align-self:stretch}
+.chips>.note.perm{box-sizing:border-box;flex:1 1 100%} /* a full line of the wrapping chip row only: in the message column a 100% basis is a height and stretched the card (spec 068 FR-415) */
 .note.perm.settled{background:var(--note);border-color:var(--line)}
 .note.perm.settled.denied{background:var(--bad-bg);border-color:var(--tone-bad-line)}
 /* questions from the agent (spec 012 FR-130) */
@@ -222,6 +222,15 @@ body.has-bridge #liveBar{display:flex}
 .lift-badge[hidden]{display:none}
 .lift-edge{flex:none;margin:0 1px;min-height:22px;padding:0 2px;border:1px solid var(--line);border-radius:var(--r-md);background:var(--warn-bg);color:var(--amber-ink);font:inherit;font-size:10.5px;font-weight:700;cursor:pointer;white-space:nowrap}
 .lift-edge[hidden]{display:none}
+/* spec 097 FR-103 / FR-105 (issue 1892): the floor display after a change where no ride plays, and the All button's building preview. Text on opaque chips in the page's tokens (each world sets them); no picture, no motion. Sizes are the type and space tokens (the ratchet of spec 070 FR-054). */
+.floor-disp{position:fixed;transform:translateX(-50%);z-index:45;padding:var(--s-1) var(--s-3);border-radius:var(--r-sm);font-size:var(--t4-size);font-weight:var(--t2-weight);white-space:nowrap;background:var(--surface);color:var(--ink);border:1px solid var(--line-2,var(--line));pointer-events:none}
+.lift-preview{position:fixed;z-index:45;display:flex;flex-direction:column;gap:var(--s-1);max-width:min(320px,calc(100vw - 80px));pointer-events:auto}
+.lift-preview .lp-row{display:flex;align-items:baseline;gap:var(--s-2);padding:var(--s-1) var(--s-2);border-radius:var(--r-sm);font-size:var(--t5-size);white-space:nowrap;background:var(--surface);color:var(--ink);border:1px solid var(--line-2,var(--line))}
+.lift-preview .lp-n{font-weight:var(--t2-weight);min-width:1ch}
+.lift-preview .lp-name{font-weight:var(--t2-weight);overflow:hidden;text-overflow:ellipsis}
+.lift-preview .lp-c{color:var(--ink-2);margin-left:auto;padding-left:var(--s-1)}
+.lift-preview .lp-more{padding:var(--s-1) var(--s-2);font-size:var(--t5-size);border-radius:var(--r-sm);background:var(--surface);color:var(--ink-2);border:1px solid var(--line-2,var(--line))}
+@media (forced-colors:active){.floor-disp,.lift-preview .lp-row,.lift-preview .lp-more{border-color:CanvasText;background:Canvas;color:CanvasText}}
 .stage{display:flex;flex-wrap:wrap;gap:12px;align-content:flex-start;align-items:stretch}
 /* spec 001 FR-086, FR-087: spare height (spreadOffice sets --rx, padding-top and row-gap): a room row's extra height goes half under the header,
    half under the desks, so the header stays at the top and the desks keep their size */
@@ -480,6 +489,9 @@ body.panel-open .topbar,body.panel-open #stage-host,body.panel-open #list{displa
 .chip .res{font-size:11px;padding-left:6px;border-left:1px solid var(--line);color:var(--sage-ink);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;max-width:40%}
 .chip.fail{background:var(--tone-bad-soft);border-color:var(--tone-bad-line);color:var(--tone-bad-ink)}.chip.fail .res{color:var(--red-ink);border-color:var(--tone-bad-line)}
 .chip.run .res{color:var(--blue-ink)}
+.chip .argmore{font-size:var(--t5-size);color:var(--ink-2);white-space:nowrap;flex:none;font-style:italic} /* spec 005 FR-438: kept whole; the argument's line shrinks instead */
+.chip.open.has-cmd .argmore{display:none} /* the rest is on screen in the open command box */
+.chip .argmore+.res{flex-shrink:0} /* the status word stays readable beside the note (still at most 40%); the argument's line gives the room */
 .chip[hidden]{display:none}
 .chip .detail,.chip .xbody{display:none}
 .chip .why{font-size:11px;padding-left:6px;border-left:1px solid var(--line);color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:0 1 auto;min-width:0;max-width:34%}
@@ -866,6 +878,7 @@ body.panel-open #panel{flex-direction:row}
 .rail{position:relative;flex:none;width:var(--rail-w,220px);display:flex;flex-direction:column;min-height:0;background:var(--surface-2);border-right:1px solid var(--line)}
 .rail-top{flex:none;display:flex;align-items:center;gap:var(--s-2);height:40px;padding:0 var(--s-2)}
 .rail-top .back{flex:none;height:var(--h-ctl);padding:0 12px 0 8px}
+.rail-top #railSortBtn{flex:none;margin-left:auto;height:var(--h-ctl);padding:0 var(--s-2);gap:var(--s-1)}
 .rail-door{flex:none;display:flex;padding:0 var(--s-2) var(--s-1)}
 .rail-door .btn{flex:1;min-width:0;justify-content:flex-start;gap:6px;height:28px;padding:0 var(--s-2);font-size:var(--t4-size)}
 .rail-door .btn svg{flex:none;width:14px;height:14px}
@@ -1079,7 +1092,7 @@ body.browser-big #panel .bpane :is(.bstrip,.bbar,.bstat){padding-left:var(--s-4)
 /* spec 052 FR-076: text fields in dialogs look alike (proportional type; monospace only for code, e.g. the summary editor and MCP commands) */
 .dlg textarea{border:1px solid var(--line-ctl);border-radius:var(--r-md);background:var(--raised);padding:8px 10px;font:inherit;font-size:13px;font-weight:400;color:var(--ink);resize:vertical}
 .ho-dlg textarea{width:100%;box-sizing:border-box;min-height:260px;max-height:55vh;resize:vertical;border:1px solid var(--line-ctl);border-radius:10px;background:var(--raised);padding:10px 12px;font:inherit;font-family:var(--font-mono);font-size:12px;line-height:1.5;color:var(--ink)}
-.dlg .dbtn{display:flex;justify-content:flex-end;gap:8px;margin-top:4px}
+.dlg .dbtn{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin-top:4px}
 #foldersPop{position:fixed;top:58px;right:14px;z-index:40;width:min(var(--pop-w-m),calc(100vw - 32px));max-height:min(70vh,520px);overflow-y:auto;background:var(--surface);border:1px solid var(--line);border-radius:14px;box-shadow:0 14px 40px rgba(40,35,25,.2);padding:var(--pop-pad)}
 #foldersPop[hidden]{display:none}
 /* floors (spec 033): panel like the folders popover; floor tag in room headers */
@@ -1279,7 +1292,7 @@ body.browser-big #panel .bpane :is(.bstrip,.bbar,.bstat){padding-left:var(--s-4)
 
 /* ---- lobby and walking figures (spec 024): one shared band with the places agents go to ---- */
 .lobby{flex:0 0 100%;display:flex;gap:8px;align-items:stretch;min-width:0}
-.place{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:4px;height:58px;box-sizing:border-box;padding:5px 10px;border-radius:12px;border:1px solid var(--wall);background:color-mix(in srgb,var(--raised) 55%,var(--bg));color:var(--ink-2);transition:background .2s,border-color .2s}
+.place{flex:1 1 0;min-width:0;display:flex;flex-direction:column;align-items:stretch;justify-content:flex-start;gap:4px;height:58px;box-sizing:border-box;padding:5px var(--pp,10px);border-radius:12px;border:1px solid var(--wall);background:color-mix(in srgb,var(--raised) 55%,var(--bg));color:var(--ink-2);transition:background .2s,border-color .2s}
 .place.busy{background:var(--raised);border-color:var(--place-busy)}
 .place .pic{flex:none;width:18px;height:18px}
 .place .pn{flex:0 1 auto;min-width:0;font-size:12.5px;font-weight:650;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -1288,11 +1301,12 @@ body.browser-big #panel .bpane :is(.bstrip,.bbar,.bstat){padding-left:var(--s-4)
 .place .pc{margin-left:auto;flex:none;font-size:11.5px;font-weight:650;color:var(--ink-2);font-variant-numeric:tabular-nums}
 .place .prow{flex:none;display:flex;align-items:center;gap:6px;min-width:0;height:28px;overflow:hidden}
 .place .pv{flex:1 1 0;max-width:170px;min-width:0;display:flex;align-items:center;gap:5px;height:28px}
-.place[data-chips="initials"] .pv{flex:0 0 46px;gap:2px} /* 22px for two letters ("Om" at 11px bold is about 20px) */
+.place[data-chips="initials"] .pv{flex:0 0 var(--iw,54px);gap:1px} /* spec 001 (delta 2026-11-23): the figure (22) and a name cut to 4 letters ("Ken…", "Omar": 30px at 11px bold; a wider one is cut by the ellipsis); never two letters */
 .place[data-chips="initials"] .pv-more{flex:0 0 auto} /* spec 001 FR-039: "+N" is a bare circle in this mode (initialSpots counts it as 22 px) */
 .place .pv .slot{flex:none}
 .place .pv-t{display:flex;flex-direction:column;justify-content:center;min-width:0;line-height:13px}
-.place .pv-n{font-size:11px;font-weight:650;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.place .pv-n{font-size:var(--pfs,11px);font-weight:650;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.place .pv-i{--pfs:10.5px} /* spec 001 (delta 2026-11-23): a short name is 10.5px bold, the floor */
 .place .pv-a{font-size:10.5px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .place .pv-none{font-size:11px;color:var(--muted)}
 .place .pv-more{padding:0;border:0;background:none;font:inherit;color:inherit;cursor:pointer;text-align:left;border-radius:8px}
@@ -1305,6 +1319,7 @@ body.browser-big #panel .bpane :is(.bstrip,.bbar,.bstat){padding-left:var(--s-4)
 .place .pv-go:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .place .bw{margin-left:auto;flex:none;font-size:10.5px;font-weight:600;color:var(--amber-ink);white-space:nowrap}
 .place .bw+.pc{margin-left:0}
+.place.snug{--pp:6px} /* spec 001 delta 2026-11-23: the corner and the Bank under 110 px: an entry (54) and the "+N" circle (22) with their gap fit in 96 px */
 .place.compact{padding-left:2px;padding-right:2px} /* issue #737 (spec 001 FR-189): a place under 56 px shows its icon (the name is in the tooltip and the label) and the "+N" circle, which already counts everyone there (the count is not drawn); 2 px of padding keeps both inside a 28 px tile */
 .place.compact .plh,.place.compact .prow{justify-content:center}
 .place.boss.busy{border-color:color-mix(in srgb,var(--c-waiting) 55%,var(--line));background:color-mix(in srgb,var(--c-waiting) 10%,var(--raised))}
@@ -2014,7 +2029,6 @@ h2,h3,h4{text-wrap:balance}
 /* FR-167: dialog sizes S (default), M and L; `.wide` and `.imp` are older names for M and L */
 .dlg.m{width:min(var(--dlg-w-m),calc(100vw - 32px))}
 .dlg.l{width:min(var(--dlg-w-l),calc(100vw - 32px))}
-.dlg.l .dbtn{flex-wrap:wrap} /* spec 093: the + Folder choice has five buttons; at 1440 and 1280 they wrap to a second row instead of pushing the first one out on the left */
 .sched-dlg .sc-form{display:flex;flex-direction:column;gap:var(--dlg-gap)} /* FR-167: groups of fields are one gap apart (the Prompt label touched the select above it) */
 
 /* spec 001 FR-051..FR-055: finished agents rest in a lounge corner at the end of the desk row, at the row's height: a couch (recent) and
@@ -2232,6 +2246,7 @@ h2,h3,h4{text-wrap:balance}
 .modeic.mode-autopilot{color:var(--red-ink)}
 .mode-menu .mm-autopilot .mi{color:var(--red-ink)}
 .mm-autopilot{border-top:1px solid var(--line)}
+.mm-assisted{border-top:1px solid var(--line)} /* spec 003 FR-120: the reviewer switch under the modes */
 .ap-noatt{display:inline-grid;place-items:center;opacity:.4;cursor:help}
 .note.ap-line{font-size:var(--t4-size);color:var(--ink-2);background:none;border:0;padding:0;box-shadow:none}
 .note.ap-end{display:flex;flex-wrap:wrap;align-items:baseline;gap:var(--s-1);border-left:3px solid var(--tone-info-line)}
@@ -2312,6 +2327,10 @@ body.has-csearch.cs-demo .cs-box{visibility:hidden} /* the demo office: kept in 
    Sizes from the type and spacing scale (spec 070 FR-054); the buttons are the app's own .btn.sm and plain buttons. */
 .cs-state,.cs-notes,.cs-ghead,.cs-exs{grid-column:1/-1}
 .cs-state{display:flex;align-items:center;gap:var(--s-3);padding:var(--s-2) var(--s-4);font-size:var(--t4-size);color:var(--ink-2);border-bottom:1px solid var(--line-soft)}
+.cs-spin{flex:none;width:14px;height:14px;color:var(--ink-2)} /* spec 095 FR-053: the running sign; the text says it too */
+.cs-state.running .cs-spin{animation:bspin 1s linear infinite}
+@media (prefers-reduced-motion:reduce){.cs-state.running .cs-spin{animation:none}}
+html[data-motion-off] .cs-state.running .cs-spin{animation:none} /* a static arc beside the text */
 .cs-notes{padding:var(--s-2) var(--s-4);font-size:var(--t4-size);line-height:var(--t4-lh);color:var(--muted);border-bottom:1px solid var(--line-soft)}
 .cs-ghead{padding:var(--s-3) var(--s-4) var(--s-1);font-size:var(--t4-size);font-weight:var(--t1-weight);color:var(--ink)}
 .cs-ghead span{font-weight:var(--t3-weight);color:var(--muted)}
@@ -2332,6 +2351,12 @@ body.has-csearch.cs-demo .cs-box{visibility:hidden} /* the demo office: kept in 
 body.strips-yield .notice-strip:not(#stripBar){display:none}
 body.strips-yield.strips-open .notice-strip:not(#stripBar):not([hidden]){display:flex;position:fixed;left:0;right:0;z-index:60;box-shadow:var(--shadow-pop)}
 
+/* spec 116 T009: the memory note above the composer and the "Memory note sent" line above the bubble: a closed disclosure holding the exact text (the box reuses .nt-notice, the line .note) */
+.mem-note[hidden]{display:none}
+.mem-note-text{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;user-select:text}
+.mem-note-toggle{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+
+
 html[data-flat-look]:not([data-ui]):not([data-world]){
   --bg:var(--flat-page)!important; --surface:var(--flat-page)!important; --raised:var(--flat-page)!important; --card:var(--flat-page)!important; --surface-2:var(--flat-page-2)!important; --note:var(--flat-page-2)!important;
   --line:var(--flat-line)!important; --line-2:var(--flat-line-2)!important; --line-ctl:var(--flat-line-ctl)!important; --sage-ink:var(--flat-accent)!important;
@@ -2341,4 +2366,3 @@ html[data-flat-look]:not([data-ui]):not([data-world]){
   --composer-pad:6px; --inbox-pad:4px;
 }
 html[data-flat-look]:not([data-ui]):not([data-world])[data-density="compact"] :is(#panel,#screen,.dlg,.dlg-ov,.more-menu,.mode-menu,#topMoreMenu){--h-ctl:24px; --h-chip:24px}
-

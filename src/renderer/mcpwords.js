@@ -136,9 +136,10 @@
   /* Spec 058 FR-187/FR-188 (issue #779 A): a Running server whose last tool call failed with a refused sign-in or an organization access
      policy. `cls` is main's class word (`auth` | `policy`); anything else says nothing. The words are fixed here: no vendor text, claims, IDs or
      e-mail address can reach them. */
-  const CALL_WORDS={'policy':'last call blocked by your organization\u2019s access policy','auth':'last call needs sign-in'};
+  const CALL_WORDS={'policy':'last call blocked by your organization\u2019s access policy','auth':'last call needs sign-in','token':'last call refused the token'};
   const callWord=cls=>typeof cls==='string'&&own(CALL_WORDS,cls)?CALL_WORDS[cls]:'';
-  function callHint(cls,app){
+  function callHint(cls,app,vars){
+    if(cls==='token')return tokenHint(vars); /* FR-490: the same two sentences as a failed start (FR-232 d) */
     if(cls==='policy')return 'Your organization\u2019s access policy refused the server\u2019s last call (usually a managed-device check). Sign in again using a browser your organization allows, or ask your administrator. Agent Durbar cannot change the policy.';
     if(cls==='auth')return 'The server refused its last call for a missing sign-in. '+(app?plain(app,40):'Your agent app')+' keeps the sign-in; sign in again to use its tools.';
     return '';

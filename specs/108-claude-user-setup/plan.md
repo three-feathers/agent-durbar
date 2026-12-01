@@ -23,7 +23,7 @@ One boolean setting (off by default) makes the Claude adapter, at each CLI launc
 | Claude folder location | `claudeConfigDir` (`claudeHistory.ts`), `ClaudeAdapterDeps.configDir` | Reuse as is. |
 | Folder agent trust | `AgentTrustStore`, `hashAgentFile` (`src/main/agenttrust.ts`), spec 043 FR-003 confirmation in `ipc/profiles.ts` | Reuse for helpers (Q7 B): main passes ticked, confirmed (folder, id, sha) triples; the confirmation dialog gains the "from the folder" sentence; the Agent menu gains the helper box (FR-045). |
 | Private folder sweep | `sweepPrivateDirs` (`privatedirs.ts`, called at `will-quit`) | Extend: a start-up sweep of stale folders with Durbar's prefix owned by this user (FR-038). |
-| SDK options | `sdkOptions` in `claudeSdk.ts` (`:93` `systemPrompt.append`, `extraArgs`) | Extend: file flags through `extraArgs` or nothing (FR-042). |
+| SDK options | `sdkLaunchOptions` / `sdkOptionsOf` in `claudeSdk.ts` (spec 012 FR-491: the `CLAUDE.md` text, settings and MCP config already go as private file paths in `extraArgs`; no `systemPrompt.append`) | Extend: the switch's content into the same files, through `extraArgs`, or nothing (FR-042). |
 | Private launch files | `privateMcpConfig`, `makePrivateDir`, `sweepPrivateDirs` (`claude.ts`, `privatedirs.ts`) | Reuse the pattern for two more files in the same private folder. |
 | Version gate | `claudeForwardsSubagentText`, `CLAUDE_FORWARD_SUBAGENT_MIN_VERSION`, `compareVersions`, `sandboxFactsNow().version` | Same pattern, own constant. |
 | Named helpers | `ClaudeMapper` `subagent` event `agentName`; `app.js` *Helper · name*, `helperMask` (spec 015 FR-021) | Reuse; test only. |
@@ -38,7 +38,7 @@ One boolean setting (off by default) makes the Claude adapter, at each CLI launc
 | `src/main/settings.ts` | `get claudeUserSetup`, `setClaudeUserSetup(v)` (boolean only, `Saved`) | FR-001 |
 | `src/main/ipc/settings.ts` | `settings:setClaudeUserSetup` and `settings:setClaudeUserSetupItems(names[])` via `setting()` (names validated by text against FR-004's patterns only; main keeps no preview state, FR-020, FR-031); `settings:get` adds both | FR-001, FR-031 |
 | `src/adapters/privatedirs.ts` | `sweepStalePrivateDirs(tmpRoot, prefix, uid)` called by main at start before any launch | FR-038 |
-| `src/adapters/claudeSdk.ts` | user content only through `extraArgs` file flags, or nothing; never `systemPrompt.append` | FR-042 |
+| `src/adapters/claudeSdk.ts` | user content only through FR-491's `extraArgs` file flags (`sdkLaunchOptions`), or nothing; never `systemPrompt.append` | FR-042 |
 | `src/main/ipc/claudesetup.ts` (new, small) | `settings:claudeUserSetupPreview`: `fromAppFrame`, takes no arguments, `simguard` under `DURBAR_SIM` (fixture folder), returns FR-020's shape; registered in `test:ipcchannels`; never in `durbar-mcp` | FR-020, FR-021 |
 | `src/adapters/types.ts` | `StartOptions.userSetup?: { on: true; items: string[]; folderAgents: { folderKey: string; id: string; sha256: string }[] }`; the launch result carries the counts for the session line | FR-019, FR-039 |
 | `src/main/main.ts` / start-option path (`startopts.ts` caller) | fill `userSetup` from `SettingsStore` (switch, ticks), `FolderStore` (per-folder helper ticks) and `AgentTrustStore` (confirmed hashes) for Claude sessions at start and relaunch, folder agents only from the session's main folder (`cwd`), Paco 2026-11-09; call the start-up sweep before any session launches | FR-019, FR-038 |

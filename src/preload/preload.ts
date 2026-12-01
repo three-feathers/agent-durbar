@@ -66,6 +66,8 @@ const api: DurbarApi = {
   removePlace: (id) => ipcRenderer.invoke('settings:removePlace', id),
   setSeriousMode: (on) => ipcRenderer.invoke('settings:setSeriousMode', on),
   setMotion: (on) => ipcRenderer.invoke('settings:setMotion', on),
+  setBrainView: (on) => ipcRenderer.invoke('settings:setBrainView', on),
+  setBrainMotion: (v) => ipcRenderer.invoke('settings:setBrainMotion', v),
   setStillHighlights: (on) => ipcRenderer.invoke('settings:setStillHighlights', on),
   setAutoFollowWork: (on) => ipcRenderer.invoke('settings:setAutoFollowWork', on),
   setNotifyNeedsMe: (on) => ipcRenderer.invoke('settings:setNotifyNeedsMe', on),
@@ -95,6 +97,15 @@ const api: DurbarApi = {
   harnessRun: (kind, op, planIndex, gate) => ipcRenderer.invoke('harness:run', kind, op, planIndex, gate),
   harnessUpdates: (what, app) => ipcRenderer.invoke('harness:updates', what === 'check' ? 'check' : undefined, typeof app === 'string' ? app : undefined),
   onHarnessUpdates: (cb) => sub('harness:updatesChanged', cb),
+  // spec 118 T014 (FR-024): Durbar's own update check; a version string, one boolean or nothing (main validates every argument again)
+  selfUpdateGet: () => ipcRenderer.invoke('selfupdate:get'),
+  selfUpdateCheck: () => ipcRenderer.invoke('selfupdate:check'),
+  selfUpdateSetDaily: (on) => ipcRenderer.invoke('selfupdate:setDailyCheck', on === true),
+  selfUpdateSnooze: (version) => ipcRenderer.invoke('selfupdate:snooze', String(version)),
+  selfUpdateSkip: (version) => ipcRenderer.invoke('selfupdate:skip', String(version)),
+  selfUpdateNotes: () => ipcRenderer.invoke('selfupdate:notes'),
+  selfUpdateOpenPage: (version) => ipcRenderer.invoke('selfupdate:openReleasePage', String(version)),
+  onSelfUpdate: (cb) => sub('selfupdate:changed', cb),
   harnessVisible: (on) => ipcRenderer.invoke('harness:visible', on === true),
   setCheckUpdatesAtStart: (on) => ipcRenderer.invoke('settings:setCheckUpdatesAtStart', on),
   setDiagnostics: (on) => ipcRenderer.invoke('settings:setDiagnostics', on), // spec 058 FR-227
@@ -157,6 +168,13 @@ const api: DurbarApi = {
   notesSetFile: (id, on, opts) => ipcRenderer.invoke('notes:setFile', id, on, opts),
   notesExport: (id) => ipcRenderer.invoke('notes:export', id), // spec 083 T034b: main shows the save dialog
   onNotesChanged: (cb) => sub('notes:changed', cb),
+  memoryStatus: () => ipcRenderer.invoke('memory:status'), // spec 116 T003: office memory
+  memoryPick: () => ipcRenderer.invoke('memory:pick'),
+  memoryApply: (token) => ipcRenderer.invoke('memory:apply', token),
+  memorySetOn: (on) => ipcRenderer.invoke('memory:setOn', on),
+  memoryStop: () => ipcRenderer.invoke('memory:stop'),
+  memoryNotePreview: (agentId) => ipcRenderer.invoke('memory:notePreview', agentId), // spec 116 T009
+  onMemoryChanged: (cb) => sub('memory:changed', cb),
   teamsList: () => ipcRenderer.invoke('teams:list'), // spec 111 T007: team templates
   teamsPut: (template) => ipcRenderer.invoke('teams:put', template),
   teamsDelete: (id) => ipcRenderer.invoke('teams:delete', id),
@@ -237,6 +255,7 @@ const api: DurbarApi = {
   openWithTargets: (id) => ipcRenderer.invoke('agents:openWithTargets', id),
   openWith: (id, target) => ipcRenderer.invoke('agents:openWith', id, target),
   gitStatus: (id) => ipcRenderer.invoke('agents:gitStatus', id),
+  copyToolArg: (sessionId, callId, confirmed) => ipcRenderer.invoke('agents:copyToolArg', sessionId, callId, confirmed === true), // spec 005 FR-411: main writes the clipboard; the answer is a result word, never the text
   sessionSummary: (id, final) => ipcRenderer.invoke('agents:sessionSummary', id, final === true),
   onEvent: (cb) => sub('agent:event', cb),
   onAgentAdded: (cb) => sub('agent:added', cb),
