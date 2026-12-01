@@ -98,7 +98,8 @@ const doc = (o: Record<string, unknown>): string => JSON.stringify({ version: 1,
 const bad = (m: MemFs): string[] => [...m.names(), ...m.dirs, ...m.dangling].filter((x) => x.includes('.bad-'));
 const fileJson = (m: MemFs): { version: number; general?: { text: string }; floors: { floor: string; text: string }[] } => JSON.parse(m.text(F)!);
 
-const sections: Record<string, (a: Api) => void> = {
+type FoldersMod = typeof import('../src/main/folders');
+const sections: Record<string, (a: Api, fo?: FoldersMod) => void> = {
   put: (a) => {
     known = new Set([GROUND, FA, FB]);
     const m = new MemFs(); const s = make(m, a);
@@ -220,9 +221,9 @@ const sections: Record<string, (a: Api) => void> = {
     ok(wired(src), 'floors:delete drops the rules after a successful delete');
   },
   // review of slice A: a folder store that failed to read its file knows the ground floor only; that must never delete the rules of the other floors
-  folderLoad: (a) => {
+  folderLoad: (a, fo) => {
     const os = require('os') as typeof import('os');
-    const { FolderStore } = require('../src/main/folders') as typeof import('../src/main/folders');
+    const { FolderStore } = fo ?? (require('../src/main/folders') as FoldersMod);
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-rules-fl-'));
     try {
       const folders = path.join(dir, 'durbar-folders.json'), rules = path.join(dir, 'durbar-rules.json');
@@ -247,6 +248,12 @@ const sections: Record<string, (a: Api) => void> = {
       ok(fs.readFileSync(rules).equals(before) && rs.text(id) === 'Client A rules', 'a damaged folders file keeps every floor\'s rules on disk, byte for byte');
       rs = attempt(() => { fs.rmSync(folders); fs.mkdirSync(folders); }, 'failed');
       ok(fs.readFileSync(rules).equals(before), 'a folders file that cannot be read (a folder in its place, as a lock would) keeps the rules on disk');
+      const gfloors = JSON.parse(good.toString()).floors as unknown[];
+      for (const [name, body] of [['floors is not a list', { version: 1, floors: 'x', folders: [] }], ['no floors key', { version: 1, folders: [] }], ['a newer version (99)', { version: 99, floors: gfloors, folders: [] }],
+        ['no version', { floors: gfloors, folders: [] }], ['one floor entry invalid', { version: 1, floors: [...gfloors, { id: 'not a floor id', name: 'Broken' }], folders: [] }], ['a duplicate floor entry', { version: 1, floors: [...gfloors, gfloors[1]], folders: [] }]] as [string, unknown][]) {
+        rs = attempt(() => { fs.rmSync(folders, { recursive: true, force: true }); fs.writeFileSync(folders, JSON.stringify(body)); }, 'failed');
+        ok(fs.readFileSync(rules).equals(before) && rs.text(id) === 'Client A rules' && !fs.readdirSync(dir).some((x) => x.includes('.bad-')), `folders file with ${name}: the rules stay on disk, byte for byte`);
+      }
       rs = attempt(() => { fs.rmSync(folders, { recursive: true }); }, 'missing');
       ok(fs.readFileSync(rules).equals(before), 'a missing folders file does not drop rules either');
       attempt(() => fs.writeFileSync(folders, good), 'read');
@@ -254,6 +261,8 @@ const sections: Record<string, (a: Api) => void> = {
       rs = attempt(() => {}, 'read');
       ok(rs.text(id) === '' && !fs.readFileSync(rules, 'utf8').includes('Client A rules') && rs.text('general') === 'General', 'a floor that is really gone (the file was read) loses its rules');
       ok(rs.get().dropped === 1, 'and the drop is counted');
+      const copies = fs.readdirSync(dir).filter((x) => /^durbar-rules\.bad-.*\.json$/.test(x));
+      ok(copies.length === 1 && fs.readFileSync(path.join(dir, copies[0])).equals(before), 'a real drop first keeps a copy of the old file as .bad-<time>, byte for byte (undo by hand)');
     } finally { fs.rmSync(dir, { recursive: true, force: true }); }
   },
 };
@@ -265,9 +274,9 @@ export const wired = (src: string): boolean => {
   return d >= 0 && r > d && /r\?\.ok/.test(block.slice(d, r));
 };
 
-const run = (api: Api): string[] => {
+const run = (api: Api, fo?: FoldersMod): string[] => {
   const failed: string[] = [];
-  for (const [name, fn] of Object.entries(sections)) { try { fn(api); } catch (e) { if (!(e instanceof assert.AssertionError)) throw e; failed.push(name); } }
+  for (const [name, fn] of Object.entries(sections)) { try { fn(api, fo); } catch (e) { if (!(e instanceof assert.AssertionError)) throw e; failed.push(name); } }
   return failed;
 };
 for (const [name, fn] of Object.entries(sections)) { try { fn(real); } catch (e) { console.error('section ' + name + ' failed'); throw e; } }
@@ -306,7 +315,11 @@ const mainDir = path.join(__dirname, '..', 'src', 'main'), sharedDir = path.join
 const storeJs = fs.readFileSync(path.join(mainDir, 'rulesstore.js'), 'utf8');
 const rulesJs = fs.readFileSync(path.join(sharedDir, 'rules.js'), 'utf8');
 type Edit = [string, string];
-const mutants: { name: string; store?: Edit[]; rules?: Edit[]; breaks: string }[] = [
+const foldersJs = fs.readFileSync(path.join(mainDir, 'folders.js'), 'utf8');
+const mutants: { name: string; store?: Edit[]; rules?: Edit[]; folders?: Edit[]; breaks: string }[] = [
+  { name: 'lastLoad is read for any version (a newer build\'s file)', folders: [['j.version === 1 && ', '']], breaks: 'folderLoad' },
+  { name: 'lastLoad is read although a floor entry was dropped', folders: [['whole = this.floorsDoc.floors.length === j.floors.length + (hasGround ? 0 : 1);', 'whole = true;']], breaks: 'folderLoad' },
+  { name: 'dropOrphans rewrites the file without keeping a copy', store: [['this.backup() && ', '']], breaks: 'folderLoad' },
   { name: 'written without mode 0600', store: [['{ mode: m, flag: \'wx\' }', '{ mode: 0o644, flag: \'wx\' }']], breaks: 'fileMode' },
   { name: 'written in place (no temp, no rename)', store: [["(0, atomicwrite_1.atomicWriteSync)(this.file, JSON.stringify(doc, null, 1) + '\\n', this.atomicIo(), { tmp });", "this.fs.writeFileSync(this.file, JSON.stringify(doc, null, 1) + '\\n', { mode: 0o600, flag: 'w' });"]], breaks: 'atomic' },
   { name: 'an orphan entry kept', store: [['this.held.floors.filter((f) => this.isFloor(f.floor))', 'this.held.floors.filter(() => true)']], breaks: 'orphans' },
@@ -323,16 +336,20 @@ for (const m of mutants) {
   let st = storeJs, ru = rulesJs;
   for (const [from, to] of m.store ?? []) { assert.ok(st.includes(from), 'mutant anchor not found: ' + m.name + ' / ' + from); st = st.split(from).join(to); }
   for (const [from, to] of m.rules ?? []) { assert.ok(ru.includes(from), 'mutant anchor not found: ' + m.name + ' / ' + from); ru = ru.split(from).join(to); }
-  const fs1 = path.join(mainDir, 'rulesstore.mutant.js'), fr = path.join(sharedDir, 'rules.mutant.js');
+  const fs1 = path.join(mainDir, 'rulesstore.mutant.js'), fr = path.join(sharedDir, 'rules.mutant.js'), ff = path.join(mainDir, 'folders.mutant.js');
+  let fo = foldersJs;
+  for (const [from, to] of m.folders ?? []) { assert.ok(fo.includes(from), 'mutant anchor not found: ' + m.name); fo = fo.split(from).join(to); }
+  fs.writeFileSync(ff, fo);
   fs.writeFileSync(fr, ru);
   fs.writeFileSync(fs1, st.split('require("../shared/rules")').join('require("../shared/rules.mutant")'));
   try {
     delete require.cache[fs1]; delete require.cache[fr];
+    delete require.cache[ff];
     const api = require(fs1) as Api;
-    const failed = run(api);
+    const failed = run(api, m.folders ? (require(ff) as FoldersMod) : undefined);
     assert.ok(failed.includes(m.breaks), `mutant NOT killed by section ${m.breaks}: ${m.name} (failed: ${failed.join(',') || 'none'})`);
     killed++;
-  } finally { fs.rmSync(fs1, { force: true }); fs.rmSync(fr, { force: true }); }
+  } finally { fs.rmSync(fs1, { force: true }); fs.rmSync(fr, { force: true }); fs.rmSync(ff, { force: true }); }
 }
 // the wiring of floors:delete, as a source test: a drop before the delete, or without checking it worked, is caught
 {

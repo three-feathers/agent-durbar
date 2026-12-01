@@ -91,8 +91,24 @@ export class RulesStore {
   dropOrphans(): number {
     const floors = this.held.floors.filter((f) => this.isFloor(f.floor));
     const n = this.held.floors.length - floors.length;
-    if (n > 0 && this.commit({ general: this.held.general, floors })) { this.dropped += n; this.onChange?.(); return n; }
+    if (n > 0 && this.backup() && this.commit({ general: this.held.general, floors })) { this.dropped += n; this.onChange?.(); return n; }
     return 0;
+  }
+
+  /** A copy of the file as `durbar-rules.bad-<time>.json` (same name and pruning as a set-aside file) before a drop rewrites it, so even a correct drop can be undone by hand. False when it could not be made: nothing is dropped. */
+  private backup(): boolean {
+    try {
+      const r = this.readFile();
+      if (!r.ok) return r.code === 'missing';
+      const ext = path.extname(this.file);
+      const stem = ext ? this.file.slice(0, -ext.length) : this.file;
+      const stamp = new Date(this.now()).toISOString().replace(/[:.]/g, '-');
+      let dest = `${stem}.bad-${stamp}${ext}`;
+      for (let i = 2; this.exists(dest); i++) { if (i > 100) return false; dest = `${stem}.bad-${stamp}-${i}${ext}`; }
+      this.fs.writeFileSync(dest, r.buf.toString('utf8'), { mode: 0o600, flag: 'wx' });
+      this.pruneBad(stem, ext, dest);
+      return true;
+    } catch { return false; }
   }
 
   /** The stored text of one scope, '' when none (for the preview and the chain, later tasks). */

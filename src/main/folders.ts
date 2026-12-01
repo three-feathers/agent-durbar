@@ -434,9 +434,16 @@ export class FolderStore {
       this.floorsDoc = parseSavedFloors(text);
       legacy = hasLegacyClosed(text);
       this.orderDoc = parseSavedOrder(text);
-      // the parsers above are tolerant (a damaged file gives no folders and the ground floor): text that is not a JSON object is a failed read
+      // the parsers above are tolerant (a damaged file, a newer version or a changed shape gives no folders and the ground floor): `read` only for a version 1 file whose
+      // `floors` list was kept in full (no entry dropped), so the floors are really the person's (spec 114 review); anything else is `failed` for `lastLoad`'s callers
       let whole = false;
-      try { const j: unknown = JSON.parse(text); whole = typeof j === 'object' && j !== null && !Array.isArray(j); } catch { /* damaged */ }
+      try {
+        const j = JSON.parse(text) as { version?: unknown; floors?: unknown } | null;
+        if (j && typeof j === 'object' && !Array.isArray(j) && j.version === 1 && Array.isArray(j.floors)) {
+          const hasGround = j.floors.some((f) => !!f && typeof f === 'object' && (f as { id?: unknown }).id === floorOps.GROUND);
+          whole = this.floorsDoc.floors.length === j.floors.length + (hasGround ? 0 : 1);
+        }
+      } catch { /* damaged */ }
       this.lastLoad = whole ? 'read' : 'failed';
     } catch (e) {
       this.lastLoad = (e as { code?: unknown } | null)?.code === 'ENOENT' ? 'missing' : 'failed';
