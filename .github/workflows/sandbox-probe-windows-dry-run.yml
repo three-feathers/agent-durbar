@@ -1,0 +1,45 @@
+name: Sandbox probe Windows dry run
+
+# spec 087 FR-502, T671 (issue #834; owner decision 2026-12-01: one FREE dry run on a Windows GitHub runner, nothing else). Runs the
+# `switch` probe's dry run (scripts/sandbox-floor-real.ts, no --spend) on windows-latest: it starts the Copilot runtime that ships
+# with the SDK, records the sign-in (expected: not signed in), the versions, the host support, one session with no prompt and its
+# chip, the baseline, then removes its folders and the session. No prompt, no AI credits, no secret, no token. MANUAL ONLY: never
+# on pull_request, push or a schedule. The lift itself needs a signed-in Copilot and stays a [KNOWN GAP] in spec 087.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: sandbox-probe-windows-dry-run
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 22
+          cache: npm
+      # the probe needs the Copilot SDK and its Windows runtime package only: no install scripts, so no Electron download
+      - run: npm ci --ignore-scripts
+      - run: npx tsc -p tsconfig.scripts.json
+      - name: Switch probe, dry run (no --spend, 0 prompts)
+        shell: bash
+        env:
+          # no token of any kind reaches the probe; a signed-out runtime is the expected state on a runner
+          GH_TOKEN: ''
+          GITHUB_TOKEN: ''
+          COPILOT_GITHUB_TOKEN: ''
+        run: node dist-scripts/scripts/sandbox-floor-real.js copilot "$RUNNER_TEMP/sandbox-probe.json" switch
+      # the result holds versions, tool names, host support, the chip and runner temp paths (home masked as ~); never a token
+      - name: Print the result
+        if: always()
+        shell: bash
+        run: if [ -f "$RUNNER_TEMP/sandbox-probe.json" ]; then cat "$RUNNER_TEMP/sandbox-probe.json"; else echo "no result file"; fi
