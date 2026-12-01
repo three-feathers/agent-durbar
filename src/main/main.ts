@@ -174,7 +174,7 @@ const dev = devEnv(process.env, app.isPackaged);
 const devNote = devWarning(process.env, app.isPackaged);
 if (devNote) console.error(redact(devNote));
 const simIgnored = simIgnoredWarning(process.env, app.isPackaged); // spec 010 FR-507: DURBAR_SIM set on a packaged build is a real run
-if (simIgnored) console.error(simIgnored);
+if (simIgnored) console.error(redact(simIgnored));
 configureDevClaudeBin(dev); // spec 012 FR-163: DURBAR_CLAUDE_BIN, dev/test only (`dev` is empty in a packaged build)
 // Spec 008 FR-103: a test run's window is never treated as hidden when another window covers it (the Windows CI desktop and a shared
 // X display run several drivers at once). Chromium then stops animation frames and throttles timers, so the page stopped drawing mid-check.
