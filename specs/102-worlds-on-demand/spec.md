@@ -2774,3 +2774,20 @@ Request (issue #2233, left by #2229): at 1280x800 in the Retro Pixel theme the F
 - `[KNOWN GAP]` Windows is not measured (Segoe UI; the fit is measured in the page's own type, so another font moves the numbers, not the rule); macOS was measured on the first version only (the Boss gave 192 px: 10 to 11 px short covered, 0 spare), not rerun with the give-by-need change; the other themes were measured at the two sizes on macOS (first version) and Linux only; no tooltip holds a token count a card drops (#2229's gap, not touched).
 
 **Numbers** (`npm run specs:numbers`): T661 (no FR).
+
+## Changes 2026-12-01: the older arcade pictures that only dated spec deltas link are retaken or listed (issue #2021, T445; owner answer 2 of 2026-12-01; no FR, no new task)
+
+Owner (Vikram, Telegram 2026-12-01 10:12 UTC): retake the older Retro arcade pictures that only dated deltas link, on Linux, so every linked picture shows the look after the wall-sign and label change of 2026-11-22 (the eleventh entry of Changes 2026-11-22; issues #2009, #2010). The pictures `shots:docs` and PR #2150 already retook are not repeated. Found by listing every arcade picture in `docs/screenshots/` that a file under `specs/` or `docs/` names (a glob counts) and was last committed before 2026-11-22. That gave 25 files; 15 were retaken with their own drivers (simulator, Linux, xvfb, one Electron at a time through `el.sh`, palette-compressed with `npm run shots:compress`, every picture looked at), 10 are left as they are, each for its reason:
+
+| Picture | What happened |
+|---|---|
+| `052-follow-notice-{office,chat}-arcade-*` (4) | retaken by `check-052-follow-notice` (`OUT`); spec 052 Changes 2026-12-01 (pictures) |
+| `097-context-frame-arcade-crop-*` (2), `097-helpers-retro-1440x900.jpg` (1) | retaken by `check-097-ctx-frame` and `check-097-helpers` (`SHOTS_OUT`); spec 097 Changes 2026-12-01 (pictures) |
+| `102-arcade-real-{sim12,sim15,sim15-rooms1,sim15-roomssolo}-*` (8) | retaken by `check-office-overlap` (`OFFICE_SHOTS`, next PR of this issue) |
+| `097-plate-pencil-arcade-before-1440x900.png` (1) | left: a "before" picture, the state it shows is gone (spec 097 note above) |
+| `102-arcade-narrow-working-zoom-1280x800.png` (1) | left: a 5x crop of a plate that no driver writes (`shots-102-arcade` writes `102-arcade-narrow-working-*`, the whole window); a crop made by hand would be a hand-made picture |
+| `102-arcade-sim3-{1440x900,1280x800}.jpg` (2) | left: JPEGs of PR #1436 that no driver writes by this name (`shots-102-arcade` writes `102-arcade-<n>-WxH.png`; `check-office-overlap` writes `102-arcade-real-sim3-*.png`, a new name); they stay the dated record of the 3-agent arcade of 2026-11-09 (see the 2026-11-20 entry's "Not retaken") |
+| `102-welcome-arcade-v2-{1440x900,1280x800}.jpg` (2) | left: the first-run page is the static `welcome.webp` hall with the card, which the label change did not touch; the pair is the owner-approved look of head a86819bba (2026-11-13, macOS fonts) and no driver writes a JPEG of it (`check-102-welcome` writes `102-welcome-*.png`) |
+| `102-mac-gpu-retro-*` (4: ratio 1 and ratio 2 at both sizes) | left: the evidence of a real-GPU run on a Mac at device ratio 1 and 2 (issue #1400); Linux xvfb cannot reproduce it, and the spec text says what they showed |
+
+The dated entries that link a retaken picture describe the look of their day; the files now show the look of 2026-12-01, and where prose and picture differ the entry above (and the notes in specs 052 and 097) says so. Linked from nothing, so not touched: `102-arcade-{big3,helpers8,helpers15,rooms1,roomssolo,sim12,sim15,plates-15}-*`, `102-290-arcade-*`, `102-welcome-arcade-*` (v1), `097-letter-retro-*`, `106-brain-arcade-*` (the Mac session's list of 2026-11-30 named them; no spec or doc links them by name). **Not verified:** macOS and Windows; the Mac-made pictures differed in fonts from the Linux ones.

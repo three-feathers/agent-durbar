@@ -1877,3 +1877,7 @@ Request (issue #2263): at a 320 x 350 CSS px page (a 640x700 window at zoom fact
 - **Not verified:** macOS and Windows; the dialog inside Real office or other worlds at 320 px; only the Linux fonts (Noto, the DejaVu-only fontconfig) were run.
 
 **Numbers** (`npm run specs:numbers`): T674; no new FR.
+
+## Changes 2026-12-01 (pictures): the four linked Retro arcade pictures of the Auto-follow notice are retaken (issue #2021, part 1; no FR, no new task; T445 of spec 102 stays the task)
+
+The arcade's back wall lost its neon-sign overlaps and its place plates moved clear of the visitors' heads on 2026-11-22 (spec 102 Changes 2026-11-22, issues #2009 and #2010). The pictures of the 2026-11-09 entry above (`docs/screenshots/052-follow-notice-{office,chat}-arcade-{1440x900,1280x800}.png`) were taken before that and showed the old labels. **Retaken 2026-12-01** by `check-052-follow-notice` with `OUT=<dir>` (simulator, Linux, xvfb, one Electron at a time), palette-compressed with `npm run shots:compress` (73 to 99 KB each), and looked at: the notice to the office over the chat and the notice to the chat over the arcade, the same scenes and file names as before. Read the dated pictures as what the arcade looked like then; these four now show the look of 2026-12-01 (the chip names clear of the neon signs, the place plates beside the cabinets, the arcade Real office's Remove limit link). The notice itself is unchanged. **Not verified:** macOS and Windows (the earlier pictures came from macOS: fonts differ).
