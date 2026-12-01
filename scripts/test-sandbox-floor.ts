@@ -476,6 +476,32 @@ ok('SC-001: 27 app × OS × mode cells match FR-001..FR-005; no auto-approve, by
       assert.notStrictEqual(mutant, src, `mutant ${name} changed the text`);
       assert.throws(() => winDry(mutant), (e: unknown) => e instanceof assert.AssertionError && why.test(e.message), `mutant ${name} dies at its own assert`);
     }
+    // review of PR #2262 (Paco): the guards that keep a dry run at 0 prompts, now that the script runs in CI (FR-502); CRLF-safe
+    const zeroPrompt = (raw: string): void => {
+      const text = raw.replace(/\r/g, '');
+      const s3 = text.slice(text.indexOf('async function runSwitchSteps'), text.indexOf('async function main()'));
+      const ci = text.search(/\nif \(spend && process\.env\.CI\) throw new Error\('refused: --spend never runs under CI'\);\n/);
+      assert.ok(ci > 0 && ci < text.indexOf('cpm.spawn = function'), 'zero-prompt CI: --spend refuses under CI before anything starts');
+      assert.match(text, /\n\s*const replace = !spend && !isVersion && !switchProbe;[^\n]*\n[^\n]*\n\s*if \(replace\) return origSpawn\.apply\(this, \[process\.execPath, \['-e', 'process\.exit\(3\)'\], \.\.\.a\.slice\(2\)\]\);\n/, 'zero-prompt spawn: a dry run replaces every spawn but --version (not switch) with an exit');
+      const dry = s3.search(/\n\s*if \(!spend\) \{\n\s*fs\.writeFileSync\(outFile, JSON\.stringify\(out, null, 2\)\);\n[^\n]*\n\s*return;\n\s*\}\n/);
+      assert.ok(dry > 0 && dry < s3.indexOf('const runStep = async') && dry < s3.indexOf('a.send('), 'zero-prompt dry return: the dry run returns before any step or send');
+      assert.match(s3, /\n\s*const runStep = async \(n: number, label: string\)[^\n]*=> \{\n\s*if \(!spend\) throw new Error\('refused: no prompt without --spend'\);\n/, 'zero-prompt runStep: the first line of every step refuses without --spend');
+    };
+    zeroPrompt(src);
+    zeroPrompt(src.replace(/\n/g, '\r\n'));
+    for (const [name, from, to, why] of [
+      ['CI refusal off', 'if (spend && process.env.CI) throw', 'if (false && process.env.CI) throw', /^zero-prompt CI:/],
+      ['dry spawns run', 'const replace = !spend && !isVersion && !switchProbe;', 'const replace = !isVersion && !switchProbe && false;', /^zero-prompt spawn:/],
+      ['dry spawns not replaced by an exit', "['-e', 'process.exit(3)']", "['-e', 'process.exit(0)']", /^zero-prompt spawn:/],
+      ['no dry return', 'deleted now -> ${outFile}`);\n      return;\n', 'deleted now -> ${outFile}`);\n', /^zero-prompt dry return:/],
+      ['runStep guard off', "if (!spend) throw new Error('refused: no prompt without --spend');", "if (false) throw new Error('refused: no prompt without --spend');", /^zero-prompt runStep:/],
+    ] as Array<[string, string, string, RegExp]>) {
+      assert.strictEqual(src.split(from).length - 1, 1, `mutant ${name}: its text is in the script once`);
+      const mutant = src.replace(from, () => to);
+      assert.notStrictEqual(mutant, src, `mutant ${name} changed the text`);
+      assert.throws(() => zeroPrompt(mutant), (e: unknown) => e instanceof assert.AssertionError && why.test(e.message), `mutant ${name} dies at its own assert`);
+      assert.throws(() => zeroPrompt(mutant.replace(/\n/g, '\r\n')), (e: unknown) => e instanceof assert.AssertionError && why.test(e.message), `mutant ${name} (CRLF) dies at its own assert`);
+    }
   }
   // T066 side finding (a), real: 2026-10-28: the floor leaves .git/{hooks,config} placeholders in F; the cleanup removes exactly those, and only
   // when nothing else is there; never recursively

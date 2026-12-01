@@ -30,7 +30,7 @@ jobs:
       # the probe needs the Copilot SDK and its Windows runtime package only: no install scripts, so no Electron download
       - run: npm ci --ignore-scripts
       - run: npx tsc -p tsconfig.scripts.json
-      - name: Switch probe, dry run (no --spend, 0 prompts)
+      - name: Switch probe, dry run, 0 prompts
         shell: bash
         env:
           # no token of any kind reaches the probe; a signed-out runtime is the expected state on a runner
