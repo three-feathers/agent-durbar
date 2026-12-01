@@ -440,6 +440,21 @@ The `status:` of the specs-index block used to read (moved here unchanged; the b
 > Built 2026-10-25 (simulator and fakes only): Claude Code and Copilot floors, Codex state and card line, the chip, tooltips, the sandbox note with Continue / Always / Change mode…, Settings > Agent apps line, the policy rule; real check on Linux 2026-10-25 (T060): Claude Code's sandbox refused a Read-only write (verified for Linux Read-only only); Copilot's floor was on, Durbar refused the Read-only command first, and in Ask first an approved write outside the folder was not refused (K15, cause unknown); macOS and Windows not verified (T061, T062 open); the policy key is not reachable until spec 076 has a reader. 2026-10-27 delta (issue #806): Restart without the sandbox built 2026-10-27 (FR-022, simulator and fakes only, not on a real session); 2026-10-28 T066 real run on Linux (CLI 1.0.98): verdict A, a running Copilot floor can be cleared in place (K16 resolved for Linux), so FR-022c is built (fakes and simulator): a switch to Allow all lowers the floor and Restart without the sandbox stays only as the fallback after a refused or unanswered lowering; macOS and Windows not verified
 
 
+### 2026-12-01: the switch probe on macOS a second time: verdict A again, on the same runtime (Refs #834)
+
+**The run** (`real:` 2026-12-01, approved for this one run by Vikram, asked in the Mac session's terminal; the question named the cost and the cap). Host: macOS 26, Apple M4, the floor's mechanism `seatbelt`. Runtime: **CLI 1.0.101, SDK 1.0.24**: the probe runs the SDK's own CLI, not the installed one, so the installed `copilot` 1.0.105 was **not** the runtime under test (the issue asked for 1.0.105). Script: `scripts/sandbox-floor-real.js copilot out.json switch --spend` (a dry run on 2026-11-30 passed first; the harness's `TMPDIR` was unset because the script requires the system temp folder). **Cost: 3 prompts, 0.0937773 AIU**, under the script's 1 AIU cap.
+
+| Step | Result |
+|---|---|
+| 1 Control: Ask first, floor on | both blocked: `touch` exit 1, no file; `curl` exit 6 |
+| 2 `setPermMode(allow)`, then `options.update({ sandboxConfig: { enabled: false }, sandboxConfigSource: 'session_disabled' })` | resolved |
+| 3 C in Allow all, same session | both worked: `touch` exit 0, the file there; `curl` exit 0 |
+| 4 Back to Ask first | both blocked again: `touch` exit 1, no file; `curl` exit 6 |
+
+The probe's cleanup removed both folders. Same result as 2026-11-01 on the same SDK: K16 holds for macOS. `[KNOWN GAP]` not covered: Copilot CLI 1.0.105 as the runtime (the SDK picks its own CLI), Durbar's own switch in the app on a real session, Windows (the probe refuses it by design), Linux on a runtime newer than 1.0.98.
+
+**Numbers** (`npm run specs:numbers`): none (no FR, task or question).
+
 ### 2026-11-01: the same switch probe on macOS: verdict A, K16 cleared in place on macOS too (Refs #834)
 
 **The run** (`real:` 2026-11-01 06:05 UTC, approved by Vikram himself in the Mac session on his Copilot account). Host: macOS, Darwin 25.0.0, Apple M4, Node 22.16.0; the floor's mechanism `seatbelt`. Runtime: Copilot CLI 1.0.101, SDK 1.0.24. Script: `scripts/sandbox-floor-real.js copilot out.json switch --spend` from `main` at 479d961c, after a dry run (0 prompts) that passed. **Cost: 3 prompts, 0.156 AIU** (6 priced calls).
