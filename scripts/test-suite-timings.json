@@ -180,6 +180,7 @@
  "test:quota": 0.3,
  "test:railorder": 0.1,
  "test:railsort": 0.2,
+ "test:railfav": 0.2,
  "test:realoffice-assets": 1.7,
  "test:realoffice-layout": 38.0,
  "test:redact-growth-adversarial": 68.7,

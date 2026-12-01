@@ -81,6 +81,82 @@
     });
     return gs.map(g=>({room:g.room,ids:g.rows.map(r=>r.id),needN:g.needN}));
   }
+  /* spec 005 FR-178..FR-189 (issue 880, owner decision 2026-12-01): favourites and manual order. View-independent: no DOM, no view name (the Plan view shows
+     the same favourites group when R2 builds it). place = {favs, order}: ids only, arrays (never object keys, so `__proto__` is just an id).
+     loadPlace: version 1, at most MAX_PLACE ids per list, ids of 1..MAX_ID characters, duplicates dropped; anything wrong loads as empty, never an error.
+     placeJSON: the value to store, or null; only ids still listed are kept (before the list has loaded, `listed` false, every saved id is).
+     toggleFav: starring appends (starring order), unstarring removes. stampOrder: an id the order does not know goes to its end (a new session
+     goes to the end; a session that starts waiting is already known, so it keeps its place). arrange: the Favourites group first (the favs
+     order, only sessions that exist), then group() of the rest; with `manual` the rows of a folder follow `order` (unknown ids last, in group()'s order).
+     moveIn: one place inside one list (a folder's rows or the favourites). */
+  const PLACE_KEY='durbar.railPlace', MANUAL_KEY='durbar.railManual', MAX_PLACE=500, MAX_ID=200;
+  const okId=v=>typeof v==='string'&&v.length>0&&v.length<=MAX_ID;
+  function cleanIds(a){
+    if(!Array.isArray(a)||a.length>MAX_PLACE)return null;
+    const seen=new Set(), out=[];
+    for(const id of a){if(!okId(id))return null;if(!seen.has(id)){seen.add(id);out.push(id);}}
+    return out;
+  }
+  function loadPlace(raw){
+    let o=raw; if(typeof raw==='string'){try{o=JSON.parse(raw);}catch(e){return {favs:[],order:[]};}}
+    if(!o||typeof o!=='object'||Array.isArray(o)||o.v!==1)return {favs:[],order:[]};
+    return {favs:cleanIds(o.favs)||[],order:cleanIds(o.order)||[]};
+  }
+  function placeJSON(place,ids,listed){
+    const keep=new Set(Array.isArray(ids)?ids:[]), all=listed===false, p=place||{};
+    const f=a=>(Array.isArray(a)?a:[]).filter(id=>okId(id)&&(all||keep.has(id))).slice(0,MAX_PLACE);
+    const favs=f(p.favs), order=f(p.order);
+    return favs.length||order.length?JSON.stringify({v:1,favs,order}):null;
+  }
+  const prunePlace=(place,ids)=>{const k=new Set(ids||[]),f=a=>(a||[]).filter(id=>k.has(id));return {favs:f(place&&place.favs),order:f(place&&place.order)};};
+  function toggleFav(favs,id){
+    const a=Array.isArray(favs)?favs:[];
+    if(!okId(id))return a.slice();
+    return a.includes(id)?a.filter(x=>x!==id):a.length>=MAX_PLACE?a.slice():[...a,id];
+  }
+  function stampOrder(order,ids){
+    const out=(Array.isArray(order)?order:[]).slice(), seen=new Set(out);
+    for(const id of Array.isArray(ids)?ids:[])if(okId(id)&&!seen.has(id)&&out.length<MAX_PLACE){seen.add(id);out.push(id);}
+    return out;
+  }
+  function arrange(items,sort,opt){
+    const o=opt||{}, list=(Array.isArray(items)?items:[]).filter(x=>x&&typeof x.id==='string');
+    const have=new Map(list.map(x=>[x.id,x])), favIds=[];
+    for(const id of Array.isArray(o.favs)?o.favs:[])if(have.has(id)&&!favIds.includes(id))favIds.push(id);
+    const isFav=new Set(favIds);
+    const groups=group(list.filter(x=>!isFav.has(x.id)),sort);
+    if(o.manual){
+      const at=new Map((Array.isArray(o.order)?o.order:[]).map((id,i)=>[id,i]));
+      for(const g of groups){const base=new Map(g.ids.map((id,i)=>[id,i]));g.ids.sort((a,b)=>{const p=at.has(a)?at.get(a):Infinity,q=at.has(b)?at.get(b):Infinity;return p===q?base.get(a)-base.get(b):p<q?-1:1;});}
+    }
+    return {favs:{ids:favIds,needN:favIds.filter(id=>have.get(id).needs).length},groups};
+  }
+  /* one place up (dir -1) or down (+1) inside `ids`: {ids, pos (1-based, of the row), n, moved, edge} */
+  function moveIn(ids,id,dir){
+    const a=Array.isArray(ids)?ids.slice():[], i=a.indexOf(id), n=a.length;
+    if(i<0)return {ids:a,pos:0,n,moved:false,edge:'none'};
+    const j=i+(dir<0?-1:1);
+    if(n<2)return {ids:a,pos:i+1,n,moved:false,edge:'only'};
+    if(j<0||j>=n)return {ids:a,pos:i+1,n,moved:false,edge:dir<0?'first':'last'};
+    a[i]=a[j];a[j]=id;
+    return {ids:a,pos:j+1,n,moved:true,edge:''};
+  }
+  function moveSaid(name,r){
+    if(r.moved)return 'Moved '+name+' to position '+r.pos+' of '+r.n;
+    return r.edge==='only'?name+' is the only session':r.edge==='first'?name+' is already first':r.edge==='last'?name+' is already last':'';
+  }
+  /* apply a move: kind 'fav' reorders the favourites; 'folder' puts the folder's rows (`shown`, as displayed) in their new sequence into the slots they held in `order` */
+  function applyMove(place,kind,shown,id,dir){
+    const r=moveIn(shown,id,dir), p={favs:(place&&place.favs||[]).slice(),order:(place&&place.order||[]).slice()};
+    if(!r.moved)return {place:p,res:r};
+    if(kind==='fav'){const rest=p.favs.filter(x=>!r.ids.includes(x));p.favs=[...r.ids,...rest];}
+    else{
+      p.order=stampOrder(p.order,shown);
+      const slots=p.order.map((x,i)=>shown.includes(x)?i:-1).filter(i=>i>=0);
+      slots.forEach((s,k)=>{p.order[s]=r.ids[k];});
+    }
+    return {place:p,res:r};
+  }
   function loadFolds(raw){
     let o=raw;
     if(typeof raw==='string'){try{o=JSON.parse(raw);}catch(e){return new Set();}}
@@ -121,5 +197,5 @@
     }
     return out;
   }
-  return {FOLD_KEY,BORN_KEY,MAX_BORN,loadBorn,stampBorn,bornJSON,SORT_KEY,DEFAULT_SORT,SORTS,sortLabel,loadSort,MAX_FOLDS,MAX_PATH,group,loadFolds,foldsJSON,parentNames};
+  return {PLACE_KEY,MANUAL_KEY,MAX_PLACE,MAX_ID,loadPlace,placeJSON,prunePlace,toggleFav,stampOrder,arrange,moveIn,moveSaid,applyMove,FOLD_KEY,BORN_KEY,MAX_BORN,loadBorn,stampBorn,bornJSON,SORT_KEY,DEFAULT_SORT,SORTS,sortLabel,loadSort,MAX_FOLDS,MAX_PATH,group,loadFolds,foldsJSON,parentNames};
 })());

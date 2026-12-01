@@ -213,6 +213,7 @@ test:memory-ui
 test:memoryroots
 test:railorder
 test:railsort
+test:railfav
 test:composersize
 test:innerscroll
 test:ctxbreakdown
