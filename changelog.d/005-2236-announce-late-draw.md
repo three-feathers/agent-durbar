@@ -1,1 +1,0 @@
-- **A permission or question request is no longer overwritten by "Working…" on a slow machine** (spec 005, issue 2236): when the window was drawn late, a screen reader heard the request and then "Working…" over it; "Working…" is no longer said while the agent waits for you.

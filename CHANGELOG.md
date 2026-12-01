@@ -2,11 +2,25 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.34 tag)
+## Unreleased (on `main`, after the v0.1.35 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.35 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.35), 2026-12-01)
+
+- **MCP: names like `constructor` or `toString` work as ordinary names** (spec 058): a server, tool or variable whose name matches a built-in JavaScript word (`constructor`, `toString`, `valueOf`, `hasOwnProperty`, `__proto__`) is now handled like any other name in the MCP dialog and the session lists, and an organization's MCP rules now also apply to a server with such a name. Unit tests only; not checked against a real agent app.
+- **A permission or question request is no longer overwritten by "Working…" on a slow machine** (spec 005, issue 2236): when the window was drawn late, a screen reader heard the request and then "Working…" over it; "Working…" is no longer said while the agent waits for you.
+- **Two Durbar instances cannot corrupt an agent app's settings file** (spec 058, issue 2211): each save of the user-level MCP lists (Claude, Codex and Copilot files) now writes through a temp file of its own, so two running Durbar instances can no longer rename each other's half-written file over the target; an old leftover temp file from an earlier version is cleaned up after a minute, and only a plain file or link. Unit tests and one two-process check by the reviewer; not seen with two real Durbar instances.
+- **Five more small saved files are written the safe way** (spec 060, issue 1620): the saved window and quit time, the MCP token figures, the daily summary rollup and the two usage totals files now go through the shared atomic write (a temp file, flushed, renamed; on Windows a busy rename is tried once more), so a crash or a held file leaves the old file whole. Unit tests with a real folder and a forced Windows platform; not run on Windows or macOS.
+- **Three more of Durbar's own files are saved the safe way** (spec 060): settings, the folder list and the held-prompt file are written to a temp file and renamed, as the other stores are: a crash or a power cut cannot leave half a file, a busy file on Windows is retried once, and the folder is flushed to disk on Linux and macOS. Nothing changes in what you see. Unit tests only, with a real folder in a temporary directory; not checked on Windows or macOS.
+- **Renaming a character and the MCP connection key file now use the shared safe write** (spec 060, issue 1620): both are written through the one atomic-write helper (a temp file created new, flushed, renamed, the folder flushed, one retry on Windows when a virus scanner holds the file); the key file stays private (owner only). A failed write still leaves the old file whole. Unit tests on Linux; not run on Windows or macOS.
+- **Real office stays smooth with many agents and a busy lobby** (spec 097, issue 2242): placing the lobby visitors' name chips no longer forces a page layout for each chip; at 40 agents with a very busy simulator the office held about 40 frames a second with long stalls, and now has almost none.
+- **A hover card no longer stays open after the pointer has left its agent** (spec 097, issue 2244): in the Real office, a desk's card that stayed open when the room was redrawn under a resting pointer (or after a reload) now closes on the next pointer move or when the pointer leaves the office.
+- **Names and counts fit** (spec 102): in the Retro Pixel theme the lobby's Bank name is no longer cut to "COIN B..." (the tile gets the width the name needs, or shows its icon when the window is too narrow), and a card with a warning mark no longer shows its token count cut to "3..." (the count gives way whole, as it already did on other cards). Checked in the simulator at 1440x900 and 1280x800 with `check-097-textfit`, which now also runs the Retro Pixel theme.
+- **A lobby place name is no longer cut at 1280x800** (spec 102, issue 2233): "Cartridge Bay" (Retro Pixel) and "Software library" (in a wide font) show whole; when the row is that tight the Boss tile gives only the width a name needs and shows fewer people and a "+N".
+- **A leftover temp file in Durbar's own folders is removed as a file, never as a folder** (spec 111): the team store, schedules, characters, crash marker, door migration, settings and usage stores now delete their own leftover files with a plain file delete, so a folder that appears at such a path is kept with its content, and a link is removed as a link. Unit tests only, with a real folder in a temporary directory; not checked on Windows or macOS.
 
 ## v0.1.34 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.34), 2026-11-30)
 

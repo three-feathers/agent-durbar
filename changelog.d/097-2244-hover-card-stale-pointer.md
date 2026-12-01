@@ -1,1 +1,0 @@
-- **A hover card no longer stays open after the pointer has left its agent** (spec 097, issue 2244): in the Real office, a desk's card that stayed open when the room was redrawn under a resting pointer (or after a reload) now closes on the next pointer move or when the pointer leaves the office.
