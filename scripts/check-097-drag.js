@@ -76,7 +76,7 @@ module.exports = async (ctx) => {
     sent.moves = 0; sent.last = null;
     mouse('mouseMove', a); await ctx.sleep(30);
     /* what the press lands on, kept for a failure's line (issue #2252): the element, its plate or sign, and whether the page still holds it later */
-    await js(`(()=>{const e=document.elementFromPoint(${Math.round(a.x)},${Math.round(a.y)}),t=e&&e.closest&&e.closest('.ro-plate,.ro-sign');window.__dragPress={x:${Math.round(a.x)},y:${Math.round(a.y)},el:t||e,id:t?String(t.dataset.id||t.dataset.folder):null,hit:e?String(e.className).slice(0,30):null}})()`);
+    await js(`(()=>{const e=document.elementFromPoint(${jsLiteral(Math.round(a.x))},${jsLiteral(Math.round(a.y))}),t=e&&e.closest&&e.closest('.ro-plate,.ro-sign');window.__dragPress={x:${jsLiteral(Math.round(a.x))},y:${jsLiteral(Math.round(a.y))},el:t||e,id:t?String(t.dataset.id||t.dataset.folder):null,hit:e?String(e.className).slice(0,30):null}})()`);
     mouse('mouseDown', a);
     const late = [];
     for (let i = 1; i <= steps; i++) {
