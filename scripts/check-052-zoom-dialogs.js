@@ -30,7 +30,7 @@ module.exports = async (ctx) => {
   const { js, until } = H;
   const raf2 = () => js(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))`);
   /* (an element inside an inner scroller, such as the permission card's diff block, may be wider than its box: that scroller is the one in the box and is itself asserted) everything is read from the page: the dialog, its body, its footer and each button, and any element of the dialog right of the body's content box or left of it */
-  const measure = (root = 'scrDlg') => js(`(()=>{const dl=document.querySelector('#${root} .dlg'),bd=dl.querySelector('.dbody'),ft=dl.querySelector('.dbtn'),R=e=>e.getBoundingClientRect();
+  const measure = (root = 'scrDlg') => js(`(()=>{const dl=document.getElementById(${jsLiteral(root)}).querySelector('.dlg'),bd=dl.querySelector('.dbody'),ft=dl.querySelector('.dbtn'),R=e=>e.getBoundingClientRect();
     const d=R(dl),b=R(bd),f=R(ft),cs=getComputedStyle(bd),pl=parseFloat(cs.paddingLeft)||0,pr=parseFloat(cs.paddingRight)||0;
     const inL=b.left+pl-0.5,inR=b.left+bd.clientWidth-pr+0.5;
     const inScroller=e=>{for(let a=e.parentElement;a&&a!==bd;a=a.parentElement){if(/auto|scroll|hidden|clip/.test(getComputedStyle(a).overflowX))return true}return false};
