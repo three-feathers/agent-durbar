@@ -2362,6 +2362,7 @@ body.strips-yield.strips-open .notice-strip:not(#stripBar):not([hidden]){display
 /* spec 005 FR-504 (issue 1143): the sub-agents panel pinned above the chat log; the bar is the Previous sessions bar's own (.prev, .prev-toggle), a row is a sub-toggle (every world: the chat is one component) */
 .subpin-list{list-style:none;margin:0 0 var(--s-1);padding:0;max-height:132px;overflow-y:auto;display:flex;flex-direction:column}
 .subpin-list[hidden]{display:none}
+.panel-in:has(#notesDrawer:not([hidden])) .subpin{display:none} /* the Notes drawer covers the log and sizes itself from it: the pinned panel gives way while it is open, so the log keeps its height and the drawer never reaches the message box */
 .subpin-list .sub-toggle{width:100%;padding-block:var(--s-1);padding-left:var(--s-5);border-radius:var(--r-sm);color:var(--ink)}
 .subpin-list .sub-toggle:hover{background:var(--surface-2)}
 .subpin-item.running .sub-st::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:var(--s-1);animation:dotp 1.4s infinite}

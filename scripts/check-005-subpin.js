@@ -13,7 +13,8 @@
  *   7. a hostile name and task (a fake token, a home folder) show raw in the panel.
  * Every wait is until() and its result is asserted. Pictures: 005-subpin-<world>-<w>x<h>.png in OUT.
  * Mutant (SUBPIN_MUTANT, a patched copy of dist, each dies at its own assert): `nopaint` (rows never change after the first draw) dies at the "row word" assert;
- * `noaria` (the toggle never sets aria-expanded) dies at the "aria-expanded" assert.
+ * `noaria` (the toggle never sets aria-expanded) dies at the "aria-expanded" assert; `nohide` (the panel stays while the Notes drawer is open) dies at "with the Notes drawer open the log is ... and the panel shown is true".
+ *   8. with the Notes drawer open (Ctrl or Cmd+Shift+M) the drawer reaches the message box, the log is under 120 px high, or the panel is still shown.
  */
 const assert = require('assert');
 const fs = require('fs');
@@ -24,19 +25,20 @@ const q = jsLiteral;
 const OUT = process.env.OUT || os.tmpdir();
 const MUTANT = process.env.SUBPIN_MUTANT || '';
 const PATCH = {
-  nopaint: ["set('.sub-name',nm);set('.sub-task',tk);set('.sub-st',st);", "if(!li.dataset.drawn){set('.sub-name',nm);set('.sub-task',tk);set('.sub-st',st);li.dataset.drawn='1';}"],
-  noaria: ["tg.setAttribute('aria-expanded',String(open));ul.hidden=!open;", 'ul.hidden=!open;'],
+  nohide: ['styles.css', '.panel-in:has(#notesDrawer:not([hidden])) .subpin{display:none}', '.panel-in:has(#notesDrawer:not([hidden])) .subpinx{display:none}'],
+  nopaint: ['app.js', "set('.sub-name',nm);set('.sub-task',tk);set('.sub-st',st);", "if(!li.dataset.drawn){set('.sub-name',nm);set('.sub-task',tk);set('.sub-st',st);li.dataset.drawn='1';}"],
+  noaria: ['app.js', "tg.setAttribute('aria-expanded',String(open));ul.hidden=!open;", 'ul.hidden=!open;'],
 };
 module.exports = async (ctx) => {
   let INDEX;
   if (MUTANT) {
-    assert.ok(PATCH[MUTANT], `SUBPIN_MUTANT is nopaint or noaria, not ${MUTANT}`);
+    assert.ok(PATCH[MUTANT], `SUBPIN_MUTANT is nopaint, noaria or nohide, not ${MUTANT}`);
     const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-subpin-'));
     fs.cpSync(path.join(__dirname, '..', 'dist'), copy, { recursive: true });
-    const f = path.join(copy, 'renderer', 'app.js');
+    const [file, from, to] = PATCH[MUTANT];
+    const f = path.join(copy, 'renderer', file);
     const src = fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
-    const [from, to] = PATCH[MUTANT];
-    assert.strictEqual(src.split(from).length - 1, 1, `the ${MUTANT} mutant finds its line in app.js once`);
+    assert.strictEqual(src.split(from).length - 1, 1, `the ${MUTANT} mutant finds its line once`);
     fs.writeFileSync(f, src.replace(from, () => to));
     INDEX = path.join(copy, 'renderer', 'index.html');
   }
@@ -46,7 +48,7 @@ module.exports = async (ctx) => {
   const world = process.env.DRIVER_WORLD === 'retro' ? 'retro' : process.env.SUBPIN_REAL === '1' ? 'photo' : 'flat'; /* DRIVER_WORLD=retro: the arcade; SUBPIN_REAL=1: the Photo office; else Flat */
   const pin = (expr) => js("(()=>{const p=document.getElementById('subPin');return p?(" + expr + "):null})()");
   for (const [w, h] of [[1440, 900], [1280, 800]]) {
-    const query = { sim: '3', simrooms: '1', simhelpers: '2' };
+    const query = { sim: '3', simrooms: '1', simhelpers: '2', simnotes: 'some' };
     if (world !== 'flat') query.officeview = 'real';
     await H.load({ w, h, query, index: INDEX, ...(world !== 'flat' ? { ready: REAL, settle: false } : { ready: 'fit' }), readyMs: 30000 });
     console.log('[005-subpin] loaded', w);
@@ -111,6 +113,19 @@ module.exports = async (ctx) => {
     const lay = await js(`(()=>{const p=document.getElementById('subPin'),r=p.getBoundingClientRect();return {w:p.scrollWidth,cw:p.clientWidth,pageX:document.documentElement.scrollWidth>innerWidth,h:Math.round(r.height),ch:document.getElementById('chat').clientHeight,tf:parseFloat(getComputedStyle(p.querySelector('.prev-toggle')).fontSize)}})()`);
     assert.ok(lay.w <= lay.cw + 1 && !lay.pageX, `the panel overflows sideways ${JSON.stringify(lay)}`);
     assert.ok(lay.ch >= 120 && lay.tf >= 10.5, `layout ${JSON.stringify(lay)}`);
+
+    console.log('[005-subpin] 8. notes '+w);
+    const mod = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
+    const toggleNotes = () => js(`document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyM',key:'M',shiftKey:true,bubbles:true,${mod}:true}));true`);
+    await toggleNotes();
+    assert.ok(await until(`(()=>{const d=document.getElementById('notesDrawer');return !!d&&!d.hidden&&d.getClientRects().length>0})()`, 8000), 'the Notes drawer opens with helpers in the chat');
+    await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
+    const nd = await js(`(()=>{const R=e=>e.getBoundingClientRect(),d=document.getElementById('notesDrawer'),cm=document.querySelector('#panel .composer'),p=document.getElementById('subPin');return {over:Math.round(R(d).bottom-R(cm).top),chat:document.getElementById('chat').clientHeight,pin:!!p&&!p.hidden&&p.getClientRects().length>0}})()`);
+    assert.ok(nd.over <= 0.5, `the Notes drawer reaches the message box by ${nd.over} px ${JSON.stringify(nd)}`);
+    assert.ok(nd.chat >= 120 && !nd.pin, `with the Notes drawer open the log is ${nd.chat} px high and the panel shown is ${nd.pin}`);
+    await toggleNotes();
+    assert.ok(await until(`document.getElementById('notesDrawer').hidden||!document.getElementById('notesDrawer').getClientRects().length`, 8000), 'the Notes drawer closes');
+    assert.ok(await until(`(()=>{const p=document.getElementById('subPin');return !!p&&!p.hidden&&p.getClientRects().length>0})()`, 4000), 'the panel is back when the drawer closes');
 
     console.log('[005-subpin] 5. Enter '+w);
     // 5. Enter on a row opens the helper's transcript; the helper's own chat has no panel
