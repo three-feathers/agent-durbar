@@ -56,6 +56,15 @@ assert.strictEqual(R.MANUAL_KEY, 'durbar.railManual');
   assert.deepStrictEqual(R.stampOrder(['a3', 'a1'], ['a1', 'a2', 'a3', 'a4']), ['a3', 'a1', 'a2', 'a4'], 'stampOrder appends only the unknown');
   assert.deepStrictEqual(R.prunePlace({ favs: ['a1', 'x'], order: ['x', 'a2', 'y'] }, ['a1', 'a2']), { favs: ['a1'], order: ['a2'] }, 'an ended session leaves the favourites and the order');
 }
+// unstarring (FR-185, Ruben's review of #2275): a favourite keeps its saved place; one never recorded goes to the end of its folder
+{
+  const inOrder = R.arrange(base(), 'needs', { favs: [], manual: true, order: ['a1', 'a2', 'a3'] }).groups[0].ids;
+  assert.deepStrictEqual(inOrder, ['a1', 'a2', 'a3'], 'unstar: a session recorded in the order returns to its saved place');
+  const afterStar = R.arrange(base(), 'needs', { favs: ['a2'], manual: true, order: ['a1', 'a2', 'a3'] }).groups[0].ids;
+  assert.deepStrictEqual(afterStar, ['a1', 'a3'], 'unstar: while starred it is out of its folder');
+  const neverSaved = R.arrange(base(), 'needs', { favs: [], manual: true, order: ['a1', 'a3'] }).groups[0].ids;
+  assert.deepStrictEqual(neverSaved, ['a1', 'a3', 'a2'], 'unstar: a session never recorded in the order goes to the end of its folder');
+}
 // star toggle
 {
   assert.deepStrictEqual(R.toggleFav(['a'], 'b'), ['a', 'b'], 'starring appends');
