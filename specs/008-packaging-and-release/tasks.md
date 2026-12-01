@@ -163,6 +163,8 @@
 - [x] T127 (2026-11-05, issue #1162): the simulator's About version from `package.json` through a generated `appversion.js`; `test:simversion`; release steps no longer list `sim.ts` [FR-179]
 - [x] T128 Issue #839 (FR-180): `check-inbox-safety` and `check-answer-safety` press the Mac keys; `check-answer-safety` waits for the card before scrolling; `shots-097-realoffice` measures the glass at `prefers-reduced-transparency: no-preference`; `check-characters` reports the app state on a crew-step timeout (cause not found yet)
 - [x] T129 Issue #1214: the release clip's step captions use `{step}`, numbered 1..n by position in the clip; test and mutant in `test:releasevideo` [FR-171] (spec delta 2026-11-06)
+- [ ] T130 (owner decision 2026-11-07, spec 021 FR-084 point 4, 021 T063) CI by diff: a file-to-driver map; PR CI runs only the UI drivers the diff touches and shards the three-OS UI job; a file not in the map runs the full set; a check fails if a driver is missing from the map; nightly and `main` keep the full three-OS matrix
+
 - [x] T135 (2026-11-07, owner: the v0.1.12 clip showed v0.1.11's scenes): `refs` on every scene and a default taken from the release's fragments and CHANGELOG section instead of `DEFAULT_SCENES`; scenes `lounge`, `railwidth`, `signin`, `notesource`; `test:releasevideo` with ten mutants; v0.1.12 re-filmed and its assets replaced [FR-183] (spec delta 2026-11-07)
 
 ## 2026-11-07: the Build cost report (owner request; FR-181)
@@ -264,3 +266,20 @@
 - [x] T401 (delta 2026-11-20, issue #1239) `scripts/driver-helpers.js` (`needFocus` host reading), `scripts/check-browser-tabs.js` (`host: true`), `scripts/ui-suite.js` (`focus: true`), `scripts/test-ui-suite.ts` (the cases) [FR-210]
 - [x] T432 (delta 2026-11-22, issue #1723) `scripts/ui-suite.js` (the three `check-097-kids` entries are `focus: true`), `scripts/test-ui-suite.ts` (the pinned list) [FR-210]
 - [x] T427 (delta 2026-11-22, issue #1239) `scripts/ui-suite.js` (the Flat and Photo entries of `check-080-browser-expand` are `focus: true`), `scripts/test-ui-suite.ts` (the pinned list) [FR-210]
+- [x] T493 (delta 2026-11-23, issue #2070) `scripts/ui-suite.js`: a start line per driver and per retry, shard 1's head start per OS (600 s on darwin), a driver's weight from its label's timing entry first; `scripts/test-ui-suite.ts`: the cases [FR-182, FR-189]
+- [x] T494 (delta 2026-11-23, issue #2070) `.github/workflows/ui-platforms.yml`: four macOS shards, a 75-minute macOS limit checked against `scripts/ui-shard-budget.js` (one estimate, reviews of PR #2071: ask <= limit <= ask + 5, cap 80, a linear parser); `scripts/test-ui-suite.ts`, `scripts/test-ui-platforms-events.ts`, `scripts/test-electron-cache.ts` (a per-OS limit): the pins and the growth guard [FR-182]
+- [x] T581 (delta 2026-11-25, issues #2118, #1930) `scripts/ui-suite.js`: Linux runs under xvfb unless `UI_SUITE_DESKTOP=1` with a display, `desktopNote` and `desktopSize`, `xvfbProblem` (one stop when `xvfb-run` is missing); `scripts/test-ui-suite.ts`: the chooser cases, the note texts, the old-default mutant; `docs/development.md`, `docs/agent-notes.md` [FR-465]
+- [x] T583 (delta 2026-11-25, issue #1853, part 4) `scripts/test-teamcreate.ts`: the two wall-clock `<` limits (`Date.now() - t0 < 1500` for 200,000 `rows` keys, `< 10_000` for a 30,000-member record) assert a count through a Proxy (at most 32 property reads, at most 64 members looked at) with a 30 s hang backstop; mutants `the rows object is counted by reading every key` (section `arguments`) and `the members list is not cut before it is read` (section `folders`).
+- [x] T603 (delta 2026-11-26, issue #1623, FR-190 amended) `scripts/ui-suite.js` (`evidenceLines`, `driverLogText`, `writeDriverLog`: a passing driver's `[evidence]` lines printed, capped at 8 of 240 characters through `printable`; every driver's log written to `<out>/logs/<label>.log`), `scripts/check-097-pencil-ease.js` (the `motion:` line as evidence), `scripts/test-ui-suite.ts` (the cases and five mutants).
+
+## 2026-11-30: the apt packages CI installs (issue #1781)
+
+- [x] T667 (delta 2026-11-30, issue #1781, FR-501) `docs/development.md` "CI apt packages" table (package, where, why, why unpinned); `scripts/test-ci-apt-packages.ts` + `test:ciaptpackages` in `package.json`: every apt/dpkg install under `.github/` must be in the table and every row installed; Windows-line-end safe, loud on no-op, mutants.
+
+## 2026-11-29: the memory-wait scenario no longer reads dist/ (issue #2164)
+
+- [x] T620 (delta 2026-11-29, issue #2164, FR-211, FR-125) `scripts/test-check-parallel.js`: the low-memory and worker-0 scenarios inject `build: () => ''` (they returned the job count when `dist/` was missing); a missing-build mutant is killed at "no job failed under low memory"
+
+## 2026-11-29: security fixes first in the release notes (issue #2127)
+
+- [x] T640 (delta 2026-11-29, issue #2127, FR-486) `scripts/changelog.js`: the `Security: yes` fragment field and `securityFirst` ordering in `pending()` (shared by `build` and `notes`); `scripts/test-changelog.js`: a mixed fixture proves the order and the fold equals the notes, old fragments keep their order, a text mutant (CRLF-safe, loud when not applied, require cache cleared) dies at "FAIL security-order"; `changelog.d/README.md` documents the field

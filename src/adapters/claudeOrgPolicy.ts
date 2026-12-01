@@ -4,7 +4,8 @@
  * ("Split a file-based policy across teams", "Keys that fail closed", the fallback table) and settings-reference.md, 2026-10-23.
  * Only the keys of FR-200 are read; MDM, the registry and server-managed settings are not (FR-206).
  */
-import { boundOrgPolicy, emptyOrgPolicy, hasOwn, isPlainObject, mcpToolRules, ORG_LIMITS, ownMcpRules, ownStrings, ownValue, wholeOrgPolicy } from '../shared/orgpolicy';
+import { hasOwn } from '../shared/guards';
+import { boundOrgPolicy, emptyOrgPolicy, isPlainObject, mcpToolRules, ORG_LIMITS, ownMcpRules, ownStrings, ownValue, wholeOrgPolicy } from '../shared/orgpolicy';
 import type { OrgPolicy } from '../shared/orgpolicy';
 import { dropInFiles, joinFor, jsonObject, nodeOrgFs, programFiles, readPolicyFile, reuseOrRead, textKey } from './orgpolicyfiles';
 import type { LastRead, OrgFs } from './orgpolicyfiles';

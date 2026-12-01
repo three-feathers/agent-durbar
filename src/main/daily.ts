@@ -6,6 +6,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteSync } from './atomicwrite';
 import type { Schedule } from './schedules';
 
 export interface Rect {
@@ -156,9 +157,7 @@ export class AppStateStore {
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, ...this.s }, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, ...this.s }, null, 2));
     } catch {
       /* read-only profile, disk full, ...: keep working without it */
     }

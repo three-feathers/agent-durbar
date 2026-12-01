@@ -82,6 +82,7 @@ module.exports = async (ctx) => {
   if (CASE === 'strips') {
     assert.strictEqual(REAL, 'arcade', 'DRIVER_CASE=strips runs in the arcade (DRIVER_WORLD=retro)');
     const IDS = { restore: 'restoreStrip', away: 'awayStrip', crash: 'crashStrip', follow: 'followStrip' };
+    const STRIP_MAX = { restore: 31, away: 36, crash: 31, follow: 31 }; /* px: measured in CI on Linux (DejaVu Sans) and Windows (Segoe UI), spec 102 Changes 2026-11-29 */
     const SCENES = [['restore', {}], ['away', { simaway: '1' }], ['crash', { simcrash: '3' }], ['follow', {}], ['away+follow', { simaway: '1' }], ['restore+away', { simaway: '1' }]];
     const shownNow = `(()=>{const o={};for(const [k,i] of Object.entries(${jsLiteral(IDS)})){const e=document.getElementById(i);if(e&&!e.hidden&&e.getClientRects().length)o[k]=Math.round(e.getBoundingClientRect().height)}return o})()`;
     for (const [w, h] of [[1440, 900], [1280, 800]]) {
@@ -97,8 +98,13 @@ module.exports = async (ctx) => {
         if (want.includes('follow')) await js(`window.__durbarSimUi.afNotice.on(true);0`);
         for (const k of want) assert.ok(await until(`(()=>{const e=document.getElementById(${jsLiteral(IDS[k])});return !!e&&!e.hidden&&e.getClientRects().length>0})()`, 9000), `${name} ${w}: the ${k} strip shows`);
         await settle();
+        if (process.env.STRIPS_MUTANT === 'taller') { /* test only: every strip a pixel taller, to prove the height assert below fails; the app is not changed */
+          await js(`(()=>{const s=document.createElement('style');s.textContent='#restoreStrip,#awayStrip,#crashStrip,#followStrip{padding-bottom:2px!important}';document.head.appendChild(s);return 0})()`);
+          await settle();
+        }
         const strips = await js(shownNow);
         assert.deepStrictEqual(Object.keys(strips).sort(), [...want].sort(), `${name} ${w}: exactly the named strips are on show: ${JSON.stringify(strips)}`);
+        for (const [k, px] of Object.entries(strips)) assert.ok(px <= STRIP_MAX[k], `arcade ${name} strip ${w}x${h}: the ${k} strip is ${px} px, taller than the ${STRIP_MAX[k]} px measured on Linux and Windows CI (Segoe UI and DejaVu Sans alike): a taller strip leaves the hall less room (the two-strip floor at 1280x800 has 3 px to spare)`);
         const F = JSON.parse(JSON.stringify(await js(`(()=>{const f=document.getElementById('floor'),r=document.querySelector('#stage .ro'),L=window.__durbarSimUi.realLayout();return {sh:f.scrollHeight,ch:f.clientHeight,roBottom:r?Math.round(r.getBoundingClientRect().bottom):0,fb:Math.round(f.getBoundingClientRect().bottom),fit:document.getElementById('stage').dataset.fit,tight:f.classList.contains('ro-tight'),scroll:!!(L&&L.scroll),lent:!!(L&&L.lent),H:L?Math.round(L.height):0}})()`)));
         const tell = JSON.stringify({ strips, ...F, font: await js(`getComputedStyle(document.body).fontFamily.split(',')[0]`) });
         console.log(`[058] strips ${w}x${h} ${name} ${tell}`);

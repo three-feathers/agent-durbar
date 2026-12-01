@@ -1,0 +1,2 @@
+- **MCP: names like `constructor` or `toString` work as ordinary names** (spec 058): a server, tool or variable whose name matches a built-in JavaScript word (`constructor`, `toString`, `valueOf`, `hasOwnProperty`, `__proto__`) is now handled like any other name in the MCP dialog and the session lists, and an organization's MCP rules now also apply to a server with such a name. Unit tests only; not checked against a real agent app.
+  Security: yes

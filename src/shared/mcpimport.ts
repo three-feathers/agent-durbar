@@ -6,7 +6,7 @@
  */
 import type { McpServerInput, McpTransport } from './mcp';
 import { ENV_KEY_RE, HEADER_KEY_RE, NAME_RE, validateInput } from './mcp';
-import { isObj } from './guards';
+import { isObj, setOwn } from './guards';
 
 export interface ImportCandidate {
   name: string;
@@ -41,7 +41,7 @@ function sanitizeName(raw: string): string {
 function strMap(v: unknown): Record<string, string> {
   const out: Record<string, string> = {};
   if (!isObj(v)) return out;
-  for (const [k, val] of Object.entries(v)) if (typeof val === 'string') out[k] = val;
+  for (const [k, val] of Object.entries(v)) if (typeof val === 'string') setOwn(out, k, val);
   return out;
 }
 

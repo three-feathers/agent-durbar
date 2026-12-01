@@ -74,8 +74,16 @@ module.exports = async (ctx) => {
     assert.deepStrictEqual([...queue].sort(), [...want].sort(), `${w} ${theme}: the Boss's queue is exactly the agents with a question or a permission`);
     assert.deepStrictEqual(queue, inbox.filter((n) => want.includes(n)), `${w} ${theme}: queue order = the inbox's order (who came first)`);
     assert.strictEqual(Number(boss.count), want.length, `${w}: the Boss counts its queue`);
-    assert.ok(/^(<1 min|\d+ min|\d+ h( \d+ min)?)$/.test(boss.wait), `${w}: the longest wait in the header: ${boss.wait}`);
-    assert.ok(boss.pv.length >= 2 && boss.pv.every((v) => v.go && (v.ask === 'q' || v.ask === 'p')), `${w}: queue entries are buttons with a kind: ${JSON.stringify(boss.pv)}`);
+    const iwPx = await js(`parseFloat((document.querySelector('#stage .lobby').style.getPropertyValue('--iw'))||54)`), bossMin3 = await js(`window.DurbarPlaces.bossMin(${jsLiteral(iwPx)})`);
+    /* the longest wait is in the header when it fits beside the name and the count (spec 102 FR-495: `bossWaitW`); in a narrower Boss tile (a place name took the width) it is in the label and the tooltip only */
+    const waitRe = /^(<1 min|\d+ min|\d+ h( \d+ min)?)$/, labelWait = (/\. Longest wait (.+)$/.exec(boss.label) || [])[1];
+    assert.ok(waitRe.test(labelWait || ''), `${w}: the longest wait is in the Boss's label: ${boss.label}`);
+    assert.ok(boss.wait ? waitRe.test(boss.wait) && boss.wait === labelWait : boss.w < bossMin3, `${w} ${theme}: the longest wait in the header, or the Boss under its three-entry minimum (${boss.w} px) with it in the label: ${boss.wait}`);
+    /* FR-039 (spec 001 delta 2026-11-30, spec 102 FR-495): the Boss shows two queue entries, or one entry and "+N" only while its tile is under the width of two entries and a "+N" (2 x (entry + 6) + 22 + 20) because a place name needed the row's width; every place name is whole then */
+    const twoW = 2 * (Math.max(54, iwPx) + 6) + 42;
+    assert.ok(boss.pv.length >= 1 && (boss.pv.length >= 2 || (boss.w < twoW && boss.w < bossMin3 && boss.more)), `${w} ${theme}: the Boss shows two entries, or one and "+N" only under ${twoW} px (it is ${boss.w} px): ${JSON.stringify(boss.pv)}`);
+    if (boss.pv.length < 2) assert.deepStrictEqual(await js(`[...document.querySelectorAll('#stage .lobby .place .pn')].filter(n=>n.getClientRects().length&&n.scrollWidth>n.clientWidth+0.5).map(n=>n.textContent)`), [], `${w} ${theme}: the Boss is down to one entry only to keep every place name whole`);
+    assert.ok(boss.pv.every((v) => v.go && (v.ask === 'q' || v.ask === 'p')), `${w}: queue entries are buttons with a kind: ${JSON.stringify(boss.pv)}`);
     assert.strictEqual(boss.pv.length + (boss.more ? Number(boss.more.replace('+', '')) : 0), want.length, `${w}: entries + "+N" = the queue`);
     const badges = await js(`[...document.querySelectorAll('#walkers .walker[data-ask] .wb')].map(b=>b.closest('.walker').dataset.ask)`);
     assert.strictEqual(badges.length, boss.pv.length, `${w}: one badge per figure at the Boss`);
@@ -112,7 +120,7 @@ module.exports = async (ctx) => {
       const first = boss.pv[0];
       await js(`document.querySelector('#stage .place.boss .pv[data-pvopen]').click()`);
       await H.until(`document.body.classList.contains('panel-open')`);
-      assert.strictEqual(await H.text('#panelTitle', 'textContent'), first.n.length > 2 ? first.n : await nameOf(first.id), `${w}: the entry opens that agent's chat`);
+      assert.strictEqual(await H.text('#panelTitle', 'textContent'), await nameOf(first.id), `${w}: the entry opens that agent's chat`);
       const inView = await H.until(`(()=>{const c=[...document.querySelectorAll('#chat .note.perm:not(.settled)')][0],ch=document.getElementById('chat');if(!c)return false;const r=c.getBoundingClientRect(),b=ch.getBoundingClientRect();return r.top>=b.top-2&&r.top<b.bottom&&(document.activeElement===c||c.contains(document.activeElement))})()`, 3000);
       assert.ok(inView, `${w}: the request is in view and focused`);
       await H.shot(path.join(OUT, `001-lobby-boss-chat-${w}x${h}.png`), { prep: 'calm' });
