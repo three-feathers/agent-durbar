@@ -80,7 +80,8 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
   - it is listed in the Settings nav (`settingsnav.js` reads the `<h3>`s; Settings search, spec 112, is not built: add "found by search" only if it lands first).
 
   `sim:` `shots-115-sounds` (1440x900 and 1280x800, light and dark theme, the unavailable line forced; the section also in the Retro arcade world and a Real office, which must look and behave the same), `check-settings-save.js` extended to `settings:setSounds`. Who: junior. [FR-030, FR-034, FR-041, FR-050, FR-054]
-- [ ] T010 [P1] Docs for P1 (the Settings entry is shown only once T015 is merged, in the same PR or earlier):
+- [ ] T015 [P1] (part of P1, no flag: no build shows the *Sounds* section without it) The shared pure `audible(event, { on, soundId, quiet, seen })` lives in `soundgate.js` (T004) and is called by the gate and by `ATT.notificationOptions(body, ev, ctx)` in `src/renderer/attention.js`, used in `showAttention` (`app.js:4912`). `{ body, silent: true }` only when sounds are on, the event's sound is not None, it is not quiet hours, and for `finished` the same "seen" predicate as the gate says not seen; `{ body }` otherwise (FR-035, Q7 as changed 2026-12-01). No read of the gate's batch or cooldown. Until P2's quiet hours exist, the quiet term is always false. Add a dated delta to spec 052's *Changes* for FR-059. **Accept**: the table of the four terms; unfocused window with a shown chat, `finished`: not silent and no Durbar sound. `test:` `test:attention`, `test:soundgate`. **Mutants**: `always-silent`, `never-silent`, `silent-reads-gate`, `silent-drops-seen`, `silent-in-quiet`, `audible-drift`. Who: junior. [FR-035, Q7]
+- [ ] T010 [P1] Docs for P1:
   - `docs/features.md` (off by default; an extra, never the only sign);
   - `docs/limits.md` with the `[KNOWN GAP]`s: OS mute and Do Not Disturb are not read; how a sound sounds is untested; autoplay and background play are unchecked on macOS and Windows (T019);
   - the *What's new* line (Q1 a) is the fragment's optional `  Highlight:` line (spec 107 reads the release notes; there is no separate list);
@@ -117,9 +118,8 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
   `test:` `test:soundgate`. **Mutants**: `midnight`, `equal-means-always`, `preview-blocked`. `sim:` `check-115-sounds` with `src/renderer/simclock.js` set inside the window. Times are `HH:MM`, the two selects step 30 minutes, `from === to` is never quiet (FR-033). Who: junior. [FR-033, FR-034]
 - [ ] T014 [P2] Docs for P2 (the pack, the names with their Japanese words, quiet hours), changelog fragment (`changelog.d/`), spec tags. Who: junior. [FR-023, FR-033]
 
-## P3: the notification's own sound, and pointers
+## P3: pointers
 
-- [ ] T015 [P3] (**same PR as P1, or P1's Settings entry stays hidden until this is merged**) `ATT.notificationOptions(body, played)` in `src/renderer/attention.js`, used in `showAttention` (`app.js:4912`): `{ body, silent: true }` only when Durbar plays its own sound for that event (`played` comes from the gate: sounds on, sound not None, not in quiet hours, not in the cooldown), `{ body }` otherwise (Q7 a as narrowed, spec Changes 2026-12-01). Add a dated delta to spec 052's *Changes* for FR-059. **Accept**: with sounds off, or the event's sound None, or in quiet hours or the cooldown, nothing changes. `test:` `test:attention`. **Mutants**: `always-silent`, `never-silent`, `silent-in-quiet`. Who: junior. [Q7]
 - [ ] T016 [P3] Dated pointers:
   - spec 070's *Changes*: FR-050's "the app has none" is now out of date; themes still carry no sound;
   - spec 068's *Changes*: the coffee break has the *Limit* sound through spec 115;
@@ -138,14 +138,14 @@ A mutant must fail at its own label. **Four events** after Q2 (a): `needs-you`, 
 ## Real checks (no AI credits; a person listens; never in CI; `[KNOWN GAP]` until done)
 
 - [ ] T018 `real:` (owner, needs P2) Ruben presses *Play* on each of the 12 sounds (Quiet 4, Japanese street 8) at 40%. He records yes, retune or drop per sound in the spec's *Changes*, with the date and the OS. A retune goes back to T011. About 5 minutes, 0 credits. [FR-071, SC-005]
-- [ ] T019 `real:` (any owner with the device, needs P1 and T015) On Windows and macOS, and on Linux on a machine with a speaker:
+- [ ] T019 `real:` (any owner with the device, needs P1, which includes T015) On Windows and macOS, and on Linux on a machine with a speaker:
   - the first event sound plays without a click in the window;
   - sounds play while the window is minimized;
   - with no output device, the line shows and nothing throws;
-  - the OS notification is silent only while Durbar plays its own sound for it (see T021).
+  - the OS notification is silent when FR-035's four terms hold (see T021).
 
   Record each result in the spec. 0 credits. [FR-053, FR-055]
-- [ ] T021 `real:` (needs T015; **waits for an owner OK**) On Windows and macOS, does Electron's HTML5 `Notification` with `silent: true` stay silent, and without it does it make the OS sound? Record each result in the spec. Until then it is a `[KNOWN GAP]`. 0 credits. [Q7]
+- [ ] T021 `real:` (needs P1; **waits for an owner OK**) On Windows and macOS, does Electron's HTML5 `Notification` with `silent: true` stay silent, and without it does it make the OS sound? Record each result in the spec. Until then it is a `[KNOWN GAP]`. 0 credits. [Q7]
 
 ## Converge
 
