@@ -116,7 +116,7 @@ module.exports = async (ctx) => {
 
     console.log('[005-subpin] 8. notes '+w);
     const mod = process.platform === 'darwin' ? 'metaKey' : 'ctrlKey';
-    const toggleNotes = () => js(`document.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyM',key:'M',shiftKey:true,bubbles:true,${mod}:true}));true`);
+    const toggleNotes = () => js(`document.dispatchEvent(new KeyboardEvent('keydown',Object.assign({code:'KeyM',key:'M',shiftKey:true,bubbles:true},${q({ [mod]: true })})));true`);
     await toggleNotes();
     assert.ok(await until(`(()=>{const d=document.getElementById('notesDrawer');return !!d&&!d.hidden&&d.getClientRects().length>0})()`, 8000), 'the Notes drawer opens with helpers in the chat');
     await js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)))');
