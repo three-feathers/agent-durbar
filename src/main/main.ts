@@ -52,6 +52,8 @@ import { TeamsIpcOps } from './teamsipc';
 import { TeamOps, pathExists, resolveTargetFrom } from './teamops';
 import type { LazyMemberSpec } from './teamops';
 import { TeamTemplateStore } from './teamstore';
+import { RulesStore } from './rulesstore';
+import { register as registerRulesIpc } from './ipc/rules';
 import { NotesOps, notesConfirmText } from './notesops';
 import { NotesStore } from './notesstore';
 import { NotesFile } from './notesfile';
@@ -185,6 +187,8 @@ const DEFAULT_MODEL = 'auto';
 const asEffort = parseEffort; // spec 007 FR-008: the models' own effort names, `none` included
 let folderSetupStore: FolderSetupStore | undefined; // spec 061
 let folderStore: FolderStore | undefined;
+/** spec 114 T003: general and floor rules (`durbar-rules.json`), opened beside the folder store; never under the simulator (its page answers from `simRulesApi`) */
+let rulesStore: RulesStore | undefined;
 /** Global settings (default credit cap, spec 011), created when the app is ready. */
 let settingsStore: SettingsStore | undefined;
 /** Spec 118 T010: Durbar's own update check, created with the settings store. */
@@ -610,7 +614,9 @@ function addLazyMember(spec: LazyMemberSpec): AgentInfo {
 /** Folders remembered from earlier runs come back as "not started" agents: nothing runs until the first message. */
 function restoreFolders(): void {
   if (!folderStore) return;
-  for (const { folder: f, adapterId } of restorable(folderStore.load(), (i) => registry.has(i), (m) => console.warn(redact(m)))) {
+  const saved = folderStore.load();
+  rulesStore?.dropOrphans(); // spec 114 T003: the floors are read now, so rules of a floor that is gone can be dropped and counted
+  for (const { folder: f, adapterId } of restorable(saved, (i) => registry.has(i), (m) => console.warn(redact(m)))) {
     try {
       if (!fs.existsSync(f.workspace)) continue; // e.g. an unplugged drive: stays saved, just not shown
       // FR-021: the folder's last session comes back under its own id (resumed when first needed); a harness this build lacks starts fresh.
@@ -1040,7 +1046,8 @@ registerAdaptersIpc({ adaptersList });
 const sandboxOps = registerSandboxIpc({ agents, router, getSettingsStore: () => settingsStore, readyAdapterIds }); // spec 087
 router.onEvent((e) => sandboxOps.onEvent(e)); // spec 087 FR-007a: Continue only answers a note main forwarded
 registerFoldersIpc({ browserGone, agents, router, agentState, getFolderStore: () => folderStore, getScheduler: () => scheduler, vsChatRefs, wsKey, forgetSandboxNote: (id) => sandboxOps.forget(id), forgetToolCopies: (id) => toolArgCopies.forget(id), getNotesOps: () => notesOps });
-registerFloorsIpc({ agents, getFolderStore: () => folderStore, wsKey });
+registerFloorsIpc({ agents, getFolderStore: () => folderStore, wsKey, getRulesStore: () => rulesStore });
+registerRulesIpc({ getStore: () => rulesStore }); // spec 114 T004
 /* Spec 061: a folder's own agent setup (scan, decide, explain), window-only (FR-013); the pure handler bodies are unit-tested. */
 registerFolderSetupIpc({
   store: () => folderSetupStore,
@@ -1248,6 +1255,11 @@ app.whenReady().then(() => {
   });
   Menu.setApplicationMenu(menu ? Menu.buildFromTemplate(menu) : null);
   folderStore = new FolderStore(path.join(app.getPath('userData'), 'durbar-folders.json'));
+  if (!SIMULATOR) {
+    // a floor that is not in the folder store is an orphan: `dropOrphans` runs once `folderStore.load()` has read the floors (restoreFolders)
+    rulesStore = new RulesStore(path.join(app.getPath('userData'), 'durbar-rules.json'), { isFloor: (id) => folderStore?.floors().floors.some((f) => f.id === id) === true });
+    rulesStore.setOnChange(() => toRenderer('rules:changed', rulesStore?.state()));
+  }
   folderStore.onListChange = () => getMemoryOps()?.recheck(); // spec 116 T008: a saved room added or removed re-checks the memory folder too
   settingsStore = new SettingsStore(path.join(app.getPath('userData'), 'durbar-settings.json'));
   settingsStore.load();
