@@ -29,11 +29,11 @@ module.exports = async (ctx) => {
   const H = helpers(ctx);
   const { js, until } = H;
   const raf2 = () => js(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))`);
-  /* (an element inside an inner scroller, such as the permission card's diff block, may be wider than its box: that scroller is the one in the box and is itself asserted) everything is read from the page: the dialog, its body, its footer and each button, and any element of the dialog right of the body's content box or left of it */
+  /* (an element inside an inner scroller, overflow auto or scroll only, such as the permission card's diff block `pre` (overflow:auto), may be wider than its box: the scroller is in the box and is itself asserted; overflow hidden or clip does NOT excuse an element, a button cut off by such a wrapper is the bug class of issue 2263) everything is read from the page: the dialog, its body, its footer and each button, and any element of the dialog right of the body's content box or left of it */
   const measure = (root = 'scrDlg') => js(`(()=>{const dl=document.getElementById(${jsLiteral(root)}).querySelector('.dlg'),bd=dl.querySelector('.dbody'),ft=dl.querySelector('.dbtn'),R=e=>e.getBoundingClientRect();
     const d=R(dl),b=R(bd),f=R(ft),cs=getComputedStyle(bd),pl=parseFloat(cs.paddingLeft)||0,pr=parseFloat(cs.paddingRight)||0;
     const inL=b.left+pl-0.5,inR=b.left+bd.clientWidth-pr+0.5;
-    const inScroller=e=>{for(let a=e.parentElement;a&&a!==bd;a=a.parentElement){if(/auto|scroll|hidden|clip/.test(getComputedStyle(a).overflowX))return true}return false};
+    const inScroller=e=>{for(let a=e.parentElement;a&&a!==bd;a=a.parentElement){if(/^(auto|scroll)$/.test(getComputedStyle(a).overflowX))return true}return false};
     const out=[...bd.querySelectorAll('*')].filter(e=>{const r=R(e);return r.width&&(r.right>inR||r.left<inL)&&!e.closest('[hidden]')&&!inScroller(e)}).map(e=>(e.id||e.className||e.tagName)+':'+e.textContent.trim().slice(0,28)+' '+Math.round(R(e).left)+'..'+Math.round(R(e).right)).slice(0,12);
     return {vw:innerWidth,dlgIn:d.left>=0&&d.right<=innerWidth,dlgW:Math.round(d.width),bodyX:bd.scrollWidth-bd.clientWidth,out,
       footX:ft.scrollWidth-ft.clientWidth,btns:[...ft.querySelectorAll('button')].filter(x=>x.getClientRects().length).map(x=>({t:x.textContent,l:Math.round(R(x).left*10)/10,r:Math.round(R(x).right*10)/10})),
@@ -158,6 +158,12 @@ module.exports = async (ctx) => {
     const m = await js(`(()=>{const e=document.createElement('style');e.textContent='html #inboxDlg .inbox-row .ib-ans{flex-wrap:nowrap !important}html #inboxDlg .inbox-row .ib-wait{white-space:nowrap !important}';document.head.appendChild(e);const a=document.querySelector('#inboxDlg .inbox-row .ib-ans'),w=document.querySelector('#inboxDlg .inbox-row .ib-wait');return a&&w?getComputedStyle(a).flexWrap+'/'+getComputedStyle(w).whiteSpace:'no row'})()`);
     assert.strictEqual(m, 'nowrap/nowrap', `[2263] mutant needs-nowrap changed nothing: ${m}`);
     console.log('[2263] mutant needs-nowrap applied: ' + m);
+  }
+  if (process.env.ZOOM_MUTANT === 'clip-button') {
+    /* mutant: an answer button cut off inside a narrow overflow:hidden box that itself sits inside the dialog; loud when it did not clip a button */
+    const m = await js(`(()=>{const b=document.querySelector('#inboxDlg .inbox-row .ib-ans .btn');if(!b)return 'no button';const w=document.createElement('div');w.style.cssText='width:20px;margin-left:120px;overflow:hidden';b.parentNode.insertBefore(w,b);w.appendChild(b);const wr=w.getBoundingClientRect(),br=b.getBoundingClientRect();return getComputedStyle(w).overflowX+'/'+(br.right>wr.right+1?'cut':'whole')})()`);
+    assert.strictEqual(m, 'hidden/cut', `[2263] mutant clip-button changed nothing: ${m}`);
+    console.log('[2263] mutant clip-button applied: ' + m);
   }
   await checkDialog('needs-you', tag, 'inboxDlg');
 
