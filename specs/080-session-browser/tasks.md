@@ -546,3 +546,6 @@ Owner request (Vikram, 2026-11-13): see the browser big, make it small before go
 
 ## 2026-11-20: the owner accepts the macOS dialog stall (issue #1415)
 - [x] T425 (delta 2026-11-20, issue #1415) spec 080: option 2 recorded (native dialogs kept, stall accepted, no hold built), what the agent sees from the code, the measured cost, issue #1982 for a real hold; no code change [FR-025d]
+
+## 2026-12-01: issue #1982 closed, the stale-sheet signal recorded (no hold)
+- [x] T670 (delta 2026-12-01, issue #1982) spec 080: owner answer option 1 recorded (native dialogs kept, stall accepted, no hold or note built), the `sheet-begin`/`sheet-end` signal and its measurements, what is not measured; no code change [FR-025d]
