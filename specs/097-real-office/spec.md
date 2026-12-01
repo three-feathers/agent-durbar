@@ -2422,3 +2422,11 @@ Request (issue #2242, found by the real-GPU run of #1879, T662): Real office at 
 - `[KNOWN GAP]` Windows and Linux not run; the shortened-name path is covered by few chips (the identical-placement comparison is a sample, not a proof); the remaining cost of `fitPlates` (0.46 s of the 20 s) and `drawSlips` (0.6 s) is not touched; the flat office's own `renderAll` (1.9 s of 20 s) is not touched.
 
 **Numbers** (`npm run specs:numbers`): T663 (no FR).
+
+## Changes 2026-12-01: `check-097-drag` prints what the press landed on when the drag never begins (bug, issue #2252; T669; no FR, no app change; driver only)
+
+**Found on the Windows UI shard 2/4 of PR #2250** (run 46548139101, job 142304328230): `photo 1440x900: the drag is on mid-way: the page did not reach the state (waited 5047 ms, 8 moves sent, 9 seen)`; it passed on the retry. The log shows no late arrival (the case of #2132, already waited for): the press reached the page at 604,674, all 8 moves followed, the last at 997,674, and the page saw them all, yet `reo-dragging` never came on in 5 s. So the page's drag did not begin although the pointer events arrived. `reorder.js` ignores a press (`live`, `isPrimary`, no matching plate) or drops it at `begin` when the pressed plate is no longer in its group; the log does not say which. **Cause not shown by the log; not reproduced.**
+
+- **No fix is guessed.** The driver records, at the press, what is under the pointer (the plate or sign and its id) and, in the `[drag-wait]` line of a timeout, prints, in four short lines (the suite's log keeps 240 characters of a line; the T590 line was cut before `lifted`), `the press {id, hit, stillInPage, sameUnderPointer, plates, otherLifted}`: whether the pressed plate is still in the page, whether the same plate is under the press point now (a redraw replaced it; false is expected once the plate is lifted), the plate count and any plate still lifted (a drag that never ended). Every assert is as before.
+- Existing capability reused (FR-031): the `[drag-wait]` line of T590 and `H.pointerStep`.
+- **Not verified:** the cause; Windows (CI runs it).
