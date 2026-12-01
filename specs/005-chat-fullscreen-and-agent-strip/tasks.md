@@ -217,4 +217,3 @@ PRs, gates and line-count goals: `plan.md`. Each PR measures on `main` first and
 
 ## 2026-12-01: the sub-agents panel pinned above the chat (issue #1143)
 - [x] T675 [US1] Issue #1143 (2026-12-01 *Changes*, FR-504): `subPinPaint` (`src/renderer/app.js`) draws `#subPin` above `#chat` from the helper records (summary toggle with `aria-expanded`, one row per helper with name, task and the status word, a click opens its transcript); `.subpin*` rules in `src/renderer/styles.css`; `scripts/check-005-subpin.js` (in `ui-suite.js`; mutants `nopaint`, `noaria`); docs (`docs/features.md`, `docs/feature-inventory.md`), changelog fragment.
-
