@@ -1,0 +1,1 @@
+- **Pictures of Flat's modern look, flag off and on** (issue #524): office and chat at 1440x900 and 1280x800 are in `docs/screenshots` for the owner's look before the flag is turned on by default. Nothing in the app changes.
