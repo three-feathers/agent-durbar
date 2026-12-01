@@ -332,3 +332,13 @@ Driver only, no change to the app. `check-crew` (the `dark fixture` entry, `CREW
 
 - **FR-078, FR-060 pattern extended.** Flat's heads for the two Real office sets are crops of their seated busts (`typeA` for `working`, `waveA` for `waiting`, `rest` for `resting`), one face point per person and pose, measured once and checked on a contact sheet as FR-060 did for the crews; they are numbers in `crew.js`, not new pictures (`crew/art` is at its cap, `test:crew-assets`). The Characters values and their order do not change (ten values); `kitFor` answers the crew kit for `pixel` since T390 and for `office` since T391 (2026-11-20, issue #1873: `FLAT_HEAD_SETS`, the ids `retro-p01`..`retro-p15` and `office-p01`..`office-p15`, nearest scaling for Retro pixel, smooth for Office people; `test:crew`, `test:characters`, `check-characters`); the Flat `[KNOWN GAP]` in FR-078 is closed. Spec 102 Changes 2026-11-19 (sixth entry) holds the detail.
 - **Numbers:** no new FR.
+
+## Changes 2026-12-01: a Characters row's second line gives its full text in a title (issue #2277; bug; no new FR)
+
+*Cause (measured on macOS, Darwin 25, `origin/main` 0e4cf465c):* `check-ui-text` fails there with 28 `ellipsis-title` violations (14 per theme), always on the Characters picker row "15 photographed office people" (`li.throw > button.thpick > span.thtx > small`). The row's second line is cut with an ellipsis when the macOS system font is wider than the row, and unlike the name beside it it has no `title`, so the cut text cannot be read. Linux and Windows fonts fit it, so those runs never showed it. The exact pixel widths were not measured; the driver prints the rule and the text only.
+
+*Change (small, no new art):* the `<small>` of every Characters row carries `title` with its full text (spec 052's rule: a cut text gives its full text). FR-068's rows, values and order do not change.
+
+*Test:* T679 pins the `title` in `screens.js` (`test:characters`); `check-ui-text` on macOS is the real check (`real:` this Mac, before: 28 violations, after: 2/2 passed on darwin).
+
+*Not verified:* Windows; a screen reader reading the title (the row's `aria-label` already holds the full text).
