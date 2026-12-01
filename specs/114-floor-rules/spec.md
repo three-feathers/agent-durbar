@@ -212,3 +212,9 @@ Proposed by the analyst on 2026-11-20; all eight decided on 2026-11-21 (each que
 ### 2026-11-20: first draft (analyst, for issue #1959)
 
 Spec only. FR, task and question numbers are new to this spec; `npm run specs:numbers` run before the push. Nothing in `src/` changes until the plan and tasks are committed.
+
+### 2026-12-01: reconciled with main at 33cd5e523 (analyst; decided by the coordinator under Ruben's delegation, Ruben may overrule)
+
+- **FR-020 amended**: "one frame, one nonce" is replaced by **one chain, one nonce per part**. Spec 116 T009 built the shared chain with a nonce, an opening and a closing line per part and no outer frame (`src/main/firstmessage.ts:25`, `src/shared/memorynote.ts`), tested with 45 mutants. Each part is protected the same way: only the closing line that carries that part's own code ends it. The nonce is still at least 64 bits of hex, drawn in main, never derived from text, floor, session or time. The author words and the "does not widen what the person asks of you" sentence are in each part's opening line.
+- **FR-021, FR-024, FR-025 are already met for the memory note** and are generalised, not rebuilt: the `typed` and `noteId` send options are the main-issued preview id; the memory note's sent record is `memory-note-sent.json` (kept), and the rules parts get `firstSent` beside `sessionModes`. FR-051 gains a first answer: the three adapters already strip a leading memory note from titles and history, and T010 extends that to the rules parts.
+- The line numbers in *Context* are those of 2026-11-21; plan.md has the current ones. No FR, T or Q number is added or removed.
