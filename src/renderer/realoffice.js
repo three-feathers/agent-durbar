@@ -1207,8 +1207,9 @@
     ro.addEventListener('pointermove', (e) => {
       PT = e.clientX + ',' + e.clientY;
       if (ZOOM && ZOOM.held && ZOOM.held !== PT) { ZOOM.held = false; if (ZOOM.hover && hid(e.target) !== ZOOM.id) leaveZoom('hover'); } /* the browser repeats a move at the same place after the room changed: not the person moving (as QUIET_AT below) */
+      else if (ZOOM && ZOOM.hover && !ZOOM.held && hid(e.target) !== ZOOM.id) leaveZoom('hover'); /* #2244: a card the pointer no longer lies on (the layout moved the agent away, a reload kept the pointer where it was) closes on the next move; pointerout never fires from bare floor */
     }, true);
-    ro.addEventListener('pointerleave', () => { if (ZOOM && ZOOM.held) { ZOOM.held = false; if (ZOOM.hover) leaveZoom('hover'); } });
+    ro.addEventListener('pointerleave', () => { if (ZOOM) { ZOOM.held = false; if (ZOOM.hover) leaveZoom('hover'); } }); /* #2244: leaving the office closes a hover card, held or not */
     ro.addEventListener('pointermove', (e) => {
       if (!QUIET_POINTER) return;
       const at = e.clientX + ',' + e.clientY;
@@ -1442,6 +1443,19 @@
      place); when two would touch, the chip takes the nearest free spot (up to 64 px left or right, up to three levels up, inside the
      band), and shows initials only when no spot is free for the name; measured once per render, left to right, so no two chips ever
      overlap */
+  /* a text's width in the font of `el` (a canvas measure, no layout): null when it cannot be had. The font, its letter spacing and its case are read from the element's computed style (a style read, not a layout), so a chip of another weight (`.ro-chip.wait` is 600) is measured in its own font; one measure per distinct font in `cache` */
+  let MEASURE_CTX = null;
+  function textMeasure(el, cache) {
+    if (!el || typeof document === 'undefined') return null;
+    MEASURE_CTX = MEASURE_CTX || document.createElement('canvas').getContext('2d');
+    if (!MEASURE_CTX) return null;
+    const cs = getComputedStyle(el), ls = parseFloat(cs.letterSpacing) || 0, up = cs.textTransform === 'uppercase';
+    const font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily, key = font + '|' + ls + '|' + up;
+    if (cache && cache.has(key)) return cache.get(key);
+    const fn = (str) => { const t = up ? String(str).toUpperCase() : String(str); MEASURE_CTX.font = font; return MEASURE_CTX.measureText(t).width + ls * Array.from(t).length; };
+    if (cache) cache.set(key, fn);
+    return fn;
+  }
   function stagger(chrome, W) {
     const GAPC = 1; /* px between two chips, or a chip and a plate */
     const chips = [...chrome.querySelectorAll(':scope > .ro-chip')].sort((a, b) => parseFloat(a.dataset.x || a.style.left) - parseFloat(b.dataset.x || b.style.left));
@@ -1451,17 +1465,29 @@
     for (const q of signRects(chrome)) placed.push([q.x0, q.x1, q.y0, q.y1]); /* a wall sign is fixed too: a chip never stands on one (issue 2009) */
     const plates = placed.slice(), chipsPlaced = []; /* plates stay fixed; a placed chip may move left to make room (pushLeft) */
     const band = W || chrome.clientWidth || 1e9;
+    /* issue 2236-family perf (40 agents, 10x): a write then a read for every chip forced a layout each time (6 of the 8.4 s of a render in a 20 s profile).
+       All chips are set to their own spot first, then every chip is measured once; the loop below reads a chip again only after it changed that chip's text */
+    for (const c of chips) {
+      c.style.left = px(parseFloat(c.dataset.x || c.style.left) || 0); c.style.top = px(parseFloat(c.dataset.y || c.style.top) || 0);
+      if (c.dataset.full) { text(c.querySelector('.ro-cn'), c.dataset.full); delete c.dataset.full; }
+    }
+    const fonts = new Map(), measureOf = new Map(); /* a chip's own measure: its font, not another chip's (a waiting chip is bolder) */
+    for (const c of chips) { let m = null; try { m = textMeasure(c.querySelector('.ro-cn'), fonts); } catch (e) { m = null; } measureOf.set(c, m); }
+    const size0 = new Map(chips.map((c) => { const r = c.getBoundingClientRect(); return [c, { w: r.width, h: r.height || 17 }]; }));
     for (const c of chips) {
       const base = parseFloat(c.dataset.y || c.style.top) || 0, x0 = parseFloat(c.dataset.x || c.style.left) || 0;
-      c.style.left = px(x0); c.style.top = px(base); if (c.dataset.full) { text(c.querySelector('.ro-cn'), c.dataset.full); delete c.dataset.full; }
-      const h = c.getBoundingClientRect().height || 17;
+      const full0 = size0.get(c).w; let w0 = full0; /* w0: the chip's width for the text it shows now */
+      /* a shorter form of the name (its first letters and an ellipsis) is measured with the canvas (the chip's width less the whole name's text, plus the short form's), not by drawing it and reading the box: a forced layout for each of up to five forms of each crowded chip was 4.4 s of a 20 s profile (40 agents, 10x); resolve() below still corrects a chip whose drawn box differs */
+      const wOf = () => w0;
+      const measure = measureOf.get(c), widthFor = (str) => (measure ? full0 - measure(c.dataset.name || '') + measure(str) : null);
+      const h = size0.get(c).h;
       const hitList = (L0, R0, t) => placed.filter(([a, b, y0, y1]) => a < R0 + GAPC && L0 < b + GAPC && y0 < t + h && t < y1);
       const hits = (L0, R0, t) => hitList(L0, R0, t).length > 0;
       /* Paco's review of #921: names while there is room. Every spot within 64 px left or right on up to three levels is tried, the
          least move first (a level costs 12 px); only when none is free do the initials try the same, then (a crowd with no room) the
          initials move right until they touch nobody */
       const best = (reach = 64) => {
-        const w = c.getBoundingClientRect().width, l = x0 - w / 2; let pick = null;
+        const w = wOf(), l = x0 - w / 2; let pick = null;
         for (let k = 0; k < 3; k++) {
           const t = base - 18 * k; if (t < 0 && k > 0) break;
           for (let d = 0; d <= reach; d += 2) for (const dx of d ? [d, -d] : [0]) {
@@ -1485,7 +1511,7 @@
         return moves;
       };
       const withPush = (reach = 64) => {
-        const w = c.getBoundingClientRect().width, l = x0 - w / 2; let found = null;
+        const w = wOf(), l = x0 - w / 2; let found = null;
         for (let k = 0; k < 3; k++) {
           const t = base - 18 * k; if (t < 0 && k > 0) break;
           for (let d = 0; d <= reach; d += 2) for (const dx of d ? [d, -d] : [0]) {
@@ -1508,9 +1534,9 @@
       const nm = c.dataset.name || '', n = c.querySelector('.ro-cn'), g = Array.from(nm);
       for (const k of [6, 5, 4, 3, 2]) {
         if (pick || k > g.length - 2) continue;
-        c.dataset.full = nm; text(n, g.slice(0, k).join('') + '\u2026'); pick = best() || withPush();
+        const sh = g.slice(0, k).join('') + '\u2026'; c.dataset.full = nm; text(n, sh); const mw = widthFor(sh); if (mw !== null) w0 = mw; else { w0 = c.getBoundingClientRect().width; } pick = best() || withPush();
       }
-      if (!pick) { if (c.dataset.full) { text(n, c.dataset.full); delete c.dataset.full; } /* spec 097 FR-023 (issue 2012): no spot even for a short form: the whole name, slid right, not "Ro…" for "Rosa" */ const w = c.getBoundingClientRect().width, l = x0 - w / 2; let dx = 0; for (let i = 0; i < 40; i++) { const hl = hitList(l + dx, l + dx + w, base); if (!hl.length) break; dx = Math.max(...hl.map(([, b]) => b)) + 2 - l; } pick = { t: base, dx, l, w }; }
+      if (!pick) { if (c.dataset.full) { text(n, c.dataset.full); delete c.dataset.full; w0 = full0; } /* spec 097 FR-023 (issue 2012): no spot even for a short form: the whole name, slid right, not "Ro…" for "Rosa" */ const w = wOf(), l = x0 - w / 2; let dx = 0; for (let i = 0; i < 40; i++) { const hl = hitList(l + dx, l + dx + w, base); if (!hl.length) break; dx = Math.max(...hl.map(([, b]) => b)) + 2 - l; } pick = { t: base, dx, l, w }; }
       const ent = [pick.l + pick.dx, pick.l + pick.dx + pick.w, pick.t, pick.t + h];
       placed.push(ent); chipsPlaced.push({ c, l: pick.l + pick.dx, w: pick.w, t: pick.t, h, x0, ent });
       c.style.top = px(pick.t); c.style.left = px(x0 + pick.dx); c._w = pick.w;

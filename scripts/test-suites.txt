@@ -137,6 +137,7 @@ test:uisuite
 test:cichanges
 test:ciossensitive
 test:uievents
+test:ciaptpackages
 test:workflowconcurrency
 test:fastlane
 test:pathdirs

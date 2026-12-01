@@ -1,6 +1,6 @@
 {
   "name": "agent-durbar",
-  "version": "0.1.34",
+  "version": "0.1.35",
   "description": "Office-style command center to see, chat with and coordinate AI agents across harnesses (GitHub Copilot, Claude Code, OpenAI Codex), for anyone who works with agents.",
   "private": true,
   "desktopName": "agent-durbar.desktop",
@@ -82,6 +82,7 @@
     "test:checkpoints": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-checkpoints.js",
     "test:ci-required-suites": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-ci-required-suites.js",
     "test:ci-shards": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-ci-shards.js",
+    "test:ciaptpackages": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-ci-apt-packages.js",
     "test:cichanges": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-ci-changes.js",
     "test:ciossensitive": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-ci-os-sensitive.js",
     "test:cistats": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-ci-stats.js",

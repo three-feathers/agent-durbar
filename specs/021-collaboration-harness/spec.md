@@ -1061,3 +1061,8 @@ No new FR: FR-100 already lists what makes a worktree REMOVABLE; this adds one c
   - Amends FR-095: its "60 s per child" becomes "60 s per attempt, at most two attempts".
   - `[KNOWN GAP]` Not verified: a real macOS stall (the cause of the stall is unknown); the retry cannot help a runner that stalls twice in a row, which then fails as before. Harness code: `scripts/` helper tests only, no `src/` change, no rule text change (FR-063: no rule in, none out).
   - Numbers checked 2026-11-29 with `npm run specs:numbers` and `numbers.txt`: this takes FR-488 and T643.
+
+### 2026-11-22: the copy check's test is code-owned too (owner decision, FR-092)
+
+- **Owner decision (Paco, 2026-11-22, terminal, relayed by his agent):** `scripts/test-trusted-content.ts`, the suite that runs `scripts/check-trusted-copies.js` and pins the trusted-list readers (FR-092, #1535), gets the same CODEOWNERS owners as `scripts/prereview-*.ts`, so that a PR without an owner cannot remove the copy check's assertion. `package.json`'s `test:trustedcontent` line is not code-owned: owning `package.json` would put every new suite behind an owner; the suite stays in `scripts/test-suites.txt`, so the required `npm test` runs it.
+- One rule in, one rule out (FR-063): no rule text changes; one CODEOWNERS line is added.
