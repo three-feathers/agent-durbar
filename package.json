@@ -234,6 +234,7 @@
     "test:prready": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-pr-ready.js",
     "test:questionparts": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-question-parts.js",
     "test:quota": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-quota.js",
+    "test:railfav": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-railfav.js",
     "test:railorder": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-railorder.js",
     "test:railsort": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-railsort.js",
     "test:realoffice-assets": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-realoffice-assets.js",

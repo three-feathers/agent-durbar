@@ -4533,6 +4533,7 @@ document.addEventListener('click',e=>{
   const cm=e.target.closest('.chips-more'); if(cm){const box=cm.parentNode;box.dataset.exp=box.dataset.exp==='1'?'0':'1';refreshChips(box);return;}
   const chip=e.target.closest('#chat .chip:not(.att-chip)'); if(chip){if(e.target.closest('.xbody'))return;const o=chip.classList.toggle('open');chip.setAttribute('aria-expanded',String(o));return;} /* spec 052 FR-063: the open body (Copy, Show all, selecting text) keeps it open */
   const rg=e.target.closest('[data-rgfold]'); if(rg){if(e.detail<2)toggleFold(rg.dataset.rgfold);return;} /* spec 005 FR-216: a click, Enter or Space toggles a folder; the second click of a double click is dropped, so a double click toggles it once and never opens a chat */
+  const stb=e.target.closest('[data-star]'); if(stb){railToggleFav(stb.dataset.star);return;} /* spec 005 FR-181: the star is its own button beside the row */
   const sw=e.target.closest('[data-sw]'); if(sw){if(e.detail>=2)return; /* spec 005 FR-216: the second click of a double click never opens a chat (a heading's first click can move another row under the pointer) */openPanel(sw.dataset.sw,true);return;} /* spec 074 FR-019: mouse or keyboard */
   if(e.target.closest('[data-costview]')){window.DurbarScreens.openTools(null,'cost');return;}
   const mr=e.target.closest('[data-mcproom]'); if(mr){const f=folderOfRoom(mr.dataset.mcproom);if(f)window.DurbarScreens.folderMcp(f.key,f.name);return;}
@@ -5709,6 +5710,7 @@ function openKbdHelp(back){
     [keyLabels(NOTES_KEYS),'Show or hide the Notes drawer in a chat'], /* spec 083 FR-026 */
     [['←','→','↑','↓'],'Move between desks'],
     [['Alt','← →'],'Move the focused desk or place earlier or later; with Shift, its room (Option on a Mac)'], /* issue 677 */
+    ...(railManual()?[[['Alt','↑ ↓'],'Move the focused session inside its folder in the chat list (Option on a Mac)']]:[]), /* spec 005 FR-183 */
     [['F2'],'Rename the focused session or folder (Fn+F2 on a Mac)'], /* spec 059 FR-024: in place, on a desk, row, folder button or chat title */
     [['Esc'],'Back, or close'],
     [keyLabels(['mod',IS_MAC?'⌫':'Backspace']),'Back to the office from a chat, outside text (in a text box it deletes)'], /* spec 074 FR-020 */
@@ -6453,7 +6455,7 @@ async function floorCall(p){
   if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#stage .room[data-room]',except:FLOOR_OWN,at:'pointer',text:el=>floorHintOf(ROOMS.find(x=>x.id===el.dataset.room)||null)});
   if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#floor',except:FLOOR_OWN,at:'pointer',text:()=>floorHintOf(null)});
   if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#stage .ro-stag',text:el=>el.dataset.tip||''});
-  if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#stripList .rg-h, #stripList .sitem',text:el=>el.dataset.tip||''}); /* spec 005 FR-340: the rail's group heads and rows give their folder on hover and on focus */
+  if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#stripList .rg-h, #stripList .sitem, #stripList .sstar',text:el=>el.dataset.tip||''}); /* spec 005 FR-340: the rail's group heads and rows give their folder on hover and on focus */
   if(!RO||!RO.attach)return;
   RO.attach(document.body,[{kind:'floor',
     item:t=>{const h=t.closest('.floors-ui .fl-grip');return h?h.closest('.fl-floor'):null;},
@@ -8530,12 +8532,104 @@ function openRailSortMenu(){
     else if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();e.stopPropagation();closeRailSortMenu(true);}});
   focusIn(m.querySelector('[aria-checked="true"]')||m.querySelector('button'));
 }
+/* spec 005 FR-178..FR-189, FR-505 (issue 880): favourites (always) and the order inside folders (only with the setting), saved as the sort choice is
+   (railRemember(); never the demo). The pure rules are DurbarRail.arrange / applyMove; this holds the page state. */
+let RAIL_PLACE=null, RAIL_MANUAL=null, RAIL_PLACE_DIRTY=false, RAIL_PLACE_SAVED;
+function railManual(){
+  if(RAIL_MANUAL===null){RAIL_MANUAL=false;if(railRemember()){try{RAIL_MANUAL=localStorage.getItem(RAIL.MANUAL_KEY)==='1';}catch(e){RAIL_MANUAL=false;}}}
+  return RAIL_MANUAL;
+}
+function setRailManual(on){
+  RAIL_MANUAL=!!on;
+  if(railRemember()){try{if(RAIL_MANUAL)localStorage.setItem(RAIL.MANUAL_KEY,'1');else localStorage.removeItem(RAIL.MANUAL_KEY);}catch(e){/* storage off: kept for this run */}}
+  renderStrip();
+}
+function railPlace(){
+  if(!RAIL_PLACE){RAIL_PLACE={favs:[],order:[]};if(!demoOn&&railRemember()){try{RAIL_PLACE=RAIL.loadPlace(localStorage.getItem(RAIL.PLACE_KEY));}catch(e){RAIL_PLACE={favs:[],order:[]};}}}
+  return RAIL_PLACE;
+}
+function setRailPlace(p){RAIL_PLACE=p;RAIL_PLACE_DIRTY=true;savePlace();}
+/* pruned by every main session (hidden floors keep theirs); written only when the value differs from the last one written */
+function savePlace(){
+  if(!RAIL_PLACE_DIRTY||demoOn||!railRemember())return;
+  RAIL_PLACE_DIRTY=false;
+  try{const v=RAIL.placeJSON(railPlace(),agents.filter(x=>!x.parent).map(x=>x.id),agentsListed);
+    if(v!==RAIL_PLACE_SAVED){RAIL_PLACE_SAVED=v;if(v===null)localStorage.removeItem(RAIL.PLACE_KEY);else localStorage.setItem(RAIL.PLACE_KEY,v);}}catch(e){/* storage off: kept for this run */}
+}
+const railIsFav=id=>railPlace().favs.includes(id);
+function railToggleFav(id){
+  const x=byId(id);if(!x)return;
+  const p=railPlace(),was=railIsFav(id);
+  setRailPlace({favs:RAIL.toggleFav(p.favs,id),order:p.order});
+  announce(x.name+(was?' is no longer a favourite':' is now a favourite'));
+  renderStrip();
+}
+/* one place up (-1) or down (+1) inside the row's folder or the Favourites group, as shown (the DOM order is the displayed order) */
+function railMove(id,dir){
+  const x=byId(id),row=document.querySelector('#stripList .sitem[data-sw="'+CSS.escape(id)+'"]');
+  if(!x||!row||!railManual())return;
+  const box=row.closest('.rg-rows'),shown=[...box.querySelectorAll('.sitem[data-sw]')].map(r=>r.dataset.sw);
+  const r=RAIL.applyMove(railPlace(),box.closest('.rgfav')?'fav':'folder',shown,id,dir);
+  if(r.res.moved)setRailPlace(r.place);
+  announce(RAIL.moveSaid(x.name,r.res));
+  if(r.res.moved)renderStrip();
+  const now=document.querySelector('#stripList .sitem[data-sw="'+CSS.escape(id)+'"]');
+  if(now){focusIn(now);SCROLL.reveal(now,{block:'nearest'});}
+}
+function closeRailRowMenu(back){
+  const m=document.getElementById('railRowMenu');if(!m)return;
+  const id=m.dataset.row;m.remove();document.removeEventListener('mousedown',railRowMenuOutside,true);
+  if(back){const r=document.querySelector('#stripList .sitem[data-sw="'+CSS.escape(id)+'"]');if(r)focusIn(r);}
+}
+function railRowMenuOutside(e){const m=document.getElementById('railRowMenu');if(m&&!m.contains(e.target))closeRailRowMenu(false);}
+/* the row menu (right-click, Shift+F10, the Menu key): the sort menu's popup pattern */
+function openRailRowMenu(id,x,y,anchor){
+  const a=byId(id);if(!a)return;
+  closeRailSortMenu(false);closeRailRowMenu(false);closeCtxMenu();closeModeMenu();closeModelMenu();closeAgentMenu();
+  const fav=railIsFav(id),items=[[fav?'Remove from favourites':'Add to favourites','fav']];
+  if(railManual())items.push(['Move up','up'],['Move down','down']);
+  const m=document.createElement('div');m.id='railRowMenu';m.dataset.row=id;m.className='mode-menu model-menu';m.setAttribute('role','menu');m.setAttribute('aria-label',menuLabel('Actions for ',a));
+  m.innerHTML=items.map(([t,k])=>`<button type="button" role="menuitem" data-rract="${k}"><span class="mt"><b>${esc(t)}</b></span></button>`).join('');
+  document.body.appendChild(m);placeMenu(m,x,y,anchor);document.addEventListener('mousedown',railRowMenuOutside,true);
+  m.addEventListener('click',e=>{const b=e.target.closest('[data-rract]');if(!b)return;closeRailRowMenu(true);const k=b.dataset.rract;if(k==='fav')railToggleFav(id);else railMove(id,k==='up'?-1:1);});
+  m.addEventListener('keydown',e=>{const it=[...m.querySelectorAll('button')],i=it.indexOf(document.activeElement);
+    if(e.key==='ArrowDown'){e.preventDefault();focusIn(it[(i+1)%it.length]);}else if(e.key==='ArrowUp'){e.preventDefault();focusIn(it[(i+it.length-1)%it.length]);}
+    else if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();e.stopPropagation();closeRailRowMenu(true);}});
+  focusIn(m.querySelector('button'));
+}
+document.addEventListener('contextmenu',e=>{
+  const row=e.target.closest&&e.target.closest('#stripList .sitem[data-sw]');if(!row)return;
+  e.preventDefault();const r=row.getBoundingClientRect();
+  if(e.clientX||e.clientY)openRailRowMenu(row.dataset.sw,e.clientX,e.clientY,row);else openRailRowMenu(row.dataset.sw,r.left+8,r.bottom,row);
+});
+document.addEventListener('keydown',e=>{
+  const row=e.target.closest&&e.target.closest('#stripList .srow');if(!row||e.isComposing)return;
+  const it=row.querySelector('.sitem[data-sw]');if(!it)return;
+  if((e.key==='F10'&&e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey)||(e.key==='ContextMenu'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey)){
+    e.preventDefault();const r=it.getBoundingClientRect();openRailRowMenu(it.dataset.sw,r.left+8,r.bottom,it);return;
+  }
+  /* FR-182: Alt+Up / Alt+Down only (no Ctrl, Cmd or Shift; AltGr reports Ctrl+Alt on Windows and AltGraph elsewhere) */
+  if((e.key==='ArrowUp'||e.key==='ArrowDown')&&e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!(e.getModifierState&&e.getModifierState('AltGraph'))&&railManual()){
+    e.preventDefault();railMove(it.dataset.sw,e.key==='ArrowUp'?-1:1);
+  }
+});
 function railGroups(){
   needsMeOrder(); /* NEED_SINCE for whoever needs you now */
   const rank=new Map(roomsInOrder().map((r,i)=>[r.id,i]));
   const list=agents.filter(x=>!x.parent&&roomShown(roomOf(x)));
   railBornSync(list);
-  return RAIL.group(list.map((x,i)=>({id:x.id,room:x.room,rank:rank.get(x.room),needs:needsMe(x),working:isWorkingVis(x),since:NEED_SINCE.get(x.id),created:railCreated(x),prio:prio(x),i})),railSort());
+  let place=railPlace();
+  if(agentsListed||demoOn){ /* FR-185: an ended session leaves the favourites and the order (hidden floors keep theirs) */
+    const p=RAIL.prunePlace(place,agents.filter(x=>!x.parent).map(x=>x.id));
+    if(p.favs.length!==place.favs.length||p.order.length!==place.order.length){place=p;setRailPlace(p);}
+  }
+  const manual=railManual();
+  const res=RAIL.arrange(list.map((x,i)=>({id:x.id,room:x.room,rank:rank.get(x.room),needs:needsMe(x),working:isWorkingVis(x),since:NEED_SINCE.get(x.id),created:railCreated(x),prio:prio(x),i})),railSort(),{favs:place.favs,order:place.order,manual});
+  if(manual){ /* every shown row has a saved place: a session that starts waiting keeps it, a new one goes last */
+    const next=RAIL.stampOrder(place.order,res.groups.flatMap(g=>g.ids));
+    if(next.length!==place.order.length)setRailPlace({favs:place.favs,order:next});
+  }
+  return res;
 }
 function railHTML(){
   const ib=$('inboxBtn');
@@ -8552,10 +8646,15 @@ function railAgeSaid(x,now){const t=NEED_SINCE.get(x.id);return vis(x)==='waitin
 function railReq(x){const c=x.live||chats[x.id]?pendingCardOf(x):null;return c?requestText(c):taskText(x);} /* never builds a demo chat just to look (as attentionItems) */
 /* spec 005 FR-340 (issue 1905): a rail row's tooltip names the folder (its path masked, home as ~), on a second line; a group head's gives name and path */
 const railFolderLine=x=>{const r=roomOf(x),p=r?pathTip(deskMask(showPath(r.path))):'';return p?'\n'+esc('Folder: '+p):'';};
-function railRow(x,root,now){
+function railRow(x,root,now,fav){
   const st=pillSt(x),attn=st==='waiting'||st==='error'||st==='failing'||st==='retrying', sel=x.id===root, tall=needsMe(x); /* spec 052 FR-092: Failing here too; spec 034 FR-018: Retrying */
   const head=`<span class="sav" data-face="${esc(faceKey(x))}">${avatar(x,undefined,undefined,22)}</span>`, name=`<b>${esc(x.name)}${draftHTML(x)}${unreadHTML(x)}${dialogHTML(x)}</b>`;
   const cls=`sitem st-${st}${attn?' attn':''}${tall?' tall':''}${sel?' sel':''}`, key=`data-sw="${esc(x.id)}" data-key="sw:${esc(x.id)}" aria-current="${sel}"`, who=`${esc(x.name)}${chatNoWords(x)}${draftWords(x)}${unreadWords(x)}`, no=chatNoOf(x)?'C'+chatNoOf(x)+' · ':'';
+  const row=railRowButton(x,cls,key,who,no,head,name,tall,now,st);
+  return `<div class="srow" data-key="sr:${esc(x.id)}">${row}<button class="sstar${fav?' on':''}" type="button" data-star="${esc(x.id)}" aria-pressed="${!!fav}" aria-label="Favourite: ${esc(x.name)}" data-tip="${fav?'Remove from favourites':'Add to favourites'}">${STAR_SVG}</button></div>`;
+}
+const STAR_SVG='<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 1.6l1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11.4l-4 2.3.9-4.4L1.6 6.2l4.5-.5z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+function railRowButton(x,cls,key,who,no,head,name,tall,now,st){
   if(!tall)return `<button class="${cls}" type="button" ${key} data-tip="${no}${esc(x.name)} · ${esc(stWord(x,true))}: ${esc(taskText(x))}${railFolderLine(x)}" aria-label="${who}, ${esc(stWord(x,true))}. Open chat.">${head}<span class="stx">${name}</span><span class="sst"><span class="dot ${st}"></span><span class="sw">${esc(stWord(x,true))}</span></span></button>`;
   const req=SHORT(railReq(x),200); /* masked first (requestText), then cut: tooltips stay within 300 characters (spec 052 FR-171) */
   return `<button class="${cls}" type="button" ${key} data-tip="${no}${esc(x.name)} · ${esc(railAge(x,now))}: ${esc(req)}${railFolderLine(x)}" aria-label="${who}, ${esc(railAgeSaid(x,now))}: ${esc(req)}. Open chat.">${head}<span class="stx"><span class="stop">${name}<span class="sage">${esc(railAge(x,now))}</span></span><span class="sreq">${esc(req)}</span></span></button>`;
@@ -8573,13 +8672,14 @@ function renderStrip(){
   const cur=byId(ui.selected), root=cur?(cur.parent||cur.id):null, folds=railFolds(), now=Date.now();
   renderRailDoor();
   /* spec 005 FR-216: a moved folder is re-inserted by morphHTML, which drops the focus; the focused row or heading gets it back by key */
-  const fa=document.activeElement, fk=fa&&box.contains(fa)?(fa.dataset.sw!=null?'[data-sw="'+CSS.escape(fa.dataset.sw)+'"]':fa.dataset.rgfold!=null?'[data-rgfold="'+CSS.escape(fa.dataset.rgfold)+'"]':null):null;
-  const groups=railGroups(), pn=RAIL.parentNames(groups.map(g=>ROOMS.find(x=>x.id===g.room)).filter(Boolean)); /* FR-340: equal names told apart */
-  const rows=withFaceMemo(()=>groups.map((g,gi)=>{
+  const fa=document.activeElement, fk=fa&&box.contains(fa)?(fa.dataset.sw!=null?'[data-sw="'+CSS.escape(fa.dataset.sw)+'"]':fa.dataset.rgfold!=null?'[data-rgfold="'+CSS.escape(fa.dataset.rgfold)+'"]':fa.dataset.star!=null?'[data-star="'+CSS.escape(fa.dataset.star)+'"]':null):null;
+  const arr=railGroups(), groups=arr.groups, favs=arr.favs, pn=RAIL.parentNames(groups.map(g=>ROOMS.find(x=>x.id===g.room)).filter(Boolean)); /* FR-340: equal names told apart */
+  const favHTML=!favs.ids.length?'':`<div class="rgrp rgfav" data-key="rgfav"><h3 class="rg-hd"><span class="rg-h rg-fh">${STAR_SVG}<span class="rg-n">Favourites</span>${favs.needN?`<span class="rg-need" title="${favs.needN} ${favs.needN===1?'needs':'need'} you">${ALERT_ICON}${favs.needN}</span>`:''}<span class="rg-c" aria-hidden="true">${favs.ids.length}</span></span></h3><div class="rg-rows" id="rgFavRows">${favs.ids.map(id=>railRow(byId(id),root,now,true)).join('')}</div></div>`;
+  const rows=withFaceMemo(()=>favHTML+groups.map((g,gi)=>{
     const r=ROOMS.find(x=>x.id===g.room); if(!r)return '';
     const shut=folds.has(r.path), n=g.ids.length, here=!!root&&g.ids.includes(root), par=pn.has(r.id)?deskMask(pn.get(r.id)):'';
     const need=shut&&g.needN?`<span class="rg-need" title="${g.needN} ${g.needN===1?'needs':'need'} you">${ALERT_ICON}${g.needN}</span>`:'';
-    return `<div class="rgrp" data-key="rg:${esc(r.id)}"><h3 class="rg-hd"><button class="rg-h${shut&&here?' has-sel':''}" type="button" data-rgfold="${esc(r.id)}" aria-expanded="${!shut}" aria-controls="rgRows${gi}" data-tip="${esc([r.name,pathTip(deskMask(showPath(r.path)))].filter(Boolean).join('\n'))}" aria-label="${esc(r.name)}${par?' ('+esc(par)+')':''}: ${n} ${n===1?'session':'sessions'}${g.needN?', '+g.needN+(g.needN===1?' needs':' need')+' you':''}${shut&&here?', the open chat is here':''}">${ICON('chev')}<span class="rg-n">${esc(r.name)}</span>${par?`<span class="rg-p">${esc(par)}</span>`:''}${need}<span class="rg-c" aria-hidden="true">${n}</span></button></h3><div class="rg-rows" id="rgRows${gi}"${shut?' hidden':''}>${g.ids.map(id=>railRow(byId(id),root,now)).join('')}</div></div>`;
+    return `<div class="rgrp" data-key="rg:${esc(r.id)}"><h3 class="rg-hd"><button class="rg-h${shut&&here?' has-sel':''}" type="button" data-rgfold="${esc(r.id)}" aria-expanded="${!shut}" aria-controls="rgRows${gi}" data-tip="${esc([r.name,pathTip(deskMask(showPath(r.path)))].filter(Boolean).join('\n'))}" aria-label="${esc(r.name)}${par?' ('+esc(par)+')':''}: ${n} ${n===1?'session':'sessions'}${g.needN?', '+g.needN+(g.needN===1?' needs':' need')+' you':''}${shut&&here?', the open chat is here':''}">${ICON('chev')}<span class="rg-n">${esc(r.name)}</span>${par?`<span class="rg-p">${esc(par)}</span>`:''}${need}<span class="rg-c" aria-hidden="true">${n}</span></button></h3><div class="rg-rows" id="rgRows${gi}"${shut?' hidden':''}>${g.ids.map(id=>railRow(byId(id),root,now,false)).join('')}</div></div>`;
   }).join(''));
   morphHTML(box,rows);
   if(fk&&!box.contains(document.activeElement)){const n=box.querySelector(fk);if(n&&n.getClientRects().length)n.focus({preventScroll:true});}
@@ -10866,7 +10966,7 @@ if(bridge){
   window.DurbarScreens.init({afterClose:officeOwed,handover:{ /* spec 011 FR-088: a near-limit card offers the existing dialog for a live session; found again by id at the click */
     sessions:(kind)=>agents.filter(a=>a.live&&!a.parent&&(a.info&&a.info.adapterId||'copilot')===kind&&canHandover(a)).slice(0,3).map(a=>({id:a.id,name:a.name})),
     open:(id,to)=>{const a=byId(id);if(!a||!a.live||!canHandover(a))return false;newSession(a,{summary:true,handover:true,to});return true;}
-  },autoFollow:{get:()=>AF_ON,set:v=>setAutoFollowOn(v)},shutters:{get:()=>SHUT_PREF,set:setShutOn,usable:()=>!!SHUT},view:{get:officeView,set:setOfficeView,note:()=>roPeople().note&&officeView()==='real'?roPeople().note:'',world:{get:()=>roPeople().world,set:setRoWorld,list:roWorlds,defaultSet:()=>roPeople().setName}},navKey:{text:navKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.DEFAULT_COMBO)),isDefault:()=>NAV.sameCombo(NAV_KEY,NAV.DEFAULT_COMBO),set:setNavKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.sameCombo(c,SEARCH_KEY)&&!NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO)?'Already used for Search conversations.':NAV.clashOf(c,IS_MAC)},searchKey:bridge&&bridge.convSearchStart?{text:searchKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.SEARCH_COMBO)),isDefault:()=>NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO),bound:searchKeyBound,set:setSearchKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.searchClashOf(c,IS_MAC,NAV_KEY)}:null,roomName:id=>{const r=ROOMS.find(x=>x.id===id);return r?r.name:String(id||'');},refreshKinds:()=>loadKinds(true),setAccounts,density:{get:()=>DENSITY,set:setDensity},liveAct:{get:()=>LIVE_PREF,set:setLiveOn,usable:()=>!!LIVEACT},bridge,stats:STATS,esc,mask:safeMask,toast,announce,floors:{on:()=>floorsLive(),render:()=>renderFloorsSettings()},sched:{on:()=>!!bridge.listSchedules&&!demoOn,render:()=>renderSchedSettings()},onSettings:v=>{APP_SETTINGS=v||{};},onUsageReset,isSerious:()=>SERIOUS,isNotify:()=>NOTIFY,setNotify:on=>{NOTIFY=!!on;},breakResume:()=>BREAK_RESUME,setBreakResume:v=>{BREAK_RESUME=v==='ask'?'ask':'auto';},chatLinksIn:()=>CHAT_LINKS,setChatLinksIn:v=>{CHAT_LINKS=v==='system'?'system':'session';},setSerious:on=>{SERIOUS=!!on;markSerious();scheduleRender();},isMotion:()=>MOTION,setMotion:on=>{MOTION=!!on;markMotion();scheduleRender();},brainView:{on:()=>BRAIN_SET,override:()=>BRAIN_OVERRIDE,set:on=>{BRAIN_SET=!!on;brainRailSync();},motion:()=>BRAIN_MOTION_SET,setMotion:m=>{BRAIN_MOTION_SET=m==='calm'||m==='still'?m:'full';brainMotionSync();},forced:()=>{const sys=window.matchMedia&&(matchMedia('(prefers-reduced-motion: reduce)').matches||matchMedia('(forced-colors: active)').matches);return sys?'your system (reduced motion or forced colours)':STILL_HL?'Still highlights':!MOTION?'Motion off':BRAIN_LOWPOWER?'a low battery':'';}}, /* spec 106 T426: Settings > Brain view */isStillHl:()=>STILL_HL,setStillHl:on=>{STILL_HL=!!on;markStillHl();scheduleRender();},usageSince:()=>LEDGER.since(),usageOffice:()=>LEDGER.office(),costData,usageError:()=>usageSaveError,
+  },autoFollow:{get:()=>AF_ON,set:v=>setAutoFollowOn(v)},railManual:{get:railManual,set:setRailManual},shutters:{get:()=>SHUT_PREF,set:setShutOn,usable:()=>!!SHUT},view:{get:officeView,set:setOfficeView,note:()=>roPeople().note&&officeView()==='real'?roPeople().note:'',world:{get:()=>roPeople().world,set:setRoWorld,list:roWorlds,defaultSet:()=>roPeople().setName}},navKey:{text:navKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.DEFAULT_COMBO)),isDefault:()=>NAV.sameCombo(NAV_KEY,NAV.DEFAULT_COMBO),set:setNavKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.sameCombo(c,SEARCH_KEY)&&!NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO)?'Already used for Search conversations.':NAV.clashOf(c,IS_MAC)},searchKey:bridge&&bridge.convSearchStart?{text:searchKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.SEARCH_COMBO)),isDefault:()=>NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO),bound:searchKeyBound,set:setSearchKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.searchClashOf(c,IS_MAC,NAV_KEY)}:null,roomName:id=>{const r=ROOMS.find(x=>x.id===id);return r?r.name:String(id||'');},refreshKinds:()=>loadKinds(true),setAccounts,density:{get:()=>DENSITY,set:setDensity},liveAct:{get:()=>LIVE_PREF,set:setLiveOn,usable:()=>!!LIVEACT},bridge,stats:STATS,esc,mask:safeMask,toast,announce,floors:{on:()=>floorsLive(),render:()=>renderFloorsSettings()},sched:{on:()=>!!bridge.listSchedules&&!demoOn,render:()=>renderSchedSettings()},onSettings:v=>{APP_SETTINGS=v||{};},onUsageReset,isSerious:()=>SERIOUS,isNotify:()=>NOTIFY,setNotify:on=>{NOTIFY=!!on;},breakResume:()=>BREAK_RESUME,setBreakResume:v=>{BREAK_RESUME=v==='ask'?'ask':'auto';},chatLinksIn:()=>CHAT_LINKS,setChatLinksIn:v=>{CHAT_LINKS=v==='system'?'system':'session';},setSerious:on=>{SERIOUS=!!on;markSerious();scheduleRender();},isMotion:()=>MOTION,setMotion:on=>{MOTION=!!on;markMotion();scheduleRender();},brainView:{on:()=>BRAIN_SET,override:()=>BRAIN_OVERRIDE,set:on=>{BRAIN_SET=!!on;brainRailSync();},motion:()=>BRAIN_MOTION_SET,setMotion:m=>{BRAIN_MOTION_SET=m==='calm'||m==='still'?m:'full';brainMotionSync();},forced:()=>{const sys=window.matchMedia&&(matchMedia('(prefers-reduced-motion: reduce)').matches||matchMedia('(forced-colors: active)').matches);return sys?'your system (reduced motion or forced colours)':STILL_HL?'Still highlights':!MOTION?'Motion off':BRAIN_LOWPOWER?'a low battery':'';}}, /* spec 106 T426: Settings > Brain view */isStillHl:()=>STILL_HL,setStillHl:on=>{STILL_HL=!!on;markStillHl();scheduleRender();},usageSince:()=>LEDGER.since(),usageOffice:()=>LEDGER.office(),costData,usageError:()=>usageSaveError,
     places:window.DurbarPlaces,customPlaces:()=>CUSTOM,placeMap:()=>PLACE_MAP,placeLabel,setCustomPlaces,placeServers:()=>[...SEEN_SERVERS],setPlaceMap:m=>{PLACE_MAP=(m&&typeof m==='object')?m:{};scheduleRender();},
     applyTheme,
     applyCharacters,charPreview, /* spec 077 FR-068 */
