@@ -124,8 +124,8 @@ for (const f of ['Menu.setApplicationMenu(menu ? Menu.buildFromTemplate(menu) : 
   assert.ok(main.includes(f), `main.ts wires: ${f}`);
 assert.ok(/window-all-closed[\s\S]*process\.platform !== 'darwin'\) app\.quit\(\)/.test(main), 'Windows/Linux still quit when the window closes');
 // spec 052 FR-503 (issue #2140 part 2, owner decision 2026-12-01): the smallest supported layout is the window minimum 640x480 at 100 % zoom
-const winOpts = /function createWindow\(\)[\s\S]*?new BrowserWindow\(\{([\s\S]*?)\n {2}\}\);/.exec(main)?.[1] ?? '';
-assert.ok(/\n\s*minWidth: 640,/.test(winOpts) && /\n\s*minHeight: 480,/.test(winOpts), 'FR-503: the window minimum is 640x480 (minWidth, minHeight)');
+const winOpts = /function createWindow\(\)[\s\S]*?new BrowserWindow\(\{([\s\S]*?)\r?\n {2}\}\);/.exec(main)?.[1] ?? '';
+assert.ok(/\r?\n\s*minWidth: 640,/.test(winOpts) && /\r?\n\s*minHeight: 480,/.test(winOpts), 'FR-503: the window minimum is 640x480 (minWidth, minHeight)');
 // FR-503: zoom is not capped (low-vision users zoom in): main and preload never set or limit the page zoom
 for (const f of ['main/main.ts', 'main/appmenu.ts', 'preload/preload.ts']) {
   const t = fs.readFileSync(path.join(ROOT, 'src', ...f.split('/')), 'utf8');
