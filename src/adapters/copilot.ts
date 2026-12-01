@@ -5,7 +5,7 @@ import type { CopilotManagedClient } from './copilotOrgPolicy';
 import type { OrgPolicy } from '../shared/orgpolicy';
 import { isAuthError, markAuthError, signInFromError } from './autherrors';
 import { randomUUID } from 'crypto';
-import { CopilotClient, RuntimeConnection } from '@github/copilot-sdk';
+import { CopilotClient, RuntimeConnection, createAttributedPermissionResult } from '@github/copilot-sdk';
 import { MAX_ANSWER, parseQuestions, SkipNotes } from './questions';
 import type { SkipReason } from './questions';
 import { answerElicitation, cancelElicitations, declineElicitation, runElicitation, type ElicitWaiter } from './elicitation';
@@ -14,6 +14,8 @@ import type { GoalTextResult } from './autopilot';
 import { AUTOPILOT_NOT_ALLOW, AUTOPILOT_NO_PLAN, AUTOPILOT_ONE_RUN, AUTOPILOT_WAIT_TURN, AUTOPILOT_WIRED, AutopilotState, CLEAR_WAIT_MS, LINE_CAP_NOT_RESTORED, LINE_CLOSED, LINE_SELF_STARTED, LINE_UNCONFIRMED, capInForce, emitAutoAnswered, goalRefusal, lineNotCleared, within } from './autopilotHost';
 import type { AutopilotTuning } from './autopilotHost';
 import { MIN_CAP } from '../shared/credits';
+import { cardReviewable, copilotReview, loadCardCheck } from './copilotAssisted';
+import type { CardCheckModule, CopilotPermMode } from './copilotAssisted';
 import type { ElicitAnswer } from '../shared/elicit';
 import type { CopilotSession, MCPServerConfig, ModelInfo, PermissionRequest, PermissionRequestResult, ResumeSessionConfig, SessionConfig, SessionEvent } from '@github/copilot-sdk';
 import type {
@@ -44,7 +46,7 @@ import type { EventBody, RawEvent } from './map';
 import { autoTierToSend, compactResultFrom, managedAutoTierFrom, modelConfig, modelOptionFrom, runtimeHasAutoTiers, runtimeMessage, sdkTier, switchResultFrom, withAutoTiers } from './copilotmodel';
 import type { ManagedAutoTier } from '../shared/modelswitch';
 import type { ModelOption, RawModelInfo, RawSwitchResult } from './copilotmodel';
-import { PermissionBroker, isInsideRoots, mcpToolBlockList, startModeOf } from './permissions';
+import { PermissionBroker, grantScope, isInsideRoots, mcpToolBlockList, startModeOf, summarize } from './permissions';
 import type { BrokerEvent, PermissionLike } from './permissions';
 import { resolveWorkspaceCwd } from './workspace';
 import type { AgentProfile, PlanAnswer, SlashCommand, SlashExpansion } from './types';
@@ -77,6 +79,7 @@ import type { CopilotHostSupport } from './copilotSandbox';
 import { CREDENTIAL_FOLDER_REFUSAL, leftOutFields, sandboxRoots, splitFolders } from './sandboxRoots';
 import { pathDirs as envPathDirs } from '../shared/pathdirs';
 import type { SandboxHostView, SandboxState } from '../shared/api';
+import { ShownError } from '../shared/shownerror';
 
 const IMAGE_MIME: Record<string, string> = {
   '.png': 'image/png',
@@ -164,6 +167,10 @@ interface Live {
   sandboxApplying?: Promise<void>;
   /** Spec 099: the Autopilot state of this main session (FR-008: never a helper's). */
   auto?: AutopilotState;
+  /** Spec 003 FR-123: the runtime answered `assisted` to Durbar's `permissions.setMode`: the judge's `approve` may be used (FR-124). In memory only (FR-129). */
+  assisted?: boolean;
+  /** Spec 003 FR-127, FR-128: the runtime permission mode Durbar last asked for; a change to anything else is not Durbar's. */
+  assistedAsk?: CopilotPermMode;
   /** Spec 099 FR-022: the session's own cap (`a.maxAiCredits`), apart from the Autopilot cap in force in `capNow`. */
   ownCap?: number | null;
   /** Spec 099 FR-022: the Autopilot cap Durbar sent: its `session_limits_changed` is not the session's own, so main never saves it for the folder. */
@@ -322,6 +329,7 @@ export const COPILOT_CAPABILITIES: AdapterCapabilities = Object.freeze({
   deleteSession: true, // spec 006 FR-028: CopilotClient.deleteSession (read: SDK 1.0.22-1.0.26 client.d.ts; never run on a real session)
   oneShot: true, // spec 040 FR-015: a throw-away SDK session with no tools and no MCP, deleted after (real 2026-10-20: no tool ran, nothing left on disk)
   autopilot: Object.freeze({ capUnit: 'aiu', attachments: true, planApproval: true, verified: false, capMin: MIN_CAP }), // spec 099 FR-001: fakes only until T094; nothing in main or the window reads it before T030, T033
+  assistedApproval: Object.freeze({ verified: false }), // spec 003 FR-121: rpc.permissions.setMode assisted (@experimental; read: SDK 1.0.24 / runtime 1.0.101; fakes only until T056, so real sessions do not show the switch, C8)
 });
 
 /** Spec 059 FR-007: Copilot's own name rule is stricter than Durbar's: no double quotes, at most 100 UTF-16 units, no control characters (SDK `types.d.ts`, `SessionConfig.name`). */
@@ -627,6 +635,9 @@ export class CopilotAdapter implements AgentAdapter {
         live.sandboxFloor = undefined; // spec 087 FR-022d: the resumed session has no floor until applySandbox sends one (Allow all sends none)
         live.lowerOutstanding = undefined; // spec 087 FR-022c (review on PR #833): a lowering sent to the old runtime is not waited for; its answer is ignored
         await this.clearOnResume(sid, live, wasAuto.has(sid)); // spec 099 FR-053: before anything is sent; a failure ends the session below
+        const wasAssisted = !!live.assisted;
+        await this.resetRuntimeMode(live); // spec 003 FR-128, FR-129: the resumed runtime is Durbar's `manual`; the reviewer is not turned on again
+        if (wasAssisted) this.emit(sid, { type: 'assisted' });
         await this.applySandbox(sid, live, live.broker.getMode(), client); // spec 087: the floor again on the new runtime, before any send
         for (const [name, on] of live.mcpToggles ?? []) {
           await (on ? session.rpc.mcp.enable({ serverName: name }) : session.rpc.mcp.disable({ serverName: name })).catch(() => undefined);
@@ -889,8 +900,8 @@ export class CopilotAdapter implements AgentAdapter {
    * malformed id and a session that is open in this adapter; an error from the runtime (for example "not found") is passed on.
    */
   async deleteSession(sessionId: string): Promise<void> {
-    if (!sessionIdOk(this.id, sessionId)) throw new Error('That is not a session id.');
-    if (this.sessions.has(sessionId)) throw new Error('That session is open. End it first.');
+    if (!sessionIdOk(this.id, sessionId)) throw new ShownError('That is not a session id.');
+    if (this.sessions.has(sessionId)) throw new ShownError('That session is open. End it first.');
     await (await this.getClient()).deleteSession(sessionId);
   }
 
@@ -936,12 +947,22 @@ export class CopilotAdapter implements AgentAdapter {
         }
       },
     });
+    // spec 116 FR-020/T005 R1: the office memory folder is a read path of the broker, never `additionalDirectories` (the SDK does not say it is read-only)
+    broker.allowReadPaths(options.readOnlyFolders ?? [], 'in-memory');
 
     // spec 087 FR-021a (K15): a shell command asked for while the sandbox is on gets the card's own line (an approved one was seen
     // running outside it on Linux); a copy of the request carries it, the runtime's object is not changed
-    const onPermissionRequest = async (req: PermissionRequest): Promise<PermissionRequestResult> => {
-      const note = String((req as { kind?: unknown }).kind) === 'shell' && this.sessions.get(sid)?.sandbox?.state === 'on';
-      return broker.request((note ? { ...req, sandboxNote: COPILOT_SANDBOX_NOTE_COMMAND } : req) as unknown as PermissionLike);
+    const onPermissionRequest = async (req: PermissionRequest, invocation?: { promptRequest?: unknown }): Promise<PermissionRequestResult> => {
+      const live = this.sessions.get(sid);
+      const note = String((req as { kind?: unknown }).kind) === 'shell' && live?.sandbox?.state === 'on';
+      // spec 003 FR-124: the judge's verdict, normalized here; a copy of the request carries it (a field of the runtime's own by these names is dropped)
+      const r = copilotReview(!!live?.assisted && broker.getMode() === 'ask', req, invocation?.promptRequest);
+      const like: PermissionLike = { ...(req as unknown as PermissionLike), appReview: undefined, appReviewNote: r.note, ...(note ? { sandboxNote: COPILOT_SANDBOX_NOTE_COMMAND } : {}) };
+      if (r.approve && this.reviewable(like)) like.appReview = 'approve'; // C5: a blind card, a finding, or a check that could not run, keeps the card
+      const d = await broker.request(like);
+      // FR-125: a judge-based approval says who decided, so `permission.completed` reports it; a card the user answered goes back as before
+      if (d.kind === 'approve-once' && d.by === 'app-review') return createAttributedPermissionResult({ kind: 'approve-once' } as PermissionRequestResult, { outcome: 'auto_approved', source: 'assisted_approval', surface: 'sdk' }) as unknown as PermissionRequestResult;
+      return (d.kind === 'approve-once' ? { kind: 'approve-once' } : d) as PermissionRequestResult;
     };
 
     // spec 066 FR-003: the runtime's plan (plan mode) waits for the user's answer; approve continues interactively (never autopilot)
@@ -1094,6 +1115,7 @@ export class CopilotAdapter implements AgentAdapter {
         if (ev.type === 'session.idle') live.stoppedAtLimit = false;
         else if (ev.type === 'session.error' && !ev.agentId && (ev.data as { errorType?: unknown }).errorType === 'query') return; // spec 052 FR-233
       }
+      if (live && (ev.type === 'session.permissions_changed' || ev.type === 'session.managed_settings_enforced')) this.assistedEvent(sid, live, ev); // spec 003 FR-127
       const hidden = live ? this.autopilotEvent(sid, live, ev) : false;
       if (!hidden) this.map(sid, ev);
       if (live) this.trackCap(sid, live, ev);
@@ -1131,9 +1153,10 @@ export class CopilotAdapter implements AgentAdapter {
         this.mappers.delete(sid);
         await session.disconnect().catch(() => undefined);
         if (hookDir) fs.rmSync(hookDir, { recursive: true, force: true });
-        throw new Error(lineNotCleared(errorText(e)));
+        throw new ShownError(lineNotCleared(errorText(e)));
       }
     }
+    if (live87) await this.resetRuntimeMode(live87); // spec 003 FR-128: before anything is sent, created or resumed
     if (live87) await this.applySandbox(sid, live87, startModeOf(options), client);
     return sid;
   }
@@ -1161,11 +1184,11 @@ export class CopilotAdapter implements AgentAdapter {
     // spec 099: refusals first, so a refused message leaves everything as it was; read again at the step's start and after its waits
     const refusals = (): SendPlan => {
       const auto = live.auto?.on ? live.auto : undefined;
-      if (auto && message.plan) throw new Error(AUTOPILOT_NO_PLAN);
+      if (auto && message.plan) throw new ShownError(AUTOPILOT_NO_PLAN);
       if (!auto || auto.running) return { startsRun: false, auto, goal: undefined };
-      if (live.turnOpen) throw new Error(AUTOPILOT_WAIT_TURN);
+      if (live.turnOpen) throw new ShownError(AUTOPILOT_WAIT_TURN);
       const goal = goalText(message.text, 'copilot');
-      if (!goal.ok) throw new Error(goalRefusal(goal));
+      if (!goal.ok) throw new ShownError(goalRefusal(goal));
       return { startsRun: true, auto, goal };
     };
     refusals();
@@ -1186,7 +1209,7 @@ export class CopilotAdapter implements AgentAdapter {
     // spec 087 FR-007: the sandbox is not in force: nothing is sent until the person chooses (or, under the policy, ever)
     const hold = live.sandboxHold;
     if (hold && !(this.sandboxContinued.has(sid) && !live.requireOsSandbox)) {
-      if (live.requireOsSandbox || hold.refuse) throw new Error(hold.refuse ? hold.reason : copilotSandboxRefusal(hold.reason));
+      if (live.requireOsSandbox || hold.refuse) throw new ShownError(hold.refuse ? hold.reason : copilotSandboxRefusal(hold.reason));
       live.sandboxNoteOpen = true;
       this.emit(sid, { type: 'sandbox', sandbox: live.sandbox ?? null, notice: { text: copilotSandboxNotice(hold.reason), actions: ['continue'] } });
       this.emit(sid, { type: 'status', status: 'idle', intent: 'Not sent: the OS sandbox could not start' });
@@ -1278,7 +1301,7 @@ export class CopilotAdapter implements AgentAdapter {
   /** Spec 099 FR-059: a runtime call of a queued step, bounded like the turn-on: no answer in time fails with COPILOT_STEP_NO_ANSWER. */
   private bounded<T>(call: Promise<T> | T): Promise<T> {
     return within(Promise.resolve(call), this.autopilotTuning.waitMs ?? CLEAR_WAIT_MS, 'Copilot').catch((e: unknown) => {
-      throw e instanceof Error && /did not answer in time/.test(e.message) ? new Error(COPILOT_STEP_NO_ANSWER) : e;
+      throw e instanceof Error && /did not answer in time/.test(e.message) ? new ShownError(COPILOT_STEP_NO_ANSWER) : e;
     });
   }
 
@@ -1340,11 +1363,11 @@ export class CopilotAdapter implements AgentAdapter {
 
   /** FR-002, FR-022, D9: the refusals of a turn-on, read when it is asked for and again when its step starts. Returns the cap to use. */
   private checkTurnOn(live: Live, settings: AutopilotSettings): number | undefined {
-    if (live.broker.getMode() !== 'allow') throw new Error(AUTOPILOT_NOT_ALLOW);
-    if (live.auto?.running) throw new Error(AUTOPILOT_ONE_RUN);
+    if (live.broker.getMode() !== 'allow') throw new ShownError(AUTOPILOT_NOT_ALLOW);
+    if (live.auto?.running) throw new ShownError(AUTOPILOT_ONE_RUN);
     let cap = settings.cap;
     if (cap !== undefined) {
-      if (!(typeof cap === 'number' && Number.isFinite(cap) && cap > 0)) throw new Error('Invalid credit cap.');
+      if (!(typeof cap === 'number' && Number.isFinite(cap) && cap > 0)) throw new ShownError('Invalid credit cap.');
       cap = Math.max(cap, MIN_CAP); // D9: the runtime's own smallest cap
       this.refuseSpentCap(live, cap);
     }
@@ -1356,8 +1379,8 @@ export class CopilotAdapter implements AgentAdapter {
    * bounded like the other Autopilot waits; a failure or no answer leaves Autopilot off, and a Stop or End before or during it does too.
    */
   private async turnOnStep(sid: string, live: Live, settings: AutopilotSettings, stops: number | undefined): Promise<void> {
-    if (this.sessions.get(sid) !== live || live.ending) throw new Error('The session is not running.');
-    if (live.interrupts !== stops) throw new Error(COPILOT_TURN_ON_STOPPED);
+    if (this.sessions.get(sid) !== live || live.ending) throw new ShownError('The session is not running.');
+    if (live.interrupts !== stops) throw new ShownError(COPILOT_TURN_ON_STOPPED);
     const cap = this.checkTurnOn(live, settings);
     const auto = (live.auto ??= this.newAutopilot(sid, live));
     auto.turnOn({ ...settings, cap });
@@ -1382,7 +1405,7 @@ export class CopilotAdapter implements AgentAdapter {
     if (ended || live.interrupts !== stops || notAllow || !auto.on) {
       auto.settings = undefined;
       forget();
-      throw new Error(ended ? 'The session is not running.' : live.interrupts !== stops ? COPILOT_TURN_ON_STOPPED : notAllow ? AUTOPILOT_NOT_ALLOW : COPILOT_TURN_ON_OFF);
+      throw new ShownError(ended ? 'The session is not running.' : live.interrupts !== stops ? COPILOT_TURN_ON_STOPPED : notAllow ? AUTOPILOT_NOT_ALLOW : COPILOT_TURN_ON_OFF);
     }
     live.planMode = false; // `autopilot` left plan mode, so a run's send has no mode.set after its last check
     live.ownTurnOn = false; // answered and on: its mode change, before or after this, is no news
@@ -1443,7 +1466,7 @@ export class CopilotAdapter implements AgentAdapter {
   /** FR-022: a value at or below what was spent could do nothing. */
   private refuseSpentCap(live: Live, cap: number): void {
     const used = usedCredits(live);
-    if (cap <= used) throw new Error(`A cap of ${cap} AI credits is not above what this session has spent (${Math.round(used * 100) / 100}).`);
+    if (cap <= used) throw new ShownError(`A cap of ${cap} AI credits is not above what this session has spent (${Math.round(used * 100) / 100}).`);
   }
 
   /** FR-022: the lower of the session's cap and the Autopilot cap, for this run. Never touches `live.cap` or `ownCap`. */
@@ -1662,14 +1685,14 @@ export class CopilotAdapter implements AgentAdapter {
    */
   async selectAgentProfile(sessionId: string, id: string | null): Promise<AgentProfile | null> {
     const live = this.sessions.get(sessionId);
-    if (!live) throw new Error('The session is not running.');
+    if (!live) throw new ShownError('The session is not running.');
     if (id === null) {
       await live.session.rpc.agent.deselect();
       this.emit(sessionId, { type: 'agentProfile', profile: null });
       return null;
     }
     const p = (await this.listAgentProfiles(sessionId)).find((x) => x.id === id);
-    if (!p) throw new Error('That agent is not available in this session.');
+    if (!p) throw new ShownError('That agent is not available in this session.');
     await live.session.rpc.agent.select({ name: id });
     this.emit(sessionId, { type: 'agentProfile', profile: p });
     return p;
@@ -1748,6 +1771,124 @@ export class CopilotAdapter implements AgentAdapter {
     if (live.sandbox?.untilNewSession) this.setSandbox(sid, live, null);
   }
 
+  /* ---------------- spec 003 FR-120..FR-133: Copilot's assisted approvals inside Ask first ---------------- */
+
+  /** FR-124 (C5): the window's card helper (liveact.js), loaded once from the build's renderer folder; missing = every request keeps its card. */
+  protected cardCheck: CardCheckModule | undefined = loadCardCheck();
+  /** C8: tests on the fake SDK may turn the reviewer on before `assistedApproval.verified` is true; the app never sets this. */
+  protected assistedUnverifiedOk = false;
+
+  /** FR-124 (C5): the card this request would get (as the broker builds it), checked with the window's own rule. */
+  private reviewable(like: PermissionLike): boolean {
+    const sc = grantScope(like);
+    const paths = (like.paths?.length ? like.paths : [like.fileName ?? like.path]).filter((x): x is string => typeof x === 'string' && !!x);
+    return cardReviewable(this.cardCheck, { summary: summarize(like), kind: String(like.kind), scopeKey: sc.key, scopeLabel: sc.label, ...(sc.broad ? { broadScopeKey: sc.broad.key, broadScopeLabel: sc.broad.label } : {}), paths });
+  }
+
+  /** The runtime's `permissions` RPC group, or undefined (an older runtime has none: FR-123). */
+  private permsRpc(live: Live): { setMode?: (p: { mode: CopilotPermMode }) => Promise<unknown>; getMode?: () => Promise<unknown> } | undefined {
+    const p = (live.session.rpc as unknown as { permissions?: unknown }).permissions;
+    return p && typeof p === 'object' ? (p as { setMode?: (p: { mode: CopilotPermMode }) => Promise<unknown>; getMode?: () => Promise<unknown> }) : undefined;
+  }
+
+  /** FR-123, FR-126: the switch off now (Durbar stops using verdicts at once), then the runtime back to `manual`, bounded; a failure is a debug code only. */
+  private assistedManual(live: Live): Promise<void> {
+    live.assisted = false;
+    live.assistedAsk = 'manual';
+    const p = this.permsRpc(live);
+    if (typeof p?.setMode !== 'function') return Promise.resolve();
+    return this.bounded(Promise.resolve().then(() => p.setMode!({ mode: 'manual' }))).then(
+      () => undefined,
+      () => this.debug?.('assisted: manual-not-confirmed'),
+    );
+  }
+
+  /**
+   * FR-121, FR-123: the reviewer on (runtime `assisted`) or off (`manual`) for a live session in Ask first. On counts only when the runtime's
+   * answer says `assisted`; any other answer is the organization's block (FR-127); a missing, failed or late call leaves it off and is not
+   * retried. `assistedApprovalModel` and judge instructions are never sent (C2, C3); never `setApproveAll` or the runtime's `allow-all`.
+   */
+  async setAssisted(sessionId: string, on: boolean): Promise<{ on: boolean; reason?: 'policy' | 'unsupported' | 'not-ask' }> {
+    const live = this.sessions.get(sessionId);
+    if (!live) return { on: false, reason: 'not-ask' };
+    if (!on) {
+      await this.assistedManual(live);
+      return { on: false };
+    }
+    if (this.capabilities.assistedApproval?.verified !== true && !this.assistedUnverifiedOk) return { on: false, reason: 'unsupported' }; // C8, defence in depth (main refuses first)
+    if (live.broker.getMode() !== 'ask' || live.auto?.on || live.auto?.running) return { on: false, reason: 'not-ask' };
+    if (live.assisted) return { on: true };
+    const p = this.permsRpc(live);
+    if (typeof p?.setMode !== 'function') return { on: false, reason: 'unsupported' };
+    live.assistedAsk = 'assisted';
+    let mode: unknown;
+    try {
+      const r = await this.bounded(Promise.resolve().then(() => p.setMode!({ mode: 'assisted' })));
+      mode = r && typeof r === 'object' ? (r as { mode?: unknown }).mode : undefined;
+    } catch {
+      this.debug?.('assisted: set-failed');
+      void this.assistedManual(live); // a late answer may still have switched it: back to manual (not a retry of the turn-on)
+      return { on: false, reason: 'unsupported' };
+    }
+    // a switch away from Ask first, an End, or a fallback while it was asked: what Durbar did meanwhile wins
+    if (this.sessions.get(sessionId) !== live || live.broker.getMode() !== 'ask' || live.assistedAsk !== 'assisted') {
+      void this.assistedManual(live);
+      return { on: false, reason: 'not-ask' };
+    }
+    if (mode === 'assisted') {
+      live.assisted = true;
+      return { on: true };
+    }
+    void this.assistedManual(live);
+    return { on: false, reason: 'policy' };
+  }
+
+  /** FR-128: after create and resume, the runtime's permission mode is Durbar's (`manual`; the switch is always off then, FR-129). Bounded; a code only in the debug log. */
+  private async resetRuntimeMode(live: Live): Promise<void> {
+    live.assisted = false;
+    live.assistedAsk = 'manual';
+    const p = this.permsRpc(live);
+    if (typeof p?.setMode !== 'function') return; // an older runtime with no permission modes: nothing to reset
+    let mode: unknown;
+    try {
+      if (typeof p.getMode === 'function') {
+        const r = await this.bounded(Promise.resolve().then(() => p.getMode!()));
+        mode = typeof r === 'string' ? r : r && typeof r === 'object' ? (r as { mode?: unknown }).mode : undefined;
+      }
+    } catch {
+      this.debug?.('assisted: get-mode-failed'); // not known: set it anyway (below)
+    }
+    if (mode === 'manual') return;
+    this.debug?.('assisted: runtime-mode-reset');
+    await this.assistedManual(live);
+  }
+
+  /**
+   * FR-127: a live fallback (`permissions_changed` Durbar did not ask for, or `managed_settings_enforced` for assisted approval) turns the
+   * switch off and says the fixed sentence once; the runtime's own text is never read. A change to a mode Durbar never asked for is set back.
+   */
+  private assistedEvent(sid: string, live: Live, ev: SessionEvent): void {
+    if (ev.agentId) return;
+    const d = (ev as { data?: unknown }).data as Record<string, unknown> | undefined;
+    const wanted = !!live.assisted || live.assistedAsk === 'assisted';
+    if (ev.type === 'session.permissions_changed') {
+      const mode = d?.mode;
+      if (mode === live.assistedAsk) return;
+      if (wanted && mode === 'manual') return this.assistedFellBack(sid, live);
+      // a mode Durbar never asked for (`allow-all`, or `assisted` while the switch is off): back to `manual`, and the switch is off
+      this.debug?.('assisted: runtime-mode-unasked');
+      const was = !!live.assisted;
+      void this.assistedManual(live);
+      if (was) this.emit(sid, { type: 'assisted' });
+    } else if (ev.type === 'session.managed_settings_enforced' && d?.escalation === 'assisted_approval' && wanted) this.assistedFellBack(sid, live);
+  }
+
+  private assistedFellBack(sid: string, live: Live): void {
+    live.assisted = false;
+    live.assistedAsk = 'manual';
+    this.emit(sid, { type: 'assisted', reason: 'policy' });
+  }
+
   /**
    * Change the permission mode of a live session without restarting it: the broker reads the mode on every request.
    * Optionally clears the session grants, approves what is pending now (Allow all) or denies it (Read-only).
@@ -1757,6 +1898,8 @@ export class CopilotAdapter implements AgentAdapter {
     if (!live) return { pending: 0 };
     // spec 099 FR-051: main ends Autopilot first (T030); here too, so no path leaves it on outside Allow all (FR-002)
     if (mode !== 'allow' && (live.auto?.on || live.auto?.running)) void this.autopilotOff(sessionId, live, 'stopped');
+    // spec 003 FR-126: every switch away from Ask first turns the app's reviewer off first (the runtime back to `manual`); never restored
+    if (mode !== 'ask' && (live.broker.getMode() === 'ask' || live.assisted)) void this.assistedManual(live);
     live.broker.setMode(mode);
     // spec 087 FR-013: the new floor through options.update at the switch (to Allow all a floor in force is lowered, FR-022c)
     this.chainSandbox(sessionId, live, mode);
@@ -1919,10 +2062,10 @@ export class CopilotAdapter implements AgentAdapter {
   /** FR-007a/FR-007c/FR-007d: *Continue without the OS sandbox* for this session; Copilot never offers *Always continue*. */
   async continueWithoutSandbox(sessionId: string, opts: { always?: boolean } = {}): Promise<void> {
     const live = this.mustGet(sessionId);
-    if (live.requireOsSandbox) throw new Error('Your organization requires the OS sandbox in Read-only and Ask first, so Durbar cannot continue without it.');
-    if (opts.always) throw new Error('Always continue is not offered for Copilot: its sandbox can be fixed on this computer.');
-    if (live.sandboxHold?.refuse) throw new Error(live.sandboxHold.reason);
-    if (!live.sandboxHold || !live.sandboxNoteOpen) throw new Error('There is no OS sandbox note to answer for this session.'); // never switch off a working floor
+    if (live.requireOsSandbox) throw new ShownError('Your organization requires the OS sandbox in Read-only and Ask first, so Durbar cannot continue without it.');
+    if (opts.always) throw new ShownError('Always continue is not offered for Copilot: its sandbox can be fixed on this computer.');
+    if (live.sandboxHold?.refuse) throw new ShownError(live.sandboxHold.reason);
+    if (!live.sandboxHold || !live.sandboxNoteOpen) throw new ShownError('There is no OS sandbox note to answer for this session.'); // never switch off a working floor
     live.sandboxNoteOpen = false; // one-shot
     this.sandboxContinued.add(sessionId);
     live.sandboxHold = undefined;
@@ -2006,7 +2149,7 @@ export class CopilotAdapter implements AgentAdapter {
     const live = this.mustGet(sessionId);
     const r = await live.session.rpc.queue.removeAt({ id: queueId });
     this.mapperFor(sessionId).expectUserModel(undefined);
-    if (!r?.removed) throw new Error('Nothing was queued any more: the switch has already been applied or was cancelled.');
+    if (!r?.removed) throw new ShownError('Nothing was queued any more: the switch has already been applied or was cancelled.');
   }
 
   /** Manual compaction (`rpc.history.compact`, one model call = credits). Refused while the session works. `focus` is never logged. */
@@ -2067,16 +2210,16 @@ export class CopilotAdapter implements AgentAdapter {
           const n = Number((d.copilotUsage as { totalNanoAiu?: unknown } | undefined)?.totalNanoAiu);
           if (Number.isFinite(n) && n > 0) nano += n;
         } else if (e.type === 'session.idle' && !e.agentId) finish();
-        else if (e.type === 'session.error' && !e.agentId) finish(new Error(`Copilot could not answer${typeof d.errorType === 'string' ? ` (${d.errorType.slice(0, 60)})` : ''}.`));
+        else if (e.type === 'session.error' && !e.agentId) finish(new ShownError(`Copilot could not answer${typeof d.errorType === 'string' ? ` (${d.errorType.slice(0, 60)})` : ''}.`));
       });
       const timeout = new Promise<never>((_, reject) => {
         timer = setTimeout(() => {
           timedOut = true;
-          reject(new Error('Copilot gave no answer in time.'));
+          reject(new ShownError('Copilot gave no answer in time.'));
         }, this.oneShotTimeoutMs);
       });
       await Promise.race([session.send({ prompt }).then(() => done), timeout]);
-      if (!text) throw new Error('Copilot gave no answer.');
+      if (!text) throw new ShownError('Copilot gave no answer.');
       return { text, ...(nano > 0 ? { nanoAiu: nano } : {}) };
     } finally {
       clearTimeout(timer);
@@ -2098,9 +2241,9 @@ export class CopilotAdapter implements AgentAdapter {
    * the caller keeps a Durbar-only name. The name is never logged.
    */
   async renameSession(sessionId: string, name: string): Promise<void> {
-    if (!sessionIdOk(this.id, sessionId)) throw new Error('That is not a session id.');
+    if (!sessionIdOk(this.id, sessionId)) throw new ShownError('That is not a session id.');
     const bad = copilotNameError(name);
-    if (bad) throw new Error(bad);
+    if (bad) throw new ShownError(bad);
     await this.refreshing?.catch(() => undefined);
     // one lock per session id: a start or resume of the same session waits for a rename in flight, and the other way round
     return this.withSessionLock(sessionId, async () => {
@@ -2115,7 +2258,7 @@ export class CopilotAdapter implements AgentAdapter {
       const client = await this.getClient();
       const meta = await client.getSessionMetadata(sessionId).catch(() => undefined);
       const dir = meta?.context?.workingDirectory;
-      if (!dir) throw new Error('Copilot has no folder stored for that session.');
+      if (!dir) throw new ShownError('Copilot has no folder stored for that session.');
       const session = await client.resumeSession(sessionId, renameResumeConfig(dir) as unknown as ResumeSessionConfig);
       try {
         await session.rpc.name.set({ name });
@@ -2192,7 +2335,7 @@ export class CopilotAdapter implements AgentAdapter {
 
   async setCap(sessionId: string, credits: number | null): Promise<void> {
     const live = this.mustGet(sessionId);
-    if (credits !== null && !(credits > 0 && Number.isFinite(credits))) throw new Error('Invalid credit cap.');
+    if (credits !== null && !(credits > 0 && Number.isFinite(credits))) throw new ShownError('Invalid credit cap.');
     // spec 099 FR-022: during a run this changes the session's own cap; only a lower value applies now, and nothing lifts the Autopilot cap
     const held = live.auto?.running ? live.auto.settings?.cap : undefined;
     if (held !== undefined) {
@@ -2288,7 +2431,7 @@ export class CopilotAdapter implements AgentAdapter {
     }
     // spec 052 FR-234: a request the raise would not lift: the card stays open and the runtime's turn keeps waiting
     const raisedTo = action.kind === 'add' && typeof live.capNow === 'number' ? live.capNow + action.credits : action.kind === 'set' ? action.credits : null;
-    if (raisedTo !== null && raisedTo <= usedCredits(live)) throw new Error(copilotRaiseTooLow(usedCredits(live)));
+    if (raisedTo !== null && raisedTo <= usedCredits(live)) throw new ShownError(copilotRaiseTooLow(usedCredits(live)));
     const response =
       action.kind === 'add' ? { action: 'add' as const, additionalAiCredits: action.credits }
       : action.kind === 'set' ? { action: 'set' as const, maxAiCredits: action.credits }
@@ -2355,7 +2498,7 @@ export class CopilotAdapter implements AgentAdapter {
       while (live.lateCalls?.size && !stale()) {
         const left = end - Date.now();
         const landed = left > 0 && (await this.capped(Promise.all([...live.lateCalls]).then(() => true), left));
-        if (!landed && !stale()) throw new Error(COPILOT_STOP_NO_ANSWER);
+        if (!landed && !stale()) throw new ShownError(COPILOT_STOP_NO_ANSWER);
       }
       if (!stale()) await this.turnEnded(live);
       return !stale();
@@ -2404,7 +2547,7 @@ export class CopilotAdapter implements AgentAdapter {
   /** Spec 052 FR-230: called under the session lock, before anything resumes this id. */
   private async waitLateClose(id: string | undefined): Promise<void> {
     const closing = id ? this.lateCloses.get(id) : undefined;
-    if (closing && !(await this.capped(closing.then(() => true), this.lateWaitMs))) throw new Error(COPILOT_CLOSE_NO_ANSWER);
+    if (closing && !(await this.capped(closing.then(() => true), this.lateWaitMs))) throw new ShownError(COPILOT_CLOSE_NO_ANSWER);
   }
 
   /** How long Stop, End session and Interrupt wait for each runtime call (cancel the pending limit, abort, disconnect) before going on (test hook: set it low). */
@@ -2429,7 +2572,7 @@ export class CopilotAdapter implements AgentAdapter {
    */
   async restartMcpServer(sessionId: string, name: string, opts: { auto?: boolean } = {}): Promise<void> {
     const live = this.sessions.get(sessionId);
-    if (!live) throw new Error('This session is not running. Send a message to start it.');
+    if (!live) throw new ShownError('This session is not running. Send a message to start it.');
     const mcp = live.session.rpc.mcp as unknown as { restartServer?: (p: { serverName: string }) => Promise<void>; enable(p: { serverName: string }): Promise<void>; disable(p: { serverName: string }): Promise<void> };
     if (opts.auto === true) return this.autoReconnect(sessionId, live, name);
     if (typeof mcp.restartServer === 'function') {
@@ -2440,7 +2583,7 @@ export class CopilotAdapter implements AgentAdapter {
         // SDK 1.0.22-1.0.26 always has the generated method (`dist/generated/rpc.js`): an older runtime answers that it does not know it
         // (JSON-RPC -32601, as the SDK's own `connect` check reads it). Only then fall back; any other error is the restart's own.
         // real 2026-10-21: a failed restart reads "Request session.mcp.restartServer failed with message: <the server's reason>"
-        if (!isMethodNotFound(err)) throw new Error(sdkErrorText(err));
+        if (!isMethodNotFound(err)) throw new ShownError(sdkErrorText(err));
       }
     }
     await mcp.disable({ serverName: name });
@@ -2458,17 +2601,17 @@ export class CopilotAdapter implements AgentAdapter {
    */
   private async autoReconnect(sessionId: string, live: { session: { rpc: { mcp: unknown } } }, name: string): Promise<void> {
     const mcp = live.session.rpc.mcp as { restartServer?: (p: { serverName: string }) => Promise<void>; list?: () => Promise<{ servers?: unknown }> };
-    if (typeof mcp.restartServer !== 'function') throw new Error('This Copilot version cannot reconnect one MCP server by itself.');
+    if (typeof mcp.restartServer !== 'function') throw new ShownError('This Copilot version cannot reconnect one MCP server by itself.');
     let failure: unknown;
     try {
       await mcp.restartServer({ serverName: name });
     } catch (err) {
-      if (isMethodNotFound(err)) throw new Error('This Copilot version cannot reconnect one MCP server by itself.');
+      if (isMethodNotFound(err)) throw new ShownError('This Copilot version cannot reconnect one MCP server by itself.');
       failure = err;
     }
     await new Promise<void>((r) => setTimeout(r, this.autoReadDelayMs));
     if (this.sessions.get(sessionId) !== live || typeof mcp.list !== 'function') {
-      if (failure !== undefined) throw new Error(sdkErrorText(failure));
+      if (failure !== undefined) throw new ShownError(sdkErrorText(failure));
       return;
     }
     try {
@@ -2477,7 +2620,7 @@ export class CopilotAdapter implements AgentAdapter {
     } catch {
       /* the earlier report stays; main reads what the session last said */
     }
-    if (failure !== undefined) throw new Error(sdkErrorText(failure));
+    if (failure !== undefined) throw new ShownError(sdkErrorText(failure));
   }
 
   /**
@@ -2492,19 +2635,19 @@ export class CopilotAdapter implements AgentAdapter {
    */
   async startMcpSignIn(sessionId: string, name: string, opts: { again?: boolean } = {}): Promise<McpSignInResult> {
     const live = this.sessions.get(sessionId);
-    if (!live) throw new Error('This session is not running. Send a message to start it, then sign in.');
+    if (!live) throw new ShownError('This session is not running. Send a message to start it, then sign in.');
     const oauth = (live.session.rpc.mcp as unknown as { oauth?: { login?: (p: { serverName: string; clientName: string; callbackSuccessMessage: string; forceReauth?: boolean }) => Promise<{ authorizationUrl?: unknown }> } }).oauth;
-    if (!oauth || typeof oauth.login !== 'function') throw new Error('This Copilot version cannot start a sign-in from Agent Durbar.');
+    if (!oauth || typeof oauth.login !== 'function') throw new ShownError('This Copilot version cannot start a sign-in from Agent Durbar.');
     let r: { authorizationUrl?: unknown } | undefined;
     try {
       r = await oauth.login({ serverName: name, clientName: 'Agent Durbar', callbackSuccessMessage: 'You can close this tab and go back to Agent Durbar.', ...(opts.again === true ? { forceReauth: true } : {}) });
     } catch (err) {
-      if (isMethodNotFound(err)) throw new Error('This Copilot version cannot start a sign-in from Agent Durbar.');
-      throw new Error(sdkErrorText(err));
+      if (isMethodNotFound(err)) throw new ShownError('This Copilot version cannot start a sign-in from Agent Durbar.');
+      throw new ShownError(sdkErrorText(err));
     }
     const url = r?.authorizationUrl;
     if (url === undefined || url === null || url === '') return { kind: 'connected' };
-    if (typeof url !== 'string') throw new Error('Copilot sent a sign-in page that Agent Durbar cannot read.');
+    if (typeof url !== 'string') throw new ShownError('Copilot sent a sign-in page that Agent Durbar cannot read.');
     return { kind: 'browser', url };
   }
 
@@ -2542,19 +2685,19 @@ export class CopilotAdapter implements AgentAdapter {
   /** Spec 069 FR-031: a live `tools/list` through the runtime; it throws when the server is not connected. */
   async listMcpTools(sessionId: string, name: string): Promise<McpToolInfo[]> {
     const live = this.sessions.get(sessionId);
-    if (!live) throw new Error('This session is not running. Send a message to start it.');
+    if (!live) throw new ShownError('This session is not running. Send a message to start it.');
     const mcp = live.session.rpc.mcp as unknown as { listTools?: (p: { serverName: string }) => Promise<{ tools?: unknown }> };
-    if (typeof mcp.listTools !== 'function') throw new Error('This Copilot version cannot list a server\'s tools.');
+    if (typeof mcp.listTools !== 'function') throw new ShownError('This Copilot version cannot list a server\'s tools.');
     // Spec 058 FR-163 (issue #623, real macOS 2026-10-23): a tools/list for a server that is not connected makes the runtime try to
     // connect it again, and each attempt can read its sign-in from the keychain (one more macOS prompt). Only a connected server, or one
     // the runtime has not reported yet, is asked; a failed, needs-sign-in or pending one waits for the user's Restart or Sign in.
     const st = this.mappers.get(sessionId)?.mcpStatusOf(name);
-    if (st !== undefined && st !== 'connected') throw new Error(st === 'pending' ? MCP_STARTING : MCP_NOT_CONNECTED);
+    if (st !== undefined && st !== 'connected') throw new ShownError(st === 'pending' ? MCP_STARTING : MCP_NOT_CONNECTED);
     try {
       const r = await mcp.listTools({ serverName: name });
       return normMcpTools(r?.tools);
     } catch (err) {
-      throw new Error(sdkErrorText(err));
+      throw new ShownError(sdkErrorText(err));
     }
   }
 
@@ -2604,7 +2747,7 @@ export class CopilotAdapter implements AgentAdapter {
 
   private mustGet(sessionId: string): Live {
     const live = this.sessions.get(sessionId);
-    if (!live) throw new Error(`Unknown or stopped session: ${sessionId}`);
+    if (!live) throw new ShownError(`Unknown or stopped session: ${sessionId}`);
     return live;
   }
 

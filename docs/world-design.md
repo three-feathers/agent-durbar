@@ -49,6 +49,9 @@ Be specific without being a cliche: no tourist symbols, stereotypes, or copied l
 - **The seat can follow the state:** working at a table, relaxing on a lounger.
 - **Crews keep their own art style.** Never redraw a crew as realistic. Clothes are office-appropriate in the style of the set, loose rather than tight. Crew art needs its owner's approval per image.
 - Any character set must work in any world, so every set has the full pose list. Each world names a default set that suits it.
+- **One set is one palette and one pipeline** (spec 102 FR-391, FR-393, issue #2055): the old Retro people came from two pipelines, each person with its own palette, and did not read as one set. Snap every frame of every person to one shared palette (about 96 colours), cut, shrink and light them with one script, and generate a person's poses together on one sheet with the same reference, so the face and clothes stay the same person.
+- **Snap every shown size from the source; measure the speckle** (FR-391, FR-394, FR-403, owner 2026-11-23): never shrink pixel art in the browser, and never shrink one pixel-art size into another (a 288 frame shrunk to 144 read soft and noisy at 15 agents). Quantise the generated source once to the shared palette, then vote each size's pixels from it; alpha 0 or 255, one outline colour. Count orphan pixels per frame and hold a limit: speckle is a number, not a feeling.
+- **Heads must read at the smallest size** (FR-402): with 15 agents a person is 144 px tall, so a head of 0.17 of the figure is a 25 px smudge. Image models draw adult proportions even when asked for big heads: enlarge the head on the source before the snap (about 0.29 of the figure), and check faces at 144 px, not at 288.
 - **Helpers are kids of the world, not of the set** (owner, 2026-11-12, spec 097 FR-368..FR-371): one set of kid pictures per world (the Photo office's six clay-toy kids, visibly toys, fully dressed, never photorealistic), one still pose per state with a prop. A kid stands with its feet on the desk top's front edge, **one scale per kid** for every pose (its standing figure is 0.40 of the seated person), and every place is the widest pose of the widest kid, so a state change never moves a kid. Kids go only where the desk top is empty (1 to 4 agents); a busy desk keeps the head row with the kid's face.
 
 ## Space and layout
@@ -123,7 +126,7 @@ Spec 097 FR-178 and after hold the budgets. In short:
 
 ## Chrome around the room
 
-A world's chat, lift and cards take the world's look in CSS tokens (the arcade: square corners, 2 to 3 px edges, hard shadows, mono capitals, stepped motion), not new pictures. `test:momentsregistry` fails when one of the arcade's rules leaves the arcade's `world.css`. A surface no world has (a floor display on a ride, a building preview) is not a gap of one world (spec 102, 2026-11-19, #1892).
+A world's chat, lift and cards take the world's look in CSS tokens (the arcade: square corners, 2 to 3 px edges, hard shadows, mono capitals, stepped motion), not new pictures. `test:momentsregistry` fails when one of the arcade's rules leaves the arcade's `world.css`. The floor display and the All button's building preview are text and CSS in the page's tokens, the same in every world (spec 097 FR-483, FR-484, 2026-11-29, #1892); a drawn building per world is new art and waits for the owner's written yes.
 
 ## Review a world like this
 

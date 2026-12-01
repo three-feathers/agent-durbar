@@ -191,6 +191,140 @@
         "mac": 236.4,
         "ruben-server": 524.93
       }
+    },
+    {
+      "date": "2026-11-22",
+      "version": "v0.1.27",
+      "models": {
+        "claude-opus-5-5": 5071.35,
+        "claude-sonnet-5-5": 2088.52,
+        "claude-haiku-5-5": 6.07
+      },
+      "machines": {
+        "linux": 6404.61,
+        "mac": 236.4,
+        "ruben-server": 524.93
+      }
+    },
+    {
+      "date": "2026-11-23",
+      "version": "v0.1.28",
+      "models": {
+        "claude-opus-5-5": 5291.52,
+        "claude-sonnet-5-5": 2182.67,
+        "claude-haiku-5-5": 6.52,
+        "claude-fable-5-2": 38.83
+      },
+      "machines": {
+        "linux": 6758.21,
+        "mac": 236.4,
+        "ruben-server": 524.93
+      }
+    },
+    {
+      "date": "2026-11-24",
+      "version": "v0.1.29",
+      "models": {
+        "claude-opus-5-5": 5918.57,
+        "claude-sonnet-5-5": 2240.94,
+        "claude-haiku-5-5": 7.6,
+        "claude-fable-5-2": 490.71
+      },
+      "machines": {
+        "linux": 7896.49,
+        "mac": 236.4,
+        "ruben-server": 524.93
+      }
+    },
+    {
+      "date": "2026-11-25",
+      "version": "v0.1.30",
+      "models": {
+        "claude-opus-5-5": 6249.38,
+        "claude-sonnet-5-5": 2300.5,
+        "claude-haiku-5-5": 8.1,
+        "claude-fable-5-2": 490.71
+      },
+      "machines": {
+        "linux": 8287.36,
+        "mac": 236.4,
+        "ruben-server": 524.93
+      }
+    },
+    {
+      "date": "2026-11-26",
+      "version": "v0.1.31",
+      "models": {
+        "claude-opus-5-5": 6278.69,
+        "claude-sonnet-5-5": 2385.98,
+        "claude-haiku-5-5": 8.4,
+        "claude-fable-5-2": 490.71
+      },
+      "machines": {
+        "linux": 8402.45,
+        "mac": 236.4,
+        "ruben-server": 524.93
+      }
+    },
+    {
+      "date": "2026-11-27",
+      "version": "v0.1.32",
+      "models": {
+        "claude-opus-5-5": 6282.74,
+        "claude-sonnet-5-5": 2417.07,
+        "claude-haiku-5-5": 8.49,
+        "claude-fable-5-2": 490.71
+      },
+      "machines": {
+        "linux": 8437.68,
+        "mac": 236.4,
+        "ruben-server": 524.93
+      }
+    },
+    {
+      "date": "2026-11-29",
+      "version": "v0.1.33",
+      "models": {
+        "claude-opus-5-5": 6354.54,
+        "claude-sonnet-5-5": 2480.78,
+        "claude-haiku-5-5": 8.67,
+        "claude-fable-5-2": 490.71
+      },
+      "machines": {
+        "linux": 8573.37,
+        "mac": 236.4,
+        "ruben-server": 524.93
+      }
+    },
+    {
+      "date": "2026-11-30",
+      "version": "v0.1.34",
+      "models": {
+        "claude-opus-5-5": 6367.31,
+        "claude-sonnet-5-5": 2531.7,
+        "claude-haiku-5-5": 8.84,
+        "claude-fable-5-2": 490.71
+      },
+      "machines": {
+        "linux": 8637.23,
+        "mac": 236.4,
+        "ruben-server": 524.93
+      }
+    },
+    {
+      "date": "2026-12-01",
+      "version": "v0.1.35",
+      "models": {
+        "claude-opus-5-5": 6557.72,
+        "claude-sonnet-5-5": 2903.43,
+        "claude-haiku-5-5": 9.68,
+        "claude-fable-5-2": 490.71
+      },
+      "machines": {
+        "linux": 8698.14,
+        "mac": 236.4,
+        "ruben-server": 1027
+      }
     }
   ]
 }

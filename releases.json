@@ -1,0 +1,45 @@
+{
+  "schema": 1,
+  "versions": {
+    "0.1.35": {
+      "breaking": false,
+      "notes": "Daily release: MCP names such as constructor or toString work as ordinary names, more of Durbar's own files are saved safely against crashes, two Durbar instances no longer clash over an agent app's MCP settings, and the Real office and Retro lobby draw more smoothly and fit their names. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.34": {
+      "breaking": false,
+      "notes": "Daily release: the developer-only Claude SDK option keeps a folder's instructions and settings off the process command line, off switches in Settings are easier to see, and a short floor display and a building preview show where the lift went in every world. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.33": {
+      "breaking": false,
+      "notes": "Daily release: the permission broker counts a path it cannot fully resolve as outside the session folder, reads in a Windows folder given by its short name are no longer asked about in Read-only, and the rename pencil no longer flickers after a move. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.32": {
+      "breaking": false,
+      "notes": "Daily release: visitors at the Bank hold a letter instead of a coffee cup in seven worlds, and an Ask first option for Copilot's reviewer is built (shown only in the simulator until checked on real sessions). Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.31": {
+      "breaking": false,
+      "notes": "Daily release: Durbar now tells you once when a new version is out, with what is new, and dialogs fit the smallest window at 200% zoom. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.30": {
+      "breaking": false,
+      "notes": "Daily release: fixes and small improvements, including more secrets hidden in a chat's header and a Copy button that copies the command as the agent ran it. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.29": {
+      "breaking": false,
+      "notes": "Daily release: fixes and small improvements, including more secrets hidden on screen (written in a path or link). Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.28": {
+      "breaking": false,
+      "notes": "Daily release: no change in how Durbar works or where it keeps its data.",
+      "action": ""
+    }
+  }
+}

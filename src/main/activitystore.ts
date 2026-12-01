@@ -6,9 +6,11 @@
  * file path is injected.
  */
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { ACTIVITY_MAX_ROWS, appendCapped, sanitizeActivityRow } from '../shared/activity';
 import type { ActivityRow } from '../shared/activity';
+import { failText } from './ipcerror';
 
 const MAX_FILE = 8 * 1024 * 1024;
 
@@ -61,7 +63,7 @@ export class ActivityStore {
   }
 
   /** Add one row (time = now). Fields beyond the row's own are dropped; returns the stored row, or undefined when refused. */
-  record(row: Omit<ActivityRow, 't'> & Record<string, unknown>): ActivityRow | undefined {
+  record(row: Omit<ActivityRow, 't' | 'path'> & { path?: string } & Record<string, unknown>): ActivityRow | undefined {
     const clean = sanitizeActivityRow({ ...row, t: this.now().toISOString() }, this.env);
     if (!clean) return undefined;
     appendCapped(this.rows, clean, this.max);
@@ -93,13 +95,11 @@ export class ActivityStore {
     if (!this.dirty) return;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, rows: this.rows }), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, rows: this.rows })); // spec 060 FR-482
       this.dirty = false;
       this.lastError = undefined;
     } catch (err) {
-      this.lastError = err instanceof Error ? err.message.slice(0, 160) : 'write failed';
+      this.lastError = failText(err, 'activity store', 'write failed').slice(0, 160);
     }
   }
 }

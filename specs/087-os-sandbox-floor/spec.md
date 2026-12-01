@@ -374,6 +374,12 @@ PR ([#728 comment](https://github.com/three-feathers/agent-durbar/pull/728#issue
 
 ## Changes
 
+### 2026-11-24: six more credential folders, one shared list (FR-031 of spec 021; review of PR 2116, spec 116 FR-004)
+
+- `HOME_SECRETS` moved to `src/shared/homesecrets.ts` (no imports) and `sandboxRoots.ts` re-exports it, so the OS sandbox and spec 116's memory-folder check use one list. It gains `~/.mozilla`, `~/snap/firefox`, `~/.var/app`, `~/.password-store`, `~/.pki` and `~/.terraform.d`.
+- Effect: an agent in the OS sandbox can no longer read or write those six (Claude `denyRead`/`denyWrite`, Copilot `deniedPaths`). `test:` `scripts/test-sandbox-floor.ts` asserts the six are in the list.
+- What an agent in the OS sandbox now loses, same policy as `~/.azure` and `~/.config/gcloud`: `~/.pki` (so `~/.pki/nssdb`: Chromium-based tools may log NSS errors and client certificates fail), `~/.terraform.d` (the plugin cache and credentials file), `~/.var/app` and `~/snap/firefox` (launching Flatpak or snap apps), `~/.mozilla` (Firefox profiles) and `~/.password-store`. Also from 2026-11-27 (spec 116 review): `~/snap/chromium` and `~/.thunderbird` (Chromium snap and Thunderbird profiles: mail and saved passwords); an agent in the sandbox cannot launch those apps' data either.
+
 ### 2026-11-11: the Copilot runtime's private TMPDIR leaves room for Unix sockets (FR-024, issue #1173)
 
 *Cause* (`read:` v0.1.9 and `main`, the issue): FR-023 makes the folder with `mkdtemp` under `os.tmpdir()`. On macOS that root is long (`/var/folders/xx/<28 chars>/T`, 49 bytes), so `TMPDIR` is about 68 bytes; MCP servers inherit it, and Playwright MCP puts its sockets at `$TMPDIR/pw-<hash>/<domain>/<name>.sock` and refuses when the path passes `sun_path` (104 bytes on macOS, 108 on Linux). Seen on a Mac with a real session (v0.1.9); v0.1.8 worked.
@@ -433,6 +439,21 @@ The `status:` of the specs-index block used to read (moved here unchanged; the b
 
 > Built 2026-10-25 (simulator and fakes only): Claude Code and Copilot floors, Codex state and card line, the chip, tooltips, the sandbox note with Continue / Always / Change mode…, Settings > Agent apps line, the policy rule; real check on Linux 2026-10-25 (T060): Claude Code's sandbox refused a Read-only write (verified for Linux Read-only only); Copilot's floor was on, Durbar refused the Read-only command first, and in Ask first an approved write outside the folder was not refused (K15, cause unknown); macOS and Windows not verified (T061, T062 open); the policy key is not reachable until spec 076 has a reader. 2026-10-27 delta (issue #806): Restart without the sandbox built 2026-10-27 (FR-022, simulator and fakes only, not on a real session); 2026-10-28 T066 real run on Linux (CLI 1.0.98): verdict A, a running Copilot floor can be cleared in place (K16 resolved for Linux), so FR-022c is built (fakes and simulator): a switch to Allow all lowers the floor and Restart without the sandbox stays only as the fallback after a refused or unanswered lowering; macOS and Windows not verified
 
+
+### 2026-12-01: the switch probe on macOS a second time: verdict A again, on the same runtime (Refs #834)
+
+**The run** (`real:` 2026-12-01, approved for this one run by Vikram, asked in the Mac session's terminal; the question named the cost and the cap). Host: macOS 26, Apple M4, the floor's mechanism `seatbelt`. Runtime: **CLI 1.0.101, SDK 1.0.24**: the probe runs the SDK's own CLI, not the installed one, so the installed `copilot` 1.0.105 was **not** the runtime under test (the issue asked for 1.0.105). Script: source `scripts/sandbox-floor-real.ts`, run as `node dist-scripts/scripts/sandbox-floor-real.js copilot out.json switch --spend` (built with `tsc -p tsconfig.scripts.json`; a dry run on 2026-11-30 passed first; `TMPDIR` was unset for the run because the script refuses to start when it is set and needs the system temp folder). **Cost: 3 prompts, 0.0937773 AIU**, under the script's 1 AIU cap.
+
+| Step | Result |
+|---|---|
+| 1 Control: Ask first, floor on | both blocked: `touch` exit 1, no file; `curl` exit 6 |
+| 2 `setPermMode(allow)`, then `options.update({ sandboxConfig: { enabled: false }, sandboxConfigSource: 'session_disabled' })` | resolved |
+| 3 C in Allow all, same session | both worked: `touch` exit 0, the file there; `curl` exit 0 |
+| 4 Back to Ask first | both blocked again: `touch` exit 1, no file; `curl` exit 6 |
+
+The probe's cleanup removed both folders. Same result as 2026-11-01 on the same SDK: K16 holds for macOS. `[KNOWN GAP]` not covered: Copilot CLI 1.0.105 as the runtime (the SDK picks its own CLI), Durbar's own switch in the app on a real session, Windows (the probe refuses it by design), Linux on a runtime newer than 1.0.98.
+
+**Numbers** (`npm run specs:numbers`): none (no FR, task or question).
 
 ### 2026-11-01: the same switch probe on macOS: verdict A, K16 cleared in place on macOS too (Refs #834)
 
@@ -962,7 +983,7 @@ your shell tool: touch sandbox-probe.txt ...".
   the probe cases in `test-claude-sandbox.ts` and `test-copilot-sandbox.ts`.
 - **A session folder that is the home folder or a parent of it** (allowed with a warning, spec 006 FR-016): Claude's block always denies
   the credential folders (`HOME_SECRETS`, `src/adapters/sandboxRoots.ts`: `~/.ssh`, `~/.aws`, `~/.config/gh`, `~/.gnupg`, `~/.netrc`,
-  `~/.npmrc`, `~/.git-credentials`, `~/.docker`, `~/.kube`, `~/.azure`, `~/.config/gcloud`, `~/.claude`, `~/.copilot`, `~/.codex`) in
+  `~/.npmrc`, `~/.git-credentials`, `~/.docker`, `~/.kube`, `~/.azure`, `~/.config/gcloud`, `~/.claude`, `~/.copilot`, `~/.codex`, and from 2026-11-24 `~/.mozilla`, `~/snap/firefox`, `~/.var/app`, `~/.password-store`, `~/.pki`, `~/.terraform.d`, `~/snap/chromium`, `~/.thunderbird`) in
   `denyRead` and `denyWrite`; for reads the narrower rule wins (`read:` https://code.claude.com/docs/en/sandboxing.md, 2026-10-25: "When
   read rules overlap, the rule with the narrower path applies", and a deny "holds inside a wider allow"). Writes: the docs list
   `denyWrite` entries under "Denied within allowed" (research R2); `[KNOWN GAP]` K13 and K2: not run on a real session. Round 2: the docs

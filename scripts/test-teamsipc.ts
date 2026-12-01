@@ -65,7 +65,7 @@ const TOKEN = 'ghp' + '_' + 'A1b2C3d4'.repeat(5); // 40 chars, built at run time
 const real: TeamFs = {
   openSync: (f, fl) => fs.openSync(f, fl), fstatSync: (fd) => fs.fstatSync(fd), readSync: (fd, b, o, l, p) => fs.readSync(fd, b, o, l, p), closeSync: (fd) => fs.closeSync(fd),
   mkdirSync: (d, o) => fs.mkdirSync(d, o), lstatSync: (p) => fs.lstatSync(p), writeFileSync: (f, d, o) => fs.writeFileSync(f, d, o),
-  renameSync: (a, b) => fs.renameSync(a, b), rmSync: (p, o) => fs.rmSync(p, o), readdirSync: (d) => fs.readdirSync(d),
+  renameSync: (a, b) => fs.renameSync(a, b), unlinkSync: (p) => fs.unlinkSync(p), readdirSync: (d) => fs.readdirSync(d),
   fsyncFile: (f) => { const fd = fs.openSync(f, 'r+'); try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); } },
 };
 const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-teamsipc-'));
@@ -475,7 +475,7 @@ section('handlersNeverThrow', () => {
     const boom = (): never => { throw new Error('secret ' + TOKEN); };
     const throwing = { list: boom, put: boom, delete: boom, duplicate: boom, markMine: boom } as unknown as TeamsIpcOps;
     t.register({ getOps: () => throwing, getTeamOps: () => undefined });
-    eq([...handlers.keys()].sort(), ['teams:createPreview', 'teams:delete', 'teams:duplicate', 'teams:list', 'teams:markMine', 'teams:previewRow', 'teams:put'], 'the seven channels');
+    eq([...handlers.keys()].sort(), ['teams:create', 'teams:createPreview', 'teams:delete', 'teams:duplicate', 'teams:list', 'teams:markMine', 'teams:previewRow', 'teams:put'], 'the eight channels');
     const frame = { url: require('url').pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'index.html')).href };
     const sender = { mainFrame: frame };
     const good = { senderFrame: frame, sender };
