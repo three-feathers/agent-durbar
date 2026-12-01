@@ -219,6 +219,43 @@ const sections: Record<string, (a: Api) => void> = {
     const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'ipc', 'floors.ts'), 'utf8');
     ok(wired(src), 'floors:delete drops the rules after a successful delete');
   },
+  // review of slice A: a folder store that failed to read its file knows the ground floor only; that must never delete the rules of the other floors
+  folderLoad: (a) => {
+    const os = require('os') as typeof import('os');
+    const { FolderStore } = require('../src/main/folders') as typeof import('../src/main/folders');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-rules-fl-'));
+    try {
+      const folders = path.join(dir, 'durbar-folders.json'), rules = path.join(dir, 'durbar-rules.json');
+      const seed = new FolderStore(folders); seed.load();
+      const made = seed.createFloor('Client A');
+      const id = made.doc.floors.find((f) => f.id !== GROUND)!.id;
+      const rs0 = new a.RulesStore(rules, { isFloor: (x) => x === GROUND || x === id });
+      ok(rs0.put(id, 'Client A rules').ok && rs0.put('general', 'General').ok, 'setup: rules on a real floor');
+      const before = fs.readFileSync(rules);
+      const attempt = (setup: () => void, want: 'read' | 'missing' | 'failed'): InstanceType<Api['RulesStore']> => {
+        setup();
+        const fsr = new FolderStore(folders); fsr.load();
+        ok(fsr.lastLoad === want, `FolderStore.load reports ${want}`);
+        const rs = new a.RulesStore(rules, { isFloor: (x) => fsr.floors().floors.some((f) => f.id === x) });
+        a.dropOrphansAfterLoad(fsr.lastLoad, rs);
+        return rs;
+      };
+      const good = fs.readFileSync(folders);
+      let rs = attempt(() => {}, 'read');
+      ok(rs.text(id) === 'Client A rules' && fs.readFileSync(rules).equals(before), 'the folders file was read and the floor exists: rules kept, file untouched');
+      rs = attempt(() => fs.writeFileSync(folders, '{"floors": [damaged'), 'failed');
+      ok(fs.readFileSync(rules).equals(before) && rs.text(id) === 'Client A rules', 'a damaged folders file keeps every floor\'s rules on disk, byte for byte');
+      rs = attempt(() => { fs.rmSync(folders); fs.mkdirSync(folders); }, 'failed');
+      ok(fs.readFileSync(rules).equals(before), 'a folders file that cannot be read (a folder in its place, as a lock would) keeps the rules on disk');
+      rs = attempt(() => { fs.rmSync(folders, { recursive: true }); }, 'missing');
+      ok(fs.readFileSync(rules).equals(before), 'a missing folders file does not drop rules either');
+      attempt(() => fs.writeFileSync(folders, good), 'read');
+      const gone = new FolderStore(folders); gone.load(); gone.deleteFloor(id);
+      rs = attempt(() => {}, 'read');
+      ok(rs.text(id) === '' && !fs.readFileSync(rules, 'utf8').includes('Client A rules') && rs.text('general') === 'General', 'a floor that is really gone (the file was read) loses its rules');
+      ok(rs.get().dropped === 1, 'and the drop is counted');
+    } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  },
 };
 /** `floors:delete` calls `dropFloor` only after `deleteFloor`, and only when it succeeded */
 export const wired = (src: string): boolean => {
@@ -277,6 +314,8 @@ const mutants: { name: string; store?: Edit[]; rules?: Edit[]; breaks: string }[
   { name: 'an entry holding a token kept at load', rules: [['if (!c.ok || c.changed)', 'if (!c.ok)']], breaks: 'loadMask' },
   { name: 'rules kept after the delete', store: [['if (!this.commit(this.without(floor)))', 'if (!this.commit(this.held))']], breaks: 'dropFloor' },
   { name: 'a failed delete write reported as done (rules lost in memory only)', store: [['if (!this.commit(this.without(floor)))', 'if (this.commit(this.without(floor)) && false)']], breaks: 'dropFloor' },
+  { name: 'dropOrphans runs after a failed folders read too', store: [["load === 'read' && rules", "load !== 'missing' && rules"]], breaks: 'folderLoad' },
+  { name: 'dropOrphans runs whenever a load happened (missing too)', store: [["load === 'read' && rules", 'load !== undefined && rules']], breaks: 'folderLoad' },
   { name: 'the unmasked text stored (the held save skipped)', store: [['if (c.changed)', 'if (false)']], breaks: 'mask' },
 ];
 let killed = 0;

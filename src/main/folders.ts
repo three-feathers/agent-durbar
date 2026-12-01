@@ -421,6 +421,8 @@ export class FolderStore {
   private floorsDoc: FloorsDoc = floorOps.defaultFloors();
   /** Spec 116 T008: runs after the saved list gained or lost a folder (main: `memoryOps.recheck()`); never throws into the caller. */
   onListChange: (() => void) | undefined;
+  /** How the last `load()` went (spec 114 review): `read` = the file was read and parsed; `missing` = no file (a fresh install); `failed` = a read or parse error, so the floors are the ground floor only and say nothing about the person's floors. */
+  lastLoad: 'read' | 'missing' | 'failed' | undefined;
   constructor(private readonly file: string) {}
   private listChanged(): void { try { this.onListChange?.(); } catch { /* the change already happened */ } }
 
@@ -432,7 +434,12 @@ export class FolderStore {
       this.floorsDoc = parseSavedFloors(text);
       legacy = hasLegacyClosed(text);
       this.orderDoc = parseSavedOrder(text);
-    } catch {
+      // the parsers above are tolerant (a damaged file gives no folders and the ground floor): text that is not a JSON object is a failed read
+      let whole = false;
+      try { const j: unknown = JSON.parse(text); whole = typeof j === 'object' && j !== null && !Array.isArray(j); } catch { /* damaged */ }
+      this.lastLoad = whole ? 'read' : 'failed';
+    } catch (e) {
+      this.lastLoad = (e as { code?: unknown } | null)?.code === 'ENOENT' ? 'missing' : 'failed';
       this.folders = [];
       this.orderDoc = emptyOrder();
       this.floorsDoc = floorOps.defaultFloors();

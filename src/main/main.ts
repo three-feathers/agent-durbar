@@ -52,7 +52,7 @@ import { TeamsIpcOps } from './teamsipc';
 import { TeamOps, pathExists, resolveTargetFrom } from './teamops';
 import type { LazyMemberSpec } from './teamops';
 import { TeamTemplateStore } from './teamstore';
-import { RulesStore } from './rulesstore';
+import { RulesStore, dropOrphansAfterLoad } from './rulesstore';
 import { register as registerRulesIpc } from './ipc/rules';
 import { NotesOps, notesConfirmText } from './notesops';
 import { NotesStore } from './notesstore';
@@ -615,7 +615,7 @@ function addLazyMember(spec: LazyMemberSpec): AgentInfo {
 function restoreFolders(): void {
   if (!folderStore) return;
   const saved = folderStore.load();
-  rulesStore?.dropOrphans(); // spec 114 T003: the floors are read now, so rules of a floor that is gone can be dropped and counted
+  dropOrphansAfterLoad(folderStore.lastLoad, rulesStore); // spec 114 T003: only when the floors were really read (a failed read knows the ground floor only)
   for (const { folder: f, adapterId } of restorable(saved, (i) => registry.has(i), (m) => console.warn(redact(m)))) {
     try {
       if (!fs.existsSync(f.workspace)) continue; // e.g. an unplugged drive: stays saved, just not shown

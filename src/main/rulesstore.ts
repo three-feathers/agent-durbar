@@ -221,3 +221,12 @@ export class RulesStore {
     }
   }
 }
+
+/**
+ * Spec 114 (review of slice A): rules of a floor that is gone are dropped only when the folder store really READ its file. After a read or parse error
+ * (a damaged file, a Windows lock, an antivirus) it knows the ground floor only, and a drop would delete the rules of every other floor for good; a fresh
+ * install has no rules to drop. Returns how many were dropped.
+ */
+export function dropOrphansAfterLoad(load: 'read' | 'missing' | 'failed' | undefined, rules: Pick<RulesStore, 'dropOrphans'> | undefined): number {
+  return load === 'read' && rules ? rules.dropOrphans() : 0;
+}
