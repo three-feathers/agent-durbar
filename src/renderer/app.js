@@ -3244,6 +3244,7 @@ function openPanel(id,focus){
     <div class="grants" id="grants" aria-label="Permissions allowed for this session" hidden></div></div>
    ${BP.available(a)?BP.tabsHTML():''}<!-- spec 080 T015 FR-002: Chat | Browser -->
    <div class="prev" id="prev" role="region" aria-label="Previous sessions" hidden>${a.live&&!a.parent?`<div class="prev-bar"><button class="prev-toggle" id="prevBtn" type="button" data-pv="toggle" aria-expanded="false" aria-controls="prevPanel" aria-keyshortcuts="${esc(ariaKeys(PREV_KEYS))}">${ICON('chev')}<span class="prev-l">Previous sessions</span><span class="prev-c" hidden></span><span class="prev-sub"></span></button></div><div class="prev-panel" id="prevPanel" hidden></div>`:''}</div>
+   <div class="subpin" id="subPin" role="region" aria-label="Sub-agents" data-surface="sub-pin" hidden></div><!-- spec 005 FR-504: the helpers of this session, pinned above the log -->
    <div id="chat" role="log" aria-live="off" aria-label="Chat with ${esc(nameShown(a))}" tabindex="0"></div>
    ${notesOn(a)?notesDrawerHTML():''}<!-- spec 083 FR-020: the Notes drawer covers the chat log only -->
    ${BP.available(a)?BP.paneHTML():''}
@@ -3264,6 +3265,7 @@ function openPanel(id,focus){
   renderStrip(); const sl=$('stripList'); if(sl)sl.scrollTop=stripScroll;
   brainRailSync(); /* spec 106 T006: the right rail with the dock (behind the preview flag) */
   const chat=getChat(a); $('chat').appendChild(chat.el);
+  subPinPaint();
   updatePanelHeader(); renderGrants();
   const chatEl=$('chat'); chatEl.dataset.pin='1'; chatEl._lastTop=undefined; chatEl.scrollTop=1e6;
   let rs=0; const restick=()=>{if(ui.selected!==a.id){chatEl._rsBusy=0;return;} const un=rs===0&&cvUnmarkIfResized(chat.el); /* marks dropped at this frame (another width or layout): the end moved by what that laid out, not by the person */ if(!un&&chatEl.scrollHeight-chatEl.scrollTop-chatEl.clientHeight>400){chatEl._rsBusy=0;return;} chatEl.scrollTop=chatEl.scrollHeight; if(++rs<4)requestAnimationFrame(restick); else{chatEl._rsBusy=0;chatEl.onscroll();}}; chatEl._rsBusy=0; if(chat.el.childElementCount>4){chatEl._rsBusy=1;requestAnimationFrame(restick);} /* spec 083 FR-046: _rsBusy is on while the re-stick runs, so Open source reveals after it */ /* spec 005 FR-210: the messages at the end get their real height a frame after the first layout, so the end moves; follow it for 4 frames, then read the pin again; a chat of 4 or fewer messages has no skipped one and is left alone */
@@ -4516,6 +4518,8 @@ document.addEventListener('click',e=>{
     const done=()=>copiedLabel(cp);
     if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done,()=>toast('Could not copy.').classList.add('err'));else{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');done();}catch(_){toast('Could not copy.').classList.add('err');}ta.remove();}
     return;}
+  const sp=e.target.closest('.subpin-row');
+  if(sp){const par=ui.selected&&byId(ui.selected),card=par&&liveById(par.id+':'+sp.dataset.subpin);if(card)openPanel(card.id,false);return;} /* spec 005 FR-504 */
   const so=e.target.closest('.sub-open');
   if(so){const blk=so.closest('.subblk'),id=blk&&blk.dataset.sub,par=ui.selected&&byId(ui.selected),card=par&&liveById(par.id+':'+id);if(card)openPanel(card.id,false);return;}
   const pc=e.target.closest('[data-parentchat]');
@@ -6998,7 +7002,42 @@ function subPaintView(v){
   v.foot.textContent=subFoot(s);
   if(v.paint)v.paint();
 }
-function subPaint(s){s.views.forEach(subPaintView);}
+function subPaint(s){s.views.forEach(subPaintView);subPinPaint();}
+/* spec 005 FR-504 (issue 1143): the session's helpers in one panel just above the chat log, collapsed or expanded as one control. One row per
+   helper (name, task, Running / Done / Failed in words), a click opens its transcript; hidden with none; rows are kept and updated in place,
+   so a focused row stays focused while the status changes. Same masks as the block (helperMask, homeMask, safeExcerpt). */
+function subPinPaint(){
+  const el=document.getElementById('subPin');if(!el)return;
+  const a=ui.selected?byId(ui.selected):null;
+  const list=a&&a.live&&!a.parent&&a.subs?[...a.subs.values()].filter(s=>s.card):[];
+  if(!list.length){el.hidden=true;el._for=null;return;}
+  if(el._for!==a.id){
+    el._for=a.id;el._rows=new Map();
+    el.innerHTML='<button class="subpin-toggle" type="button" aria-controls="subPinList">'+ICON('chev')+'<span class="sub-ic">'+SUBIC+'</span><b class="subpin-sum"></b></button><ul class="subpin-list" id="subPinList" aria-label="Sub-agents of this chat"></ul>';
+    const tg=el.querySelector('.subpin-toggle');
+    tg.onclick=()=>{a.subPinOpen=a.subPinOpen===false;subPinPaint();};
+  }
+  const ul=el.querySelector('.subpin-list'),tg=el.querySelector('.subpin-toggle'),open=a.subPinOpen!==false;
+  tg.setAttribute('aria-expanded',String(open));ul.hidden=!open;
+  const n={running:0,done:0,failed:0};
+  for(const s of list){n[s.status]=(n[s.status]||0)+1;}
+  const sum='Sub-agents'+[['running','running'],['done','done'],['failed','failed']].filter(k=>n[k[0]]).map(k=>' · '+n[k[0]]+' '+k[1]).join('');
+  const sumEl=el.querySelector('.subpin-sum');if(sumEl.textContent!==sum)sumEl.textContent=sum;
+  const rows=el._rows,seen=new Set();let prev=null;
+  for(const s of list){
+    seen.add(s.id);let li=rows.get(s.id);
+    if(!li){li=document.createElement('li');li.innerHTML='<button class="subpin-row" type="button"><span class="sub-ic">'+SUBIC+'</span><b class="sub-name"></b><span class="sub-task"></span><span class="sub-st"></span></button>';li.dataset.sub=s.id;rows.set(s.id,li);}
+    const b=li.firstChild,nm=helperMask(s.name)||'Sub-agent',st=subStatusText(s);
+    const tk=s.status==='running'?safeExcerpt(homeMask(s.task||s.prompt),90):safeExcerpt(homeMask(s.result||s.lastFinal||s.error||s.task),110);
+    const set=(q,t)=>{const x=b.querySelector(q);if(x.textContent!==t)x.textContent=t;};
+    set('.sub-name',nm);set('.sub-task',tk);set('.sub-st',st);
+    li.className='subpin-item '+s.status;b.dataset.subpin=s.id;b.setAttribute('aria-label','Open '+nm+', '+st);b.title="Open this sub-agent's full activity (read-only)";
+    if(li.parentNode!==ul||(prev?prev.nextSibling!==li:ul.firstChild!==li))ul.insertBefore(li,prev?prev.nextSibling:ul.firstChild);
+    prev=li;
+  }
+  for(const [id,li] of rows)if(!seen.has(id)){li.remove();rows.delete(id);}
+  el.hidden=false;
+}
 function subBlock(s,T){
   const el=document.createElement('div');el.className='subblk running';el.dataset.sub=s.id;
   el.innerHTML=`<div class="sub-head"><button class="sub-toggle" type="button" aria-expanded="true">${ICON('chev')}<span class="sub-ic">${SUBIC}</span><b class="sub-name"></b><span class="sub-task"></span><span class="sub-st"></span></button><button class="sub-open" type="button" title="Open this sub-agent's full activity (read-only)">Open</button></div><div class="sub-in"></div>`;
@@ -7127,7 +7166,7 @@ function subRetireCheck(a){
   if(nd<=SUB_KEEP.done&&nf<=SUB_KEEP.failed)return 0; /* under both limits: nothing to plan (counts only) */
   const ids=SR.plan({subs:a.subs.values(),keep:SUB_KEEP,held:subHeld(a)});
   for(const id of ids)subRetire(a,a.subs.get(id));
-  if(ids.length)scheduleRender();
+  if(ids.length){scheduleRender();subPinPaint();}
   return ids.length;
 }
 /* One helper retired (FR-240): its card and own chat go (with the per-id state a removed agent's helpers lose), its record leaves the

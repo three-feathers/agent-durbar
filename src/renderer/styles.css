@@ -2368,3 +2368,18 @@ html[data-flat-look]:not([data-ui]):not([data-world]){
   --composer-pad:6px; --inbox-pad:4px;
 }
 html[data-flat-look]:not([data-ui]):not([data-world])[data-density="compact"] :is(#panel,#screen,.dlg,.dlg-ov,.more-menu,.mode-menu,#topMoreMenu){--h-ctl:24px; --h-chip:24px}
+
+/* spec 005 FR-504 (issue 1143): the sub-agents panel pinned above the chat log (every world: the chat is one component) */
+.subpin{flex:none;border-bottom:1px solid var(--line);background:var(--soft);padding:2px max(16px,calc((100% - 1240px)/2))}
+.subpin[hidden]{display:none}
+.subpin-toggle{display:flex;align-items:center;gap:8px;width:100%;padding:6px 4px;border:0;background:transparent;cursor:pointer;text-align:left;font-size:12px;color:var(--ink)}
+.subpin-toggle .chev{width:12px;height:12px;flex:none;transition:transform .2s}.subpin-toggle[aria-expanded="true"] .chev{transform:rotate(90deg)}
+.subpin-sum{font-weight:650}
+.subpin-list{list-style:none;margin:0 0 4px;padding:0;max-height:132px;overflow-y:auto;display:flex;flex-direction:column;gap:2px}
+.subpin-list[hidden]{display:none}
+.subpin-row{display:flex;align-items:center;gap:8px;width:100%;min-width:0;padding:5px 8px 5px 24px;border:0;border-radius:var(--r-md);background:transparent;cursor:pointer;text-align:left;font-size:12px;color:var(--ink)}
+.subpin-row:hover{background:var(--surface-2)}
+.subpin-item.running .sub-st::before{content:"";display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor;margin-right:5px;animation:dotp 1.4s infinite}
+.subpin-item.done .sub-st{color:var(--tone-ok-ink);background:var(--tone-ok-bg)}.subpin-item.failed .sub-st{color:var(--red-ink);background:var(--pb-error,#f6e2df)}
+@media (prefers-reduced-motion:reduce){.subpin-item.running .sub-st::before{animation:none}}
+html[data-motion-off] .subpin-item.running .sub-st::before{animation:none!important}
