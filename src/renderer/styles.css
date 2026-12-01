@@ -1610,6 +1610,8 @@ body.has-bridge .folder-ctl #foldersBtn{border-top-left-radius:0;border-bottom-l
 .inbox-row .ib-ans>.btn{flex:none}
 .inbox-row .ib-ans>.btn.session{flex:0 1 auto;min-width:0;display:block;line-height:26px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .inbox-empty{color:var(--muted);font-size:13px;max-width:60ch}
+/* spec 052 FR-471 (issue #2263): on a page as narrow as 320 px the answer buttons wrap under the context line, a long session label wraps in its button, and the wait label wraps instead of sticking out (normal widths keep FR-076's one line) */
+@media (max-width:480px){.inbox-dlg .inbox-row .ib-ans{flex-wrap:wrap}.inbox-dlg .inbox-row .ib-ans>.btn.session{flex:1 1 auto;display:block;height:auto;line-height:var(--t3-lh);min-height:28px;padding-top:var(--r-sm);padding-bottom:var(--r-sm);white-space:normal;overflow:visible;text-overflow:clip;text-align:left}.inbox-dlg .inbox-row .ib-wait{white-space:normal}}
 
 /* spec 052 FR-033: the inbox heading takes focus (a row, not a button) */
 .inbox-row .ib-h{margin:0;font-size:var(--t2-size);font-weight:400;border-radius:var(--r-sm)}
