@@ -274,6 +274,10 @@ Proposed defaults, 2026-11-10. Ruben's approval on #1306 covers the scope. **Q1,
 
 ## Changes
 
+### 2026-12-01: the text rules move to `instructiontext.ts`; the frame guard learns four pairs of words (spec 114 T002, FR-012)
+
+The text rules of FR-012 (`LIMITS` of the brief, `hiddenError`, `frameCheck`, `frameError`, `lineCount`, `tooLong`) moved unchanged from `src/shared/teamtemplate.ts` to `src/shared/instructiontext.ts`, so a floor or general rules text (spec 114) is judged by the same code; `teamtemplate.ts` imports them and re-exports `frameCheck`. `LIMITS.ownBrief` and `importedBrief` are now `TEXT_LIMITS.own` and `.imported` (the same numbers). This is the "new dated delta" the closed list of 2026-11-12 asks for: pass 1 of `frameCheck` also refuses the words "general rules", "floor rules", "memory note" and "updated rules" (any case, punctuation and look-alikes folded as for `role brief`) followed by a hex-like word of at least 8 characters, with fixtures in `test:instructiontext`. A brief that holds such a line is refused as before-style forged frames are. Nothing else changes; `test:teamtemplate` stays green.
+
 ### 2026-11-30: a file of Durbar's own folder is removed as a file, never as a folder (issue #2225, FR-494)
 
 `teamstore.ts` removed single files with `fs.rmSync(p, { force: true })` (the set-aside pruning and the atomic-write helper's temp cleanup). On Node 22 `rmSync` falls back to a recursive delete when a folder is swapped in at the path while the call runs (after its own check, before its delete) (a racer lost a folder's content in 5 to 6 of 30 rounds on Node 22, 0 of 30 under Electron 44, where an empty folder could still go). The same call sat in the stale-temp sweep of `schedules.ts` (which the team store reuses) and in five other stores of Durbar's own folder.
