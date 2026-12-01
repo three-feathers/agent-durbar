@@ -638,3 +638,23 @@ html[data-platform="darwin"]:not([data-fullscreen]) body.panel-open.screen-open 
 .su-rels:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
 .su-rel summary{cursor:pointer;font-size:var(--t4-size);font-weight:var(--t4-weight);padding:var(--s-1) 0}
 .su-notes{white-space:pre-wrap;overflow-wrap:anywhere;font-size:var(--t4-size);color:var(--ink-2);line-height:var(--t3-lh);margin:0 0 var(--s-1)}
+
+/* spec 114 T007 (FR-010, FR-011, FR-070): the rules editor (rules.js), a form inside the shared askDialog (size l), and Settings > General rules; tokens only, so every world keeps its own look */
+.rl-ed{display:flex;flex-direction:column;gap:var(--dlg-gap);min-width:0}
+.rl-ed>label{font-size:var(--t4-size)}
+.rl-ed .rl-text{width:100%;box-sizing:border-box;min-height:12em;max-height:46vh;font:var(--t4-size)/1.45 var(--font-mono);resize:vertical}
+.rl-ed .rl-text[aria-invalid="true"]{border-color:var(--tone-bad-line)}
+.rl-ed .dhint,.rl-ed .rl-count{font-size:var(--t4-size);color:var(--ink-2);margin:0}
+.rl-ed .rl-count.over{color:var(--tone-bad-ink);font-weight:650}
+.rl-ed .derr[hidden],.rl-ed .rl-masked[hidden]{display:none}
+.rl-ed .rl-masked{display:flex;flex-direction:column;align-items:flex-start;gap:var(--sec-gap);padding:var(--row-pad);border:1px solid var(--tone-warn-line);border-radius:var(--r-md);background:var(--tone-warn-faint)}
+.rl-ed .rl-maskpre,.rl-view{margin:0;max-width:100%;box-sizing:border-box;white-space:pre-wrap;overflow-wrap:anywhere;font:var(--t4-size)/1.45 var(--font-mono);color:var(--ink);overflow:auto}
+.rl-ed .rl-maskpre{max-height:12em;width:100%}
+.rl-ed #rlRemove{align-self:flex-start}
+.rl-view{max-height:12em;padding:var(--row-pad);border:1px solid var(--line);border-radius:var(--r-md);background:var(--surface)}
+.rl-view.empty{color:var(--ink-2);font-family:inherit}
+.rl-prev{display:flex;flex-direction:column;gap:var(--sec-gap);margin-top:var(--sec-gap)}
+.rl-prevh{margin:0;font-size:var(--t4-size);font-weight:650}
+.rl-prevfloor{font-size:var(--t4-size);color:var(--ink-2)}
+.rl-ed-ov .dlg{padding-bottom:0}
+.rl-ed-ov .dlg .dbtn{position:sticky;bottom:0;z-index:2;background:var(--surface);padding:var(--sec-gap) 0} /* the buttons stay in view while the text scrolls */
