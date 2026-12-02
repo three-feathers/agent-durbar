@@ -40,6 +40,7 @@ const MUTANTS: Record<string, Mut> = {
   // the strip done in a reader (the mark dropped, so main cannot take it back) or main's maskHistory not calling the check
   readerStripsAlone: { kind: 'js', mod: 'shared/memorynote', from: 'first: { kinds, text: t.slice(0, t.length - rest.length), marks } }', to: 'first: { kinds, text: t.slice(0, t.length - rest.length) } }', section: 'gate' },
   maskHistoryNoGate: { kind: 'src', file: 'src/main/main.ts', from: 'maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id))', to: 'maskMcpHistory(h, mcp.secretValuesFor(id))', section: 'wiring' },
+  dynamicAdaptersImport: { kind: 'src', file: 'src/main/firstmessage.ts', from: 'export { PART_ORDER };', to: "export { PART_ORDER };\nvoid import('../adapters/x');", section: 'wiring' },
   // the words
   orderSwapped: { kind: 'js', mod: 'shared/rulesframe', from: "exports.PART_ORDER = ['general', 'floor', 'memory', 'role'];", to: "exports.PART_ORDER = ['floor', 'general', 'memory', 'role'];", section: 'golden' },
   orderNotChecked: { kind: 'js', mod: 'shared/memorynote', from: 'if (here < rank || (here === rank && kind !== \'updated\'))', to: 'if (false)', section: 'split' },
@@ -334,6 +335,7 @@ section('wiring', () => {
     const t = source(f);
     const specs = [...t.matchAll(/(?:^|\n)\s*(?:import|export)\b[^;]*?from\s+'([^']+)'/g)].map((x) => x[1]);
     ok(specs.every((x) => !/adapters/.test(x)), f + ': imports nothing from src/adapters (' + specs.join(', ') + ')');
+    ok(!/\b(?:import|require)\s*\(\s*[^)]*adapters/.test(t), f + ': no dynamic import( or require( that names adapters');
     ok(!/require\(/.test(t), f + ': no require');
   }
   ok(!/copilot|claude|codex/i.test(source('src/shared/rulesframe.ts')), 'rulesframe.ts names no agent app');
