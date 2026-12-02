@@ -1,6 +1,6 @@
 {
   "name": "agent-durbar",
-  "version": "0.1.35",
+  "version": "0.1.36",
   "description": "Office-style command center to see, chat with and coordinate AI agents across harnesses (GitHub Copilot, Claude Code, OpenAI Codex), for anyone who works with agents.",
   "private": true,
   "desktopName": "agent-durbar.desktop",
@@ -234,6 +234,7 @@
     "test:prready": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-pr-ready.js",
     "test:questionparts": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-question-parts.js",
     "test:quota": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-quota.js",
+    "test:railfav": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-railfav.js",
     "test:railorder": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-railorder.js",
     "test:railsort": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-railsort.js",
     "test:realoffice-assets": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-realoffice-assets.js",
@@ -436,8 +437,8 @@
   },
   "overrides": {
     "zod": "4.6.6",
-    "minimatch@^9.0.3": "11.0.5",
-    "minimatch@^10.2.5": "11.0.5"
+    "minimatch@^9.0.3": "11.0.9",
+    "minimatch@^10.2.5": "11.0.9"
   },
   "homepage": "https://github.com/three-feathers/agent-durbar",
   "repository": {

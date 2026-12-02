@@ -80,3 +80,10 @@ src/main/main.ts       createRegistry(simGuardDescriptors([...PRODUCTION, ...off
 - `simguard.ts` `SIM_OPEN_CHANNELS` gains `app:version` (reads `app.getVersion()` only). `renderer.ts`: `bridge?.version().then(...).catch(() => {})`, so a refusal is never unhandled.
 - `ipcguard.ts`: the `warned` set becomes the record of refused channels, `simRefusedChannels()`; `main.ts` driver context `simRefused()`.
 - `check-sim-guard.js`: listen to the page's `console-message`, reload, wait for the 15 desks, then assert `simRefused()` is empty and no "Uncaught (in promise)" line was logged; mutation: take `app:version` off the open list and drop the `.catch`.
+
+### 2026-12-01: only simulated account data in the window (FR-506, FR-507, issue #2280)
+
+- No new guard in main: the audit in the spec found every path already closed (FR-022..FR-032). Reuses `check-sim-guard.js` (its `CALLS` list and the driver context's `simRefused()` and `childProcessAttempts()`), not a new driver.
+- `check-sim-guard.js`: after the plain-start assertions, open Settings, wait for the Copilot card's facts, limits and runtime line, compare them with constants copied from `sim.ts`, assert `simRefused()` and `childProcessAttempts()` are still empty, close Settings; add `harness:accounts`, `harness:quota`, `harness:copilotAuth` and `harness:updates` to `CALLS`.
+- `devhooks.ts` `simIgnoredWarning(env, isPackaged)` (pure, next to `devWarning`); `main.ts` prints it once after `devWarning`. Reuses `hooksEnabled`, so the opt-in rule stays in one place.
+- Constitution: III (safe by default) unchanged for users; a packaged run without `DURBAR_SIM` prints nothing. VI: no platform code.

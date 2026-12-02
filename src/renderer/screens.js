@@ -492,7 +492,7 @@
       const mineD=mineN>0&&window.DurbarCrew?window.DurbarCrew.idsFor('mine').length:0; /* how many can be drawn: with none, the theme's own figures are */
       if(mineN>=0)list.push({id:'mine',name:'My characters',sub:!mineN?'Make one first':!mineD?'Pictures cannot be read':mineN+(mineN===1?' character':' characters'),closed:!mineN});
       const tab=(list.find((c)=>c.id===cur)||list.find((c)=>!c.closed)).id; /* roving tabindex: the chosen radio is the one Tab stop (World row's pattern, FR-301) */
-      return list.map((c)=>`<li class="throw" role="presentation"><button class="thpick" type="button" role="radio" data-characters="${esc(c.id)}"${c.closed?' aria-disabled="true"':''} aria-checked="${c.id===cur}" tabindex="${c.id===tab?'0':'-1'}" aria-label="Characters ${esc(c.name)}: ${esc(c.sub)}"><span class="chsw" aria-hidden="true">${c.set?setPreview(c.set):X.charPreview?X.charPreview(c.id):''}</span><span class="thtx"><b title="${esc(c.name)}">${esc(c.name)}</b><small>${esc(c.sub)}</small></span></button></li>`).join('');
+      return list.map((c)=>`<li class="throw" role="presentation"><button class="thpick" type="button" role="radio" data-characters="${esc(c.id)}"${c.closed?' aria-disabled="true"':''} aria-checked="${c.id===cur}" tabindex="${c.id===tab?'0':'-1'}" aria-label="Characters ${esc(c.name)}: ${esc(c.sub)}"><span class="chsw" aria-hidden="true">${c.set?setPreview(c.set):X.charPreview?X.charPreview(c.id):''}</span><span class="thtx"><b title="${esc(c.name)}">${esc(c.name)}</b><small title="${esc(c.sub)}">${esc(c.sub)}</small></span></button></li>`).join('');
     };
     charsRefresh=()=>{const l=$('chList');if(l)l.innerHTML=charItems();};
     const charSec=window.THEME&&window.THEME.setCharacters&&X.applyCharacters?`<section class="scr-sec" aria-labelledby="chH"><h3 id="chH">Characters</h3>
@@ -547,7 +547,7 @@
     const pfSec=profilesOn()?`<section class="scr-sec" id="pfSec" aria-labelledby="pfH">${await profilesInner()}</section>`:'';
     const detailSec=`<section class="scr-sec" aria-labelledby="detH"><h3 id="detH">Display</h3>
         <p class="scr-note">How the office and the windows look and behave on this computer.</p>
-        ${X.density?densityRow():''}${X.liveAct&&X.liveAct.usable()?liveActRow():''}${X.shutters&&X.shutters.usable()?shuttersRow():''}</section>`;
+        ${X.density?densityRow():''}${X.liveAct&&X.liveAct.usable()?liveActRow():''}${X.shutters&&X.shutters.usable()?shuttersRow():''}${X.railManual?railManualRow():''}</section>`;
     const worldSec=worldSection();
     /* spec 074 FR-013 (issue 548): the navigator shortcut, recorded here, checked for clashes, kept for this window */
     const keySec=X.navKey?`<section class="scr-sec" aria-labelledby="keyH"><h3 id="keyH">Keyboard</h3>
@@ -854,6 +854,11 @@
   function shuttersRow(){
     const on=!!X.shutters.get();
     return `<div class="scr-row"><span class="scr-row-l" id="shL">Finished agents rest in the lounge</span>${sw(on,'Finished agents rest in the lounge: in a room where others still work, finished agents move to a couch, then to a nap bed','id="shutSw" aria-describedby="shN"')}<span class="scr-note small" id="shN">In a room where others still work, finished agents rest on a couch, and after 10 minutes on a nap bed, so the busy desks get the space.</span></div>`;
+  }
+  /* spec 005 FR-505 (issue 880): the chat list's own order inside folders, off by default, kept per window like Spacing */
+  function railManualRow(){
+    const on=!!X.railManual.get();
+    return `<div class="scr-row"><span class="scr-row-l" id="rmL">Keep my own order inside folders</span>${sw(on,'Keep my own order inside folders: in the chat list, Alt+Up and Alt+Down move the focused session inside its folder, and it keeps its place when its status changes','id="railManualSw" aria-describedby="rmN"')}<span class="scr-note small" id="rmN">In the chat list, Alt+Up and Alt+Down (Option on a Mac) move the focused session inside its folder, and it keeps its place when its status changes. Off: sessions that need you come first.</span></div>`;
   }
   /* spec 102 FR-300, FR-301 (owner, 2026-11-03; T266, first step): the World section, picture cards in one radio group. Plain is today's flat office
      (officeview flat); the other cards are Real office in that world (officeview real + the world), both kept where they always were. A world
@@ -1171,6 +1176,8 @@
     if(wb&&X.view&&X.view.world){pickWorld(wb);return;}
     const shs=e.target.closest('#shutSw');
     if(shs&&X.shutters){const on=!X.shutters.get();X.shutters.set(on);shs.classList.toggle('on',on);shs.setAttribute('aria-checked',on?'true':'false');return;}
+    const rms=e.target.closest('#railManualSw');
+    if(rms&&X.railManual){const on=!X.railManual.get();X.railManual.set(on);rms.classList.toggle('on',on);rms.setAttribute('aria-checked',on?'true':'false');return;}
     const bs=e.target.closest('#breakSw');
     if(bs&&X.bridge.setBreakResume){
       const want=bs.getAttribute('aria-checked')==='true'?'ask':'auto';

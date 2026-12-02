@@ -29,3 +29,8 @@
 - [x] T031 Review on #514 (rubenlupi), change 2: `simDetectorFor` (canned detection), no sign-in check, `sealChildProcess` under the simulator; `test:simguard` spies on `child_process`; `check:sim-guard` runs `addMany` with `adapterId` and checks zero child processes [FR-030]
 - [x] T032 Review on #514 (rubenlupi), question 2: `initSimGuard(SIMULATOR)` from `main.ts`, registration throws before it [FR-031]
 - [x] T033 Review on #514 (fjcabello, 23:45 UTC): `app:version` on `SIM_OPEN_CHANNELS` with its reason; `renderer.ts` catches the version call; `ipcguard.ts` `simRefusedChannels()` and the driver context's `simRefused()`; `check:sim-guard` asserts a plain simulator start refuses nothing and logs no unhandled rejection; remove the stale #505 agent note; spec 010 driver context lists `childProcessAttempts` [FR-032]
+
+## 2026-12-01: the simulator's window shows only simulated account data (issue #2280)
+
+- [x] T680 Spec delta: the audit table and FR-506; `check:sim-guard` opens Settings > Agent apps and asserts the Copilot card shows only the simulator's fixtures, nothing reached main, and the account, limits, Copilot sign-in and update channels are refused through the real preload API. [FR-506]
+- [x] T681 `devhooks.ts` `simIgnoredWarning`: `DURBAR_SIM` on a packaged build without `DURBAR_DEV=1` prints that the run is real; `main.ts` logs it at start; `test:devhooks`. [FR-507]

@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.36": {
+      "breaking": false,
+      "notes": "Daily release: sub-agents stay pinned above the chat, favourites and your own order in the chat list, tighter corners in the Real office, Needs you fits very narrow windows, and a build tooling dependency is updated. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
     "0.1.35": {
       "breaking": false,
       "notes": "Daily release: MCP names such as constructor or toString work as ordinary names, more of Durbar's own files are saved safely against crashes, two Durbar instances no longer clash over an agent app's MCP settings, and the Real office and Retro lobby draw more smoothly and fit their names. Nothing to do before or after you update; Durbar keeps its data where it did.",
