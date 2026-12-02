@@ -315,3 +315,7 @@ Spec 017 FR-029 (owner decision, no doors) removed the Office with cabins layout
 ## Changes 2026-11-02: removed page and tools (owner decision, PR #1054)
 
 `docs/feature-history.md` and the pictures only it linked (the m2..m8, 002 and 003 pictures that no driver writes) were removed on 2026-11-02 by owner decision; the old text above that cites them stays as written, and they are in git history at commit `1c75b5bee`. Pictures a driver still writes were kept.
+
+## Changes 2026-12-01: the delete confirmation names a floor's rules (spec 114 T005, T008)
+
+FR-004's confirmation gains one sentence, only when the floor has rules text (spec 114): "Its rules are deleted too." The floor's rules are deleted with the floor (`RulesStore.dropFloor`). **FR-015 stays true**: rules live in their own file (`durbar-rules.json`, spec 114 FR-006), never in the floors file. Each floor row also gains a *Rules…* control (spec 114 FR-011); the row layout of FR-007 is otherwise unchanged (checked at 1440x900 and 1280x800 in three worlds by `shots-114-floors`). `[IMPLEMENTED]` `sim:shots-114-floors`

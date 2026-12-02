@@ -1,0 +1,1 @@
+- **Pencil-ease check shows what a missing plate is painted** (spec 097): when the check cannot find a plate's marks in its end frame it now prints the painted pixel at the centre of the name, status and pencil boxes next to the colour it looks for. Test tooling only, nothing changes in the app.

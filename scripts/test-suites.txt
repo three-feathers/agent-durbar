@@ -143,6 +143,7 @@ test:rulestext
 test:rulesstore
 test:rulesipc
 test:rules-ui
+test:rules-words
 test:workflowconcurrency
 test:fastlane
 test:pathdirs

@@ -79,6 +79,8 @@ module.exports = async (ctx) => {
       assert.strictEqual(built.tag, 'NAV', `${tag}: a nav landmark`);
       assert.strictEqual(built.label, 'Settings sections', `${tag}: the landmark is named`);
       assert.deepStrictEqual(built.bs, built.hs.map((t) => (t.length > 40 ? t.slice(0, 39) + '…' : t)), `${tag}: one entry per heading on the page, in page order`);
+      // spec 114 T007 (FR-010): General rules is a heading and so an entry, just above Floors (the simulator has the floors section)
+      assert.ok(built.bs.indexOf('General rules') >= 0 && built.bs.indexOf('General rules') === built.bs.indexOf('Floors') - 1, `${tag}: the list names General rules just above Floors: ${JSON.stringify(built.bs)}`);
       assert.ok(built.bs.length >= 10, `${tag}: the page has many sections (${built.bs.length})`);
       assert.ok(Math.min(...built.sizes) >= 10.5, `${tag}: text at least 10.5px: ${Math.min(...built.sizes)}`);
 
