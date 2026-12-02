@@ -60,14 +60,14 @@ const MUTANTS: Record<string, Mut> = {
   unhideCleanedShown: { kind: 'src', file: 'src/renderer/memory.js', from: "&&u!==''&&u===raw?u:null;", to: "&&u!==''?u:null;", section: 'ui' },
   titleKeepsNote: { kind: 'js', mod: 'adapters/history', from: 'cleanTitle((0, memorynote_1.userMessageText)(m.summary))', to: 'cleanTitle(m.summary)', section: 'strip' },
   genericTitleStrips: { kind: 'js', mod: 'adapters/history', from: "const s = v.replace(TITLE_DROP_RE", to: "const s = (0, memorynote_1.userMessageText)(v).replace(TITLE_DROP_RE", section: 'strip' },
-  laterUserMessageKept: { kind: 'js', mod: 'adapters/history', from: 'const sp = (0, memorynote_1.splitMemoryNote)(text);', to: "const sp = items.some((x) => x.type === 'user') ? { text, note: false, cutShort: false } : (0, memorynote_1.splitMemoryNote)(text);", section: 'strip' },
-  claudeMessageKeepsNote: { kind: 'js', mod: 'adapters/claudeHistory', from: 'const sp = (0, memorynote_1.splitMemoryNote)(p);', to: 'const sp = { text: p, note: false, cutShort: false };', section: 'strip' },
+  laterUserMessageStripped: { kind: 'js', mod: 'adapters/history', from: "{ later: items.some((x) => x.type === 'user') }", to: '{ later: false }', section: 'strip' },
+  claudeMessageKeepsNote: { kind: 'js', mod: 'adapters/claudeHistory', from: 'const sp = (0, memorynote_1.splitMemoryNote)(p, ', to: 'const sp = { text: p, note: false, cutShort: false }; void (', section: 'strip' },
   claudeTitleKeepsNote: { kind: 'js', mod: 'adapters/claudeHistory', from: 'h.title = (0, memorynote_1.userMessageText)(typedPrompt(o));', to: 'h.title = typedPrompt(o);', section: 'strip' },
-  codexMessageKeepsNote: { kind: 'js', mod: 'adapters/codexHistory', from: 'const sp = (0, memorynote_1.splitMemoryNote)(text);', to: 'const sp = { text, note: false, cutShort: false };', section: 'strip' },
+  codexMessageKeepsNote: { kind: 'js', mod: 'adapters/codexHistory', from: 'const sp = (0, memorynote_1.splitMemoryNote)(text, ', to: 'const sp = { text, note: false, cutShort: false }; void (', section: 'strip' },
   codexTitleKeepsNote: { kind: 'js', mod: 'adapters/codexHistory', from: '(0, memorynote_1.userMessageText)(t.preview)', to: 't.preview', section: 'strip' },
-  cutShortBlanked: { kind: 'js', mod: 'shared/memorynote', from: 'return { text: t, note: false, cutShort: true };', to: "return { text: '', note: false, cutShort: true };", section: 'strip' },
+  cutShortBlanked: { kind: 'js', mod: 'shared/memorynote', from: 'return { text: t, note: false, cutShort };', to: "return { text: cutShort ? '' : t, note: false, cutShort };", section: 'strip' },
   chevronNotDecorative: { kind: 'src', file: 'src/renderer/memory.js', from: "chev.setAttribute('aria-hidden','true');", to: '', section: 'ui' },
-  stripNeedsSameNonce: { kind: 'js', mod: 'shared/memorynote', from: "t.indexOf('\\n' + close)", to: "t.search(/\\n\\[End of memory note [0-9a-f]+\\]/)", section: 'strip' },
+  stripNeedsSameNonce: { kind: 'js', mod: 'shared/memorynote', from: 'const i = t.indexOf(close, pos);', to: "const i = ((x) => (x < 0 ? -1 : pos + x))(t.slice(pos).search(/\\n\\[End of memory note [0-9a-f]+\\]/));", section: 'strip' },
   uiHtml: { kind: 'src', file: 'src/renderer/memory.js', from: 'pre.textContent=t;\n    d.appendChild', to: 'pre.innerHTML=t;\n    d.appendChild', section: 'ui' },
   uiHtmlSent: { kind: 'src', file: 'src/renderer/memory.js', from: 'pre.textContent=t;\n    body.appendChild', to: 'pre.innerHTML=t;\n    body.appendChild', section: 'ui' },
 };
@@ -447,7 +447,10 @@ section('strip', () => {
   const PRE = chain.firstMessageChain([{ id: 'memory', open: shared.noteOpen, body: shared.noteBody('/example.invalid/brain', 'README.md'), close: shared.noteClose }]).text;
   const full = PRE + '\n\nplease read the notes';
   const cut = PRE.slice(0, 120);
-  eq(shared.splitMemoryNote(full), { text: 'please read the notes', note: true, cutShort: false }, 'the frame comes off, the person text stays');
+  const bare = (r: { text: string; note: boolean; cutShort: boolean }): unknown => ({ text: r.text, note: r.note, cutShort: r.cutShort });
+  eq(bare(shared.splitMemoryNote(full)), { text: 'please read the notes', note: true, cutShort: false }, 'the frame comes off, the person text stays');
+  eq(shared.splitMemoryNote(full).first.kinds, ['memory'], 'the removed part is kept (spec 114 T010): its kind');
+  eq(shared.splitMemoryNote(full).first.text + 'please read the notes', full, 'and the removed text is exact: it and the person text are the original');
   eq(shared.splitMemoryNote('please read the notes'), { text: 'please read the notes', note: false, cutShort: false }, 'a text with no frame is returned as it is');
   eq(shared.splitMemoryNote(cut), { text: cut, note: false, cutShort: true }, 'a frame cut short is returned as stored, never blanked');
   const wrongClose = PRE.replace(/\[End of memory note [0-9a-f]+\]/, '[End of memory note ffffffffffffffff]') + '\n\nx';
@@ -463,30 +466,38 @@ section('strip', () => {
   ok(/Memory note/.test(hist.previousSessionsFor(meta(cut) as never, '/example.invalid/p')[0].title), 'copilot: a summary cut inside the frame is shown as stored (not blanked)');
   const ev = (text: string): unknown => ({ type: 'user.message', data: { content: text, source: 'user' } });
   const hh = hist.eventsToHistory([ev('hello'), ev(full), ev(full)]);
-  eq(hh.items.map((i: { text: string }) => i.text), ['hello', 'please read the notes', 'please read the notes'], 'copilot: a frame at the start of ANY user message is taken off');
-  eq(hh.items.map((i: { note?: boolean }) => i.note), [undefined, true, true], 'and marked');
+  eq(hh.items.map((i: { text: string }) => i.text), ['hello', full, full], 'copilot: a frame at the start of a LATER user message is the text of that message (a schedule prompt can start with one): nothing is taken off');
+  eq(hh.items.map((i: { note?: boolean }) => i.note), [undefined, undefined, undefined], 'and nothing is marked');
+  const h1 = hist.eventsToHistory([ev(full), ev(full)]);
+  eq(h1.items.map((i: { text: string }) => i.text), ['please read the notes', full], 'copilot: the FIRST user message loses the frame, a later one keeps it');
+  eq(h1.items.map((i: { note?: boolean }) => i.note), [true, undefined], 'copilot: and only the first is marked');
   // Claude Code, through the real reader on a fixture session file
   const jl = (o: unknown): string => JSON.stringify(o);
   const user = (text: string): string => jl({ type: 'user', message: { role: 'user', content: text }, cwd: '/example.invalid/p', timestamp: '2026-11-28T10:00:00Z' });
   const asst = (text: string): string => jl({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, timestamp: '2026-11-28T10:00:05Z' });
   const cfile = [user('hello'), asst(full), user(full), asst('ok'), user(full)].join('\n');
   const ch = claude.claudeHistoryFromText(cfile);
-  eq(ch.items.map((i: { type: string; text?: string }) => [i.type, i.text]), [['user', 'hello'], ['output', full], ['user', 'please read the notes'], ['output', 'ok'], ['user', 'please read the notes']], 'claude: user messages lose the frame at any position; the agent text with a frame-looking line is untouched');
-  eq(ch.items.filter((i: { type: string }) => i.type === 'user').map((i: { note?: boolean }) => i.note), [undefined, true, true], 'claude: and the notes are marked');
+  eq(ch.items.map((i: { type: string; text?: string }) => [i.type, i.text]), [['user', 'hello'], ['output', full], ['user', full], ['output', 'ok'], ['user', full]], 'claude: only the first user message loses a frame; the agent text with a frame-looking line is untouched');
+  eq(ch.items.filter((i: { type: string }) => i.type === 'user').map((i: { note?: boolean }) => i.note), [undefined, undefined, undefined], 'claude: and nothing is marked');
+  const ch1 = claude.claudeHistoryFromText([user(full), asst('ok'), user(full)].join('\n'));
+  eq(ch1.items.filter((i: { type: string }) => i.type === 'user').map((i: { text: string; note?: boolean }) => [i.text, i.note]), [['please read the notes', true], [full, undefined]], 'claude: the first user message is stripped and marked, a later one is not');
   eq(claude.parseSessionHead(user(full)).title, 'please read the notes', 'claude: the session title is the person text');
   ok(/Memory note/.test(claude.parseSessionHead(user(cut)).title ?? ''), 'claude: a title the app cut inside the frame is shown as stored');
   // Codex, through the real reader on a fixture thread
   const um = (text: string): unknown => ({ type: 'userMessage', content: [{ type: 'text', text }] });
   const thread = { turns: [{ items: [um('hello'), { type: 'agentMessage', text: full }, um(full), um(full)] }] };
   const xh = codex.codexHistory(thread);
-  eq(xh.items.map((i: { type: string; text?: string }) => [i.type, i.text]), [['user', 'hello'], ['output', full], ['user', 'please read the notes'], ['user', 'please read the notes']], 'codex: user messages lose the frame at any position; agent text is untouched');
-  eq(xh.items.filter((i: { type: string }) => i.type === 'user').map((i: { note?: boolean }) => i.note), [undefined, true, true], 'codex: and the notes are marked');
+  eq(xh.items.map((i: { type: string; text?: string }) => [i.type, i.text]), [['user', 'hello'], ['output', full], ['user', full], ['user', full]], 'codex: only the first user message loses a frame; agent text is untouched');
+  eq(xh.items.filter((i: { type: string }) => i.type === 'user').map((i: { note?: boolean }) => i.note), [undefined, undefined, undefined], 'codex: and nothing is marked');
+  const xh1 = codex.codexHistory({ turns: [{ items: [um(full), um(full)] }] });
+  eq(xh1.items.map((i: { text: string; note?: boolean }) => [i.text, i.note]), [['please read the notes', true], [full, undefined]], 'codex: the first user message is stripped and marked, a later one is not');
   const list = (preview: string): unknown => [{ id: '019a0000-0000-7000-8000-000000000001', cwd: '/example.invalid/p', preview, updatedAt: 1 }];
   eq(codex.codexPreviousSessions(list(full), '/example.invalid/p')[0].title, 'please read the notes', 'codex: the thread preview is the person text');
   ok(/Memory note/.test(codex.codexPreviousSessions(list(cut), '/example.invalid/p')[0].title), 'codex: a preview cut inside the frame is shown as stored');
   const app = source('src/renderer/app.js');
   ok(app.includes("if(it.note&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineBare(document)"), 'a reloaded chat shows the plain Memory note sent line');
   ok(source('src/adapters/history.ts').includes('note?: true'), 'history items can say the note went');
+  ok(source('src/adapters/history.ts').includes('first?: FirstRemoved'), 'and carry what was taken off (spec 114 T010)');
 });
 
 // ---------- the send: slash expansion, prefix, never on typed commands ----------

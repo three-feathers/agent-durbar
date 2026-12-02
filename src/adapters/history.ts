@@ -7,6 +7,7 @@
 import * as path from 'path';
 import { isObj } from '../shared/guards';
 import { userMessageText, splitMemoryNote } from '../shared/memorynote';
+import type { FirstRemoved } from '../shared/memorynote';
 
 /** Spec 012 FR-183: longest tool name an agent event or a history tool item may carry; a longer one is left out (the event gate refuses it, `eventguard.ts`). */
 export const TOOL_NAME_MAX = 256;
@@ -116,7 +117,7 @@ export function previousSessionsFor(
 /* ------------------------------------------------------------------ history replay ------------------------------------------------------------------ */
 
 export type HistoryItem =
-  | { type: 'user'; text: string; attachments?: { name: string; kind: 'file' | 'image' }[]; ts?: number; /** the first message carried the memory note (spec 116 T009); `text` is the person's own */ note?: true }
+  | { type: 'user'; text: string; attachments?: { name: string; kind: 'file' | 'image' }[]; ts?: number; /** the first message carried the memory note (spec 116 T009); `text` is the person's own */ note?: true; /** the parts taken off the start (spec 114 T010, FR-051): the exact removed text; `marks` only until main's check */ first?: FirstRemoved }
   | { type: 'output'; text: string; ts?: number }
   | { type: 'tool'; callId: string; tool: string; label: string; output?: string; failed?: boolean; ts?: number };
 
@@ -181,8 +182,8 @@ export function eventsToHistory(events: readonly unknown[], limits: Partial<Hist
             })
           : [];
         if (!text && !atts.length) break;
-        const sp = splitMemoryNote(text); // spec 116 T009: a user message that starts with a complete note frame: the person's own text; the note shows as a line
-        items.push({ type: 'user', text: cut(sp.text, lim.maxTextChars), attachments: atts.length ? atts : undefined, ts: tsOf(raw), ...(sp.note ? { note: true as const } : {}) });
+        const sp = splitMemoryNote(text, { later: items.some((x) => x.type === 'user') }); // spec 116 T009, spec 114 T010 (FR-051): the session's FIRST user item loses the frames at its start (the person's own text; they show as a line), a later one only a whole Updated rules frame
+        items.push({ type: 'user', text: cut(sp.text, lim.maxTextChars), attachments: atts.length ? atts : undefined, ts: tsOf(raw), ...(sp.note ? { note: true as const } : {}), ...(sp.first ? { first: sp.first } : {}) });
         break;
       }
       case 'assistant.message': {

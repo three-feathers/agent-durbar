@@ -214,6 +214,7 @@ test:memoryfolder
 test:memoryremote
 test:memoryops
 test:memory-note
+test:firstchain
 test:memory-ui
 test:memoryroots
 test:railorder

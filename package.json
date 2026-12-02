@@ -181,6 +181,7 @@
     "test:mcpswitchpersist": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-switchpersist.js",
     "test:mcpwords": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcpwords.js",
     "test:memory-note": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-memory-note.js",
+    "test:firstchain": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-firstchain.js",
     "test:memory-ui": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-memory-ui.js",
     "test:memoryfolder": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-memoryfolder.js",
     "test:memoryops": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-memoryops.js",

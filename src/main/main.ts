@@ -44,6 +44,8 @@ import { register as registerTeamsIpc } from './ipc/teams';
 import { register as registerMemoryIpc } from './ipc/memory';
 import { defaultProfileEnv } from './profilefiles';
 import { MemoryNote, StartRoots } from './memorynote';
+import { gateFirstParts, noFirstSent } from './firstmessage';
+import type { FirstSentLookup } from './firstmessage';
 import { NoteSentStore, fingerprint } from './notesent';
 import { MemoryOps, OfficeMap, nodeMemoryCtx, collectOfficeFolders, cappedWorkspaceReader } from './memoryops';
 import { memoryGitRemote, memoryGitFlags } from './memorygit';
@@ -354,7 +356,9 @@ router.onEvent((e) => {
   if (st) a.sandbox = st;
   else delete a.sandbox;
 });
-const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(h, mcp.secretValuesFor(id)); // FR-067: resume replies skip outward()
+/** Spec 114 T014 replaces this with the store of `firstSent`; no record means a rules frame in a replayed message is the text it is. */
+const firstSentLookup: FirstSentLookup = noFirstSent;
+const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` says this session sent them; T014 wires the store, until then nothing matches and they stay visible // FR-067: resume replies skip outward()
 /** Open MCP elicitations (spec 012 FR-151): main checks each answer against the fields it was asked with. */
 const elicitTracker = createElicitTracker();
 router.onEvent((e) => elicitTracker.onEvent(e));
