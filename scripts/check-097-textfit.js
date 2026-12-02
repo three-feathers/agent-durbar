@@ -18,6 +18,7 @@
  * Page mutants (TEXTFIT_MUTANT=<name>, a style added to the loaded page: no file is patched, so no CRLF case; each must die at its own assert text, and the run fails loudly when the mutant
  * finds nothing to cut): `bank` squeezes the Bank's name to 40 px              -> "the Bank's name is whole, or not drawn" (#2229)
  *                         `tok`  squeezes every card's token count to 14 px     -> "a card's token count is whole, or not drawn" (#2229)
+ *                         `nowait` (photo, cave, retro) reads the lobby's chips as soon as the pictures load, with no wait for the visits (the case of #2291) -> "the lobby has its visitors' chips"
  * Source mutants (edit the file, `npm run build`, run, `git checkout -- <file>`; each must fail its assert):
  *   cutchild   in app.js nameCut() drop the two `.rn-h`/`.rn-t` lines          -> "a cut name hides its path" (Flat 1440x900)
  *   chipcut    in realoffice.js stagger() drop the `c.dataset.full` restore in the last-resort branch -> "name chips are whole"
@@ -62,9 +63,14 @@ module.exports = async (ctx) => {
     else {
       await H.load({ w, h, query: { officeview: 'real', ...wq }, ready: `!!document.querySelector('#stage .ro .ro-plate')&&document.getElementById('stage').dataset.d==='real'`, readyMs: 30000, settle: false });
       assert.ok(await H.until(`[...document.querySelectorAll('#stage .ro img')].every(i=>i.complete)`, 15000), `${tag}: the pictures load`);
-      await ctx.sleep(1200); /* the lobby's chips are placed after the pictures */
+      if (MUTANT !== 'nowait') {
+        /* (#2291) a simulator visit starts 600 ms after its call on the wall clock (places.js debounce), so a fixed wait read 5 of 8 chips on a slow macOS runner: wait for the settled lobby, then for its chips */
+        assert.ok(await H.until(`window.__durbarSimUi.visitsSettled()`, 15000), `${tag}: no visit about to start or end`);
+        await H.until(`document.querySelectorAll('#stage .ro .ro-chip').length>=8`, 15000); /* only a wait: the assert below names the count */
+        await ctx.sleep(1200); /* the lobby's chips are placed after the pictures */
+      }
     }
-    if (MUTANT && wq === null) {
+    if (MUTANT && MUTANT !== 'nowait' && wq === null) {
       const css = MUTANT_CSS[MUTANT];
       assert.ok(css, `known TEXTFIT_MUTANT: ${MUTANT}`);
       await js(`(()=>{const s=document.createElement('style');s.id='tfMutant';s.textContent=${jsLiteral(css)};document.head.appendChild(s);return 1})()`);
