@@ -7,6 +7,7 @@
 import { createHash, randomBytes } from 'crypto';
 import { maskOutgoing } from '../shared/redact';
 import { PART_ORDER } from '../shared/rulesframe';
+import type { PartKind } from '../shared/rulesframe';
 import type { FirstMark, FirstRemoved } from '../shared/memorynote';
 import type { FrameKind } from '../shared/rulesframe';
 export { PART_ORDER };
@@ -22,7 +23,8 @@ export interface ChainDeps {
   nonce?: () => string;
   nonces?: readonly string[];
 }
-export interface Chain { text: string; nonces: string[] }
+/** `blocks` are the parts one by one, each masked as one piece (`text` is them joined): T011 checks each against its unmasked lines. */
+export interface Chain { text: string; nonces: string[]; blocks: string[] }
 
 export const drawNonce = (): string => randomBytes(8).toString('hex');
 const NONCE_RE = /^[0-9a-f]{16,}$/;
@@ -37,7 +39,7 @@ export function firstMessageChain(parts: readonly ChainPart[], deps: ChainDeps =
     nonces.push(n);
     return maskOutgoing([p.open(n), p.body, p.close(n)].join('\n')).text;
   });
-  return { text: blocks.join('\n\n'), nonces };
+  return { text: blocks.join('\n\n'), nonces, blocks };
 }
 
 /**
@@ -106,5 +108,130 @@ function partMatches(agentId: string, removed: string, m: FirstMark, look: First
     return look.has(agentId, m.kind, partDigest(removed.slice(m.start, m.end), m.nonce)) === true;
   } catch {
     return false; // a lookup that fails is no record: the text stays visible
+  }
+}
+
+// ---------------------------------------------------------------------------------------------------------------------------------------------------
+// Spec 114 T011 (FR-020, FR-022, FR-024): the sources, the one pending preview per agent and `take`. Pure: every dependency is injected, nothing is written.
+
+/** A kind a source can build: a part of `PART_ORDER`, or the *Updated rules* frame (FR-026, built later in a chat, never first). */
+export type SourceKind = PartKind | 'updated';
+/**
+ * One source of one part: the rules sources read `RulesStore` and the folder's floor (`src/main/rulessource.ts`), the memory source is `memorySource`
+ * (`src/main/memorynote.ts`). `build` and `key` fail closed: undefined means no part. `has` is true once this part was sent (or is claimed by a send now).
+ */
+export interface FirstSource {
+  kind: SourceKind;
+  build(agentId: string): ChainPart | undefined;
+  /** the record key of this part for this session; never holds a nonce or text */
+  key(agentId: string): string | undefined;
+  has(key: string): boolean;
+  claim(key: string): boolean;
+  commit(key: string): void;
+  release(key: string): void;
+}
+export interface FirstPreview { id: string; text: string; parts: string[]; dropped?: Array<{ kind: string; reason: string }> }
+/** Nothing will be sent; `dropped` says why when a part was refused (never its text). */
+export interface FirstNone { none: true; dropped?: Array<{ kind: string; reason: string }> }
+export interface FirstTaken { text: string; parts: string[]; commit(): void; release(): void }
+export interface FirstMessageDeps { nonce?: () => string; now?: () => number; id?: () => string }
+
+export const MAX_PENDING = 64;
+export const PREVIEW_MS = 10 * 60 * 1000;
+/** Why a part was dropped; fixed words, never the text or the name that caused it. */
+export const DROP_OPEN = 'masking would change its opening line';
+export const DROP_CLOSE = 'masking would change its closing line';
+export const DROP_BODY = 'masking would change its text';
+export const DROP_FAILED = 'it could not be built';
+
+/** undefined when masking left the part exactly as built (opening line, body and closing line); else the reason. The check of `memorynote.ts` (spec 116), for every part. */
+function changedByMask(block: string, open: string, body: string, close: string): string | undefined {
+  if (!block.startsWith(open + '\n')) return DROP_OPEN;
+  if (!block.endsWith('\n' + close)) return DROP_CLOSE;
+  return block === [open, body, close].join('\n') ? undefined : DROP_BODY;
+}
+const noNonce = (): string => { throw new Error('no nonce is drawn at send'); };
+
+interface Built { kept: Array<{ s: FirstSource; key: string; kind: string }>; text: string; nonces: string[]; dropped: Array<{ kind: string; reason: string }> }
+interface Pending { id: string; updated: boolean; nonces: string[]; text: string; keys: string[]; kinds: string[]; expires: number }
+
+export class FirstMessage {
+  private readonly pending = new Map<string, Pending>();
+  private readonly nonce: () => string;
+  private readonly now: () => number;
+  private readonly newId: () => string;
+  constructor(private readonly sources: readonly FirstSource[], deps: FirstMessageDeps = {}) {
+    this.nonce = deps.nonce ?? drawNonce;
+    this.now = deps.now ?? Date.now;
+    this.newId = deps.id ?? (() => randomBytes(16).toString('hex').slice(0, 16)); // 16 hex, apart from the nonces
+  }
+
+  /** the chain for this agent with these nonces (a preview's), or with fresh ones when `nonces` is undefined; undefined for nothing to send */
+  private assemble(agentId: string, updated: boolean, nonces: readonly string[] | undefined): Built | undefined {
+    const dropped: Built['dropped'] = [];
+    const items: Array<{ s: FirstSource; key: string; part: ChainPart; id: string }> = [];
+    for (const s of this.sources.filter((x) => (x.kind === 'updated') === updated)) {
+      try {
+        const part = s.build(agentId);
+        const key = part === undefined ? undefined : s.key(agentId);
+        if (part === undefined || key === undefined || s.has(key)) continue; // off, nothing to say, or already sent: this source says nothing, the others go on
+        items.push({ s, key, part, id: s.kind });
+      } catch { dropped.push({ kind: s.kind, reason: DROP_FAILED }); }
+    }
+    const ordered = inPartOrder(items);
+    const chain = firstMessageChain(ordered.map((i) => i.part), nonces ? { nonces, nonce: noNonce } : { nonce: this.nonce });
+    if (!chain) return dropped.length ? { kept: [], text: '', nonces: [], dropped } : undefined;
+    const kept: Built['kept'] = [];
+    const blocks: string[] = [];
+    ordered.forEach((i, n) => {
+      const nonce = chain.nonces[n];
+      const why = changedByMask(chain.blocks[n], i.part.open(nonce), i.part.body, i.part.close(nonce));
+      if (why !== undefined) { dropped.push({ kind: i.id, reason: why }); return; }
+      kept.push({ s: i.s, key: i.key, kind: i.id });
+      blocks.push(chain.blocks[n]);
+    });
+    return { kept, text: blocks.join('\n\n'), nonces: chain.nonces, dropped };
+  }
+
+  /** for the composer: the exact text of what the next message carries, or `none` with the reasons a part was refused, or undefined */
+  preview(agentId: string, opts?: { updated?: boolean }): FirstPreview | FirstNone | undefined {
+    this.pending.delete(agentId);
+    try {
+      const updated = opts?.updated === true;
+      const b = this.assemble(agentId, updated, undefined);
+      if (!b) return undefined;
+      const dropped = b.dropped.length ? { dropped: b.dropped } : {};
+      if (!b.kept.length) return b.dropped.length ? { none: true, ...dropped } : undefined;
+      const now = this.now();
+      for (const [k, v] of this.pending) if (v.expires <= now) this.pending.delete(k);
+      if (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
+      const id = this.newId();
+      const kinds = b.kept.map((k) => k.kind);
+      this.pending.set(agentId, { id, updated, nonces: b.nonces, text: b.text, keys: b.kept.map((k) => k.key), kinds, expires: now + PREVIEW_MS });
+      return { id, text: b.text, parts: kinds, ...dropped };
+    } catch { return undefined; }
+  }
+
+  /** for the send, on a typed first message: the exact previewed text with every part claimed for this send, or undefined */
+  take(agentId: string, noteId: unknown): FirstTaken | undefined {
+    try {
+      const p = this.pending.get(agentId);
+      if (!p || typeof noteId !== 'string' || noteId === '' || noteId !== p.id) return undefined;
+      if (this.now() >= p.expires) { this.pending.delete(agentId); return undefined; }
+      const b = this.assemble(agentId, p.updated, p.nonces);
+      if (!b || b.text !== p.text || b.kept.length !== p.keys.length || b.kept.some((k, i) => k.key !== p.keys[i])) { this.pending.delete(agentId); return undefined; }
+      const held: typeof b.kept = [];
+      for (const k of b.kept) {
+        if (!k.s.claim(k.key)) { for (const h of held) h.s.release(h.key); return undefined; } // only what this send claimed is given back
+        held.push(k);
+      }
+      // `held` is emptied by whichever of commit and release comes first: a part is recorded or given back once, never both, never twice
+      return {
+        text: b.text,
+        parts: p.kinds,
+        commit: () => { const done = held.splice(0); done.forEach((k) => k.s.commit(k.key)); if (done.length) this.pending.delete(agentId); },
+        release: () => { held.splice(0).forEach((k) => k.s.release(k.key)); },
+      };
+    } catch { return undefined; }
   }
 }

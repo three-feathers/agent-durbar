@@ -2781,13 +2781,13 @@ const GENERIC_THINK=[
  'Reading the request and checking which files it touches. I will keep the change small and run the existing tests before reporting back.',
  'This is within the current scope. I will look at the related code first, then make the smallest edit that does what you asked.',
  'Understood. Before changing anything I want to see how this is used elsewhere in the project so I do not break a caller.'];
-/* spec 116 T009 (FR-022): the memory note for a session's first typed message. The preview comes from main (`memory:notePreview`) and its id goes back with the send, so main sends exactly what was shown. */
+/* spec 116 T009 (FR-022): the memory note for a session's first typed message. The preview comes from main (`firstmessage:preview`) and its id goes back with the send, so main sends exactly what was shown. */
 let memNoteFor=null;
 function refreshMemNote(a){
   const M=window.DurbarMemory,host=$('memNote'); memNoteFor=null;
-  if(!host||!M||!M.shown()||!a||!a.live||!bridge.memoryNotePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
+  if(!host||!M||!M.shown()||!a||!a.live||!bridge.firstMessagePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
   const my=a.id;
-  Promise.resolve().then(()=>bridge.memoryNotePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r))memNoteFor=my;});
+  Promise.resolve().then(()=>bridge.firstMessagePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r))memNoteFor=my;});
 }
 async function sendMessage(text,forId,typed){
   const a=byId(forId||ui.selected); if(!a)return;

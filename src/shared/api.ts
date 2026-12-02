@@ -1405,8 +1405,8 @@ export interface DurbarApi {
   memoryApply?(token: string): Promise<MemoryApplied>;
   memorySetOn?(on: boolean): Promise<MemoryResult>;
   memoryStop?(): Promise<MemoryResult>;
-  /** Spec 116 T009: the memory note shown above the composer for a session's first typed message (`{ id, text }`), or `{ ok: true, none: true }`. */
-  memoryNotePreview?(agentId: string): Promise<{ id: string; text: string } | { ok: boolean; none?: true }>;
+  /** Spec 116 T009, spec 114 T011: what goes in front of a session's first typed message (`{ id, text, parts }`; `dropped` names a part masking would have rewritten), or `{ ok: true, none: true }`. `updated` asks for the *Updated rules* frame only. */
+  firstMessagePreview?(agentId: string, opts?: { updated?: boolean }): Promise<{ id: string; text: string; parts?: string[]; dropped?: Array<{ kind: string; reason: string }> } | { ok?: boolean; none?: true; dropped?: Array<{ kind: string; reason: string }> }>;
   onMemoryChanged?(cb: (v: MemoryStatus) => void): () => void;
   /**
    * Spec 111 T007 (FR-010, FR-023, FR-100): the person's team templates, window only; main checks every argument and keeps `memberId` and `briefFrom` itself.

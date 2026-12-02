@@ -313,7 +313,7 @@ function simNoteTake(agentId: string, opts?: { typed?: boolean; noteId?: string 
   simNote.sent.add(agentId); simNote.pending.delete(agentId);
   return p.text;
 }
-function simMemoryApi(qs: URLSearchParams): Pick<DurbarApi, 'memoryStatus' | 'memoryPick' | 'memoryApply' | 'memorySetOn' | 'memoryStop' | 'onMemoryChanged' | 'memoryNotePreview'> {
+function simMemoryApi(qs: URLSearchParams): Pick<DurbarApi, 'memoryStatus' | 'memoryPick' | 'memoryApply' | 'memorySetOn' | 'memoryStop' | 'onMemoryChanged' | 'firstMessagePreview'> {
   const FOLDER = '~/notes/brain';
   // page address `simmemory=on|notfound|refusedstate` seeds the saved folder (Settings shows each state; T007's driver); `refused` and `remote` shape the pick
   let seed = qs.get('simmemory'); // a seeded state ends at the first Choose + confirm or Stop (a live action is the truth from then on)
@@ -331,7 +331,8 @@ function simMemoryApi(qs: URLSearchParams): Pick<DurbarApi, 'memoryStatus' | 'me
   simNote.usable = () => status().state === 'on';
   return {
     memoryStatus: async () => status(),
-    memoryNotePreview: async (agentId) => {
+    firstMessagePreview: async (agentId, opts) => {
+      if (opts && opts.updated === true) return { ok: true, none: true }; // no Updated rules frame in the simulator yet
       simNote.pending.delete(agentId);
       if (!simNote.usable() || simNote.sent.has(agentId)) return { ok: true, none: true };
       const nonce = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
