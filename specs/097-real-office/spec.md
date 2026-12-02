@@ -2471,6 +2471,14 @@ After the arcade's wall labels and place plates moved (spec 102 Changes 2026-11-
 - **Mac check:** on this Mac the line prints for plate 1 in the Photo office and the cave (name `(82,255,11)`, status `(27,0,255)`, pencil `(244,1,19)` against marks `(0,255,16)`, `(16,0,255)`, `(255,0,16)`). It tells which part is off and by how much; it does not say why a waiting plate's marks are painted off, which stays open.
 - `[KNOWN GAP]` The cause of the off-colour marks is not found (ruled out on this Mac: the OS pointer, `--disable-lcd-text`, `--disable-gpu`, `--force-color-profile=srgb`, a transparent plate background). Not run on Windows, Linux or the hosted macOS runner; it prints only where the check already fails.
 
+## Changes 2026-12-02 (textfit wait): `check-097-textfit` waits for the visitors before it counts the lobby's chips (bug, issue #2291; T692; no FR, no app change; driver only)
+
+- **Found:** UI run 46848858989 (macOS shard 4/4): `photo 1440x900: the lobby has its visitors' chips (5)` (at least 8 wanted); the retry passed; the Windows and Linux shards passed first time. A flaky check is a bug.
+- **Cause (a timing case):** in a Real office world the check waited a fixed 1200 ms after the pictures loaded. A simulator visit starts 600 ms after its call on the wall clock (`places.js`), so on a slow runner not every visitor had arrived. The same cause was fixed for `pictureArea@40` (FR-186, `visitsSettled()`).
+- **Fix:** the check waits for `visitsSettled()` and for 8 chips (15 s each), then the 1200 ms for placement. No app file, no assert text and no tolerance change.
+- **Mutant `nowait`** (`TEXTFIT_MUTANT=nowait`, photo, cave, retro): reads the chips with no wait; on an idle Mac it dies at `the lobby has its visitors' chips (4)`, the CI message. The fixed check passes.
+- `[KNOWN GAP]` The hosted runner's slowness was not reproduced: 16 busy loops on this Mac did not make the unfixed check fail in 3 runs. The mutant shows the early read is the failure; it does not prove the runner's timing was the early read.
+
 ## Changes 2026-12-02 (font proof): the DejaVu steps say which face they drew (bug, issue #2296; T693; no FR, no app change; driver only)
 
 - **Found:** `check-097-lounge` (the FR-439 card case) and `check-097-textfit` (the DejaVu step of the signs) force `font-family:"DejaVu Sans"!important` with no fallback, to measure CI's Linux face, the widest the app meets. Where the face is not installed the browser draws its default serif. On a Mac the Real office text in those steps is Times (read with `CSS.getPlatformFontsForNode`), so a pass there is not the DejaVu measurement; the Windows runner may be the same.
