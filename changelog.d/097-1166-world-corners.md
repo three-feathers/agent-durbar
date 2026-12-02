@@ -1,1 +1,0 @@
-- **Real office has tighter corners** (spec 097, issue 1166): while the Photo office or the cave is shown, buttons, cards, the chat, Settings and dialogs use small 3 to 8 px corners instead of Flat's rounder ones; Open office and the arcade are unchanged, and leaving gives your theme's corners back.
