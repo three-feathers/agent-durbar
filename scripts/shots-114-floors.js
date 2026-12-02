@@ -99,7 +99,7 @@ module.exports = async (ctx) => {
       const labels = await js(`[...document.querySelectorAll('#floorsSet [data-fl="rules"]')].map(b=>b.getAttribute('aria-label'))`);
       assert.deepStrictEqual(labels, ['Rules of Ground floor: set', 'Rules of Client A: none', 'Rules of Personal: none', `Rules of ${LONG}: none`], `${tag}: states in words ${JSON.stringify(labels)}`);
       await js(`document.querySelector('#floorsSet').scrollIntoView({block:'start'});true`);
-      assert.ok(/DejaVu Sans/.test(await platformFont('#floorsSet .fl-t b')), `${tag}: the floor name is drawn in DejaVu Sans: ${await platformFont('#floorsSet .fl-t b')}`);
+      { const pf = await platformFont('#floorsSet .fl-t b'); if (process.platform === 'linux') assert.ok(/DejaVu Sans/.test(pf), `${tag}: the floor name is drawn in DejaVu Sans: ${pf}`); else console.log(`${tag}: the floor name is drawn in ${pf} (the DejaVu Sans check runs on Linux only, where CI sets the font)`); }
       fitOk(await measure('#floorsSet'), `${tag} Settings`, true);
       await shot('settings');
 
