@@ -1,0 +1,1 @@
+- **Rename pencil, steadier hand-over while a desk moves** (spec 097): a pencil keeps its hold while its plate eases again and the hold passes to the fade-in without a gap, which may remove a one-frame flash seen on a slow macOS runner. Reasoned from CI logs, not reproduced; the next macOS runs show whether it helps. Checked with the pencil-ease driver and its new mutant.
