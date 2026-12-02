@@ -26,6 +26,8 @@
  *     firstonly  the hold of a pencil made while two plate eases overlap is the first ease only (`hideWhile(rb, [mv], null)`): dies in the two-ease and three-ease cases at the same text
  *     onekey     the fade-in after a hold is the one-keyframe form `[{ opacity: 0 }]` (it fades the pencil from fully visible DOWN to 0, then pops back: issue #2193): dies in every made-pencil case at "a pencil fades in after its hold, never out"
  *     norecheck  the hold does not look at the plate again after the eases it started with end: dies in the three-ease case (a third ease, begun meanwhile) at the same text
+ *     nofill     the hold without `fill` (the code before the fix of run 46839042043): dies in every made-pencil case at "a pencil's hold covers the frames before it starts"
+ *     remake     every draw of the ease cancels the pencil's live hold and makes a new one (the code before issue #1627's fix: `if (e._hide && e._hold === e._hide && ...) return;` -> `if (false) return;`): dies in the two-ease cases at "a pencil's live hold is kept when a second ease begins"
  *     pin        the pointer back on a working plate after parking (it did not leave): fails "the hover card closed after the pointer left"; with PENCIL_EASE_SCREEN smaller than the
  *                window it is the labelled "skipped: the pointer-dependent checks ... need the window inside the screen" instead
  *     hover      the pointer left on a working plate before the end frame: "no hover card is open over the plates in the end frame"
@@ -160,9 +162,11 @@ module.exports = async (ctx) => {
   /* a patched copy of dist, each mutant of realoffice.js with a loud guard first (a CRLF checkout, or a moved line, must not leave a mutant a no-op) */
   const PATCH = {
     freshease: ['const mv = plEase || (fresh ? easeOf(pl) : null);', 'const mv = plEase || null;'],
-    onekey: ['e._hide = e.animate([{ opacity: 0 }, {}], { duration: REN_IN', 'e._hide = e.animate([{ opacity: 0 }], { duration: REN_IN'],
+    onekey: ['const f = e.animate([{ opacity: 0 }, {}], { duration: REN_IN', 'const f = e.animate([{ opacity: 0 }], { duration: REN_IN'],
     firstonly: ['hideWhile(rb, [mv, ...easesOf(pl)], pl);', 'hideWhile(rb, [mv], null);'],
     norecheck: ['const more = round < HOLD_ROUNDS && plate ? easesOf(plate) : [];', 'const more = [];'],
+    nofill: ["{ duration: Infinity, fill: 'both' });", '{ duration: Infinity });'],
+    remake: ["if (e._hide && e._hold === e._hide && e._hide.playState === 'running') return;", 'if (false) return;'],
   };
   if (PATCH[MUTANT]) {
     const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-pe-'));
@@ -453,21 +457,27 @@ module.exports = async (ctx) => {
       const mk = await js(`(async()=>{const a=${SIM}.agents().find(x=>x.id===${jsLiteral(who)});
         const k=${jsLiteral(who)},at=()=>document.querySelector('#stage .ren.ro-ren[data-ren="'+k+'"]'),had=!!at(),live0=a.live;
         a.state='waiting';a.lastEventAt=Date.now();${SIM}.crew.renderAll();
-        if(${jsLiteral(gap)}>0){await new Promise(r=>setTimeout(r,${jsLiteral(gap)}));a.state='working';a.lastEventAt=Date.now();${SIM}.crew.renderAll();}
+        const x1=at(),h1=x1&&x1._hide;let kept=null;
+        if(${jsLiteral(gap)}>0){await new Promise(r=>setTimeout(r,${jsLiteral(gap)}));a.state='working';a.lastEventAt=Date.now();${SIM}.crew.renderAll();kept=!!h1&&h1.playState==='running'&&x1._hide===h1;} /* the second draw starts a second ease: the pencil's live hold is kept, not cancelled and made again (issue #1627) */
         a.live=false;${SIM}.crew.renderAll();const gone=!at();a.live=live0;${SIM}.crew.renderAll();const nb=at();
+        const holdFill=nb&&nb._hide&&nb._hide.effect?nb._hide.effect.getTiming().fill:null;
         const pl=nb&&nb.previousElementSibling,runs=()=>pl?pl.getAnimations().filter(n=>!n.animationName&&n.playState==='running'&&n.effect&&n.effect.getKeyframes().some(f=>f.translate||f.scale)):[];
         const n0=runs().length;
         if(!nb||!gone||!had||!n0||(${jsLiteral(gap)}>0&&n0<2))return {k,had,gone,made:!!nb,running:n0};
         const geo=()=>({win:[innerWidth,innerHeight],screen:[screen.width,screen.height],at:[screenX,screenY],dpr:devicePixelRatio}),fr=[];
         const M=window.__peM={max:0,n:0,done:false,final:null,frames:fr,geo:geo(),third:${jsLiteral(third)}?{at:null,running:0,left:null}:null},t0=performance.now();let end=0;
         const step=()=>{const now=performance.now(),o=Number(getComputedStyle(nb).opacity),e=runs();M.n++;if(e.length){end=0;if(o>M.max)M.max=o;}else if(!end)end=now;
+
           if(fr.length<160)fr.push([Math.round(now-t0),Math.round(o*100)/100,e.map(x=>Math.round(x.startTime||0)+'/'+Math.round(x.effect.getTiming().duration)+'/'+Math.round(x.currentTime||0)).join(' '),nb._hide?'hold':'-',(nb._hide?nb._hide.playState[0]+Math.round(nb._hide.currentTime||0):'')+(nb.isConnected?'':'!gone')+(document.activeElement===nb?'!focus':'')+(document.hidden?'!hidden':'')]);
+          const fd=nb._hide;if(fd&&fd.effect&&fd.effect.getTiming().duration===120)M.fadeFill=fd.effect.getTiming().fill;
           const T=M.third;if(T&&T.at===null&&e.length&&pl.isConnected){const left=Math.max(...e.map(x=>x.effect.getComputedTiming().endTime-(x.currentTime||0)));
             if(left<=Math.max(...e.map(x=>x.effect.getTiming().duration))/2){T.at=Math.round(now-t0);T.running=e.length;T.left=Math.round(left);pl.animate([{translate:'28px 0'},{translate:'0 0'}],{duration:600,easing:'ease-out'})}}
           if((end&&now-end>300)||now-t0>4000){M.done=true;M.final=o}else requestAnimationFrame(step)};
-        step();return {k,had,gone,made:true,running:n0}})()`);
+        step();return {k,had,gone,made:true,running:n0,kept,holdFill}})()`);
       assert.ok(mk.had && mk.gone && mk.made && mk.running >= 1 && (gap === 0 || mk.running >= 2), `${tag}: ${what}: a pencil is made again while its plate eases, with ${gap ? 'two' : 'one'} running (${JSON.stringify(mk)})`);
       await must(`!!(window.__peM||{}).done`, `${tag}: ${what}: the made pencil sampled to 300 ms past its plate's last ease`, 8000);
+      assert.ok(mk.holdFill === 'both' || mk.holdFill === 'backwards', `${tag}: ${what}: a pencil's hold covers the frames before it starts (fill backwards: a fill-less animation has no effect on the frame it gets its start time, and the pencil showed for it; the hold's fill is ${mk.holdFill})`);
+      if (gap > 0) assert.strictEqual(mk.kept, true, `${tag}: ${what}: a pencil's live hold is kept when a second ease begins, not cancelled and made again by the draw (the hold of the first ease still running and still the pencil's: ${mk.kept})`);
       const M = await js(`window.__peM`);
       log(tag, `pencil made mid-ease, ${what}: ${M.n} frames, highest opacity while a plate ease ran ${M.max}, after ${M.final}${M.third ? `; the third ease begun at ${M.third.at} ms with ${M.third.running} running, ${M.third.left} ms of them left` : ''}`);
       const diag = () => `window ${M.geo.win.join('x')} on a ${M.geo.screen.join('x')} screen at ${M.geo.at.join(',')}, dpr ${M.geo.dpr}; frames [ms opacity 'start/duration/currentTime of each running ease' hold]: ${M.frames.map((f) => f.join(' ')).join(' | ')}`.slice(0, 1400);
@@ -482,6 +492,7 @@ module.exports = async (ctx) => {
       assert.ok(M.max < 0.05, `${tag}: a pencil made while its plate eases is held at opacity 0 until the ease ends (${what}: highest ${M.max} in ${M.n} frames; ${diag()})`);
       assert.ok(M.final >= 0.99, `${tag}: and it is shown once the last ease is over (${what}: opacity ${M.final})`);
       /* issue #2193: after the hold ends the pencil fades IN (from 0 to its CSS opacity over 120 ms), never out: the frames after the last ease (state: no plate ease runs) are non-decreasing */
+      if (M.fadeFill !== undefined) assert.ok(M.fadeFill === 'backwards' || M.fadeFill === 'both', `${tag}: a pencil's fade-in covers the frames before it starts (${what}: its fill is ${M.fadeFill})`);
       const post = M.frames.filter((f) => f[2] === '').map((f) => f[1]);
       assert.ok(post.length >= 3 && post.every((o, i) => i === 0 || o >= post[i - 1] - 0.02), `${tag}: a pencil fades in after its hold, never out (${what}: opacity per frame after the last ease ${post.join(' ')})`);
       await must(STILL, `${tag}: still after the made pencil's eases (${what})`, 8000);

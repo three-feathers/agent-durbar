@@ -70,12 +70,15 @@
   /* held until EVERY running ease of the plate has ended (their `finished`; a cancelled one rejects, `allSettled` absorbs it), then once more for an ease that began meanwhile; a pencil made while two eases
      overlap was held through the first only and showed while the second still moved (measured: 120 to 220 ms) */
   function hideWhile(e, eases, plate) {
-    if (e._hide) e._hide.cancel();
+    /* issue #1627 (release run 46789242153, macOS, log read, not reproduced): a hold that is still the pencil's current one is kept, not cancelled and made again by every draw of the ease (a draw runs every ~50 ms on a slow runner); the plate's later eases are found by the hold's own look at the plate when its eases end */
+    if (e._hide && e._hold === e._hide && e._hide.playState === 'running') return;
+    const prev = e._hide;
     if (!e._hf) { e._hf = true; e.addEventListener('focus', () => { if (e._hide) { e._hide.cancel(); e._hide = null; } }); } /* focused while hidden: shown at once, and no fade from 0 when the ease ends (`show` stops at its guard) */
     /* held until the plate's own eases end (their `finished`), not for a time of its own: a plate's ease can start a frame after the pencil's hold
        (measured in the cave, 17 ms), and a timed hold then ended while the plate still moved (review of PR 1555) */
-    const h = e._hide = e.animate([{ opacity: 0 }, { opacity: 0 }], { duration: Infinity });
-    const show = () => { if (e._hide !== h) return; h.cancel(); e._hide = e.animate([{ opacity: 0 }, {}], { duration: REN_IN, easing: 'linear' }); }; /* from 0 up to the CSS opacity (hover, focus, ren-show): the empty end keyframe is the element's own value; a lone `{ opacity: 0 }` is the END keyframe (offset 1), so it faded from the CSS value DOWN to 0 and popped back (issue #2193) */
+    const h = e._hide = e._hold = e.animate([{ opacity: 0 }, { opacity: 0 }], { duration: Infinity, fill: 'both' }); /* `fill` (issue #1627, run 46839042043): the frame where a new animation gets its start time had it before its start, where a fill-less animation has NO effect: the pencil read 1 for that one frame (log frames, hold r0 then r17) */
+    if (prev) prev.cancel(); /* the new hold first, then the old animation goes: no frame in between at the element's own opacity (read from the frames, not proven) */
+    const show = () => { if (e._hide !== h) return; const f = e.animate([{ opacity: 0 }, {}], { duration: REN_IN, easing: 'linear', fill: 'backwards' }); h.cancel(); e._hide = f; }; /* from 0 up to the CSS opacity (hover, focus, ren-show): the empty end keyframe is the element's own value; a lone `{ opacity: 0 }` is the END keyframe (offset 1), so it faded from the CSS value DOWN to 0 and popped back (issue #2193) */
     const wait = (list, round) => Promise.allSettled([...new Set(list)].map((a) => a.finished)).then(() => {
       if (e._hide !== h) return;
       const more = round < HOLD_ROUNDS && plate ? easesOf(plate) : [];
