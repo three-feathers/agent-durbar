@@ -29,6 +29,14 @@ const KIND_OF: Record<string, FrameKind> = { [FRAME_HEAD.general]: 'general', [F
 /** The closing line of a part, by the part's own name and code (FR-051: a closing line that names another part does not close this one). */
 export function closeOf(kind: FrameKind, nonce: string): string { return kind === 'memory' ? noteClose(nonce) : rulesClose(kind, nonce); }
 
+/** The code is at the two places the fixed words put it in the opening line (the head and "code, N, ends"), and nowhere in the body. The closing line is searched by that code, so it holds it once. */
+function nonceOnlyWhereWordsPut(t: string, start: number, closeAt: number, nonce: string): boolean {
+  const openEnd = t.indexOf('\n', start);
+  if (openEnd < 0 || openEnd > closeAt) return false;
+  const count = (s: string): number => s.split(nonce).length - 1;
+  return count(t.slice(start, openEnd)) === 2 && count(t.slice(openEnd + 1, closeAt)) === 0;
+}
+
 /** One candidate part found at the start of a user message: where it is in `FirstRemoved.text` (offsets), checked later by main (FR-051). */
 export interface FirstMark { kind: FrameKind; nonce: string; start: number; end: number }
 /** What was taken off the start of a user message: the kinds in the order found, and the exact removed text (`removed + text` is the original). */
@@ -72,11 +80,12 @@ export function splitMemoryNote(raw: unknown, opts: SplitOptions = {}): NoteSpli
     const kind = KIND_OF[m[1]];
     const here = kind === 'updated' ? PART_ORDER.length : PART_ORDER.indexOf(kind);
     if ((opts.later === true) !== (kind === 'updated')) break;
-    if (here < rank || (here === rank && kind !== 'updated')) break;
+    if (here <= rank) break; // each kind once and in order; a later item has at most one Updated rules frame (FR-051)
     const close = '\n' + closeOf(kind, m[2]);
     const i = t.indexOf(close, pos);
     if (i < 0 || i + close.length - pos > MAX_PART_CHARS) { cutShort = true; break; }
     const end = i + close.length;
+    if (!nonceOnlyWhereWordsPut(t, pos, i, m[2])) break; // a body that holds its own code is not a part (it could forge the digest)
     marks.push({ kind, nonce: m[2], start: pos, end });
     rank = here;
     pos = end;
