@@ -65,16 +65,6 @@ module.exports = async (ctx) => {
       assert.ok(l && !l.cut, `${tag}: "${LONG}" is shown uncut ${JSON.stringify(l)}`);
     }
   };
-  // the font really used for the floor name, from the browser (CSS.getPlatformFontsForNode), not the font stack: it must be DejaVu Sans (CI's set)
-  const platformFont = async (sel) => {
-    const dbg = H.wc().debugger;
-    if (!dbg.isAttached()) dbg.attach('1.3');
-    await dbg.sendCommand('DOM.enable'); await dbg.sendCommand('CSS.enable');
-    const doc = await dbg.sendCommand('DOM.getDocument', { depth: 0 });
-    const q = await dbg.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector: sel });
-    const r = await dbg.sendCommand('CSS.getPlatformFontsForNode', { nodeId: q.nodeId });
-    return r.fonts.map((f) => f.familyName).join(',');
-  };
 
   for (const [world, base] of worlds) {
     for (const [w, h] of [[1440, 900], [1280, 800]]) {
@@ -99,7 +89,7 @@ module.exports = async (ctx) => {
       const labels = await js(`[...document.querySelectorAll('#floorsSet [data-fl="rules"]')].map(b=>b.getAttribute('aria-label'))`);
       assert.deepStrictEqual(labels, ['Rules of Ground floor: set', 'Rules of Client A: none', 'Rules of Personal: none', `Rules of ${LONG}: none`], `${tag}: states in words ${JSON.stringify(labels)}`);
       await js(`document.querySelector('#floorsSet').scrollIntoView({block:'start'});true`);
-      { const pf = await platformFont('#floorsSet .fl-t b'); if (process.platform === 'linux') assert.ok(/DejaVu Sans/.test(pf), `${tag}: the floor name is drawn in DejaVu Sans: ${pf}`); else console.log(`${tag}: the floor name is drawn in ${pf} (the DejaVu Sans check runs on Linux only, where CI sets the font)`); }
+      await H.faceProof(tag, '#floorsSet .fl-t b', 'DejaVu Sans'); /* the face really drawn for the floor name (CSS.getPlatformFontsForNode, one helper: driver-helpers): asserted on Linux, CI's set; printed elsewhere */
       fitOk(await measure('#floorsSet'), `${tag} Settings`, true);
       await shot('settings');
 
