@@ -277,3 +277,12 @@ Spec only. FR, task and question numbers are new to this spec; `npm run specs:nu
 - **Product:** the reveal works when the page has the focus, and a user who presses Tab has it. Nothing changes in `src/`.
 - **Driver:** the 640x480 block asks for the focus (`H.focusPage({ emulate: 'first' })`, ended with `releaseFocus()`), prints `pageFocus` and `scrollTop` with the failed assert, and saves `114-rules-<world>-tab-remove-640x480.png` when it fails. Mutant `RULES_MUTANT=nofocus` (the page loses its focus before Tab) dies at `Remove rules, reached by Tab, is above the button bar` with `pageFocus:false`.
 - `[KNOWN GAP]` The first failure was not seen with its focus value (the assert then printed neither); the cause is shown by reproducing its numbers with the focus off, not by reading that run. Not run on Windows, Linux or the hosted macOS runner.
+
+### 2026-12-02: review of PR #2298 (T011; decided by the coordinator under Ruben's delegation (review of PR #2298); Ruben may overrule)
+
+- **F1, the gate is pinned**: `test:firstchain` asserts every `rulesSources(` in `main.ts` sits behind `SEND_RULES &&` and that `SEND_RULES` is the literal `false` (mutant `gateRemoved`).
+- **F2, one lookup**: `FirstSource.key(agentId, part)` is given the part `build` returned; `memorySource` takes the key from the same lookup of the folder that made the note (a `WeakMap` part -> key), never from a second call (mutant `keyFromSecondLookup`).
+- **F3, expiry**: an expired preview sends without the note, does not record it, and offers it again next time. The composer asks for the preview again after 5 minutes while the line is shown (`MEM_NOTE_REFRESH_MS`, `app.js`), cleared by every refresh and checked against the agent and the host, so the person is never shown a note that will not go; it can only expire when the window was not showing it (mutant `refreshTooLate`; `test:memory-ui`).
+- **Review question 1**: a preview with `{ updated: true }` has its own slot and does NOT touch the pending first-message preview; with no Updated rules source yet it answers none (mutant `updatedClearsPending`).
+- **Review question 2**: `[KNOWN GAP]` the simulator's preview has no 10-minute expiry; the simulator is not the security boundary, main's expiry is tested (`test:firstchain`).
+- `plan.md` updated to the built chain, sources and channel.

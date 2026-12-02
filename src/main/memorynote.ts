@@ -39,6 +39,8 @@ export function memorySource(d: MemoryNoteDeps): FirstSource {
       return key === undefined ? undefined : { dir, key };
     } catch { return undefined; }
   };
+  /** the key each part was built with: ONE lookup of the folder gives both the note's folder and its record key, so they cannot come from two different lookups */
+  const made = new WeakMap<ChainPart, string>();
   return {
     kind: 'memory',
     build(agentId): ChainPart | undefined {
@@ -46,9 +48,11 @@ export function memorySource(d: MemoryNoteDeps): FirstSource {
       if (!at) return undefined;
       let names: string[] = [];
       try { names = d.names(at.dir); } catch { names = []; } // a folder that cannot be listed still gets its note, without an entry line
-      return { id: 'memory', open: noteOpen, body: noteBody(at.dir, entryNameOf(names)), close: noteClose };
+      const part: ChainPart = { id: 'memory', open: noteOpen, body: noteBody(at.dir, entryNameOf(names)), close: noteClose };
+      made.set(part, at.key);
+      return part;
     },
-    key: (agentId) => locate(agentId)?.key,
+    key: (_agentId, part) => made.get(part),
     has: (key) => d.sent.has(key),
     claim: (key) => d.sent.claim(key),
     commit: (key) => d.sent.commit(key),

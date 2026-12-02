@@ -54,7 +54,7 @@ export function rulesSources(d: RulesSourceDeps): FirstSource[] {
       if (!x || !author) return undefined;
       return kind === 'general' ? generalPart(x.e.text, author) : floorPart(x.name ?? '', x.e.text, author);
     },
-    key: (agentId) => keyOf(agentId, kind),
+    key: (agentId) => keyOf(agentId, kind), // the rules key depends on the session and the kind only, not on anything looked up to build the text
     has: (key) => sent.has(key),
     claim: (key) => sent.claim(key),
     commit: (key) => sent.commit(key),

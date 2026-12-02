@@ -313,6 +313,11 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   }
   // T619: the composer note's gate is the same `shown()`, with no simulator check of its own: asked for and painted in a window with sim false
   ok(/function refreshMemNote\(a\)\{[^]*?!M\.shown\(\)\|\|!a\|\|!a\.live\|\|!bridge\.firstMessagePreview\)/.test(SRC.app) && !/function refreshMemNote\(a\)\{[^}]*SIM/.test(SRC.app), 'the composer note is gated by DurbarMemory.shown() alone (app.js refreshMemNote)');
+  // spec 114 T011 (F3): the shown preview is asked for again before main's 10 minutes run out; the timer is cleared by the next refresh and checks the agent and host
+  { const m = /const MEM_NOTE_REFRESH_MS=(\d+)\*60\*1000;/.exec(SRC.app);
+    ok(m && Number(m[1]) >= 1 && Number(m[1]) < 10, 'the composer asks for the preview again within 10 minutes (' + (m ? m[1] : '?') + ' min)');
+    const fn = SRC.app.slice(SRC.app.indexOf('function refreshMemNote(a){'), SRC.app.indexOf('async function sendMessage(text,forId,typed){'));
+    ok(fn.includes('if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}') && fn.includes('setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$(\'memNote\')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS)'), 'the refresh timer is cleared on every refresh and fires only for the same agent and host'); }
   // a path with markup is text, never HTML
   r = await run({ on: false, path: '~/<img src=x onerror=y>', state: 'off', keepInGit: false }, null, null);
   ok(!r.html().includes('<img'), 'the path is set as text');

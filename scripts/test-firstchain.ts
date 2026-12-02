@@ -74,6 +74,10 @@ const MUTANTS: Record<string, Mut> = {
   releasedTwice: { kind: 'js', mod: 'main/firstmessage', from: 'held.splice(0).forEach((k) => k.s.release(k.key))', to: 'held.slice().forEach((k) => k.s.release(k.key))', section: 'first' },
   capOffByOne: { kind: 'js', mod: 'main/firstmessage', from: 'this.pending.size >= exports.MAX_PENDING', to: 'this.pending.size > exports.MAX_PENDING', section: 'firstrules' },
   keysNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'b.kept.some((k, i) => k.key !== p.keys[i])', to: 'false', section: 'firstrules' },
+  gateRemoved: { kind: 'src', file: 'src/main/main.ts', from: '...(SEND_RULES && rulesStore ? rulesSources({', to: '...(rulesStore ? rulesSources({', section: 'wiring' },
+  refreshTooLate: { kind: 'src', file: 'src/renderer/app.js', from: 'const MEM_NOTE_REFRESH_MS=5*60*1000;', to: 'const MEM_NOTE_REFRESH_MS=15*60*1000;', section: 'wiring' },
+  keyFromSecondLookup: { kind: 'js', mod: 'main/memorynote', from: 'key: (_agentId, part) => made.get(part),', to: 'key: (agentId, part) => locate(agentId)?.key,', section: 'firstkeyfolder' },
+  updatedClearsPending: { kind: 'js', mod: 'main/firstmessage', from: 'this.pending.delete(slot); // only its own kind', to: 'this.pending.delete(agentId); // only its own kind', section: 'firstupdated' },
   memoryOffNoPreview: { kind: 'js', mod: 'main/firstmessage', from: 'continue; // off, nothing to say', to: 'return undefined; // off, nothing to say', section: 'firstmemoff' },
   mainGatesOnMemory: { kind: 'src', file: 'src/main/main.ts', from: '(SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([', to: '(SIMULATOR || !getMemoryOps() ? undefined : (firstMessage ??= new FirstMessage([', section: 'wiring' },
 };
@@ -118,6 +122,10 @@ const EXPECT: Record<string, string> = {
   releasedTwice: 'a claim is given back once: a second release() gives back nothing',
   capOffByOne: 'the 64-entry cap is exact: 70 previews keep 64, so the 6th is gone',
   keysNotCompared: 'a key that changed after the preview is refused even when the text is the same',
+  gateRemoved: 'main: every rulesSources( call sits behind SEND_RULES, and SEND_RULES is the literal false',
+  refreshTooLate: 'the composer refreshes the preview before the 10 minutes of main run out',
+  keyFromSecondLookup: 'the record key of the memory note comes from the same folder lookup as the note itself',
+  updatedClearsPending: 'a preview for the Updated rules frame leaves the pending first-message preview as it was',
   memoryOffNoPreview: 'memory off and rules on: the rules are previewed',
   mainGatesOnMemory: 'main: the chain does not depend on the memory being on',
 };
@@ -490,6 +498,20 @@ section('titles', () => {
 });
 
 // ---------- wiring and layering (FR-030, constitution II) ----------
+section('firstkeyfolder', () => {
+  // the folder changes between two lookups: the key must be the one of the folder the note names
+  const dirs = ['/example.invalid/a', '/example.invalid/b']; let n = 0;
+  const src = mnote.memorySource({ roots: () => [dirs[n++ % 2]], startRoots: () => [dirs[(n - 1) % 2]], names: () => [], keyOf: (_i: string, d: string) => 'k|' + d, sent: { has: () => false, claim: () => true, release: () => undefined, commit: () => undefined } });
+  const part = src.build('a'); const key = src.key('a', part);
+  const named = /Memory folder: (\S+)/.exec(part.body);
+  ok(named && key === 'k|' + named[1], 'the record key of the memory note comes from the same folder lookup as the note itself');
+});
+section('firstupdated', () => {
+  const r = rig({ mem: false }); const p = r.first.preview('u1');
+  eq(r.first.preview('u1', { updated: true }), undefined, 'no Updated rules source yet: none');
+  ok(r.first.take('u1', p.id), 'a preview for the Updated rules frame leaves the pending first-message preview as it was');
+});
+
 section('wiring', () => {
   const main = source('src/main/main.ts');
   ok(main.includes('maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id))'), 'main.ts: maskHistory runs the firstSent check before anything is shown (both replay paths call it)');
@@ -722,6 +744,10 @@ section('firstrules', () => {
 section('wiring', () => {
   // wiring honesty: the rules sources are built and tested, but main does not put them in the chain until T012 and T014
   const main = source('src/main/main.ts');
+  const callsAll = main.split('rulesSources(').length - 1;
+  ok(callsAll >= 1 && callsAll === main.split('SEND_RULES && rulesStore ? rulesSources(').length - 1 && main.split('const SEND_RULES = false;').length === 2 && !/SEND_RULES\s*=\s*(?!false;)/.test(main.replace('const SEND_RULES = false;', '')), 'main: every rulesSources( call sits behind SEND_RULES, and SEND_RULES is the literal false');
+  { const m = /const MEM_NOTE_REFRESH_MS=(\d+)\*60\*1000;/.exec(source('src/renderer/app.js'));
+    ok(m && Number(m[1]) * 60_000 < fm.PREVIEW_MS, 'the composer refreshes the preview before the 10 minutes of main run out'); }
   ok(main.includes('const SEND_RULES = false;'), 'main: the rules sources stay out of the chain until the send path (T012) and the record (T014) land');
   const wire = main.slice(main.indexOf('const getFirstMessage'), main.indexOf('registerMemoryIpc({'));
   ok(!/SIMULATOR[^?]*getMemoryOps/.test(wire.split('\n')[0]), 'main: the chain does not depend on the memory being on');

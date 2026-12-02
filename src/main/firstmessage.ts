@@ -123,8 +123,11 @@ export type SourceKind = PartKind | 'updated';
 export interface FirstSource {
   kind: SourceKind;
   build(agentId: string): ChainPart | undefined;
-  /** the record key of this part for this session; never holds a nonce or text */
-  key(agentId: string): string | undefined;
+  /**
+   * the record key of THIS part (the one `build` just returned) for this session; never holds a nonce or text. It is given the part so a source that looks
+   * something up to build (the memory folder) takes the key from that same lookup, never from a second one.
+   */
+  key(agentId: string, part: ChainPart): string | undefined;
   has(key: string): boolean;
   claim(key: string): boolean;
   commit(key: string): void;
@@ -150,6 +153,7 @@ function changedByMask(block: string, open: string, body: string, close: string)
   if (!block.endsWith('\n' + close)) return DROP_CLOSE;
   return block === [open, body, close].join('\n') ? undefined : DROP_BODY;
 }
+const slotOf = (agentId: string, updated: boolean): string => (updated ? agentId + '\u0000updated' : agentId);
 const noNonce = (): string => { throw new Error('no nonce is drawn at send'); };
 
 interface Built { kept: Array<{ s: FirstSource; key: string; kind: string }>; text: string; nonces: string[]; dropped: Array<{ kind: string; reason: string }> }
@@ -173,7 +177,7 @@ export class FirstMessage {
     for (const s of this.sources.filter((x) => (x.kind === 'updated') === updated)) {
       try {
         const part = s.build(agentId);
-        const key = part === undefined ? undefined : s.key(agentId);
+        const key = part === undefined ? undefined : s.key(agentId, part);
         if (part === undefined || key === undefined || s.has(key)) continue; // off, nothing to say, or already sent: this source says nothing, the others go on
         items.push({ s, key, part, id: s.kind });
       } catch { dropped.push({ kind: s.kind, reason: DROP_FAILED }); }
@@ -195,9 +199,10 @@ export class FirstMessage {
 
   /** for the composer: the exact text of what the next message carries, or `none` with the reasons a part was refused, or undefined */
   preview(agentId: string, opts?: { updated?: boolean }): FirstPreview | FirstNone | undefined {
-    this.pending.delete(agentId);
+    const updated = opts?.updated === true;
+    const slot = slotOf(agentId, updated);
+    this.pending.delete(slot); // only its own kind: a preview for the Updated rules frame leaves the first-message preview as it was
     try {
-      const updated = opts?.updated === true;
       const b = this.assemble(agentId, updated, undefined);
       if (!b) return undefined;
       const dropped = b.dropped.length ? { dropped: b.dropped } : {};
@@ -207,7 +212,7 @@ export class FirstMessage {
       if (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
       const id = this.newId();
       const kinds = b.kept.map((k) => k.kind);
-      this.pending.set(agentId, { id, updated, nonces: b.nonces, text: b.text, keys: b.kept.map((k) => k.key), kinds, expires: now + PREVIEW_MS });
+      this.pending.set(slot, { id, updated, nonces: b.nonces, text: b.text, keys: b.kept.map((k) => k.key), kinds, expires: now + PREVIEW_MS });
       return { id, text: b.text, parts: kinds, ...dropped };
     } catch { return undefined; }
   }
@@ -215,11 +220,12 @@ export class FirstMessage {
   /** for the send, on a typed first message: the exact previewed text with every part claimed for this send, or undefined */
   take(agentId: string, noteId: unknown): FirstTaken | undefined {
     try {
-      const p = this.pending.get(agentId);
-      if (!p || typeof noteId !== 'string' || noteId === '' || noteId !== p.id) return undefined;
-      if (this.now() >= p.expires) { this.pending.delete(agentId); return undefined; }
+      const slot = [slotOf(agentId, false), slotOf(agentId, true)].find((k) => typeof noteId === 'string' && noteId !== '' && this.pending.get(k)?.id === noteId);
+      const p = slot === undefined ? undefined : this.pending.get(slot);
+      if (!p || slot === undefined) return undefined;
+      if (this.now() >= p.expires) { this.pending.delete(slot); return undefined; }
       const b = this.assemble(agentId, p.updated, p.nonces);
-      if (!b || b.text !== p.text || b.kept.length !== p.keys.length || b.kept.some((k, i) => k.key !== p.keys[i])) { this.pending.delete(agentId); return undefined; }
+      if (!b || b.text !== p.text || b.kept.length !== p.keys.length || b.kept.some((k, i) => k.key !== p.keys[i])) { this.pending.delete(slot); return undefined; }
       const held: typeof b.kept = [];
       for (const k of b.kept) {
         if (!k.s.claim(k.key)) { for (const h of held) h.s.release(h.key); return undefined; } // only what this send claimed is given back
@@ -229,7 +235,7 @@ export class FirstMessage {
       return {
         text: b.text,
         parts: p.kinds,
-        commit: () => { const done = held.splice(0); done.forEach((k) => k.s.commit(k.key)); if (done.length) this.pending.delete(agentId); },
+        commit: () => { const done = held.splice(0); done.forEach((k) => k.s.commit(k.key)); if (done.length) this.pending.delete(slot); },
         release: () => { held.splice(0).forEach((k) => k.s.release(k.key)); },
       };
     } catch { return undefined; }
