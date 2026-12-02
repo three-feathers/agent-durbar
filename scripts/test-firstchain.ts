@@ -72,6 +72,8 @@ const MUTANTS: Record<string, Mut> = {
   nonceInRecord: { kind: 'js', mod: 'main/firstmessage', from: '(k) => k.s.commit(k.key)', to: '(k) => k.s.commit(k.key + p.nonces.join(\'\'))', section: 'firstleak' },
   nonceLogged: { kind: 'src', file: 'src/main/firstmessage.ts', from: 'const nonce = chain.nonces[n];', to: 'const nonce = chain.nonces[n]; console.log(nonce);', section: 'firstleak' },
   releasedTwice: { kind: 'js', mod: 'main/firstmessage', from: 'held.splice(0).forEach((k) => k.s.release(k.key))', to: 'held.slice().forEach((k) => k.s.release(k.key))', section: 'first' },
+  capOffByOne: { kind: 'js', mod: 'main/firstmessage', from: 'this.pending.size >= exports.MAX_PENDING', to: 'this.pending.size > exports.MAX_PENDING', section: 'firstrules' },
+  keysNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'b.kept.some((k, i) => k.key !== p.keys[i])', to: 'false', section: 'firstrules' },
   memoryOffNoPreview: { kind: 'js', mod: 'main/firstmessage', from: 'continue; // off, nothing to say', to: 'return undefined; // off, nothing to say', section: 'firstmemoff' },
   mainGatesOnMemory: { kind: 'src', file: 'src/main/main.ts', from: '(SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([', to: '(SIMULATOR || !getMemoryOps() ? undefined : (firstMessage ??= new FirstMessage([', section: 'wiring' },
 };
@@ -114,6 +116,8 @@ const EXPECT: Record<string, string> = {
   nonceInRecord: 'no nonce reaches a record: only the keys',
   nonceLogged: 'firstmessage.ts logs and writes nothing: no console, no fs, no process output',
   releasedTwice: 'a claim is given back once: a second release() gives back nothing',
+  capOffByOne: 'the 64-entry cap is exact: 70 previews keep 64, so the 6th is gone',
+  keysNotCompared: 'a key that changed after the preview is refused even when the text is the same',
   memoryOffNoPreview: 'memory off and rules on: the rules are previewed',
   mainGatesOnMemory: 'main: the chain does not depend on the memory being on',
 };
@@ -692,7 +696,17 @@ section('firstrules', () => {
   const c = rig({ mem: false }); const ids: string[] = [];
   for (let i = 0; i < 70; i++) ids.push(c.first.preview('c' + i).id);
   eq(c.first.take('c0', ids[0]), undefined, 'the 64-entry cap: the oldest previews are gone');
+  eq(c.first.take('c5', ids[5]), undefined, 'the 64-entry cap is exact: 70 previews keep 64, so the 6th is gone');
+  ok(c.first.take('c6', ids[6]), 'the 64-entry cap is exact: the 7th is the oldest one kept');
   ok(c.first.take('c69', ids[69]), 'the newest preview is kept');
+  // the key of a part changes between preview and send (a new resume id) while the text stays the same: refused, nothing claimed
+  let keyNow = 'k1'; const claims: string[] = [];
+  const keyed = { kind: 'role', build: () => ({ id: 'role', open: (n: string) => `[Role brief ${n} x]`, body: 'same', close: (n: string) => `[End of role brief ${n}]` }), key: () => keyNow, has: () => false, claim: (k: string) => { claims.push(k); return true; }, commit: () => undefined, release: () => undefined };
+  const kf = new fm.FirstMessage([keyed]); const pk = kf.preview('k1');
+  ok(pk && pk.parts[0] === 'role', 'the keyed fixture previews');
+  keyNow = 'k2';
+  eq(kf.take('k1', pk.id), undefined, 'a key that changed after the preview is refused even when the text is the same');
+  eq(claims, [], 'and nothing is claimed');
   const e = rig({ mem: false }); const pe = e.first.preview('e1'); e.w.now += 10 * 60 * 1000 - 1;
   ok(e.first.take('e1', pe.id), 'a preview takes just under 10 minutes later');
   const e2 = rig({ mem: false }); const pe2 = e2.first.preview('e2'); e2.w.now += 10 * 60 * 1000;
