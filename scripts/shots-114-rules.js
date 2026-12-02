@@ -79,6 +79,7 @@ module.exports = async (ctx) => {
       // a changed text: Esc asks "Discard changes?" first (like the teams editor); Cancel keeps editing with the typed text
       await H.key('Escape');
       assert.ok(await until(`document.getElementById('mdT')&&document.getElementById('mdT').textContent==='Discard changes?'&&!document.querySelector('#modeDlg .rl-ed')`), `${tag}: a dirty Esc asks before it discards`);
+      await shot('discard');
       assert.ok(/will be lost/.test(await txt('#mdB')), `${tag}: the question says the text will be lost`);
       await js(`[...document.querySelectorAll('#modeDlg .dbtn button')].find(b=>b.textContent==='Cancel').click();true`);
       assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')&&document.getElementById('rlText').value.endsWith('!')`), `${tag}: keep editing brings the editor back with the typed text`);
