@@ -16,7 +16,7 @@
 import type { AdapterRouter } from '../adapters/router';
 import { historyOf, previousSessionsOf } from '../adapters/router';
 import type { HistoryItem, HistoryResult, PreviousSession } from '../adapters/history';
-import { SEARCH_HISTORY_LIMITS } from '../adapters/history';
+import { SEARCH_HISTORY_LIMITS, SEARCH_MAX_TEXT_CHARS } from '../adapters/history';
 import { readClaudeHistoryStream } from '../adapters/claudeStream';
 import { DEFAULT_TIMEOUT_MS as CODEX_RPC_TIMEOUT_MS } from '../adapters/codexRpc';
 import { listChats, readChat } from '../adapters/vscodeChat';
@@ -28,6 +28,8 @@ import type { McpValueSources } from './convmask';
 import type { PlanSession, ReadOutcome, ScanDeps, ScanPlan } from './convsearch';
 import type { FolderStore } from './folders';
 import { openIdsOf } from './prevsessions';
+import { gateFirstParts, noFirstSent } from './firstmessage';
+import type { FirstSentLookup } from './firstmessage';
 
 export interface ScopeDeps {
   agents: Map<string, AgentInfo>;
@@ -58,9 +60,24 @@ export interface ScopeDeps {
   onListing?(done: number, total: number): void;
   /** Spec 095 FR-054: the sessions the plan holds so far, for the title pass: the open ones first, then what each listing step added; `values` masks a session's title. */
   onSessions?(sessions: readonly PlanSession[], values: (s: PlanSession) => readonly string[]): void;
+  /** Spec 114 T010 (FR-031, reuse): the same `firstSent` check the replay has, so the search sees exactly the replayed text. Default: no record. */
+  firstSent?: FirstSentLookup;
   readClaude?: typeof readClaudeHistoryStream;
   listChats?: typeof listChats;
   readChat?: typeof readChat;
+}
+
+/**
+ * Spec 114 T010 (FR-031, reuse): the items as the replay shows them (`gateFirstParts`, the same check `maskHistory` runs), without the marks and `first`: the
+ * search never holds a stripped part or a candidate, and finds exactly what the person sees.
+ */
+export function replayedItems(id: string, items: HistoryItem[], look: FirstSentLookup = noFirstSent): HistoryItem[] {
+  return gateFirstParts(id, { items }, look, SEARCH_MAX_TEXT_CHARS).items.map((it) => {
+    if (it.type !== 'user' || !it.first) return it;
+    const { first: _f, ...rest } = it;
+    void _f;
+    return rest;
+  });
 }
 
 export interface Scope {
@@ -305,11 +322,12 @@ export async function buildScope(d: ScopeDeps, stop: () => boolean = () => false
   }
   finished();
 
+  const replayed = (id: string, items: HistoryItem[]): HistoryItem[] => replayedItems(id, items, d.firstSent);
   const readOnce = async (s: PlanSession, halt: () => boolean): Promise<ReadOutcome> => {
     const src = sources.get(s) ?? { kind: 'none' };
     if (src.kind === 'claude') {
       const r = await (d.readClaude ?? readClaudeHistoryStream)(src.id, src.cwd, SEARCH_HISTORY_LIMITS, d.claudeDir, { stop: halt });
-      return r.ok ? { ok: true, items: r.history.items } : { ok: false, reason: r.reason };
+      return r.ok ? { ok: true, items: replayed(src.id, r.history.items) } : { ok: false, reason: r.reason };
     }
     if (src.kind === 'live') {
       const ad = d.router.forAgent(src.agentId);
@@ -319,7 +337,7 @@ export async function buildScope(d: ScopeDeps, stop: () => boolean = () => false
       // meanwhile would otherwise be read through a new app-server (`history` takes the probe branch for a session that is not live)
       const gated = (): Promise<HistoryResult | undefined> => (ad.isLive(src.agentId) ? once() : Promise.resolve(undefined));
       const h = src.adapter === 'codex' ? ((await d.gate.run(`read\0${src.agentId}`, gated)) as HistoryResult | undefined) : await once();
-      return h ? { ok: true, items: h.items } : { ok: false, reason: 'missing' };
+      return h ? { ok: true, items: replayed(src.agentId, h.items) } : { ok: false, reason: 'missing' };
     }
     if (src.kind === 'vscode') {
       const r = await (d.readChat ?? readChat)(src.ref);
