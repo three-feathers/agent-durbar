@@ -6,7 +6,9 @@
  *   SHOTS_OUT=<dir>   where its pictures go (<world>-lounge-<w>x<h>.png; a temporary folder by default)
  *   romotion=1 is in its query: under simfreeze the people (and so the layout ease) stand still
  *   LOUNGE_MUTANT=unread|ease|still   an unread agent goes to the lounge / the move does not ease / reduced motion still eases (each must fail)
- *   LOUNGE_MUTANT=noface              the card case forces a face that is not installed -> "the text is drawn in DejaVu Sans, not another face" (Linux; DRIVER_FONT_PLATFORM=linux on another OS)
+ *   LOUNGE_MUTANT=noface              the card case forces a face that is not installed -> "the text is drawn in DejaVu Sans, not another face". It dies ONLY on macOS or Windows with
+ *                                     DRIVER_FONT_PLATFORM=linux (the default face there is a serif); it SURVIVES on Linux, where fontconfig answers a missing face with DejaVu Sans (`fc-match "No Such Face"`):
+ *                                     on Linux the proof is "the drawn face is DejaVu Sans", not "the CSS asked for DejaVu Sans" (#2296)
  *
  * In each world at 1440x900 and 1280x800 it fails (exit 1) when:
  *   - a finished agent with an unread reply (New reply) leaves its desk, or its screen is not green;

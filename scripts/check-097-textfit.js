@@ -18,7 +18,8 @@
  * Page mutants (TEXTFIT_MUTANT=<name>, a style added to the loaded page: no file is patched, so no CRLF case; each must die at its own assert text, and the run fails loudly when the mutant
  * finds nothing to cut): `bank` squeezes the Bank's name to 40 px              -> "the Bank's name is whole, or not drawn" (#2229)
  *                         `tok`  squeezes every card's token count to 14 px     -> "a card's token count is whole, or not drawn" (#2229)
- *                         TEXTFIT_FACE=none (photo 1440x900) forces a face that is not installed for the DejaVu step -> "the text is drawn in DejaVu Sans, not another face" (Linux; DRIVER_FONT_PLATFORM=linux on another OS, #2296)
+ *                         TEXTFIT_FACE=none (photo 1440x900) forces a face that is not installed for the DejaVu step -> "the text is drawn in DejaVu Sans, not another face". It dies ONLY on macOS or
+ *                         Windows with DRIVER_FONT_PLATFORM=linux; it SURVIVES on Linux, where fontconfig maps a missing face to DejaVu Sans: there the proof is "the drawn face is DejaVu Sans", not "the CSS asked for it" (#2296)
  * Source mutants (edit the file, `npm run build`, run, `git checkout -- <file>`; each must fail its assert):
  *   cutchild   in app.js nameCut() drop the two `.rn-h`/`.rn-t` lines          -> "a cut name hides its path" (Flat 1440x900)
  *   chipcut    in realoffice.js stagger() drop the `c.dataset.full` restore in the last-resort branch -> "name chips are whole"
