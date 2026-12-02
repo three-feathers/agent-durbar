@@ -1,1 +1,0 @@
-- **Sub-agents pinned above the chat** (issue #1143): a *Sub-agents* bar with each helper's name and *Running*, *Done* or *Failed* stays just above the messages, collapses and expands with one click or key, and opens a helper's activity from its row. Shown in every world; checked on the simulator only.

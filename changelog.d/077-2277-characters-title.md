@@ -1,1 +1,0 @@
-- **A cut line in the Characters picker keeps its full text** (issue #2277): the second line of each Characters row (for example "15 photographed office people") has a tooltip, so on macOS, where the system font is wider, the text it cuts can still be read.

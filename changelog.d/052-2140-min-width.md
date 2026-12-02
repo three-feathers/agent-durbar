@@ -1,1 +1,0 @@
-- **Smallest supported window stated** (issue #2140): the smallest supported layout is the 640 x 480 px window at 100 % zoom; zoom is not limited, and a page made narrower by zooming in keeps its dialogs whole but cuts off the office. Docs only plus a test that pins the window minimum and that the app never caps zoom.

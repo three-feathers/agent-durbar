@@ -2,11 +2,24 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.35 tag)
+## Unreleased (on `main`, after the v0.1.36 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.36 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.36), 2026-12-02)
+
+- **Build tooling dependency updated** (spec 045): a dependency of the build tooling and of the pre-review bot is updated to a fixed version. It is not part of the installed app. Checked with the supply-chain tests and a clean install of both lockfiles.
+- **Sub-agents pinned above the chat** (issue #1143): a *Sub-agents* bar with each helper's name and *Running*, *Done* or *Failed* stays just above the messages, collapses and expands with one click or key, and opens a helper's activity from its row. Shown in every world; checked on the simulator only.
+- **Simulator pictures show only made-up account data** (spec 010): an audit of every way an installed agent app's account, sign-in, usage limits, models or version could reach the simulator's window found each one already closed; a check now opens Settings > Agent apps in the simulator and fails if the card shows anything but the simulator's own values or asks the main process for anything. Starting an installed (packaged) Durbar with `DURBAR_SIM` set now prints that the simulator is off and the run is real. Checked with the simulator and the unit suite on Linux; no real agent session.
+- **Smallest supported window stated** (issue #2140): the smallest supported layout is the 640 x 480 px window at 100 % zoom; zoom is not limited, and a page made narrower by zooming in keeps its dialogs whole but cuts off the office. Docs only plus a test that pins the window minimum and that the app never caps zoom.
+- **Needs you fits a very narrow page** (spec 052): at a 320 px page (a small window zoomed to 200 %) the Needs you dialog no longer scrolls sideways; each request's Allow and Deny buttons wrap under its text. Wider windows look as before. Checked in the simulator on Linux.
+- **Pictures of Flat's modern look, flag off and on** (issue #524): office and chat at 1440x900 and 1280x800 are in `docs/screenshots` for the owner's look before the flag is turned on by default. Nothing in the app changes.
+- **A cut line in the Characters picker keeps its full text** (issue #2277): the second line of each Characters row (for example "15 photographed office people") has a tooltip, so on macOS, where the system font is wider, the text it cuts can still be read.
+- **Real office has tighter corners** (spec 097, issue 1166): while the Photo office or the cave is shown, buttons, cards, the chat, Settings and dialogs use small 3 to 8 px corners instead of Flat's rounder ones; Open office and the arcade are unchanged, and leaving gives your theme's corners back.
+- **Floor and general rules, groundwork** (spec 114): Durbar can now keep one rules text for the whole office and one per floor in its own file, check them (limits, hidden characters, forged markers, secrets masked) and drop a floor's rules when the floor is deleted. Nothing is shown or sent yet: the Settings page and the first-message part come in later changes. Checked with the unit suites and the simulator's fake store; no real agent session.
+- **Favourites and your own order in the chat list** (spec 005, issue #880): a star beside every session in the rail puts it in a **Favourites** group on top (not kept after the session ends); with **Settings > Display > Keep my own order inside folders** on (off by default), Alt+Up and Alt+Down move the focused session inside its folder and say where it went, and a session that starts waiting keeps its place. Remembered per window. Dragging is not built. Checked in the simulator on macOS, not with a real screen reader.
 
 ## v0.1.35 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.35), 2026-12-01)
 
