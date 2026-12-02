@@ -1,0 +1,1 @@
+- **Font checks say which face they drew** (spec 097): two layout checks force the DejaVu Sans face to measure the widest text. On a Mac or Windows machine without that face they silently measured the default serif. They now assert the face on Linux and print the face they drew on the other systems. Test tooling only, nothing changes in the app.

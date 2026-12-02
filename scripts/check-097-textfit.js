@@ -18,6 +18,9 @@
  * Page mutants (TEXTFIT_MUTANT=<name>, a style added to the loaded page: no file is patched, so no CRLF case; each must die at its own assert text, and the run fails loudly when the mutant
  * finds nothing to cut): `bank` squeezes the Bank's name to 40 px              -> "the Bank's name is whole, or not drawn" (#2229)
  *                         `tok`  squeezes every card's token count to 14 px     -> "a card's token count is whole, or not drawn" (#2229)
+ *                         `nowait` (photo, cave, retro) reads the lobby's chips as soon as the pictures load, with no wait for the visits (the case of #2291) -> "the lobby has its visitors' chips"
+ *                         TEXTFIT_FACE=none (photo 1440x900) forces a face that is not installed for the DejaVu step -> "the text is drawn in DejaVu Sans, not another face". It dies ONLY on macOS or
+ *                         Windows with DRIVER_FONT_PLATFORM=linux; it SURVIVES on Linux, where fontconfig maps a missing face to DejaVu Sans: there the proof is "the drawn face is DejaVu Sans", not "the CSS asked for it" (#2296)
  * Source mutants (edit the file, `npm run build`, run, `git checkout -- <file>`; each must fail its assert):
  *   cutchild   in app.js nameCut() drop the two `.rn-h`/`.rn-t` lines          -> "a cut name hides its path" (Flat 1440x900)
  *   chipcut    in realoffice.js stagger() drop the `c.dataset.full` restore in the last-resort branch -> "name chips are whole"
@@ -62,9 +65,14 @@ module.exports = async (ctx) => {
     else {
       await H.load({ w, h, query: { officeview: 'real', ...wq }, ready: `!!document.querySelector('#stage .ro .ro-plate')&&document.getElementById('stage').dataset.d==='real'`, readyMs: 30000, settle: false });
       assert.ok(await H.until(`[...document.querySelectorAll('#stage .ro img')].every(i=>i.complete)`, 15000), `${tag}: the pictures load`);
-      await ctx.sleep(1200); /* the lobby's chips are placed after the pictures */
+      if (MUTANT !== 'nowait') {
+        /* (#2291) a simulator visit starts 600 ms after its call on the wall clock (places.js debounce), so a fixed wait read 5 of 8 chips on a slow macOS runner: wait for the settled lobby, then for its chips */
+        assert.ok(await H.until(`window.__durbarSimUi.visitsSettled()`, 15000), `${tag}: no visit about to start or end`);
+        await H.until(`document.querySelectorAll('#stage .ro .ro-chip').length>=8`, 15000); /* only a wait: the assert below names the count */
+        await ctx.sleep(1200); /* the lobby's chips are placed after the pictures */
+      }
     }
-    if (MUTANT && wq === null) {
+    if (MUTANT && MUTANT !== 'nowait' && wq === null) {
       const css = MUTANT_CSS[MUTANT];
       assert.ok(css, `known TEXTFIT_MUTANT: ${MUTANT}`);
       await js(`(()=>{const s=document.createElement('style');s.id='tfMutant';s.textContent=${jsLiteral(css)};document.head.appendChild(s);return 1})()`);
@@ -120,7 +128,11 @@ module.exports = async (ctx) => {
     if (world === 'photo' && w === 1440) {
       /* the fit key holds the sign's counts and cost text (review of #2017): under the DejaVu faces forced, with the counts' side made wide enough to cut every name, a status
          update that changes a sign's counts text must measure that sign again and drop its path (`nopath`); a key without the count text leaves it as it was (mutant `nokey`) */
-      await js(`(()=>{const s=document.createElement('style');s.id='tf-dejavu';s.textContent='.ro-sign,.ro-sign b{font-family:"DejaVu Sans"!important}.ro-sign .ro-path{font-family:"DejaVu Sans Mono"!important}.ro-sign .ro-sc{margin-left:300px!important}';document.head.appendChild(s)})()`);
+      const FACE = process.env.TEXTFIT_FACE === 'none' ? 'No Such Face' : 'DejaVu Sans'; /* TEXTFIT_FACE=none (mutant): a face that is not installed */
+      const FACE_CSS = `.ro-sign,.ro-sign b{font-family:"${FACE}"!important}.ro-sign .ro-path{font-family:"${FACE} Mono"!important}.ro-sign .ro-sc{margin-left:300px!important}`;
+      await js(`(()=>{const s=document.createElement('style');s.id='tf-dejavu';s.textContent=${jsLiteral(FACE_CSS)};document.head.appendChild(s)})()`);
+      /* (#2296) the faces really drawn: asserted on Linux (CI's set), printed on macOS and Windows, where a missing face falls back to the default serif */
+      await H.faceProof(`${tag} sign name`, '#stage .ro-sign b', 'DejaVu Sans');
       const scs = () => js(`Object.fromEntries([...document.querySelectorAll('#stage .ro-sign:not(.ro-stag):not(.short)')].filter(e=>e.querySelector('.ro-path')).map(e=>[e.dataset.folder,[e.querySelector('.ro-sc').textContent,e.classList.contains('nopath')]]))`);
       /* the fit key holds the counts text by length: same-length texts must be as wide (tabular figures; DejaVu's own digits are already tabular, so the width itself cannot tell, the rule is asserted) */
       const tab = await js(`[...document.querySelectorAll('#stage .ro-sign .ro-sc')].map(e=>getComputedStyle(e).fontVariantNumeric)`);

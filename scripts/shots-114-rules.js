@@ -10,6 +10,7 @@
  *  - Remove rules asks to press again; the second press removes them and the view says none;
  *  - Preview what an agent gets shows the two texts in order for a chosen floor;
  *  - seeds blocked and setAside say so in words; text >= 10.5px, no sideways overflow, the dialog fits the window.
+ * Mutant (RULES_MUTANT=nofocus, 640x480 block): the page loses its focus before Tab; must die at "Remove rules, reached by Tab, is above the button bar" (#2293).
  * Shots: 114-rules-<world>-<state>-<w>x<h>.png. Prints "[114] rules PASS <world>". Linux with xvfb-run (never display :99):
  *
  *   npm run build
@@ -196,7 +197,9 @@ module.exports = async (ctx) => {
       await open(640, 480, { ...base, simrules: 'on' }, world);
       await js(`document.getElementById('rlEdit').focus();true`); await H.key('Enter');
       assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`), `${tag}: the editor opens`);
-      const above = (id) => js(`(()=>{const e=document.getElementById(${jsLiteral(id)}),b=document.querySelector('#modeDlg .dbtn');if(!e||!b)return null;const r=e.getBoundingClientRect(),q=b.getBoundingClientRect();return {bottom:Math.round(r.bottom),bar:Math.round(q.top),on:document.activeElement===e}})()`);
+      /* (#2293) a page without the OS focus fires no focusin, so the reveal never runs and a focused control stays under the bar: the page has the focus (emulated when a neighbour window takes it), and a failure prints the focus and the scroll offset */
+      await H.focusPage({ emulate: 'first' });
+      const above = (id) => js(`(()=>{const e=document.getElementById(${jsLiteral(id)}),b=document.querySelector('#modeDlg .dbtn');if(!e||!b)return null;const r=e.getBoundingClientRect(),q=b.getBoundingClientRect();let sc=e.parentElement;while(sc&&!/auto|scroll/.test(getComputedStyle(sc).overflowY))sc=sc.parentElement;return {bottom:Math.round(r.bottom),bar:Math.round(q.top),on:document.activeElement===e,pageFocus:document.hasFocus(),scrollTop:sc?Math.round(sc.scrollTop):null}})()`);
       await setText('Never print ' + tok + ' anywhere.');
       await js(`document.querySelector('#modeDlg .dbtn .primary').click();true`);
       assert.ok(await until(`!document.getElementById('rlMasked').hidden&&document.activeElement.id==='rlUseMask'`), `${tag}: the held save focuses Use the masked text`);
@@ -205,9 +208,12 @@ module.exports = async (ctx) => {
       await js(`document.getElementById('rlUseMask').click();true`);
       // Remove rules, reached by Tab from the text: the focus reveal keeps it clear of the bar
       await js(`document.getElementById('rlText').focus();true`);
+      if (process.env.RULES_MUTANT === 'nofocus') await H.loseFocus(); /* mutant: the page has no focus when Tab is pressed (the case of #2293) */
       await H.key('Tab');
       const a2 = await above('rlRemove');
+      if (!(a2 && a2.on && a2.bottom <= a2.bar)) await H.shot(path.join(OUT, `114-rules-${world}-tab-remove-640x480.png`), { prep: 'calm', blur: false, delay: 100 }).catch(() => {});
       assert.ok(a2 && a2.on && a2.bottom <= a2.bar, `${tag}: Remove rules, reached by Tab, is above the button bar ${JSON.stringify(a2)}`);
+      await H.releaseFocus();
       console.log(`[114] rules ok ${tag}`);
     }
     console.log(`[114] rules PASS ${world}`);
