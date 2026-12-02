@@ -140,6 +140,14 @@ function marks(img, vw) {
   }
   return out;
 }
+/** The painted pixel at the centre of a box (CSS px, `s` device px per CSS px), as the driver reads it: "rgb(r,g,b)", or "off the capture" (issue #1627: a plate whose marks are painted off their colour shows the number in the CI log). */
+function centreOf(img, box, s) {
+  if (!box) return 'no box';
+  const { iw, ih, b } = bitmapOf(img), x = Math.round((box.x + box.w / 2) * s), y = Math.round((box.y + box.h / 2) * s);
+  if (x < 0 || y < 0 || x >= iw || y >= ih) return 'off the capture';
+  const j = (y * iw + x) * 4;
+  return `rgb(${b[j + 2]},${b[j + 1]},${b[j]}) at ${x},${y}`;
+}
 /** For a plate the end frame lacks: per part, the closest colour to its mark inside the plate's box (device px), as max channel distance. */
 function nearest(img, box, s, i) {
   const { iw, ih, b } = bitmapOf(img), out = {};
@@ -358,12 +366,13 @@ module.exports = async (ctx) => {
       if (lost.length) {
         /* say why, per plate: the parts found anywhere, the closest colour near the plate, the boxes, the pencil's style and what is on top of it */
         const pg = await js(`(()=>{const r=e=>{const b=e.getBoundingClientRect();return {x:b.left,y:b.top,w:b.width,h:b.height}};return {dpr:devicePixelRatio,view:[innerWidth,innerHeight],screen:[screen.width,screen.height,screen.availWidth,screen.availHeight],
-          plates:Object.fromEntries([...document.querySelectorAll('#stage .ro-plate[data-pe-mark]')].map(p=>{const b=p.nextElementSibling,ic=b&&(b.querySelector('svg')||b),c=ic&&r(ic),cs=b&&getComputedStyle(b),top=c&&document.elementFromPoint(c.x+c.w/2,c.y+c.h/2),nb=p.querySelector('.ro-l1>b'),nc=nb&&nb.getClientRects().length?r(nb):null,ntop=nc&&document.elementFromPoint(nc.x+nc.w/2,nc.y+nc.h/2);
-            return [p.dataset.peMark,{plate:r(p),icon:c,pen:cs&&[cs.opacity,cs.visibility,cs.display].join('/'),onIcon:top?top.tagName+'.'+String(top.className&&top.className.baseVal!==undefined?top.className.baseVal:top.className).split(' ')[0]:'-',name:nc,onName:ntop?ntop.tagName+'.'+String(ntop.className&&ntop.className.baseVal!==undefined?ntop.className.baseVal:ntop.className).split(' ')[0]:'-'}]}))}})()`);
+          plates:Object.fromEntries([...document.querySelectorAll('#stage .ro-plate[data-pe-mark]')].map(p=>{const b=p.nextElementSibling,ic=b&&(b.querySelector('svg')||b),c=ic&&r(ic),cs=b&&getComputedStyle(b),top=c&&document.elementFromPoint(c.x+c.w/2,c.y+c.h/2),nb=p.querySelector('.ro-l1>b'),nc=nb&&nb.getClientRects().length?r(nb):null,l2=p.querySelector('.ro-l2'),sb=l2&&l2.getClientRects().length?r(l2):null,ntop=nc&&document.elementFromPoint(nc.x+nc.w/2,nc.y+nc.h/2);
+            return [p.dataset.peMark,{plate:r(p),icon:c,pen:cs&&[cs.opacity,cs.visibility,cs.display].join('/'),onIcon:top?top.tagName+'.'+String(top.className&&top.className.baseVal!==undefined?top.className.baseVal:top.className).split(' ')[0]:'-',name:nc,status:sb,onName:ntop?ntop.tagName+'.'+String(ntop.className&&ntop.className.baseVal!==undefined?ntop.className.baseVal:ntop.className).split(' ')[0]:'-'}]}))}})()`);
         const sz = endImg.getSize(), sc = sz.width / w, R = (o) => o && [o.x, o.y, o.w, o.h].map((v) => Math.round(v));
         log(tag, `end frame: capture ${sz.width}x${sz.height} for a ${pg.view.join('x')} view at devicePixelRatio ${pg.dpr} (screen ${pg.screen.join('x')}); ${keys.length - lost.length} of ${keys.length} plates found`);
         for (const i of lost) {
           const q = pg.plates[i] || {}, nr = q.plate ? nearest(endImg, q.plate, sc, i) : {};
+          log(tag, `missing plate ${i} painted centre pixels (the mark is ${EXPECT.name(16 * Number(i))} name, ${EXPECT.status(16 * Number(i))} status, ${EXPECT.pen(16 * Number(i))} pencil): name ${centreOf(endImg, q.name, sc)}; status ${centreOf(endImg, q.status, sc)}; pencil ${centreOf(endImg, q.icon, sc)}`.slice(0, 380));
           log(tag, `missing plate ${i}: found pen ${!!end['pen:' + i]} name ${!!end['name:' + i]} status ${!!end['status:' + i]}; nearest colour in its box: pen ${nr.pen}, name ${nr.name}, status ${nr.status}; plate css ${JSON.stringify(R(q.plate))} device ${JSON.stringify(R(q.plate && { x: q.plate.x * sc, y: q.plate.y * sc, w: q.plate.w * sc, h: q.plate.h * sc }))}; icon ${JSON.stringify(R(q.icon))}; pencil opacity/visibility/display ${q.pen}; on the icon ${q.onIcon}, on the name ${q.onName}`);
         }
         /* DPR 2 under a software compositor (Linux/Xvfb) loses some marks even in a settled frame (review of PR 1555): the painted checks are skipped there,
