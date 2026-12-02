@@ -65,7 +65,7 @@ for (const eol of ['\n', '\r\n']) {
   ok(/<h3 id="rlH"[^>]*>General rules<\/h3>/.test(src('src/renderer/screens.js')), 'settings: the heading the Settings list picks up');
   // the floor row and the delete sentence (row, delete)
   ok(src('src/renderer/app.js').includes('        ${rulesBtn(f)}\n'), 'row: floorsBodyHTML has the Rules… control');
-    ok(/rules\.js/.test(read('scripts/copy-assets.js')) && /rules\.js/.test(read('src/renderer/index.html')), 'wired: copy-assets and index.html name rules.js');
+  ok(/rules\.js/.test(read('scripts/copy-assets.js')) && /rules\.js/.test(read('src/renderer/index.html')), 'wired: copy-assets and index.html name rules.js');
   ok(EOL === '\n' || raw('src/renderer/app.js').includes('\r\n'), 'eol: the CRLF copy really has CRLF line ends');
   // the editor hint is the one sentence of WORDS.floorNote (FR-012), and the delete sentence follows what loaded (Q1)
   ok(/instructions to the agent, not permissions/i.test(R.WORDS.floorNote) && /Nothing is sent yet/.test(R.WORDS.floorNote), 'words: floorNote says instructions, not permissions, and that nothing is sent');
