@@ -34,7 +34,9 @@ function nonceOnlyWhereWordsPut(t: string, start: number, closeAt: number, nonce
   const openEnd = t.indexOf('\n', start);
   if (openEnd < 0 || openEnd > closeAt) return false;
   const count = (s: string): number => s.split(nonce).length - 1;
-  return count(t.slice(start, openEnd)) === 2 && count(t.slice(openEnd + 1, closeAt)) === 0;
+  const open = t.slice(start, openEnd);
+  // exactly two codes: the head (the opening regex matched it at the start) and the one in "code, N, ends it;"; a third, in a floor name, or the second moved, is refused
+  return count(open) === 2 && open.includes(`code, ${nonce}, ends it;`) && count(t.slice(openEnd + 1, closeAt)) === 0;
 }
 
 /** One candidate part found at the start of a user message: where it is in `FirstRemoved.text` (offsets), checked later by main (FR-051). */

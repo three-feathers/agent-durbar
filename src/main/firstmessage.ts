@@ -49,8 +49,8 @@ export function inPartOrder<T extends { id: string }>(parts: readonly T[]): T[] 
   return parts.map((p, i) => ({ p, i })).sort((a, b) => rank(a.p.id) - rank(b.p.id) || a.i - b.i).map((x) => x.p);
 }
 
-/** The nonce's placeholder in a digested text: never empty, so a body that runs into the code cannot collide with another text (review of PR #2294). */
-export const NONCE_MARK = '{nonce}';
+/** The nonce's placeholder in a digested text: never empty, and a character `HIDDEN_CHARS` refuses in a floor name and in rules text (`src/shared/redact.ts`), so nobody can type it into one, and so a body that runs into the code cannot collide with another text (review of PR #2294). */
+export const NONCE_MARK = '\u0000nonce\u0000';
 /**
  * The 16-hex digest of a part's masked text with its nonce at the places the fixed words put it (opening line twice, closing line once; the splitter
  * refuses a part that holds it anywhere else) replaced by `NONCE_MARK` (FR-025: never the nonce, never the text; the same text under a new nonce has the same digest).
