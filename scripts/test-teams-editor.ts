@@ -175,7 +175,7 @@ const MODELS: Record<string, any[]> = { claude: [{ id: 'c-big', name: 'Big', eff
 async function session(open: (env: any) => Promise<any>, o: { put?: (v: any) => any; mark?: (a: string, b: string) => any } = {}): Promise<{ w: any; doc: any; result: Promise<any>; calls: any; ask: (o: any) => any }> {
   const w = page(); const doc = w.document;
   (globalThis as any).self = globalThis; (globalThis as any).document = doc; (globalThis as any).window = w;
-  (globalThis as any).DurbarMemberRows = MR;
+  (globalThis as any).DurbarMemberRows = MR; (globalThis as any).DurbarDialog = createDialog;
   const ask = createDialog(doc);
   const calls: any = { put: [], mark: [], ask: [] };
   const asked = (x: any) => { calls.ask.push(x.title); return ask(x); };

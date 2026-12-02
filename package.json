@@ -268,6 +268,7 @@
     "test:roomorder": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-roomorder.js",
     "test:rules": "node scripts/test-rules-check.js && node scripts/rules-check.js",
     "test:rules-ui": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rules-ui.js",
+    "test:rules-words": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rules-words.js",
     "test:rulesipc": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulesipc.js",
     "test:rulesstore": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulesstore.js",
     "test:rulestext": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulestext.js",
