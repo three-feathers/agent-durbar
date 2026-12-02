@@ -115,20 +115,38 @@ module.exports = async (ctx) => {
       assert.ok(await until(`document.querySelector('#floorsSet [data-fl="rules"][data-floor="f-clienta0"]').getAttribute('aria-label')==='Rules of Client A: set'`), `${tag}: the label now says set`);
       assert.strictEqual(await js(`document.activeElement.dataset.fl+'/'+document.activeElement.dataset.floor`), 'rules/f-clienta0', `${tag}: the focus returns to the control`);
       assert.strictEqual((await call('rulesGet')).floors.find((f) => f.floor === 'f-clienta0').text, 'Keep changes small.', `${tag}: the text is kept`);
-      // Esc cancels: nothing changes
-      await H.key('Enter'); assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`));
-      H.wc().insertText(' more'); await H.key('Escape'); assert.ok(await until(`!document.querySelector('#modeDlg')`));
-      assert.strictEqual((await call('rulesGet')).floors.find((f) => f.floor === 'f-clienta0').text, 'Keep changes small.', `${tag}: Esc kept the text`);
-      assert.strictEqual(await js(`document.activeElement.dataset.fl+'/'+document.activeElement.dataset.floor`), 'rules/f-clienta0', `${tag}: Esc returns the focus to the control`);
+      // a changed draft asks first (the shared "Discard changes?"): Cancel brings the editor back with the draft, Discard keeps the stored text and returns the focus
+      const ctl = `document.activeElement.dataset.fl+'/'+document.activeElement.dataset.floor`;
+      await H.key('Enter'); assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`), `${tag}: the editor opens again`);
+      assert.ok(await until(`document.activeElement.id==='rlText'`), `${tag}: the focus is in the text`);
+      H.wc().insertText(' more');
+      assert.ok(await until(`document.getElementById('rlText').value.endsWith(' more')`), `${tag}: the typed text is in the field`);
+      await H.key('Escape');
+      assert.ok(await until(`document.getElementById('mdT')&&document.getElementById('mdT').textContent==='Discard changes?'`), `${tag}: Esc with a changed draft asks "Discard changes?" ${await js(`JSON.stringify({t:(document.getElementById('mdT')||{}).textContent,v:(document.getElementById('rlText')||{}).value,a:document.activeElement.id||document.activeElement.tagName})`)}`);
+      assert.strictEqual(await js(`document.activeElement.textContent`), 'Cancel', `${tag}: the question starts on Cancel`);
+      await js(`[...document.querySelectorAll('#modeDlg .dbtn button')].find(b=>b.textContent==='Cancel').click();true`);
+      assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')&&document.getElementById('rlText').value==='Keep changes small. more'`), `${tag}: Cancel brings the editor back with the draft`);
+      await H.key('Escape');
+      assert.ok(await until(`document.getElementById('mdT')&&document.getElementById('mdT').textContent==='Discard changes?'`), `${tag}: Esc asks again`);
+      await js(`[...document.querySelectorAll('#modeDlg .dbtn button')].find(b=>b.textContent==='Discard').click();true`);
+      assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag}: Discard closes everything`);
+      assert.strictEqual((await call('rulesGet')).floors.find((f) => f.floor === 'f-clienta0').text, 'Keep changes small.', `${tag}: Discard kept the stored text`);
+      assert.ok(await until(`${ctl}==='rules/f-clienta0'`), `${tag}: Discard returns the focus to the control`);
+      // nothing changed: Esc closes at once
+      await H.key('Enter'); assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`), `${tag}: the editor opens a third time`);
+      await H.key('Escape'); assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag}: Esc with nothing changed closes at once`);
+      assert.ok(await until(`${ctl}==='rules/f-clienta0'`), `${tag}: Esc returns the focus to the control`);
 
       // delete: the sentence only when the floor has rules; the delete takes the rules
       await js(`document.querySelector('#floorsSet [data-fl="del"][data-floor="f-personal"]').click();true`);
-      assert.ok(await until(`!!document.getElementById('modeDlg')`));
+      assert.ok(await until(`!!document.getElementById('modeDlg')`), `${tag}: the delete question opens (no rules)`);
       assert.ok(!/Its rules are deleted too/.test(await js(`document.getElementById('mdB').textContent`)), `${tag}: no sentence for a floor without rules`);
-      await H.key('Escape'); assert.ok(await until(`!document.getElementById('modeDlg')`));
+      assert.ok(!/Any rules it has/.test(await js(`document.getElementById('mdB').textContent`)), `${tag}: the hedged sentence is only for rules that did not load`);
+      await H.key('Escape'); assert.ok(await until(`!document.getElementById('modeDlg')`), `${tag}: Esc closes the delete question`);
       await js(`document.querySelector('#floorsSet [data-fl="del"][data-floor="f-clienta0"]').click();true`);
-      assert.ok(await until(`!!document.getElementById('modeDlg')`));
+      assert.ok(await until(`!!document.getElementById('modeDlg')`), `${tag}: the delete question opens (with rules)`);
       assert.ok(/Its rules are deleted too\./.test(await js(`document.getElementById('mdB').textContent`)), `${tag}: the sentence for a floor with rules`);
+      assert.ok(!/Any rules it has/.test(await js(`document.getElementById('mdB').textContent`)), `${tag}: loaded rules: the plain sentence, not the hedged one`);
       await js(`[...document.querySelectorAll('#modeDlg .dbtn button')].find(b=>/Delete floor/.test(b.textContent)).click();true`);
       assert.ok(await until(`!document.getElementById('modeDlg')&&!document.querySelector('#floorsSet [data-floor="f-clienta0"]')`), `${tag}: the floor is deleted`);
       assert.ok(!(await call('rulesGet')).floors.some((f) => f.floor === 'f-clienta0'), `${tag}: the delete took its rules`);
@@ -138,9 +156,9 @@ module.exports = async (ctx) => {
       await H.click('#settingsBtn');
       await until(`!!document.querySelector('#floorsSet .fl-new input')`);
       await js(`(()=>{const i=document.querySelector('#floorsSet .fl-new input');i.value=${jsLiteral(LONG)};document.querySelector('#floorsSet [data-fl="create"]').click();})()`);
-      assert.ok(await until(`[...document.querySelectorAll('#floorsSet .fl-t b')].some(b=>b.textContent===${jsLiteral(LONG)})`));
+      assert.ok(await until(`[...document.querySelectorAll('#floorsSet .fl-t b')].some(b=>b.textContent===${jsLiteral(LONG)})`), `${tag}: the 12-character floor is in the list`);
       await js(`[...document.querySelectorAll('button')].find(b=>/^Close$/.test(b.textContent)).click();true`);
-      assert.ok(await until(`!document.querySelector('#screen .scr-body')||document.getElementById('floorsBtn').offsetParent!==null`));
+      assert.ok(await until(`!document.querySelector('#screen .scr-body')||document.getElementById('floorsBtn').offsetParent!==null`), `${tag}: Settings closes`);
       await panel(true);
       assert.ok(await until(`document.querySelectorAll('#floorsPop [data-fl="rules"]').length===4`), `${tag}: the panel has a Rules… on each of four rows`);
       fitOk(await measure('#floorsPop'), `${tag} panel`, true);
@@ -150,7 +168,7 @@ module.exports = async (ctx) => {
       await H.key('Enter');
       assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`) && /Ground floor/.test(await js(`document.getElementById('mdT').textContent`)), `${tag}: the panel's control opens the editor of that floor`);
       assert.ok((await js(`document.getElementById('rlText').value`)).includes('This floor holds'), `${tag}: it holds that floor's text`);
-      await H.key('Escape'); assert.ok(await until(`!document.querySelector('#modeDlg')`));
+      await H.key('Escape'); assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag}: Esc closes the editor`);
       assert.strictEqual(await js(`document.activeElement.dataset.fl+'/'+document.activeElement.dataset.floor`), 'rules/ground', `${tag}: the focus is back on the panel's control`);
       await panel(false);
       console.log(`[114] floors ok ${tag}`);

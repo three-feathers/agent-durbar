@@ -22,6 +22,8 @@
     loadFailed:'The rules could not be loaded. Try again.',
     saveFailed:'The rules could not be saved. Nothing was changed.',
     masked:'Part of this text looks like a secret, so Durbar hides it before it is saved or sent. This is the text with it hidden:',
+    delSure:' Its rules are deleted too.',
+    delMaybe:' Any rules it has are deleted too.',
     removeAsk:'Press Remove rules again to delete them.'
   };
   const num=n=>String(n).replace(/\B(?=(\d{3})+(?!\d))/g,',');
@@ -49,6 +51,7 @@
   }
 
   /* ---------------------------------------------------------------- the page part */
+  let preview={on:false,floor:''}; /* the preview's open state and chosen floor outlive a repaint of Settings (spec 114 review, Q2) */
   let X=null, ST=null, loadFailed=false, ASIDE=false, stopListening=null;
   const painters=new Set();
   function init(ctx){X=ctx;}
@@ -75,10 +78,14 @@
   }
   /* does this floor have rules (the Rules… control of its row says so in words) */
   function floorSet(id){return !!(ST&&Array.isArray(ST.floors)&&ST.floors.some(f=>f&&f.floor===id&&f.text));}
+  /* the sentence the delete-floor question adds: the store drops a floor's rules with it, so when the rules did not load we cannot say it has some (spec 114 review, Q1) */
+  function deleteNote(id){return floorSet(id)?WORDS.delSure:(ST?'':WORDS.delMaybe);}
   const floorName=id=>{const f=floorsList().find(x=>x&&x.id===id);return f?String(f.name):'';};
 
   function el(tag,cls,text){const e=document.createElement(tag);if(cls)e.className=cls;if(text!=null)e.textContent=text;return e;}
-  const focusEl=t=>{if(!t||typeof t.focus!=='function')return;if(window.DurbarScroll&&window.DurbarScroll.focus)window.DurbarScroll.focus(t);else t.focus({preventScroll:true});};
+  /* the editor's Cancel/Save bar is sticky at the bottom of the dialog: a control focused near the end must show above it (WCAG 2.4.11), so the reveal keeps the bar's height clear */
+  const barClear=t=>{const b=t&&t.closest?t.closest('.rl-ed-ov .dlg'):null,bar=b&&b.querySelector('.dbtn');return bar?Math.ceil(bar.getBoundingClientRect().height)+8:0;};
+  const focusEl=t=>{if(!t||typeof t.focus!=='function')return;if(window.DurbarScroll&&window.DurbarScroll.focus)window.DurbarScroll.focus(t,{margin:barClear(t)});else t.focus({preventScroll:true});};
 
   /* ---------------------------------------------------------------- the editor (FR-011, FR-013) */
   /* o: {scope: 'general' or a floor id, name: the floor's name, opener: the control that opened it, or a function that finds it again}.
@@ -96,7 +103,7 @@
     const err=el('p','derr','');err.id='rlErr';err.tabIndex=-1;err.hidden=true;
     const lab=el('label',null,general?'General rules':'Rules for '+name);lab.htmlFor='rlText';
     const ta=el('textarea','rl-text');ta.id='rlText';ta.rows=12;ta.value=typeof o.draft==='string'?o.draft:startText;ta.spellcheck=false;ta.autocomplete='off';
-    const hint=el('small','dhint','Plain text. Instructions to the agent, not permissions: Durbar’s mode, limits and approvals still apply. Nothing is sent yet.');hint.id='rlHint';
+    const hint=el('small','dhint','Plain text. '+WORDS.floorNote);hint.id='rlHint';
     const count=el('p','rl-count','');count.id='rlCount';
     const maskBox=el('div','rl-masked');maskBox.id='rlMasked';maskBox.hidden=true;
     const maskNote=el('p','dhint',WORDS.masked);maskNote.id='rlMaskNote';
@@ -106,6 +113,7 @@
     const rm=el('button','btn sm danger','Remove rules');rm.type='button';rm.id='rlRemove';
     if(!had){rm.disabled=true;rm.setAttribute('aria-label','Remove rules (there are none to remove)');}
     node.append(err,lab,ta,hint,count,maskBox,rm);
+    node.addEventListener('focusin',e=>{const t=e.target;if(window.DurbarScroll&&window.DurbarScroll.reveal&&t&&t.getClientRects)window.DurbarScroll.reveal(t,{margin:barClear(t)});}); /* Tab too, not only the focus the editor sets itself */
     const base=['rlHint','rlCount'];
     const setDesc=(withErr,withMask)=>{ta.setAttribute('aria-describedby',[...base,...(withMask?['rlMaskNote']:[]),...(withErr?['rlErr']:[])].join(' '));};
     const clearErr=()=>{err.hidden=true;err.textContent='';err.removeAttribute('role');ta.removeAttribute('aria-invalid');setDesc(false,!maskBox.hidden);};
@@ -141,7 +149,7 @@
       if(r&&r.ok===true){if(r.state)take(r.state);say(general?'General rules removed.':'Rules of '+name+' removed.');changed();if(closeIt)closeIt('removed');return;}
       rm.textContent='Remove rules';showErr(r&&r.ok===false&&typeof r.error==='string'&&r.error?r.error:WORDS.saveFailed);focusEl(rm);
     };
-    let closeIt=null, did=false;
+    let closeIt=null;
     const asked=X.askDialog({title:general?'General rules':'Rules for the floor '+name,
       body:general?'Sent to every agent, in front of the first message of each chat. Empty means no rules.':'Sent to agents of this floor, after the general rules. Empty means no rules.',
       size:'l',overlayClass:'rl-ed-ov',returnFocus:o.opener||null,
@@ -151,20 +159,16 @@
     Promise.resolve().then(()=>focusEl(ta)); /* the text field first, once the dialog is in the page */
     const ans=await asked;
     if(ans&&ans.value==='discard?'){ /* Esc, Cancel or the backdrop with a changed text: ask first, as the teams editor does (the editor is closed meanwhile, the text is kept) */
-      const q=await X.askDialog({title:'Discard changes?',body:'What you typed in these rules will be lost.',
-        buttons:[{label:'Cancel',value:null},{label:'Discard',value:'discard',cls:'primary danger'}],returnFocus:o.opener||null});
-      if(q&&q.value==='discard')return false;
+      if(await self.DurbarDialog.askDiscard(X.askDialog,'What you typed in these rules will be lost.',o.opener||null))return false;
       return openEditor({...o,draft:ta.value});
     }
-    did=!!(ans&&(ans.value==='save'||ans.value==='removed'));
-    return did;
+    return !!(ans&&(ans.value==='save'||ans.value==='removed'));
   }
 
   /* ---------------------------------------------------------------- Settings > General rules (FR-010) */
   /* box: an empty element inside the Settings section. Returns {repaint}. */
   function mount(box){
     if(!box||!shown())return {repaint(){}};
-    let previewOn=false, previewFloor='';
     const doc=box.ownerDocument;
     function paint(){
       const keep=doc.activeElement&&box.contains(doc.activeElement)?doc.activeElement.id:'';
@@ -192,21 +196,21 @@
       const eb=el('button','btn','Edit…');eb.type='button';eb.id='rlEdit';eb.setAttribute('aria-label','Edit general rules');
       eb.onclick=()=>{void openEditor({scope:'general',opener:()=>box.querySelector('#rlEdit')});};
       bar.appendChild(eb);
-      const pb=el('button','btn','Preview what an agent gets');pb.type='button';pb.id='rlPreview';pb.setAttribute('aria-expanded',previewOn?'true':'false');pb.setAttribute('aria-controls','rlPrev');
-      pb.onclick=()=>{previewOn=!previewOn;paint();focusEl(box.querySelector('#rlPreview'));};
+      const pb=el('button','btn','Preview what an agent gets');pb.type='button';pb.id='rlPreview';pb.setAttribute('aria-expanded',preview.on?'true':'false');pb.setAttribute('aria-controls','rlPrev');
+      pb.onclick=()=>{preview.on=!preview.on;paint();focusEl(box.querySelector('#rlPreview'));};
       bar.appendChild(pb);box.appendChild(bar);
-      if(previewOn){
+      if(preview.on){
         const fl=floorsList();
         const wrap=el('div','rl-prev');wrap.id='rlPrev';wrap.setAttribute('role','region');wrap.setAttribute('aria-label','What an agent gets');
         if(fl.length){
-          if(!fl.some(f=>f.id===previewFloor))previewFloor=fl[0].id;
+          if(!fl.some(f=>f.id===preview.floor))preview.floor=fl[0].id;
           const l=el('label','rl-prevfloor','For an agent on the floor ');l.htmlFor='rlPrevFloor';
-          const s=el('select',null);s.id='rlPrevFloor';
-          fl.forEach(f=>{const o=el('option',null,String(f.name));o.value=String(f.id);if(f.id===previewFloor)o.selected=true;s.appendChild(o);});
-          s.onchange=()=>{previewFloor=s.value;paint();focusEl(box.querySelector('#rlPrevFloor'));};
+          const s=el('select','rl-prevsel');s.id='rlPrevFloor';
+          fl.forEach(f=>{const o=el('option',null,String(f.name));o.value=String(f.id);if(f.id===preview.floor)o.selected=true;s.appendChild(o);});
+          s.onchange=()=>{preview.floor=s.value;paint();focusEl(box.querySelector('#rlPrevFloor'));};
           l.appendChild(s);wrap.appendChild(l);
         }
-        previewParts(ST,previewFloor,floorName(previewFloor)).forEach((p,i)=>{
+        previewParts(ST,preview.floor,floorName(preview.floor)).forEach((p,i)=>{
           const h=el('p','rl-prevh',p.title);h.id='rlPrevH'+i;wrap.appendChild(h);
           const pre=el('pre','rl-view',p.text);pre.tabIndex=0;pre.setAttribute('role','region');pre.setAttribute('aria-labelledby','rlPrevH'+i);wrap.appendChild(pre);
         });
@@ -220,5 +224,5 @@
     if(!ST&&!loadFailed)void refresh();
     return {repaint:()=>refresh()};
   }
-  return {LIMITS,WORDS,countLine,rulesLabel,previewParts,init,shown,start,floorSet,openEditor,mount,refresh};
+  return {LIMITS,WORDS,countLine,rulesLabel,previewParts,init,shown,start,floorSet,deleteNote,openEditor,mount,refresh};
 })());

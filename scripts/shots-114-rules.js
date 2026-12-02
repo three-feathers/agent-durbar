@@ -69,6 +69,7 @@ module.exports = async (ctx) => {
       assert.strictEqual(await activeId(), 'rlText', `${tag}: the focus starts on the text`);
       assert.strictEqual(await txt('#mdT'), 'General rules', `${tag}: the title`);
       assert.ok(/instructions to the agent, not permissions/i.test(await txt('#rlHint')), `${tag}: the editor says it too`);
+      assert.ok((await txt('#rlHint')).includes('Nothing is sent yet'), `${tag}: the editor hint says nothing is sent yet`);
       const c0 = await txt('#rlCount');
       H.wc().insertText('!'); await ctx.sleep(60);
       assert.notStrictEqual(await txt('#rlCount'), c0, `${tag}: the live count follows typing: ${c0} -> ${await txt('#rlCount')}`);
@@ -136,6 +137,9 @@ module.exports = async (ctx) => {
       assert.deepStrictEqual(heads2.slice(0, 2), ['General rules', 'Rules of ' + (await js(`document.querySelector('#rlPrevFloor').selectedOptions[0].textContent`))], `${tag}: general first, then the floor's: ${JSON.stringify(heads2)}`);
       await js(`(()=>{const s=document.getElementById('rlPrevFloor');s.value=[...s.options].find(o=>o.textContent==='Personal').value;s.dispatchEvent(new Event('change',{bubbles:true}))})()`);
       assert.ok(await until(`[...document.querySelectorAll('#rlPrev .rl-prevh')].map(x=>x.textContent).join()==='General rules'`), `${tag}: a floor without rules adds nothing`);
+      // a Settings repaint (here: the rules are read again) keeps the preview open and on the chosen floor (module state, spec 114 review Q2)
+      await js(`window.DurbarRules.refresh().then(()=>true)`);
+      assert.ok(await until(`!!document.getElementById('rlPrev')&&document.getElementById('rlPrevFloor').selectedOptions[0].textContent==='Personal'&&document.getElementById('rlPreview').getAttribute('aria-expanded')==='true'`), `${tag}: a repaint keeps the preview open on the chosen floor`);
       await js(`document.getElementById('rlH').scrollIntoView({block:'start'});true`);
       await shot('preview');
       await js(`document.getElementById('rlPreview').click();true`);
@@ -184,6 +188,26 @@ module.exports = async (ctx) => {
       await open(w, h, { ...base, simrules: 'setAside' }, world);
       assert.ok(await until(`!!document.getElementById('rlAside')`), `${tag}: setAside says so`);
       assert.ok(await js(`document.getElementById('rlView').textContent.trim()==='No general rules.'`), `${tag}: setAside starts empty`);
+      console.log(`[114] rules ok ${tag}`);
+    }
+    // a small window: the control focused near the end of the editor lies above the sticky Cancel/Save bar (WCAG 2.4.11)
+    {
+      const tag = `${world} 640x480`;
+      await open(640, 480, { ...base, simrules: 'on' }, world);
+      await js(`document.getElementById('rlEdit').focus();true`); await H.key('Enter');
+      assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`), `${tag}: the editor opens`);
+      const above = (id) => js(`(()=>{const e=document.getElementById(${jsLiteral(id)}),b=document.querySelector('#modeDlg .dbtn');if(!e||!b)return null;const r=e.getBoundingClientRect(),q=b.getBoundingClientRect();return {bottom:Math.round(r.bottom),bar:Math.round(q.top),on:document.activeElement===e}})()`);
+      await setText('Never print ' + tok + ' anywhere.');
+      await js(`document.querySelector('#modeDlg .dbtn .primary').click();true`);
+      assert.ok(await until(`!document.getElementById('rlMasked').hidden&&document.activeElement.id==='rlUseMask'`), `${tag}: the held save focuses Use the masked text`);
+      const a1 = await above('rlUseMask');
+      assert.ok(a1 && a1.on && a1.bottom <= a1.bar, `${tag}: Use the masked text is above the button bar ${JSON.stringify(a1)}`);
+      await js(`document.getElementById('rlUseMask').click();true`);
+      // Remove rules, reached by Tab from the text: the focus reveal keeps it clear of the bar
+      await js(`document.getElementById('rlText').focus();true`);
+      await H.key('Tab');
+      const a2 = await above('rlRemove');
+      assert.ok(a2 && a2.on && a2.bottom <= a2.bar, `${tag}: Remove rules, reached by Tab, is above the button bar ${JSON.stringify(a2)}`);
       console.log(`[114] rules ok ${tag}`);
     }
     console.log(`[114] rules PASS ${world}`);
