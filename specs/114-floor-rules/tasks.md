@@ -57,3 +57,4 @@ One tiny Read-only prompt each, in a temp folder with no real data, rules and pr
 ## Converge
 
 - [ ] T029 `/speckit.converge` after each phase: every FR tagged `[IMPLEMENTED]`, `[KNOWN GAP]`, `test:`, `sim:` or `read:`; specs-index status and note current; *Changes* entries for each decision made while building (T008 fit, T017 restart text, the shared-builder owner). Check: `npm run specs:check`, `npm run specs:index -- --check`, `npm run specs:numbers`. Who: coordinator.
+- [x] T040 Issue #2293 (2026-12-02 *Changes*, no FR, driver only): `scripts/shots-114-rules.js` asks for the page's focus in the 640x480 block (a page without it fires no `focusin`, so the bar reveal never runs), prints `pageFocus` and `scrollTop` and saves a picture when the Tab assert fails; mutant `RULES_MUTANT=nofocus` dies at that assert.
