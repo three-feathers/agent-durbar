@@ -122,7 +122,7 @@ module.exports = async (ctx) => {
       H.wc().insertText(' more');
       assert.ok(await until(`document.getElementById('rlText').value.endsWith(' more')`), `${tag}: the typed text is in the field`);
       await H.key('Escape');
-      assert.ok(await until(`document.getElementById('mdT')&&document.getElementById('mdT').textContent==='Discard changes?'`), `${tag}: Esc with a changed draft asks "Discard changes?" ${await js(`JSON.stringify({t:(document.getElementById('mdT')||{}).textContent,v:(document.getElementById('rlText')||{}).value,a:document.activeElement.id||document.activeElement.tagName})`)}`);
+      assert.ok(await until(`document.getElementById('mdT')&&document.getElementById('mdT').textContent==='Discard changes?'`), `${tag}: Esc with a changed draft asks "Discard changes?"`);
       assert.strictEqual(await js(`document.activeElement.textContent`), 'Cancel', `${tag}: the question starts on Cancel`);
       await js(`[...document.querySelectorAll('#modeDlg .dbtn button')].find(b=>b.textContent==='Cancel').click();true`);
       assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')&&document.getElementById('rlText').value==='Keep changes small. more'`), `${tag}: Cancel brings the editor back with the draft`);

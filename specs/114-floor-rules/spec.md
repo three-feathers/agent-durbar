@@ -241,9 +241,9 @@ Spec only. FR, task and question numbers are new to this spec; `npm run specs:nu
 
 ### 2026-12-02: review of PR #2288 (slice B; all decided by the coordinator under Ruben's delegation (review of PR #2288); Ruben may overrule)
 
-- **Q1 hedge**: when the rules did not load, the delete-floor sentence says "Any rules it has are deleted too."; when they loaded and the floor has rules it keeps "Its rules are deleted too." (`DurbarRules.deleteNote`; `test-rules-words`, `shots-114-floors`).
-- **Q2 preview state**: the open or closed state of the preview and the chosen floor are module state in `rules.js`, so a Settings repaint keeps the preview open (`shots-114-rules` repaints and checks).
-- **Q3**: `openEditor` returns the answer directly (no `did` variable).
+- **Hedge (review question 1)**: when the rules did not load, the delete-floor sentence says "Any rules it has are deleted too."; when they loaded and the floor has rules it keeps "Its rules are deleted too." (`DurbarRules.deleteNote`; `test-rules-words`, `shots-114-floors`).
+- **Preview state (review question 2)**: the open or closed state of the preview and the chosen floor are module state in `rules.js`, so a Settings repaint keeps the preview open (`shots-114-rules` repaints and checks).
+- **Plain return (review question 3)**: `openEditor` returns the answer directly (no `did` variable).
 - **One Discard question** (FR-031): `askDiscard` in `dialog.js` is used by the member editor and the rules editor; the teams editor behaves as before (`test-teams-editor`, `shots-111-editor`).
 - **Focus above the sticky bar**: a control the editor focuses keeps the Cancel/Save bar's height clear (WCAG 2.4.11); `shots-114-rules` checks it at 640x480.
 - **Pictures** committed under `docs/screenshots/114-*` (the floors panel row with the Rules icon, the editor, the masked held save and the Discard question, at 1440x900 and 1280x800, Open office ("flat" in the file names) and the Retro arcade; plus the Retro preview with its styled floor picker at 1440x900; 033-floors-on-1440x900.png, the one picture of spec 033 in the site gallery, shows no floor row so it is not stale; the other 033-floors-panel pictures predate the row icon).
