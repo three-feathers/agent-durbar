@@ -2387,4 +2387,8 @@ html[data-flat-look]:not([data-ui]):not([data-world]){
   --h-ctl:24px; --h-chip:24px; --btn-pad:8px; --btn-fs:var(--t4-size); --btn-fw:500; --ib-size:24px; --ptab-h:24px; --ct-h:24px; --btn-sm-h:24px;
   --composer-pad:6px; --inbox-pad:4px;
 }
+/* spec 070 T694 (FR-075): what --h-ctl at 24 px left off-centre or off-height. The chevron of .select-wrap sat at a fixed top:12px, centred only in the 32 px control (4 px low in the 24 px one): it is now the middle of the control less 1 px, the same optical offset as at 32 px. Selects that kept their own 26, 30 and 32 px, and the two Settings selects with no height (19 px), take the control height beside the 24 px buttons. */
+html[data-flat-look]:not([data-ui]):not([data-world]) .select-wrap::after{top:calc((var(--h-ctl) - 6px)/2 - 1px)}
+html[data-flat-look]:not([data-ui]):not([data-world]) :is(.fl-folder select,.plrow select,.sched-set .ss-add select){height:var(--h-ctl)}
+html[data-flat-look]:not([data-ui]):not([data-world]) .scr-tools .swrow select{height:var(--h-ctl);border:1px solid var(--line-ctl);border-radius:var(--r-md);background:var(--raised);padding:0 6px;font:inherit;font-size:var(--t4-size);color:var(--ink)}
 html[data-flat-look]:not([data-ui]):not([data-world])[data-density="compact"] :is(#panel,#screen,.dlg,.dlg-ov,.more-menu,.mode-menu,#topMoreMenu){--h-ctl:24px; --h-chip:24px}
