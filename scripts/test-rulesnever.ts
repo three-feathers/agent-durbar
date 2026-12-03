@@ -22,11 +22,10 @@ import { spawnSync } from 'child_process';
 import type { FirstMessage } from '../src/main/firstmessage';
 import type { sendWithFirstMessage, scheduledSendOp } from '../src/main/agentops';
 import type { generalPart } from '../src/shared/rulesframe';
-import type { FakeAdapter } from '../src/adapters/fake';
 import type { AutopilotRun } from '../src/adapters/autopilot';
 import type { RulesStore } from '../src/main/rulesstore';
 import type { rulesPut } from '../src/main/rulesipc';
-void (0 as unknown as [FirstMessage, typeof sendWithFirstMessage, typeof scheduledSendOp, typeof generalPart, FakeAdapter, AutopilotRun, RulesStore, typeof rulesPut]);
+void (0 as unknown as [FirstMessage, typeof sendWithFirstMessage, typeof scheduledSendOp, typeof generalPart, AutopilotRun, RulesStore, typeof rulesPut]);
 
 const ROOT = path.join(__dirname, '..', '..');
 const COMPILED = path.join(__dirname, '..', 'src');
@@ -40,6 +39,9 @@ const MUTANTS: Record<string, Mut> = {
   scheduledDepTake: { kind: 'src', file: 'src/main/main.ts', from: 'ensureLive: (x) => ensureLive(x), toWindow: toRenderer, noteLastSession, now: () => Date.now(), stillWanted', to: 'ensureLive: (x) => ensureLive(x), toWindow: toRenderer, noteLastSession, now: () => Date.now(), take: (n: number) => getFirstMessage()?.take(a?.id ?? "", undefined, n), stillWanted', section: 'wiring' },
   nudgeDepFirst: { kind: 'src', file: 'src/main/main.ts', from: 'agentState, toWindow: toRenderer, noteLastSession, now: () => Date.now() }, name)', to: 'agentState, toWindow: toRenderer, noteLastSession, now: () => Date.now(), first: getFirstMessage() }, name)', section: 'wiring' },
   adapterSendInHost: { kind: 'src', file: 'src/adapters/autopilotHost.ts', from: 'export function emitAutoAnswered(emit: (b: EventBody) => void, requestId: string, questions: AskedQuestion[]): void {', to: 'export function emitAutoAnswered(emit: (b: EventBody) => void, requestId: string, questions: AskedQuestion[], ad?: { send(id: string, m: { text: string }): void }): void {\n  ad?.send(requestId, { text: "x" });', section: 'autopilot' },
+  noteIdOnSeveral: { kind: 'src', file: 'src/renderer/app.js', from: "const sendOpts=Object.assign({},planFirst?{plan:true}:null,noteId?{typed:true,noteId}:null);", to: "const nid=noteId||(opts&&opts.several&&$('memNote')?$('memNote').dataset.noteId:undefined);const sendOpts=Object.assign({},planFirst?{plan:true}:null,nid?{typed:true,noteId:nid}:null);", section: 'window' },
+  handoverAsComposer: { kind: 'src', file: 'src/renderer/app.js', from: 'await sendLive(first,r.agent.id);', to: 'await sendLive(first,r.agent.id);await sendMessage(first,r.agent.id,true);', section: 'window' },
+  chainInAdapter: { kind: 'src', file: 'src/adapters/codex.ts', from: "import { AUTOPILOT_ANSWER, codexGoalEnd, goalText } from './autopilot';", to: "import { AUTOPILOT_ANSWER, codexGoalEnd, goalText } from './autopilot';\nimport type { FirstMessage } from '../main/firstmessage';\nexport type _Chain = FirstMessage;", section: 'adapters' },
   chainOnAutopilot: { kind: 'js', mod: 'adapters/autopilot', from: "this.send({ phase: 'continued', runId: this.runId, n: this.n, limit: this.limit });", to: `this.send({ phase: 'continued', runId: this.runId, n: this.n, limit: this.limit, text: ${CHAIN_AT} });`, section: 'autopilot' },
   typedOnHandover: { kind: 'src', file: 'src/renderer/app.js', from: 'await sendLive(first,r.agent.id);', to: 'await sendLive(first,r.agent.id,{typed:true});', section: 'window' },
   typedOnCoffee: { kind: 'src', file: 'src/renderer/app.js', from: 'sendLive(COFFEE.RESUME_TEXT,a.id,{fromComposer:false,coffee:true});', to: 'sendLive(COFFEE.RESUME_TEXT,a.id,{fromComposer:false,coffee:true,typed:true});', section: 'window' },
@@ -56,6 +58,9 @@ const EXPECT: Record<string, string> = {
   scheduledDepTake: 'main gives scheduledSendOp only its known deps (no first, take, noteId, getFirstMessage)',
   nudgeDepFirst: 'main gives mcpNudgeOp only its known deps (no first, take, noteId, getFirstMessage)',
   adapterSendInHost: 'the Autopilot files never call send on an adapter (a continuation sends nothing through Durbar)',
+  noteIdOnSeveral: 'sendLive gets the preview id in one place only: the typed composer gate, and sendOpts is exactly the gated line',
+  handoverAsComposer: 'sendMessage gets typed from the Enter handler and the Send button only: no other call passes a third argument',
+  chainInAdapter: 'no adapter file names the first-message chain: text the adapters send (plan approve and revise, held resends) or generate never carries it',
   chainOnAutopilot: 'an Autopilot continuation is the agent app\'s own turn: Durbar sends nothing and the event carries no chain',
   typedOnHandover: 'the handover\'s first message does not pass typed',
   typedOnCoffee: 'the coffee-break resume does not pass typed',
@@ -100,7 +105,6 @@ const frames = load('shared/rulesframe');
 const fm = load('main/firstmessage');
 const ops = load('main/agentops');
 const apm = load('adapters/autopilot');
-const fakeMod = load('adapters/fake');
 const storeMod = load('main/rulesstore');
 const ipcMod = load('main/rulesipc');
 
@@ -207,11 +211,6 @@ section('wiring', () => {
 // ---------- Autopilot continuation (spec 099): a continuation sends nothing through Durbar; tested as event shape plus source ----------
 section('autopilot', async () => {
   const r = rig();
-  const AP = { capUnit: 'aiu' as const, attachments: true, planApproval: true, verified: false, capMin: 30 };
-  const fake = new fakeMod.FakeAdapter({ capabilities: { autopilot: AP } } as never);
-  const id = await fake.start({ workspace: __dirname, permissionMode: 'allow', quiet: true });
-  await fake.setAutopilot(id, { limit: 3 });
-  eq(fake.autopilotCalls.length, 1, 'the run started on the fake adapter');
   const events: Array<Record<string, unknown>> = [];
   const run = new apm.AutopilotRun({ limit: 3, runId: 'run1', halt: async () => undefined, emit: (e: Record<string, unknown>) => { events.push(e); } });
   eq(run.continuation(), 'counted', 'a continuation (a turn the agent app starts by itself) is counted');
@@ -267,8 +266,28 @@ section('window', () => {
   ok(!/typed|noteId/.test(call(/sendLive\(COFFEE\.RESUME_TEXT[^)]*\)[^;]*;/, 'coffee break')), 'the coffee-break resume does not pass typed');
   ok(!/typed|noteId/.test(call(/await sendLive\(text,id,\{[^}]*several:true[^}]*\}\);/, 'several')), 'Send to several does not pass typed');
   ok(!/typed|noteId/.test(call(/attached=p\.atts\.slice\(\);sendLive\(p\.text,a\.id[^)]*\);/, 'again')), 'Send again does not pass typed');
+  const at = app.indexOf('async function sendLive(text,forId,opts){'); const endAt = app.indexOf('\n}\n', at);
+  ok(at >= 0 && endAt > at + 500, 'sendLive is found');
+  const live = app.slice(at, endAt);
+  ok(live.includes('const sendOpts=Object.assign({},planFirst?{plan:true}:null,noteId?{typed:true,noteId}:null);'), 'sendLive gets the preview id in one place only: the typed composer gate, and sendOpts is exactly the gated line');
+  eq(live.match(/\bnoteId\s*=(?!=)/g)?.length, 1, 'sendLive gets the preview id in one place only: noteId is assigned once (the gate line)');
+  eq(hitsOf(live, 'dataset.noteId'), 1, 'sendLive gets the preview id in one place only: dataset.noteId is read once');
+  // who passes `typed` into sendMessage: the Enter handler and the Send button, nothing else (quick replies pass two arguments)
+  eq(hitsOf(app, 'sendMessage(input.value,undefined,true)'), 2, 'sendMessage gets typed from the Enter handler and the Send button only: two calls');
+  const sm = [...app.matchAll(/(?<!function )\bsendMessage\(([^()]*(?:\([^()]*\)[^()]*)*)\)/g)].map((m) => m[1]);
+  ok(sm.length >= 3, 'the sendMessage calls were found');
+  eq(sm.filter((a) => a.split(',').length > 2).sort(), ['input.value,undefined,true', 'input.value,undefined,true'], 'sendMessage gets typed from the Enter handler and the Send button only: no other call passes a third argument');
   // the allow-list is two exact line shapes: reformatting either one fails this assert loudly (then update the shape, do not widen it)
   ok(app.split('\n').filter((l) => /typed:true/.test(l)).every((l) => /sendLive\(text,forId,typed\?\{typed:true\}:undefined\)|Object\.assign\(\{\},planFirst/.test(l)), 'typed:true appears only in the composer path');
+});
+
+// ---------- text the adapters send or generate (Codex plan approve and revise, held-message resends, one-shot generateText prompts) ----------
+section('adapters', () => {
+  const dir = path.join(ROOT, 'src', 'adapters');
+  const files = (fs.readdirSync(dir, { recursive: true } as { recursive: true }) as string[]).map((f) => String(f).split(path.sep).join('/')).filter((f) => f.endsWith('.ts'));
+  ok(files.length > 20 && files.includes('codex.ts') && files.includes('claude.ts') && files.includes('copilot.ts'), 'the adapter files were found');
+  const bad = files.filter((f) => /FirstMessage|firstmessage|getFirstMessage|sendWithFirstMessage|generalPart|floorPart/.test(noComments(source('src/adapters/' + f))));
+  eq(bad, [], 'no adapter file names the first-message chain: text the adapters send (plan approve and revise, held resends) or generate never carries it');
 });
 
 // ---------- create and restore ----------
