@@ -207,7 +207,7 @@
     host.dataset.noteId=p.id;host.hidden=false;
     if(wasOpen)d.open=true;
     host.appendChild(d);
-    if(hadFocus){const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];if(sm&&sm.focus)sm.focus();}
+    if(hadFocus){const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
     return p.id;
   }
   /* T009 US1.2: the line above the person's bubble; `text` is what main says it sent */

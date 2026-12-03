@@ -54,7 +54,7 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   simFlag: ['app', 'DurbarMemory.init({bridge,sim:!!SIM,', 'DurbarMemory.init({bridge,sim:true,'],
   noUnhideWired: ['app', 'unhide:t=>window.DurbarRedact.unhide(t),', ''],
   noteOpenLost: ['memory', 'if(wasOpen)d.open=true;', ''],
-  noteFocusLost: ['memory', 'if(hadFocus){const sm=d.querySelector?d.querySelector(\'summary\'):d.children&&d.children[0];if(sm&&sm.focus)sm.focus();}', ''],
+  noteFocusLost: ['memory', 'if(hadFocus){const sm=d.querySelector?d.querySelector(\'summary\'):d.children&&d.children[0];if(sm&&typeof sm.focus===\'function\')sm.focus({preventScroll:true});}', ''],
   noteFocusStolen: ['memory', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(doc0&&doc0.activeElement);'],
   timerNotClearedBeforeSet: ['app', 'if(M.paintNotePreview(host,r)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(', 'if(M.paintNotePreview(host,r)){memNoteFor=my;memNoteTimer=setTimeout('],
   retroSwitch: ['css', '.swt:not(.on){border-color:var(--line-ctl)}', ''],
