@@ -1,5 +1,5 @@
 /* spec 070 FR-061..FR-066 (A14, T034), default on since 2026-12-03 (T695): the switch for Flat's modern look. On by default: styles.css's `html[data-flat-look]` block applies in Flat (Clean Office, no world).
-   The way back: localStorage 'durbar.flatLook' = '0' or ?flatlook=0 (the old look, page cream and controls 32 px); localStorage '1' or ?flatlook=1 forces it on, and the query wins over storage.
+   The developer opt-out (no switch for users yet, a Settings switch is planned): localStorage 'durbar.flatLook' = '0' or ?flatlook=0 (the old look, page cream and controls 32 px); localStorage '1' or ?flatlook=1 forces it on, and the query wins over storage.
    The block itself holds only Flat (Clean Office, no world): another pack or a world never matches it (FR-066). */
 (function(){
   var FLAT_LOOK_DEFAULT=true, on=FLAT_LOOK_DEFAULT;
