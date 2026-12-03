@@ -411,7 +411,7 @@ section('window', () => {
   ok(nfx.includes('&&atts&&atts.length&&!attached.length){attached=atts.slice();renderAttached();}'), 'the refusal puts the files back in the composer when it is empty and on the same agent (also the MCP not-sent path)');
   ok(app.includes('mcpNotSent(a,chat,text,fromComposer,undefined,atts);'), 'the MCP not-sent path gets the same restore');
   ok(branch.includes("noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),(r.error&&safeMask(r.error))||'Not sent.');"), 'the refusal note is brought into view and read out through the live region');
-  ok(app.includes("function noteSeen(n,text){if(n&&typeof n.scrollIntoView==='function')n.scrollIntoView({block:'nearest'});announce(text,1);}"), 'noteSeen scrolls without smooth behaviour and uses the existing announce helper (the one #srAnnounce region)');
+  ok(app.includes("function noteSeen(n,text){if(n&&window.DurbarScroll)DurbarScroll.reveal(n,{block:'nearest'});announce(text,1);}"), 'noteSeen reveals through DurbarScroll (the nearest inner scroller, never the page) and uses the existing announce helper (the one #srAnnounce region)');
   ok(app.includes("modeRefusalAction(a,n,r.error);noteSeen(n,'Send failed: '"), 'the Send failed note is seen and heard the same way');
   ok(i < app.indexOf("if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '"), 'the refusal branch comes before the Send failed path');
   const nf = app.slice(app.indexOf('function mcpNotSent('), app.indexOf('function chipRepaint('));
