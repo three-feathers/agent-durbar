@@ -1379,7 +1379,7 @@ export interface DurbarApi {
    *  `slashNote` (a VS Code prompt file): the settings not applied and the variables left as written. */
   /** `notSent` (spec 058 FR-208): Stop ended the MCP sign-in wait before the message went: nothing was sent. */
   /** `typed` + `noteId` (spec 116 T009): the person's own typed message and the id of the memory note preview shown for it; `sentFirst` (spec 114 T012) is the parts that went in front of it and their exact text; `rulesChanged` answers a send refused because a previewed rules part changed (nothing was sent). */
-  send(id: string, text: string, attachments: PickedFile[], opts?: { plan?: boolean; typed?: boolean; noteId?: string }): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string; notSent?: boolean; sentFirst?: { parts: string[]; text: string }; rulesChanged?: true; refused?: 'rulesChanged' | 'tooLong' }>;
+  send(id: string, text: string, attachments: PickedFile[], opts?: { plan?: boolean; typed?: boolean; noteId?: string }): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string; notSent?: boolean; sentFirst?: { parts: string[]; text: string }; rulesChanged?: true; refused?: 'rulesChanged' | 'tooLong' | 'inFlight' }>;
   /** Spec 073 FR-010: the "/" entries of the agent's app in its folder (folder, user, app). */
   slashCommands?(id: string): Promise<{ ok: boolean; error?: string; entries: SlashCommandInfo[] }>;
   /**

@@ -77,7 +77,7 @@ const MUTANTS: Record<string, Mut> = {
   gateRemoved: { kind: 'src', file: 'src/main/main.ts', from: '...(SEND_RULES && rulesStore ? rulesSources({', to: '...(rulesStore ? rulesSources({', section: 'wiring' },
   refreshTooLate: { kind: 'src', file: 'src/renderer/app.js', from: 'const MEM_NOTE_REFRESH_MS=5*60*1000;', to: 'const MEM_NOTE_REFRESH_MS=15*60*1000;', section: 'wiring' },
   keyFromSecondLookup: { kind: 'js', mod: 'main/memorynote', from: 'key: (_agentId, part) => made.get(part),', to: 'key: (agentId, part) => locate(agentId)?.key,', section: 'firstkeyfolder' },
-  updatedClearsPending: { kind: 'js', mod: 'main/firstmessage', from: 'this.pending.delete(slot); // only its own kind', to: 'this.pending.delete(agentId); // only its own kind', section: 'firstupdated' },
+  updatedClearsPending: { kind: 'js', mod: 'main/firstmessage', from: 'this.drop(slot); // only its own kind', to: 'this.drop(agentId); // only its own kind', section: 'firstupdated' },
   memoryOffNoPreview: { kind: 'js', mod: 'main/firstmessage', from: 'continue; // off, nothing to say', to: 'return undefined; // off, nothing to say', section: 'firstmemoff' },
   mainGatesOnMemory: { kind: 'src', file: 'src/main/main.ts', from: '(SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([', to: '(SIMULATOR || !getMemoryOps() ? undefined : (firstMessage ??= new FirstMessage([', section: 'wiring' },
 };
@@ -508,7 +508,7 @@ section('firstkeyfolder', () => {
 section('firstupdated', () => {
   const r = rig({ mem: false }); const p = r.first.preview('u1');
   eq(r.first.preview('u1', { updated: true }), undefined, 'no Updated rules source yet: none');
-  ok(r.first.take('u1', p.id), 'a preview for the Updated rules frame leaves the pending first-message preview as it was');
+  const tu = r.first.take('u1', p.id); ok(tu && tu.parts, 'a preview for the Updated rules frame leaves the pending first-message preview as it was');
 });
 
 section('wiring', () => {
@@ -594,7 +594,7 @@ section('first', () => {
   eq(r3.first.take('a3', 'zz'), undefined, 'a wrong id claims nothing');
   // one pending per agent; a new preview replaces the old one
   const r4 = rig(); const q1 = r4.first.preview('x'); const q2 = r4.first.preview('x');
-  eq(r4.first.take('x', q1.id), undefined, 'one pending preview per agent: the old id is gone');
+  eq(r4.first.take('x', q1.id), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'one pending preview per agent: the old id is gone (refused, T012)');
   ok(r4.first.take('x', q2.id), 'the new id takes');
   eq(r4.first.take('x', ''), undefined, 'an empty id takes nothing');
   eq(r4.first.take('nobody', q2.id), undefined, 'another agent cannot use the id');
@@ -718,8 +718,8 @@ section('firstrules', () => {
   // the cap and the expiry
   const c = rig({ mem: false }); const ids: string[] = [];
   for (let i = 0; i < 70; i++) ids.push(c.first.preview('c' + i).id);
-  eq(c.first.take('c0', ids[0]), undefined, 'the 64-entry cap: the oldest previews are gone');
-  eq(c.first.take('c5', ids[5]), undefined, 'the 64-entry cap is exact: 70 previews keep 64, so the 6th is gone');
+  eq(c.first.take('c0', ids[0]), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'the 64-entry cap: the oldest previews are gone (refused, T012)');
+  eq(c.first.take('c5', ids[5]), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'the 64-entry cap is exact: 70 previews keep 64, so the 6th is gone');
   ok(c.first.take('c6', ids[6]), 'the 64-entry cap is exact: the 7th is the oldest one kept');
   ok(c.first.take('c69', ids[69]), 'the newest preview is kept');
   // the key of a part changes between preview and send (a new resume id) while the text stays the same: refused, nothing claimed
@@ -735,7 +735,7 @@ section('firstrules', () => {
   const e2 = rig({ mem: false }); const pe2 = e2.first.preview('e2'); e2.w.now += 10 * 60 * 1000;
   eq(e2.first.take('e2', pe2.id), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'a preview expires after 10 minutes (one that held rules is refused, T012)');
   const e3 = rig({ mem: false }); const po = e3.first.preview('old'); e3.w.now += 11 * 60 * 1000; e3.first.preview('new');
-  eq(e3.first.take('old', po.id), undefined, 'an expired entry is gone');
+  eq(e3.first.take('old', po.id), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'an expired entry is gone (swept: refused, T012)');
   // an agent's first and its record: a part already sent is left out
   const d = rig({ mem: false }); const pd = d.first.preview('d1'); d.first.take('d1', pd.id).commit();
   eq(d.first.preview('d1'), undefined, 'the rules sent once are not previewed again for the same session');

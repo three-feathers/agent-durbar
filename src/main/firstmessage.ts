@@ -137,13 +137,14 @@ export interface FirstPreview { id: string; text: string; parts: string[]; dropp
 /** Nothing will be sent; `dropped` says why when a part was refused (never its text). */
 export interface FirstNone { none: true; dropped?: Array<{ kind: string; reason: string }> }
 export interface FirstTaken { text: string; parts: string[]; commit(): void; release(): void }
-/** Spec 114 T012 (FR-024): `take` refuses; nothing is claimed and nothing goes to the adapter. `rulesChanged`: a rules part is no longer what was previewed; `tooLong`: chain plus message is over `MAX_FIRST_CHARS`. */
-export interface FirstRefused { refused: 'rulesChanged' | 'tooLong'; error: string }
+/** Spec 114 T012 (FR-024): `take` refuses; nothing is claimed and nothing goes to the adapter. `rulesChanged`: a rules part is no longer what was previewed (or the preview id was replaced, evicted or expired while it held rules); `inFlight`: the same preview is being sent by another send right now; `tooLong`: chain plus message is over `MAX_FIRST_CHARS`. */
+export interface FirstRefused { refused: 'rulesChanged' | 'tooLong' | 'inFlight'; error: string }
 /** What `take` answers: the part-by-part result, a refusal, or undefined (nothing to send). */
 export type FirstTake = FirstTaken | FirstRefused | undefined;
 /** The longest chain plus expanded message, in UTF-16 code units (`.length`, as `MAX_SLASH_EXPANDED` is: 256 * 1024). Durbar's own ceiling, not an app's (FR-024). */
 export const MAX_FIRST_CHARS = 262_144;
 export const RULES_CHANGED_ERROR = 'The rules changed. Check what is sent and press Send again.';
+export const IN_FLIGHT_ERROR = 'Your previous message is still being sent with the rules. Send this one when it has gone.';
 export const TOO_LONG_ERROR = 'Not sent: the rules and your message together are over 262,144 characters. Shorten the message, or turn off Send rules for this chat and send again.';
 export interface FirstMessageDeps { nonce?: () => string; now?: () => number; id?: () => string }
 
@@ -172,6 +173,10 @@ const isRules = (kind: string): boolean => kind === 'general' || kind === 'floor
 
 export class FirstMessage {
   private readonly pending = new Map<string, Pending>();
+  /** ids of previews dropped (replaced, evicted, expired, refused) while they held a rules part: a send against one is refused, not sent without the rules (FR-024). Bounded, each with an expiry. */
+  private readonly gone = new Map<string, number>();
+  /** ids of previews whose parts a send holds right now (until its commit or release) */
+  private readonly flying = new Set<string>();
   private readonly nonce: () => string;
   private readonly now: () => number;
   private readonly newId: () => string;
@@ -209,21 +214,34 @@ export class FirstMessage {
     return { kept, text: blocks.join('\n\n'), nonces: chain.nonces, ids: ordered.map((i) => i.id), dropped };
   }
 
+  /** drop a pending preview; one that held a rules part leaves its id in `gone` so a late send with it is refused */
+  private drop(slot: string): void {
+    const p = this.pending.get(slot);
+    if (!p) return;
+    this.pending.delete(slot);
+    if (!p.kinds.some(isRules)) return;
+    const now = this.now();
+    for (const [id, until] of this.gone) if (until <= now) this.gone.delete(id);
+    if (this.gone.size >= MAX_PENDING) this.gone.delete(this.gone.keys().next().value as string);
+    this.gone.set(p.id, now + PREVIEW_MS);
+  }
+
   /** for the composer: the exact text of what the next message carries, or `none` with the reasons a part was refused, or undefined */
   preview(agentId: string, opts?: { updated?: boolean }): FirstPreview | FirstNone | undefined {
     const updated = opts?.updated === true;
     const slot = slotOf(agentId, updated);
-    this.pending.delete(slot); // only its own kind: a preview for the Updated rules frame leaves the first-message preview as it was
+    this.drop(slot); // only its own kind: a preview for the Updated rules frame leaves the first-message preview as it was
     try {
       const b = this.assemble(agentId, updated, undefined);
       if (!b) return undefined;
       const dropped = b.dropped.length ? { dropped: b.dropped } : {};
       if (!b.kept.length) return b.dropped.length ? { none: true, ...dropped } : undefined;
       const now = this.now();
-      for (const [k, v] of this.pending) if (v.expires <= now) this.pending.delete(k);
-      if (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
+      for (const [k, v] of this.pending) if (v.expires <= now) this.drop(k);
+      if (this.pending.size >= MAX_PENDING) this.drop(this.pending.keys().next().value as string);
       const id = this.newId();
       const kinds = b.kept.map((k) => k.kind);
+      // a kind has exactly one source (`ids` and `byKind` are keyed by kind)
       this.pending.set(slot, { id, updated, byKind: new Map(b.ids.map((k, n) => [k, b.nonces[n]] as [string, string])), text: b.text, keys: b.kept.map((k) => k.key), kinds, blocks: b.kept.map((k) => k.block), expires: now + PREVIEW_MS });
       return { id, text: b.text, parts: kinds, ...dropped };
     } catch { return undefined; }
@@ -237,12 +255,19 @@ export class FirstMessage {
    * `MAX_FIRST_CHARS` refuses with `tooLong`, the preview kept so the person can shorten the message.
    */
   take(agentId: string, noteId: unknown, bodyLength = 0): FirstTake {
+    const held: Array<Built['kept'][number]> = [];
+    let rules = false; // a rules part was previewed under the id found: from there on every failure refuses
+    const changed = { refused: 'rulesChanged' as const, error: RULES_CHANGED_ERROR };
     try {
       const slot = [slotOf(agentId, false), slotOf(agentId, true)].find((k) => typeof noteId === 'string' && noteId !== '' && this.pending.get(k)?.id === noteId);
       const p = slot === undefined ? undefined : this.pending.get(slot);
-      if (!p || slot === undefined) return undefined;
-      const changed = { refused: 'rulesChanged' as const, error: RULES_CHANGED_ERROR };
-      if (this.now() >= p.expires) { this.pending.delete(slot); return p.kinds.some(isRules) ? changed : undefined; }
+      if (!p || slot === undefined) {
+        const until = typeof noteId === 'string' ? this.gone.get(noteId) : undefined;
+        return until !== undefined && this.now() < until ? changed : undefined; // an old id that held rules is refused, never sent without them
+      }
+      rules = p.kinds.some(isRules);
+      if (rules && this.flying.has(p.id)) return { refused: 'inFlight', error: IN_FLIGHT_ERROR };
+      if (this.now() >= p.expires) { this.drop(slot); return rules ? changed : undefined; }
       let b: Built | undefined;
       try { b = this.assemble(agentId, p.updated, p.byKind); } catch { b = undefined; }
       const goes: Array<Built['kept'][number]> = [];
@@ -252,7 +277,7 @@ export class FirstMessage {
         if (k && k.block === p.blocks[i] && k.key === p.keys[i]) goes.push(k);
         else if (isRules(kind)) rulesChanged = true;
       });
-      if (rulesChanged) { this.pending.delete(slot); return changed; }
+      if (rulesChanged) { this.drop(slot); return changed; }
       if (!goes.length) { this.pending.delete(slot); return undefined; }
       const hasRules = goes.some((k) => isRules(k.kind));
       const text = goes.map((k) => k.block).join('\n\n');
@@ -261,22 +286,28 @@ export class FirstMessage {
         if (hasRules) return { refused: 'tooLong', error: TOO_LONG_ERROR };
         return undefined;
       }
-      const held: typeof goes = [];
       for (const k of goes) {
-        if (!k.s.claim(k.key)) { // only what this send claimed is given back
-          for (const h of held) h.s.release(h.key);
-          if (hasRules) { this.pending.delete(slot); return changed; } // fail closed for rules: the person sees a new preview; the memory note alone goes without
+        let got = false;
+        try { got = k.s.claim(k.key) === true; } catch { got = false; } // a claim that throws is a claim that failed
+        if (!got) { // only what this send claimed is given back
+          for (const h of held.splice(0)) h.s.release(h.key);
+          if (hasRules) { this.drop(slot); return changed; } // fail closed for rules: the person sees a new preview; the memory note alone goes without
           return undefined;
         }
         held.push(k);
       }
+      this.flying.add(p.id);
+      const id = p.id;
       // `held` is emptied by whichever of commit and release comes first: a part is recorded or given back once, never both, never twice
       return {
         text,
         parts: goes.map((k) => k.kind),
-        commit: () => { const done = held.splice(0); done.forEach((k) => k.s.commit(k.key)); if (done.length) this.pending.delete(slot); },
-        release: () => { held.splice(0).forEach((k) => k.s.release(k.key)); },
+        commit: () => { this.flying.delete(id); const done = held.splice(0); done.forEach((k) => k.s.commit(k.key)); if (done.length && this.pending.get(slot)?.id === id) this.pending.delete(slot); },
+        release: () => { this.flying.delete(id); held.splice(0).forEach((k) => k.s.release(k.key)); },
       };
-    } catch { return undefined; }
+    } catch {
+      for (const h of held.splice(0)) { try { h.s.release(h.key); } catch { /* nothing more to do */ } }
+      return rules ? changed : undefined; // fail closed when a rules part was previewed
+    }
   }
 }
