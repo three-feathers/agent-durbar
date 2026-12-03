@@ -13,7 +13,7 @@ import { COPILOT_CAPABILITIES } from '../src/adapters/copilot';
 import { FolderStore } from '../src/main/folders';
 import { ALREADY_DELETING, BEING_OPENED, IN_OFFICE, NOT_AVAILABLE, NO_DELETE, PrevSessions, listPreviousOp, markOp, openIdsOf } from '../src/main/prevsessions';
 import type { PrevDeps } from '../src/main/prevsessions';
-import { listedTitle, restoredTitlesOp } from '../src/main/restoredtitles';
+import { listedTitle, nextTask, restoredTitlesOp } from '../src/main/restoredtitles';
 import type { RestoredTitleDeps } from '../src/main/restoredtitles';
 import { sessionIdOk } from '../src/shared/sessionid';
 import type { AgentInfo } from '../src/shared/api';
@@ -317,6 +317,26 @@ async function main(): Promise<void> {
       assert.strictEqual(SN.displayName(undefined, r.agents.get(UUID(4))!.title, 'proj #4'), 'proj #4');
       assert.strictEqual(listedTitle({ title: 'Untitled session' }), undefined);
       assert.strictEqual(listedTitle(undefined), undefined);
+    }
+    // deferred: nothing is listed inside the caller's turn (Claude's listing reads files synchronously), and one folder per task
+    {
+      const r = tRig([prev(1, 1), prev(2, 2)]);
+      r.agents.set(UUID(1), lazy(UUID(1)));
+      r.agents.set(UUID(2), lazy(UUID(2), { cwd: abs('proj2'), folders: [abs('proj2')] }));
+      const p = restoredTitlesOp(r.d, [UUID(1), UUID(2)]);
+      assert.strictEqual(r.calls.length, 0, 'deferral: previousSessionsOf is not called before restoredTitlesOp returns');
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      assert.strictEqual(r.calls.length, 0, 'deferral: a macrotask, not only a microtask (the window\'s IPC runs first)');
+      assert.strictEqual(await p, 2);
+      assert.strictEqual(r.calls.length, 2, 'deferral: previousSessionsOf is called after it');
+      const t = tRig([prev(1, 1), prev(2, 2)]);
+      t.agents.set(UUID(1), lazy(UUID(1)));
+      t.agents.set(UUID(2), lazy(UUID(2), { cwd: abs('proj2'), folders: [abs('proj2')] }));
+      const order: string[] = [];
+      const listing = t.ad.listPreviousSessions!;
+      t.ad.listPreviousSessions = async (cwd, ex) => (order.push('list ' + path.basename(cwd)), listing(cwd, ex));
+      await restoredTitlesOp({ ...t.d, pause: async () => { order.push('pause'); await nextTask(); } }, [UUID(1), UUID(2)]);
+      assert.deepStrictEqual(order, ['pause', 'list proj', 'pause', 'list proj2'], 'one folder per task: a pause before each listing');
     }
     // a failing listing changes nothing
     {

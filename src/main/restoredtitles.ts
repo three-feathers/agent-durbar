@@ -20,13 +20,19 @@ export interface RestoredTitleDeps {
   held?(adapterId: string | undefined): boolean;
   /** The agent got a title: tell the window. */
   push(a: AgentInfo): void;
+  /** Waits before each folder's listing; default `nextTask` (a test passes its own). */
+  pause?(): Promise<void>;
 }
+
+/** A macrotask later: what is waiting (the window's IPC, a paint) runs first. */
+export const nextTask = (): Promise<void> => new Promise((r) => setTimeout(r, 0));
 
 /**
  * Spec 059 FR-180: the restored "Not started" desks of `ids` get their session's title from the agent app's own listing (`previousSessionsOf`,
  * as `ensureLive` and the Previous sessions list read it), never from Durbar's saved state (constitution III). One listing per folder and app,
  * only for an app whose listing starts nothing (`listAtStart`); a failed listing changes nothing. A desk that started, was removed or already
- * has a title meanwhile is left alone. Resolves with how many desks got a title.
+ * has a title meanwhile is left alone. Nothing is listed before the call returns, and the folders are listed one per macrotask (`pause`), so a
+ * synchronous listing (Claude's files) never runs inside the caller and never holds the window for all folders at once. Resolves with how many desks got a title.
  */
 export async function restoredTitlesOp(d: RestoredTitleDeps, ids: Iterable<string>): Promise<number> {
   const groups = new Map<string, { ad: AgentAdapter; cwd: string; list: AgentInfo[] }>();
@@ -42,16 +48,18 @@ export async function restoredTitlesOp(d: RestoredTitleDeps, ids: Iterable<strin
     groups.set(key, g);
   }
   let n = 0;
-  await Promise.all([...groups.values()].map(async (g) => {
+  const pause = d.pause ?? nextTask;
+  for (const g of groups.values()) {
+    await pause(); // never inside the caller's own turn, and one folder's listing per task: Claude's listing reads its files synchronously
     const mine = new Set(g.list.flatMap((a) => [a.id, d.resumeIdFor(a.id)]));
     const others = new Set([...d.agents.keys()].flatMap((id) => [id, d.resumeIdFor(id)]).filter((x) => !mine.has(x))); // the other open sessions, by Durbar id and resume id, as the list leaves them out (FR-032)
     let listed: PreviousSession[];
     try {
       listed = await previousSessionsOf(g.ad, g.cwd, others);
     } catch {
-      return; // the desks keep "<folder> #n"
+      continue; // the desks keep "<folder> #n"
     }
-    if (!Array.isArray(listed)) return;
+    if (!Array.isArray(listed)) continue;
     for (const a of g.list) {
       if (d.agents.get(a.id) !== a || !a.lazy || a.title) continue;
       const t = listedTitle(listed.find((s) => s.id === a.id));
@@ -60,6 +68,6 @@ export async function restoredTitlesOp(d: RestoredTitleDeps, ids: Iterable<strin
       n++;
       d.push(a);
     }
-  }));
+  }
   return n;
 }

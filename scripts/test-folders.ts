@@ -762,17 +762,21 @@ function await_sync(): void {
     const src = noComments(raw);
     // (a) nothing about titles goes to the folder store anywhere in main.ts
     assert.ok(!/folderStore\??\.\w*[Tt]itle/.test(src), 'main.ts saves no title in the folder store');
-    // (b) restoreFolders collects only restored sessions (ls), after the alias, and asks for their titles once, after the loop, without awaiting
+    // (b) restoreFolders collects only restored sessions (ls), after the alias, and hands them on after the loop; it lists nothing itself
     const rf = body(src, 'function restoreFolders');
     const al = rf.indexOf('applyStoredAlias(info);');
     const col = rf.indexOf('if (ls) restored.push(info.id);');
-    const call = rf.indexOf('void restoredTitlesOp(');
+    const hand = rf.indexOf('titlesAfterLoad.push(...restored);');
     const loopEnd = rf.lastIndexOf('/* folder gone or not a folder any more */');
-    assert.ok(al >= 0 && col > al && loopEnd > col && call > loopEnd, 'restoreFolders collects restored desks and asks for titles after the loop');
-    assert.strictEqual(rf.split('restoredTitlesOp(').length - 1, 1, 'one call');
-    assert.ok(!/await\s+restoredTitlesOp/.test(rf), 'startup does not wait for the listing');
-    const args = rf.slice(call, rf.indexOf('\n', call));
-    assert.ok(args.includes(', restored).catch(() => undefined);'), 'the restored ids, a failure swallowed');
+    assert.ok(al >= 0 && col > al && loopEnd > col && hand > loopEnd, 'restoreFolders collects restored desks and hands them on after the loop');
+    assert.ok(!rf.includes('restoredTitlesOp('), 'no listing during the restore (startup)');
+    // (c) the one call runs once the window has loaded, with the list emptied (a second window does not list again)
+    assert.strictEqual(src.split('restoredTitlesOp(').length - 1, 1, 'one call');
+    const cw = body(src, 'function createWindow');
+    const at = cw.indexOf("win.webContents.once('did-finish-load', () => { const ids = titlesAfterLoad.splice(0); if (ids.length) void restoredTitlesOp(");
+    assert.ok(at >= 0, 'the titles are read after the window loaded (did-finish-load), from the emptied list');
+    const args = cw.slice(at, cw.indexOf('\n', at));
+    assert.ok(args.includes(', ids).catch(() => undefined); });'), 'the restored ids, a failure swallowed');
     assert.ok(!args.includes('folderStore'), 'the folder store is not given to it');
     assert.ok(args.includes("push: (a) => toRenderer('agents:title', { id: a.id, title: a.title })"), 'the window is told on its own channel (not agent:event: no last activity)');
     assert.ok(args.includes('held: (id) => !!updateBlocks(id, false)'), 'an app being updated is not asked');
@@ -787,14 +791,17 @@ function await_sync(): void {
   };
   const dies = (m: string, what: string): void => assert.throws(() => checkWiring(m), assert.AssertionError, 'mutant survives: ' + what);
   dies(mutate('        if (ls) restored.push(info.id);\n', ''), 'restored desks not collected');
-  dies(mutate('  void restoredTitlesOp(', '  void (async (..._x: unknown[]) => 0)('), 'titles never asked');
-  dies(mutate('  void restoredTitlesOp(', '  await restoredTitlesOp('), 'startup waits for the listing');
-  dies(mutate(', restored).catch(() => undefined);', ', restored);'), 'a failure not swallowed');
+  dies(mutate('  titlesAfterLoad.push(...restored);', '  void restored;'), 'not handed on');
+  dies(mutate('  titlesAfterLoad.push(...restored);', '  void restoredTitlesOp({ agents, resumeIdFor, router, push: () => undefined }, restored);'), 'listed during the restore (no deferral)');
+  dies(mutate("win.webContents.once('did-finish-load', () => { const ids = titlesAfterLoad.splice(0);", "(() => { const ids = titlesAfterLoad.splice(0);"), 'not after the window load');
+  dies(mutate('const ids = titlesAfterLoad.splice(0);', 'const ids = [...titlesAfterLoad];'), 'list not emptied');
+  dies(mutate('if (ids.length) void restoredTitlesOp(', 'if (ids.length) void (async (..._x: unknown[]) => 0)('), 'titles never asked');
+  dies(mutate(', ids).catch(() => undefined); });', ', ids); });'), 'a failure not swallowed');
   dies(mutate("push: (a) => toRenderer('agents:title',", "push: (a) => toRenderer('agent:event',"), 'pushed as an agent event');
   dies(mutate('held: (id) => !!updateBlocks(id, false)', 'held: () => false'), 'update hold ignored');
   dies(mutate('applyStoredAlias(info); // spec 059 FR-014\n        if (ls) restored.push(info.id);', 'if (ls) restored.push(info.id);\n        applyStoredAlias(info); // spec 059 FR-014'), 'collected before the alias');
   dies(mutate('  syncSessionName(a, e.title); // spec 059 FR-011\n', '  syncSessionName(a, e.title); // spec 059 FR-011\n  folderStore?.setSessionTitle(wsKey(a), resumeIdFor(a.id), e.title);\n'), 'a title saved again');
-  dies(mutate('{ agents, resumeIdFor, router, held:', '{ agents, resumeIdFor, router, folderStore, held:'), 'the store handed in');
+  dies(mutate('void restoredTitlesOp({ agents, resumeIdFor, router, held:', 'void restoredTitlesOp({ agents, resumeIdFor, router, folderStore, held:'), 'the store handed in');
 }
 // ---- spec 059 FR-180: the window side of `agents:title` (preload and app.js), source text ----
 {
