@@ -734,7 +734,7 @@ console.log('toggle switch: on track, both knobs pass 3:1 in Clean Office and th
   const fl = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'flatlook.js'), 'utf8');
   assert.ok(/FLAT_LOOK_DEFAULT\s*=\s*true/.test(fl), 'flat look: FLAT_LOOK_DEFAULT is true');
   assert.ok(/getItem\('durbar\.flatLook'\)/.test(fl) && /v==='0'\)on=false/.test(fl), "flat look: durbar.flatLook = '0' turns it off");
-  assert.ok(/\[\?&\]flatlook=0\(&\|\$\)/.test(fl) && /flatlook=0\(&\|\$\)\/\.test\(location\.search\)\)on=false/.test(fl), 'flat look: ?flatlook=0 turns it off');
+  assert.ok(/\[\?&\]flatlook=0\(&\|\$\)/.test(fl) && /flatlook=0\(&\|\$\)\/\.test\(location\.search\)\)\{on=false/.test(fl), 'flat look: ?flatlook=0 turns it off');
   console.log('flat look: gated to Flat, off values kept in :root, 24 px floor, FR-061 pairs pass');
 }
 
