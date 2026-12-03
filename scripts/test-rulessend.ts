@@ -43,6 +43,7 @@ const MUTANTS: Record<string, Mut> = {
   inFlightMarksReady: { kind: 'src', file: 'src/renderer/app.js', from: ",'Not sent',atts,r.refused==='inFlight');", to: ",'Not sent',atts,false);", section: 'window' },
   refusalShownAsFailed: { kind: 'src', file: 'src/renderer/app.js', from: "if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){", to: "if(false){", section: 'window' },
   refusalSkipsPreview: { kind: 'src', file: 'src/renderer/app.js', from: "esc((r.error&&safeMask(r.error))||'Not sent.')); refreshMemNote(a);return;}", to: "esc((r.error&&safeMask(r.error))||'Not sent.'));return;}", section: 'window' },
+  inFlightMarksIdle: { kind: 'src', file: 'src/main/ipc/agents.ts', from: "if (r.refused === 'inFlight') { /* the first message is still being sent: its state stands */ } else if (r.refused)", to: 'if (r.refused)', section: 'wiring' },
   refusalMarkedFailed: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'if (r.refused) agentState.noteNotSent(id); else', to: 'if (false) agentState.noteNotSent(id); else', section: 'wiring' },
   mainRefusalUnmarked: { kind: 'src', file: 'src/main/main.ts', from: 'error: refused.error, refused: refused.refused, ', to: 'error: refused.error, ', section: 'wiring' },
   mainChainWithoutTyped: { kind: 'src', file: 'src/main/main.ts', from: 'first ? (n) => getFirstMessage()?.take(id, first.noteId, n) : undefined', to: '(n) => getFirstMessage()?.take(id, first?.noteId, n)', section: 'wiring' },
@@ -68,6 +69,7 @@ const EXPECT: Record<string, string> = {
   inFlightMarksReady: 'an inFlight refusal leaves the turn of the message being sent as it is: no Ready',
   refusalShownAsFailed: 'the window shows a refusal as a plain not-sent note, never as Send failed',
   refusalSkipsPreview: 'the window refreshes the preview after a refusal',
+  inFlightMarksIdle: 'an inFlight refusal leaves main\'s agent state as the running send left it',
   refusalMarkedFailed: 'a refusal sent nothing: the chat is ready again, not in Error',
   mainRefusalUnmarked: 'sendOp names the refusal so the handler can tell it from a failed send',
   mainChainWithoutTyped: 'main asks for the chain only when `first` is set (a typed send with a preview id)',
@@ -380,6 +382,7 @@ section('wiring', () => {
   ok(ipcAgents.includes('typed ? { noteId:'), 'the preview id is passed only for a typed send');
   eq(main.split('getFirstMessage()?.take(').length - 1, 1, 'one place takes the chain');
   ok(ipcAgents.includes('if (r.refused) agentState.noteNotSent(id); else agentState.noteSendFailed(id);'), 'a refusal sent nothing: the chat is ready again, not in Error');
+  ok(ipcAgents.includes("if (r.refused === 'inFlight') { /* the first message is still being sent: its state stands */ } else if (r.refused) agentState.noteNotSent(id); else agentState.noteSendFailed(id);"), 'an inFlight refusal leaves main\'s agent state as the running send left it');
   ok(sendOpBody.includes('error: refused.error, refused: refused.refused, '), 'sendOp names the refusal so the handler can tell it from a failed send');
   ok(/const SEND_RULES = false;/.test(main), 'SEND_RULES stays false: the rules do not reach a session in this build');
   ok(sendOpBody.includes('if (refused) return { ok: false, error: refused.error, refused: refused.refused, ...(refused.refused === \'rulesChanged\' ? { rulesChanged: true as const } : {}) }'), 'a refusal answers ok false, with rulesChanged for a changed rules part, before the attachments are used up');
