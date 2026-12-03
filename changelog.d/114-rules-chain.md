@@ -1,1 +1,1 @@
-- **Earlier messages no longer show the rules text** (spec 114): in a replayed chat, the rules Durbar sent with the first message are not shown as part of what you wrote, unless Durbar has a record that it sent them.
+- **Groundwork for sending rules with a chat's first message** (spec 114): Durbar can now tell, in a replayed chat, rules text it sent apart from what you wrote. Nothing changes yet: rules are not sent to agents in this version.
