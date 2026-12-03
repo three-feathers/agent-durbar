@@ -2,10 +2,11 @@
  * Spec 114 T013 (FR-021, FR-040): the paths that never carry the first-message chain, run again with a RULES part pending (a preview that holds a general
  * rules text). Extends `scripts/test-memory-note.ts` (the memory-note version of the same paths); it does not replace it. `npm run test:rulesnever`.
  *
- * RUNTIME (compiled modules, fakes, no Electron): `scheduledSendOp`, `mcpNudgeOp`, an Autopilot continuation (`AutopilotRun` on the fake adapter of spec 099),
+ * RUNTIME (compiled modules, fakes, no Electron): `scheduledSendOp` and `mcpNudgeOp` (their deps carry recording `take`, `first`, `getFirstMessage`; none may be called), an Autopilot continuation (event shape of `AutopilotRun`; a continuation sends nothing through Durbar, so it is tested as event shape plus source),
  * a rules save and a send that carries a line such as "mode: allow" (no `setPermMode`, `setCap`, `setMcpEnabled` call).
  * SOURCE TEXT (the code cannot load without Electron or a browser window): `app.js` call sites of `sendLive` (handover, coffee break, Send to several, Send again),
  * create and restore in `main.ts` and `ipc/agents.ts`, the files that must know nothing of the chain.
+ * NOTE: `noComments` strips `//` to the end of a line, so a `//` inside a string literal would hide the rest of that line from a source check (none of the checked slices has one; a reformat that adds one fails the length guards).
  * READ, NOT TESTED (spec 114 FR-040, spec 054): a send from the vendor's own app (remote control from GitHub) never passes through Durbar's send path, so it cannot carry the chain.
  *
  * Mutants: `RULESNEVER_MUTANT=<name>` rewrites one anchor (exactly once, else exit 99) in a COMPILED module (a copy next to it, removed at exit) or in a source text
@@ -34,6 +35,11 @@ const CHAIN_AT = "(globalThis.__CHAIN || '')"; // the mutants add the pending ch
 const MUTANTS: Record<string, Mut> = {
   chainOnScheduled: { kind: 'js', mod: 'main/agentops', from: 'await ad.send(a.id, { text: prompt });', to: `await ad.send(a.id, { text: ${CHAIN_AT} + prompt });`, section: 'scheduled' },
   chainOnNudge: { kind: 'js', mod: 'main/agentops', from: 'await ad.send(a.id, { text });', to: `await ad.send(a.id, { text: ${CHAIN_AT} + text });`, section: 'nudge' },
+  scheduledViaSlash: { kind: 'js', mod: 'main/agentops', from: 'await ad.send(a.id, { text: prompt });', to: 'await sendWithFirstMessage(ad, a.id, { text: prompt }, d.take);', section: 'scheduled' },
+  nudgeViaSlash: { kind: 'js', mod: 'main/agentops', from: 'await ad.send(a.id, { text });', to: 'await sendWithFirstMessage(ad, a.id, { text }, d.take);', section: 'nudge' },
+  scheduledDepTake: { kind: 'src', file: 'src/main/main.ts', from: 'ensureLive: (x) => ensureLive(x), toWindow: toRenderer, noteLastSession, now: () => Date.now(), stillWanted', to: 'ensureLive: (x) => ensureLive(x), toWindow: toRenderer, noteLastSession, now: () => Date.now(), take: (n: number) => getFirstMessage()?.take(a?.id ?? "", undefined, n), stillWanted', section: 'wiring' },
+  nudgeDepFirst: { kind: 'src', file: 'src/main/main.ts', from: 'agentState, toWindow: toRenderer, noteLastSession, now: () => Date.now() }, name)', to: 'agentState, toWindow: toRenderer, noteLastSession, now: () => Date.now(), first: getFirstMessage() }, name)', section: 'wiring' },
+  adapterSendInHost: { kind: 'src', file: 'src/adapters/autopilotHost.ts', from: 'export function emitAutoAnswered(emit: (b: EventBody) => void, requestId: string, questions: AskedQuestion[]): void {', to: 'export function emitAutoAnswered(emit: (b: EventBody) => void, requestId: string, questions: AskedQuestion[], ad?: { send(id: string, m: { text: string }): void }): void {\n  ad?.send(requestId, { text: "x" });', section: 'autopilot' },
   chainOnAutopilot: { kind: 'js', mod: 'adapters/autopilot', from: "this.send({ phase: 'continued', runId: this.runId, n: this.n, limit: this.limit });", to: `this.send({ phase: 'continued', runId: this.runId, n: this.n, limit: this.limit, text: ${CHAIN_AT} });`, section: 'autopilot' },
   typedOnHandover: { kind: 'src', file: 'src/renderer/app.js', from: 'await sendLive(first,r.agent.id);', to: 'await sendLive(first,r.agent.id,{typed:true});', section: 'window' },
   typedOnCoffee: { kind: 'src', file: 'src/renderer/app.js', from: 'sendLive(COFFEE.RESUME_TEXT,a.id,{fromComposer:false,coffee:true});', to: 'sendLive(COFFEE.RESUME_TEXT,a.id,{fromComposer:false,coffee:true,typed:true});', section: 'window' },
@@ -45,6 +51,11 @@ const MUTANTS: Record<string, Mut> = {
 const EXPECT: Record<string, string> = {
   chainOnScheduled: 'a scheduled prompt goes exactly as written, with a rules part pending: no chain',
   chainOnNudge: 'an automatic MCP nudge goes exactly as written, with a rules part pending: no chain',
+  scheduledViaSlash: 'scheduled prompt: the first-message chain is never asked for (no take, first or getFirstMessage call)',
+  nudgeViaSlash: 'MCP nudge: the first-message chain is never asked for (no take, first or getFirstMessage call)',
+  scheduledDepTake: 'main gives scheduledSendOp only its known deps (no first, take, noteId, getFirstMessage)',
+  nudgeDepFirst: 'main gives mcpNudgeOp only its known deps (no first, take, noteId, getFirstMessage)',
+  adapterSendInHost: 'the Autopilot files never call send on an adapter (a continuation sends nothing through Durbar)',
   chainOnAutopilot: 'an Autopilot continuation is the agent app\'s own turn: Durbar sends nothing and the event carries no chain',
   typedOnHandover: 'the handover\'s first message does not pass typed',
   typedOnCoffee: 'the coffee-break resume does not pass typed',
@@ -125,38 +136,79 @@ const noClaim = (r: ReturnType<typeof rig>): void => {
   ok(!('refused' in t) && t.text.includes(RULES), 'the preview still holds the chain: the person\'s own first typed message would still carry it');
   t.release();
 };
+/** the slice of one exported function up to its closing brace at column 0; a missing anchor FAILS here instead of slicing garbage */
+function fnBody(file: string, head: string): string {
+  const t = source(file); const at = t.indexOf(head);
+  ok(at >= 0 && hitsOf(t, head) === 1, `${file}: "${head}" is found exactly once`);
+  const end = t.indexOf('\n}\n', at);
+  ok(end > at + 200, `${file}: the end of "${head}" is found`);
+  return noComments(t.slice(at, end));
+}
+/** deps for the two ops: every way to reach the chain records its call */
+function chainDeps(r: ReturnType<typeof rig>) {
+  const calls: string[] = [];
+  const realTake = r.first.take.bind(r.first);
+  r.first.take = (...a: unknown[]) => { calls.push('FirstMessage.take'); return realTake(...(a as [string, string, number])); };
+  return { calls, extra: { take: (n: number) => { calls.push('take'); return r.first.take('a1', r.preview.id, n); }, first: { noteId: r.preview.id }, getFirstMessage: () => { calls.push('getFirstMessage'); return r.first; } } };
+}
 const state = { ensure() { /* */ }, noteSend() { /* */ }, noteSendFailed() { /* */ } };
 interface Sent { text?: string }
 
 // ---------- scheduled prompt and MCP nudge ----------
 section('scheduled', async () => {
   const r = rig(); ok(r.preview.parts.includes('general') && r.preview.text.includes(RULES), 'a rules part is pending in the preview');
+  const c = chainDeps(r);
   const sent: Sent[] = []; const PROMPT = 'run the tests again';
-  const res = await ops.scheduledSendOp({ agent: { id: 'a1', lazy: false }, adapter: { send: async (_i: string, m: Sent) => { sent.push(m); } }, agentState: state, ensureLive: async () => undefined, toWindow() { /* */ }, noteLastSession() { /* */ }, now: () => 1 }, PROMPT, { id: 's1' });
+  const res = await ops.scheduledSendOp({ agent: { id: 'a1', lazy: false }, adapter: { send: async (_i: string, m: Sent) => { sent.push(m); } }, agentState: state, ensureLive: async () => undefined, toWindow() { /* */ }, noteLastSession() { /* */ }, now: () => 1, ...c.extra }, PROMPT, { id: 's1' });
   eq(res, 'a1', 'the scheduled prompt went');
+  eq(c.calls, [], 'scheduled prompt: the first-message chain is never asked for (no take, first or getFirstMessage call)');
   eq(sent, [{ text: PROMPT }], 'a scheduled prompt goes exactly as written, with a rules part pending: no chain');
   noClaim(r);
-  const sched = fs.readFileSync(path.join(ROOT, 'src/main/agentops.ts'), 'utf8');
-  const at = sched.indexOf('export async function scheduledSendOp');
-  const body = sched.slice(at, sched.indexOf('\n}\n', at));
-  ok(!/rulesframe|generalPart|floorPart|FirstMessage|\.take\(/.test(noComments(body)), 'scheduledSendOp knows nothing of the rules chain (source text)');
+  const body = fnBody('src/main/agentops.ts', 'export async function scheduledSendOp');
+  eq(body.match(/\bad\.send\(/g)?.length, 1, 'scheduledSendOp has exactly one adapter send');
+  ok(body.includes('await ad.send(a.id, { text: prompt });'), 'and it sends the literal prompt');
+  ok(!/sendWith|first|take|noteId|Slash/.test(body), 'scheduledSendOp knows nothing of sendWith*, first, take, noteId or the slash path (source text)');
 });
 section('nudge', async () => {
-  const r = rig();
+  const r = rig(); const c = chainDeps(r);
   const sent: Sent[] = [];
-  await ops.mcpNudgeOp({ agent: { id: 'a1', lazy: false }, adapter: { send: async (_i: string, m: Sent) => { sent.push(m); } }, agentState: state, toWindow() { /* */ }, noteLastSession() { /* */ }, now: () => 1 }, 'docs');
+  await ops.mcpNudgeOp({ agent: { id: 'a1', lazy: false }, adapter: { send: async (_i: string, m: Sent) => { sent.push(m); } }, agentState: state, toWindow() { /* */ }, noteLastSession() { /* */ }, now: () => 1, ...c.extra }, 'docs');
+  eq(c.calls, [], 'MCP nudge: the first-message chain is never asked for (no take, first or getFirstMessage call)');
   eq(sent, [{ text: ops.mcpNudgeText('docs') }], 'an automatic MCP nudge goes exactly as written, with a rules part pending: no chain');
   noClaim(r);
+  const body = fnBody('src/main/agentops.ts', 'export async function mcpNudgeOp');
+  eq(body.match(/\bad\.send\(/g)?.length, 1, 'mcpNudgeOp has exactly one adapter send');
+  ok(body.includes('await ad.send(a.id, { text });'), 'and it sends the literal text');
+  ok(!/sendWith|first|take|noteId|Slash/.test(body), 'mcpNudgeOp knows nothing of sendWith*, first, take, noteId or the slash path (source text)');
 });
 
-// ---------- Autopilot continuation (spec 099) on the fake adapter ----------
+// ---------- main.ts wiring of the two ops, and sendOp ----------
+section('wiring', () => {
+  const main = source('src/main/main.ts');
+  /** the top-level keys of the object literal that is the first argument of `fn(`, read by bracket depth */
+  const keysOf = (fn: string): string[] => {
+    const at = main.indexOf(fn + '({'); ok(at >= 0 && hitsOf(main, fn + '({') === 1, `${fn}( is called once in main.ts`);
+    let i = at + fn.length + 1, depth = 0, key = ''; const keys: string[] = []; let inKey = true;
+    for (; i < main.length; i++) {
+      const ch = main[i];
+      if ('({['.includes(ch)) { depth++; if (depth === 1) continue; }
+      else if (')}]'.includes(ch)) { depth--; if (depth === 0) break; }
+      if (depth === 1) { if (ch === ',') { if (key.trim()) keys.push(key.trim()); key = ''; inKey = true; continue; } if (ch === ':') inKey = false; if (inKey) key += ch; }
+    }
+    if (key.trim()) keys.push(key.trim());
+    return keys;
+  };
+  eq(keysOf('scheduledSendOp').sort(), ['adapter', 'agent', 'agentState', 'ensureLive', 'gate', 'noteLastSession', 'now', 'stillWanted', 'toWindow'], 'main gives scheduledSendOp only its known deps (no first, take, noteId, getFirstMessage)');
+  eq(keysOf('mcpNudgeOp').sort(), ['adapter', 'agent', 'agentState', 'noteLastSession', 'now', 'toWindow'], 'main gives mcpNudgeOp only its known deps (no first, take, noteId, getFirstMessage)');
+  eq(hitsOf(main, 'async function sendOp('), 1, 'sendOp is defined once, in main.ts');
+  eq(hitsOf(main, 'sendOp('), 1, 'and main.ts calls it nowhere (the handler gets it by name)');
+});
+
+// ---------- Autopilot continuation (spec 099): a continuation sends nothing through Durbar; tested as event shape plus source ----------
 section('autopilot', async () => {
   const r = rig();
   const AP = { capUnit: 'aiu' as const, attachments: true, planApproval: true, verified: false, capMin: 30 };
   const fake = new fakeMod.FakeAdapter({ capabilities: { autopilot: AP } } as never);
-  const sent: Sent[] = [];
-  const realSend = fake.send.bind(fake);
-  fake.send = async (id: string, m: Sent) => { sent.push(m); return realSend(id, m as never); };
   const id = await fake.start({ workspace: __dirname, permissionMode: 'allow', quiet: true });
   await fake.setAutopilot(id, { limit: 3 });
   eq(fake.autopilotCalls.length, 1, 'the run started on the fake adapter');
@@ -164,11 +216,14 @@ section('autopilot', async () => {
   const run = new apm.AutopilotRun({ limit: 3, runId: 'run1', halt: async () => undefined, emit: (e: Record<string, unknown>) => { events.push(e); } });
   eq(run.continuation(), 'counted', 'a continuation (a turn the agent app starts by itself) is counted');
   run.continuation();
-  eq(sent, [], 'an Autopilot continuation is the agent app\'s own turn: Durbar sends nothing and the event carries no chain (no send call)');
-  eq(events, [{ phase: 'started', runId: 'run1', n: 0, limit: 3 }, { phase: 'continued', runId: 'run1', n: 1, limit: 3 }, { phase: 'continued', runId: 'run1', n: 2, limit: 3 }], 'an Autopilot continuation is the agent app\'s own turn: Durbar sends nothing and the event carries no chain (events)');
+  eq(events, [{ phase: 'started', runId: 'run1', n: 0, limit: 3 }, { phase: 'continued', runId: 'run1', n: 1, limit: 3 }, { phase: 'continued', runId: 'run1', n: 2, limit: 3 }], 'an Autopilot continuation is the agent app\'s own turn: Durbar sends nothing and the event carries no chain');
   noClaim(r);
   for (const f of ['src/adapters/autopilot.ts', 'src/adapters/autopilotHost.ts', 'src/main/autopilotops.ts']) {
-    ok(!/rulesframe|generalPart|floorPart|FirstMessage|firstmessage|noteId|sentFirst|\.take\(/.test(noComments(source(f))), f + ' knows nothing of the first-message chain (source text)');
+    const t = noComments(source(f));
+    ok(t.length > 1000, f + ' was read');
+    ok(!/rulesframe|generalPart|floorPart|FirstMessage|firstmessage|noteId|sentFirst|\.take\(/.test(t), f + ' knows nothing of the first-message chain (source text)');
+    // autopilot.ts has an internal `this.send(event)` for events: only calls on an adapter count
+    ok(!/(?:\bad|\badapter|\bfake|\.forAgent\([^)]*\)\??)\??\.send\(/.test(t), f + ': the Autopilot files never call send on an adapter (a continuation sends nothing through Durbar)');
   }
 });
 
@@ -212,6 +267,7 @@ section('window', () => {
   ok(!/typed|noteId/.test(call(/sendLive\(COFFEE\.RESUME_TEXT[^)]*\)[^;]*;/, 'coffee break')), 'the coffee-break resume does not pass typed');
   ok(!/typed|noteId/.test(call(/await sendLive\(text,id,\{[^}]*several:true[^}]*\}\);/, 'several')), 'Send to several does not pass typed');
   ok(!/typed|noteId/.test(call(/attached=p\.atts\.slice\(\);sendLive\(p\.text,a\.id[^)]*\);/, 'again')), 'Send again does not pass typed');
+  // the allow-list is two exact line shapes: reformatting either one fails this assert loudly (then update the shape, do not widen it)
   ok(app.split('\n').filter((l) => /typed:true/.test(l)).every((l) => /sendLive\(text,forId,typed\?\{typed:true\}:undefined\)|Object\.assign\(\{\},planFirst/.test(l)), 'typed:true appears only in the composer path');
 });
 
