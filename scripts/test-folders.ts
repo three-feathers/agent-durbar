@@ -802,4 +802,45 @@ function await_sync(): void {
   assert.strictEqual(many?.length, MAX_SESSION_TITLES);
   assert.strictEqual(many?.[many.length - 1].id, 's29');
 }
+// ---- spec 059 FR-180: the main.ts wiring, checked as source text (Electron is not loadable here) ----
+{
+  const noComments = (t: string): string => t.split('\n').map((l) => l.replace(/(^|\s)\/\/.*$/, '')).join('\n');
+  const body = (src: string, head: string): string => {
+    const at = src.indexOf(head);
+    assert.ok(at >= 0, 'found ' + head);
+    return src.slice(at, at + 1800);
+  };
+  const checkWiring = (raw: string): void => {
+    const src = noComments(raw);
+    // (a) restoreFolders: the saved title goes on info.title before the alias is applied, so the alias still wins
+    const rf = body(src, 'function restoreFolders');
+    const t = rf.indexOf('folderStore.sessionTitleOf(f.workspace, ls.id)');
+    const setT = rf.indexOf('info.title = savedTitle');
+    const al = rf.indexOf('applyStoredAlias(info)');
+    assert.ok(t >= 0 && setT > t && al > setT, 'restoreFolders applies the saved title before applyStoredAlias(info)');
+    // (b) the title event handler saves the title
+    const h = body(src, "if (e.type !== 'title') return;");
+    assert.ok(h.includes('folderStore?.setSessionTitle(wsKey(a), resumeIdFor(a.id), e.title);'), 'the title event saves the title');
+    // (c) noteLastSession saves it after setLastSession and addOpenSession
+    const n = body(src, 'function noteLastSession');
+    const l = n.indexOf('folderStore?.setLastSession(');
+    const o = n.indexOf('folderStore?.addOpenSession(');
+    const w = n.indexOf('folderStore?.setSessionTitle(');
+    assert.ok(l >= 0 && o > l && w > o, 'noteLastSession saves the title after setLastSession and addOpenSession');
+  };
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
+  checkWiring(mainSrc);
+  const mutate = (from: string, to: string): string => {
+    assert.strictEqual(mainSrc.split(from).length - 1, 1, 'the mutant anchor is found once: ' + from);
+    const m = mainSrc.replace(from, to);
+    assert.notStrictEqual(m, mainSrc, 'the mutant applied');
+    return m;
+  };
+  const dies = (m: string, what: string): void => assert.throws(() => checkWiring(m), assert.AssertionError, 'mutant survives: ' + what);
+  dies(mutate('folderStore.sessionTitleOf(f.workspace, ls.id)', 'undefined'), 'restore no longer reads the title');
+  dies(mutate('  folderStore?.setSessionTitle(wsKey(a), resumeIdFor(a.id), e.title);', '  void 0;'), 'title event does not save');
+  dies(mutate('  if (a.title) folderStore?.setSessionTitle(wsKey(a), rid, a.title);', '  void 0;'), 'noteLastSession does not save');
+  const swapFrom = "        if (savedTitle) info.title = savedTitle; // spec 059 FR-180: until the session runs and reports its own\n        applyStoredAlias(info);";
+  dies(mutate(swapFrom, "        applyStoredAlias(info);\n        if (savedTitle) info.title = savedTitle;"), 'title after the alias');
+}
 console.log('folders tests passed');
