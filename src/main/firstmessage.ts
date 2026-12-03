@@ -61,6 +61,17 @@ export function partDigest(partText: string, nonce: string): string {
   return createHash('sha256').update(partText.split(nonce).join(NONCE_MARK)).digest('hex').slice(0, 16);
 }
 
+/**
+ * `partDigest` of a part as built, before any nonce is drawn (FR-025: the digest is what the record keeps and what the history gate compares). The text is
+ * the opening line, body and closing line joined by `\n` (the shape `changedByMask` proves masking left alone), built with a stand-in nonce that appears nowhere else in the part.
+ */
+export function partDigestOf(part: ChainPart): string {
+  let n = 0;
+  let nonce = '';
+  do { nonce = (0x1000000000000000 + n++).toString(16).padStart(16, '0'); } while ([part.body, part.open('~'), part.close('~')].some((t) => t.includes(nonce)));
+  return partDigest([part.open(nonce), part.body, part.close(nonce)].join('\n'), nonce);
+}
+
 /** What main knows of the parts it sent first in a session (`firstSent`, spec 114 FR-025, T014). */
 export interface FirstSentLookup {
   /**

@@ -514,7 +514,7 @@ section('firstupdated', () => {
 section('wiring', () => {
   const main = source('src/main/main.ts');
   ok(main.includes('maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id))'), 'main.ts: maskHistory runs the firstSent check before anything is shown (both replay paths call it)');
-  ok(main.includes('const firstSentLookup: FirstSentLookup = noFirstSent;'), 'main.ts: the lookup is the one place T014 wires the store');
+  ok(main.includes('const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;'), 'main.ts: the lookup is the folder entry\'s firstSent record (T014)');
   for (const f of ['src/adapters/history.ts', 'src/adapters/claudeHistory.ts', 'src/adapters/codexHistory.ts']) {
     const t = source(f);
     ok(!/gateFirstParts|firstSent|noFirstSent/.test(t), f + ': the reader only marks candidates, the check is main\'s');

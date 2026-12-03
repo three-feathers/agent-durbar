@@ -15,9 +15,11 @@ import { spawnSync } from 'child_process';
 // type-only imports make tsc compile these modules into dist-scripts (they are loaded by path below, so a mutant can replace one)
 import type { FirstMessage } from '../src/main/firstmessage';
 import type { sendWithFirstMessage } from '../src/main/agentops';
+import type { folderFirstSent } from '../src/main/rulessource';
+import type { FolderStore } from '../src/main/folders';
 import type { generalPart } from '../src/shared/rulesframe';
 import type { noteOpen } from '../src/shared/memorynote';
-void (0 as unknown as [FirstMessage, typeof sendWithFirstMessage, typeof generalPart, typeof noteOpen]);
+void (0 as unknown as [FirstMessage, typeof sendWithFirstMessage, typeof generalPart, typeof noteOpen, typeof folderFirstSent, FolderStore]);
 
 const ROOT = path.join(__dirname, '..', '..');
 const COMPILED = path.join(__dirname, '..', 'src');
@@ -49,8 +51,23 @@ const MUTANTS: Record<string, Mut> = {
   mainRefusalUnmarked: { kind: 'src', file: 'src/main/main.ts', from: 'error: refused.error, refused: refused.refused, ', to: 'error: refused.error, ', section: 'wiring' },
   mainChainWithoutTyped: { kind: 'src', file: 'src/main/main.ts', from: 'first ? (n) => getFirstMessage()?.take(id, first.noteId, n) : undefined', to: '(n) => getFirstMessage()?.take(id, first?.noteId, n)', section: 'wiring' },
   ipcNoteIdWithoutTyped: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'typed ? { noteId:', to: 'true ? { noteId:', section: 'wiring' },
+  // spec 114 T014 (FR-025)
+  digestNotStored: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "Buffer.from(part.body).toString('hex').slice(0, 16)", section: 'record' },
+  recordBeforeSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.flying.add(p.id);', to: 'this.flying.add(p.id); held.forEach((k) => k.s.commit(k.key));', section: 'record' },
+  recordOnFailedSend: { kind: 'js', mod: 'main/agentops', from: 'taken?.release();', to: 'taken?.commit();', section: 'record' },
+  recordInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'if (d.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest) !== true) {', to: 'if (true) {', section: 'record' },
+  firstSentExported: { kind: 'js', mod: 'main/folders', from: 'firstSent: false,', to: 'firstSent: true,', section: 'export' },
+  gateLookupNone: { kind: 'src', file: 'src/main/main.ts', from: 'const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;', to: 'const firstSentLookup: FirstSentLookup = noFirstSent;', section: 'recordwiring' },
+  rulesSourceNoRecord: { kind: 'src', file: 'src/main/main.ts', from: 'sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,', to: '', section: 'recordwiring' },
 };
 const EXPECT: Record<string, string> = {
+  digestNotStored: 'a restarted chat of the same session id: the history gate strips the parts it recorded',
+  recordBeforeSend: 'nothing is recorded while ad.send is running',
+  recordOnFailedSend: 'a send that throws writes no firstSent record',
+  recordInMemoryOnly: 'a restarted store still knows the session: the resumed id gets nothing',
+  firstSentExported: 'firstSent is not in the keys a setup export may carry',
+  gateLookupNone: 'main reads the history gate from the firstSent record',
+  rulesSourceNoRecord: 'main gives the rules sources the firstSent record',
   rulesGoWhenMemoryDiffers: 'the memory part changed and a rules part differs too: refused, the rules do not go',
   staleRulesAccepted: 'a rules part that changed after the preview is refused with rulesChanged',
   limitRemoved: 'chain plus message one character over the limit is refused (tooLong)',
@@ -109,6 +126,8 @@ function source(rel: string): string {
 }
 
 const frames = load('shared/rulesframe');
+const rsrc = load('main/rulessource');
+const fstore = load('main/folders');
 const note = load('shared/memorynote');
 const fm = load('main/firstmessage');
 const ops = load('main/agentops');
@@ -416,6 +435,103 @@ section('window', () => {
   ok(i < app.indexOf("if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '"), 'the refusal branch comes before the Send failed path');
   const nf = app.slice(app.indexOf('function mcpNotSent('), app.indexOf('function chipRepaint('));
   ok(nf.includes('!input.value.trim()') && nf.includes('liveRoot(byId(ui.selected)||a)===a'), 'the text goes back only into an empty composer of the same agent');
+});
+
+// ---------- spec 114 T014 (FR-025): the firstSent record on the folder entry, through the real store ----------
+section('record', async () => {
+  const os = await import('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-firstsent-'));
+  try {
+    const file = path.join(dir, 'folders.json');
+    const ws = path.join(dir, 'proj');
+    const TEXT = 'Keep every answer under ' + 'ten lines.';
+    const st = { general: { text: TEXT, from: 'own', send: true, chars: 1, lines: 1 }, floors: [{ floor: 'f1', text: 'Floor words for Client A.', from: 'own', send: true, chars: 1, lines: 1 }] };
+    /** one "run" of Durbar: a folder store read from the file, the record, the rules sources on the real chain; `sids` maps a chat to its session id */
+    const run = (sids: Record<string, string>, saved = true) => {
+      const store = new fstore.FolderStore(file);
+      store.load();
+      if (saved && !store.get(ws)) store.upsert({ workspace: ws, permMode: 'read-only' });
+      const rec = rsrc.folderFirstSent({ store: () => store, target: (id: string) => (sids[id] ? { ws, sid: sids[id] } : undefined) });
+      const sources = rsrc.rulesSources({ state: () => st, floorOf: () => ({ id: 'f1', name: 'Client A' }), keyOf: rec.keyOf, sent: rec.sent });
+      return { store, rec, first: new fm.FirstMessage(sources) };
+    };
+    const sendOnce = async (r: ReturnType<typeof run>, id: string, o: { throws?: boolean; during?: () => void } = {}) => {
+      const p = r.first.preview(id);
+      if (!p) return { p, sent: [] as Sent[], res: undefined as unknown };
+      const sent: Sent[] = [];
+      const ad = { send: async (_i: string, m: Sent): Promise<void> => { o.during?.(); if (o.throws) throw new Error('refused'); sent.push(m); } };
+      let res: unknown;
+      try { res = await ops.sendWithFirstMessage(ad, id, { text: 'hello' }, (n: number) => r.first.take(id, p.id, n)); } catch { res = 'threw'; }
+      return { p, sent, res };
+    };
+    const raw = (): string => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+
+    // nothing is written while the send runs; a failed send writes nothing
+    let r = run({ a1: 'S1', a5: 'S5' });
+    let during: unknown = 'unset';
+    const s1 = await sendOnce(r, 'a1', { during: () => { during = r.store.firstSentOf(ws, 'S1'); } });
+    eq(during, undefined, 'nothing is recorded while ad.send is running');
+    eq((s1.res as { sentFirst: { parts: string[] } }).sentFirst.parts, ['general', 'floor'], 'the first send carries both rules parts');
+    const before = raw();
+    const f = await sendOnce(r, 'a5', { throws: true });
+    eq(f.res, 'threw', 'the fake send threw');
+    ok(r.store.firstSentOf(ws, 'S5') === undefined && raw() === before, 'a send that throws writes no firstSent record');
+    ok(r.first.preview('a5'), 'and the rules are offered again');
+    ok(run({ b0: 'S1' }).first.preview('b0') === undefined, 'a restarted store still knows the session: the resumed id gets nothing');
+    const entry = r.store.firstSentOf(ws, 'S1');
+    eq(entry?.parts.map((x: { kind: string }) => x.kind), ['general', 'floor'], 'the record holds the 16-hex digest of each rules part, kind by kind');
+    ok(entry.parts.every((x: { digest: string }) => /^[0-9a-f]{16}$/.test(x.digest)), 'the record holds the 16-hex digest of each rules part, kind by kind');
+    const bytes = raw();
+    ok(!bytes.includes(TEXT) && !bytes.includes('Floor words') && !/General rules|Floor rules|from Agent Durbar/.test(bytes), 'durbar-folders.json holds no rules text, no frame words');
+    const nonces = [...s1.p.text.matchAll(/\[(?:General|Floor) rules ([0-9a-f]{16,})/g)].map((m) => m[1]);
+    ok(nonces.length === 2 && nonces.every((n) => !bytes.includes(n)), 'and no nonce');
+    ok(r.first.preview('a1') === undefined, 'the same run: nothing is offered again');
+    ok(bytes.includes('"firstSent"'), 'the entry holds firstSent');
+
+    // restart: a resumed session id sends nothing again; a new session id gets the chain once
+    r = run({ b7: 'S1' });
+    ok(r.first.preview('b7') === undefined, 'a restarted store still knows the session: the resumed id gets nothing');
+    const lone = await sendOnce(r, 'b7');
+    eq(lone.sent.length, 0, 'no chain and no send of rules for it');
+    r = run({ b7: 'S1', c1: 'S2' });
+    const n1 = await sendOnce(r, 'c1');
+    eq((n1.res as { sentFirst: { parts: string[] } }).sentFirst.parts, ['general', 'floor'], 'a new session id gets the chain once');
+    r = run({ c1: 'S2' });
+    ok(r.first.preview('c1') === undefined, 'and not again after a restart');
+
+    // the gate lookup reads the same record, by session id (not by chat id)
+    const sp = note.splitMemoryNote(n1.p.text + '\n\nhello');
+    const hist = { items: [{ type: 'user', text: sp.text, first: sp.first }] };
+    eq((fm.gateFirstParts('c1', hist, r.rec.lookup).items[0] as { first?: { kinds: string[] } }).first?.kinds, ['general', 'floor'], 'a restarted chat of the same session id: the history gate strips the parts it recorded');
+    const r3 = run({ q: 'S9' });
+    ok(!('first' in (fm.gateFirstParts('q', hist, r3.rec.lookup).items[0] as object)), 'another session id: the same text stays visible');
+    // skipped: recorded, nothing is sent, also after a restart
+    r = run({ d1: 'S3' });
+    ok(r.store.skipFirstSent(ws, 'S3'), 'skip is recorded');
+    ok(r.first.preview('d1') === undefined, 'a skipped session never gets the chain');
+    r = run({ d1: 'S3' });
+    ok(r.first.preview('d1') === undefined && r.store.firstSentOf(ws, 'S3')?.skipped === true, 'a skipped session never gets the chain, also after a restart');
+
+    // a folder the store has no entry for: held for this run, not sent twice
+    const u0 = new fstore.FolderStore(path.join(dir, 'none.json'));
+    const ur = rsrc.folderFirstSent({ store: () => u0, target: () => ({ ws, sid: 'S4' }) });
+    const usrc = rsrc.rulesSources({ state: () => st, floorOf: () => ({ id: 'f1', name: 'Client A' }), keyOf: ur.keyOf, sent: ur.sent });
+    const uf = new fm.FirstMessage(usrc);
+    const up = uf.preview('e1'); const ut = uf.take('e1', up.id, 0); ut.commit();
+    ok(uf.preview('e1') === undefined, 'an unsaved folder: the same run does not send the rules twice');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+section('export', () => {
+  ok(fstore.FOLDER_KEY_EXPORTED.firstSent === false, 'firstSent is not in the keys a setup export may carry');
+  for (const k of ['lastSession', 'openSessions', 'sessionNames', 'prevPinned', 'prevHidden', 'sessionModes', 'notesIgnoreOwn']) ok(fstore.FOLDER_KEY_EXPORTED[k] === false, k + ' stays out too (109 FR-019)');
+});
+
+section('recordwiring', () => {
+  const m = source('src/main/main.ts');
+  ok(m.includes('const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;'), 'main reads the history gate from the firstSent record');
+  ok(m.includes('sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,'), 'main gives the rules sources the firstSent record');
+  ok(m.includes('const SEND_RULES = false;'), 'the rules still stay out of the chain until T015');
 });
 
 (async () => {

@@ -46,8 +46,8 @@ import { register as registerMemoryIpc } from './ipc/memory';
 import { defaultProfileEnv } from './profilefiles';
 import { memorySource, StartRoots } from './memorynote';
 import { FirstMessage } from './firstmessage';
-import { rulesSources } from './rulessource';
-import { gateFirstParts, noFirstSent } from './firstmessage';
+import { folderFirstSent, rulesSources } from './rulessource';
+import { gateFirstParts } from './firstmessage';
 import type { FirstSentLookup } from './firstmessage';
 import { NoteSentStore, fingerprint } from './notesent';
 import { MemoryOps, OfficeMap, nodeMemoryCtx, collectOfficeFolders, cappedWorkspaceReader } from './memoryops';
@@ -360,8 +360,10 @@ router.onEvent((e) => {
   else delete a.sandbox;
 });
 /** Spec 114 T014 replaces this with the store of `firstSent`; no record means a rules frame in a replayed message is the text it is. */
-const firstSentLookup: FirstSentLookup = noFirstSent;
-const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` says this session sent them; T014 wires the store, until then nothing matches and they stay visible // FR-067: resume replies skip outward()
+// spec 114 T014 (FR-025): `firstSent` on the folder entry, keyed by the session's own id (`resumeIdFor`); the rules sources and the history gate read the same record
+const firstSentRecord = folderFirstSent({ store: () => folderStore, target: (id) => { const a = agents.get(id); return a ? { ws: wsKey(a), sid: resumeIdFor(id) } : undefined; } });
+const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;
+const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
 /** Open MCP elicitations (spec 012 FR-151): main checks each answer against the fields it was asked with. */
 const elicitTracker = createElicitTracker();
 router.onEvent((e) => elicitTracker.onEvent(e));
@@ -1046,13 +1048,14 @@ const getMemoryOps = (): MemoryOps | undefined => (SIMULATOR || !settingsStore ?
   })));
 // spec 116 T009 (FR-022), spec 114 T011: what goes in front of a session's first typed message is one chain of sources (`src/main/firstmessage.ts`): the
 // rules parts and the memory note; the memory note's sent-state is in userData (`memory-note-sent.json`). The chain does not depend on the memory being on.
-/** spec 114 T011: the rules sources are built and tested but NOT in the chain until T012 (send path, `rulesChanged`, size limit) and T014 (`firstSent`) land: nothing of the rules is previewed or sent */
+/** spec 114: the rules sources are built, wired to `firstSent` (T014) and tested, but NOT in the chain until T015 (composer line) flips this: nothing of the rules is previewed or sent */
 const SEND_RULES = false;
 let firstMessage: FirstMessage | undefined;
 let noteSent: NoteSentStore | undefined;
 const getFirstMessage = (): FirstMessage | undefined => (SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([
   ...(SEND_RULES && rulesStore ? rulesSources({
     state: () => (rulesStore as RulesStore).state(),
+    sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,
     floorOf: (id) => { const a = agents.get(id); const f = a ? folderStore?.floorOfFolder(wsKey(a)) : undefined; const n = f ? folderStore?.floors().floors.find((x) => x.id === f)?.name : undefined; return f && n !== undefined ? { id: f, name: n } : undefined; },
   }) : []),
   memorySource({
