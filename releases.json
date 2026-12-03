@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.37": {
+      "breaking": false,
+      "notes": "Daily release: a General rules section in Settings and rules per floor that you can write and preview (nothing is sent to an agent yet), earlier messages no longer show the rules text, and two test tooling dependencies are updated. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
     "0.1.36": {
       "breaking": false,
       "notes": "Daily release: sub-agents stay pinned above the chat, favourites and your own order in the chat list, tighter corners in the Real office, Needs you fits very narrow windows, and a build tooling dependency is updated. Nothing to do before or after you update; Durbar keeps its data where it did.",
