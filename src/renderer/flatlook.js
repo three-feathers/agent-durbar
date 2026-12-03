@@ -1,10 +1,10 @@
-/* spec 070 FR-061..FR-066 (A14, T034): the switch for Flat's modern look. Off by default: nothing is set, so styles.css's `html[data-flat-look]` block never
-   applies and the page is as it was. The owner turns it on with localStorage 'durbar.flatLook' = '1' or ?flatlook=1 until FLAT_LOOK_DEFAULT is made true.
+/* spec 070 FR-061..FR-066 (A14, T034), default on since 2026-12-03 (T695): the switch for Flat's modern look. On by default: styles.css's `html[data-flat-look]` block applies in Flat (Clean Office, no world).
+   The developer opt-out (no switch for users yet, a Settings switch is planned): localStorage 'durbar.flatLook' = '0' or ?flatlook=0 (the old look, page cream and controls 32 px); localStorage '1' or ?flatlook=1 forces it on, and the query wins over storage.
    The block itself holds only Flat (Clean Office, no world): another pack or a world never matches it (FR-066). */
 (function(){
-  var FLAT_LOOK_DEFAULT=false, on=FLAT_LOOK_DEFAULT;
-  try{if(localStorage.getItem('durbar.flatLook')==='1')on=true;}catch(e){/* storage can be blocked: the default */}
-  try{if(/[?&]flatlook=1(&|$)/.test(location.search))on=true;}catch(e){/* no location */}
+  var FLAT_LOOK_DEFAULT=true, on=FLAT_LOOK_DEFAULT;
+  try{var v=localStorage.getItem('durbar.flatLook');if(v==='1')on=true;else if(v==='0')on=false;}catch(e){/* storage can be blocked: the default */}
+  try{if(/[?&]flatlook=1(&|$)/.test(location.search))on=true;else if(/[?&]flatlook=0(&|$)/.test(location.search))on=false;}catch(e){/* no location */}
   if(on)document.documentElement.setAttribute('data-flat-look','');
   window.DurbarFlatLook={on:function(){return document.documentElement.hasAttribute('data-flat-look');},set:function(v){if(v)document.documentElement.setAttribute('data-flat-look','');else document.documentElement.removeAttribute('data-flat-look');}};
 })();

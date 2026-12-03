@@ -561,7 +561,7 @@ module.exports = async (ctx) => {
   }
   await H.load({ w: 1440, h: 900 });
   const flat = await js(`({w:document.documentElement.dataset.world||'',bar:getComputedStyle(document.querySelector('.topbar')).backgroundColor,img:getComputedStyle(document.querySelector('.topbar')).backgroundImage,css:!!document.getElementById('roWorldCss')})`);
-  assert.deepStrictEqual(flat, { w: '', bar: 'rgb(255, 253, 249)', img: 'none', css: false }, 'flat: the Clean Office bar, no world, no world CSS loaded: ' + JSON.stringify(flat));
+  assert.deepStrictEqual(flat, { w: '', bar: 'rgb(255, 255, 255)', img: 'none', css: false }, 'flat: the Clean Office bar (white: the flat look is on by default, T695), no world, no world CSS loaded: ' + JSON.stringify(flat));
   for (const [w, h] of SIZES) {
     await loadReal(w, h);
     await ensureLum();
@@ -668,6 +668,6 @@ module.exports = async (ctx) => {
   assert.ok(await js(`document.getElementById('thWorld').hidden`), 'the theme note goes with the world');
   await js(`document.getElementById('scrClose').click()`);
   const back = await js(`({bar:getComputedStyle(document.querySelector('.topbar')).backgroundColor,img:getComputedStyle(document.querySelector('.topbar')).backgroundImage,surface:getComputedStyle(document.documentElement).getPropertyValue('--surface').trim(),wb:getComputedStyle(document.documentElement).getPropertyValue('--wb-bg').trim()})`);
-  assert.deepStrictEqual(back, { bar: 'rgb(255, 253, 249)', img: 'none', surface: '#fffdf9', wb: '' }, 'leaving Real office restores Clean Office: ' + JSON.stringify(back));
+  assert.deepStrictEqual(back, { bar: 'rgb(255, 255, 255)', img: 'none', surface: '#ffffff', wb: '' }, 'leaving Real office restores Clean Office: ' + JSON.stringify(back));
   console.log('[097] real office checks passed; shots in', OUT);
 };
