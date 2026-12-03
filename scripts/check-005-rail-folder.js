@@ -4,11 +4,12 @@
  * keyboard step).
  *
  *   npm run check:ui -- --only check-005-rail-folder
- *   RAILF_MUTANT=title|nosuffix|nofocus|raw   the old behaviour put back in the page (each must fail, at its own label):
+ *   RAILF_MUTANT=title|nosuffix|nofocus|raw|blurred   the old behaviour put back in the page (each must fail, at its own label):
  *     title     native titles, no tooltip                          -> "no native title on a head or a row (one tooltip, not two)"
  *     nosuffix  no parent after an equal name                      -> "the two iot-portal groups read differently on screen"
  *     nofocus   the keyboard focus never reaches the tooltip       -> "keyboard focus on a group head shows its folder"
  *     raw       the tooltip's path is the raw one, not `~`         -> "the <parent> head's tooltip is its name and masked path"
+ *     blurred   issue #2167: the window is blurred and the driver does not ask for the focus -> "keyboard focus on a group head shows its folder" (the same label as nofocus, another cause)
  *
  * 16 folders with one session each (`simrooms=solo&simnames=alike`: two named iot-portal under ~/clients/acme and ~/clients/globex, one under
  * /Users/paco), a chat open, at 1440x900 and 1280x800 and the rail at its narrowest (180 px). It fails when: the two iot-portal heads read the same, or
@@ -108,6 +109,10 @@ module.exports = async (ctx) => {
 
     /* ---- keyboard ---- */
     await H.key('Shift', [], { pause: 40 });
+    /* issue #2167: the keyboard steps need the window's OS focus (focusin and :focus-visible fire only in a focused window); the load asked once, a neighbour's window on the Windows shards took it later.
+       The window is blurred (the condition, forced on every machine; RAILF_BLUR=0 turns that off), then the real focus is asked for by state; RAILF_MUTANT=blurred does not ask. */
+    if (process.env.RAILF_BLUR !== '0') await H.forceBlur('check-005-rail-folder', tag, 'keyboard focus steps');
+    if (MUTANT !== 'blurred') await H.needFocus(`${tag}: before the keyboard focus steps`);
     await js(`document.activeElement&&document.activeElement.blur&&document.activeElement.blur();document.querySelector(${jsLiteral(headSel(ids[0]))}).focus()`);
     await ok(shown, `${tag}: keyboard focus on a group head shows its folder`, 2000);
     assert.ok(/^iot-portal\n~\/clients\//.test(await tipText()), `${tag}: the focused head's tooltip is its name and path`);
