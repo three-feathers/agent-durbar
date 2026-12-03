@@ -8310,7 +8310,7 @@ async function sendLive(text,forId,opts){
   const afShown=opts&&opts.several&&'afShown' in opts?opts.afShown:afPanelId(); /* spec 052 FR-183: what you were looking at when you sent (a Send to several: before the first send) */
   const sendOpts=Object.assign({},planFirst?{plan:true}:null,noteId?{typed:true,noteId}:null);
   const r=await bridge.send(a.id,text||'Please look at the attached file(s).',atts.map(x=>({path:x.path,name:x.name,kind:x.kind})),Object.keys(sendOpts).length?sendOpts:undefined);
-  if(r&&r.ok&&r.memoryNote&&window.DurbarMemory){const ln=window.DurbarMemory.sentLine(document,r.memoryNote);if(ln&&userMsg&&userMsg.parentNode)userMsg.parentNode.insertBefore(ln,userMsg);} /* T009: the line above the bubble opens the exact text */
+  if(r&&r.ok&&r.sentFirst&&window.DurbarMemory){const ln=window.DurbarMemory.sentLine(document,r.sentFirst.text);if(ln&&userMsg&&userMsg.parentNode)userMsg.parentNode.insertBefore(ln,userMsg);} /* T009: the line above the bubble opens the exact text */
   if(noteId)refreshMemNote(a);
   if(r&&r.notSent){mcpNotSent(a,chat,text,fromComposer);return;} /* spec 058 FR-208: Stop during the MCP sign-in wait: nothing was sent */
   if(r.ok&&!(opts&&opts.coffee))afOnAccepted(a,afShown,!!(opts&&opts.several)); /* spec 052 FR-183: accepted by the agent app; a break resuming by itself is not the person's send */

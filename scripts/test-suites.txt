@@ -216,6 +216,7 @@ test:memoryremote
 test:memoryops
 test:memory-note
 test:firstchain
+test:rulessend
 test:memory-ui
 test:memoryroots
 test:railorder

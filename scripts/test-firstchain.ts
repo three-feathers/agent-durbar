@@ -66,14 +66,13 @@ const MUTANTS: Record<string, Mut> = {
   fixedNonce: { kind: 'js', mod: 'main/firstmessage', from: "(0, crypto_1.randomBytes)(8).toString('hex')", to: "'0123456789abcdef'", section: 'firstnonce' },
   nonceFromTime: { kind: 'js', mod: 'main/firstmessage', from: "(0, crypto_1.randomBytes)(8).toString('hex')", to: "(0, crypto_1.createHash)('sha256').update(String(Date.now())).digest('hex').slice(0, 16)", section: 'firsttime' },
   nonceFromText: { kind: 'js', mod: 'main/firstmessage', from: '(deps.nonce ?? exports.drawNonce)()', to: "(0, crypto_1.createHash)('sha256').update(p.body).digest('hex').slice(0, 16)", section: 'firsttext' },
-  nonceAtSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.assemble(agentId, p.updated, p.nonces)', to: 'this.assemble(agentId, p.updated, undefined)', section: 'first' },
+  nonceAtSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.assemble(agentId, p.updated, p.byKind)', to: 'this.assemble(agentId, p.updated, undefined)', section: 'first' },
   maskRemoved: { kind: 'js', mod: 'main/firstmessage', from: "return (0, redact_1.maskOutgoing)([p.open(n), p.body, p.close(n)].join('\\n')).text;", to: "return [p.open(n), p.body, p.close(n)].join('\\n');", section: 'firstmaskbody' },
-  maskDiffersAtSend: { kind: 'js', mod: 'main/firstmessage', from: "return (0, redact_1.maskOutgoing)([p.open(n), p.body, p.close(n)].join('\\n')).text;", to: "return deps.nonces ? [p.open(n), p.body, p.close(n)].join('\\n') : (0, redact_1.maskOutgoing)([p.open(n), p.body, p.close(n)].join('\\n')).text;", section: 'firstmasksend' },
-  nonceInRecord: { kind: 'js', mod: 'main/firstmessage', from: '(k) => k.s.commit(k.key)', to: '(k) => k.s.commit(k.key + p.nonces.join(\'\'))', section: 'firstleak' },
+  nonceInRecord: { kind: 'js', mod: 'main/firstmessage', from: '(k) => k.s.commit(k.key)', to: '(k) => k.s.commit(k.key + [...p.byKind.values()].join(\'\'))', section: 'firstleak' },
   nonceLogged: { kind: 'src', file: 'src/main/firstmessage.ts', from: 'const nonce = chain.nonces[n];', to: 'const nonce = chain.nonces[n]; console.log(nonce);', section: 'firstleak' },
   releasedTwice: { kind: 'js', mod: 'main/firstmessage', from: 'held.splice(0).forEach((k) => k.s.release(k.key))', to: 'held.slice().forEach((k) => k.s.release(k.key))', section: 'first' },
   capOffByOne: { kind: 'js', mod: 'main/firstmessage', from: 'this.pending.size >= exports.MAX_PENDING', to: 'this.pending.size > exports.MAX_PENDING', section: 'firstrules' },
-  keysNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'b.kept.some((k, i) => k.key !== p.keys[i])', to: 'false', section: 'firstrules' },
+  keysNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'k.block === p.blocks[i] && k.key === p.keys[i]', to: 'k.block === p.blocks[i]', section: 'firstrules' },
   gateRemoved: { kind: 'src', file: 'src/main/main.ts', from: '...(SEND_RULES && rulesStore ? rulesSources({', to: '...(rulesStore ? rulesSources({', section: 'wiring' },
   refreshTooLate: { kind: 'src', file: 'src/renderer/app.js', from: 'const MEM_NOTE_REFRESH_MS=5*60*1000;', to: 'const MEM_NOTE_REFRESH_MS=15*60*1000;', section: 'wiring' },
   keyFromSecondLookup: { kind: 'js', mod: 'main/memorynote', from: 'key: (_agentId, part) => made.get(part),', to: 'key: (agentId, part) => locate(agentId)?.key,', section: 'firstkeyfolder' },
@@ -116,7 +115,6 @@ const EXPECT: Record<string, string> = {
   nonceFromText: 'a nonce is not a function of the text: the same text, two codes',
   nonceAtSend: 'take sends the previewed text, byte for byte: the nonces of the preview, none drawn at send',
   maskRemoved: 'a token in the rules text: the part is dropped and the token is never sent',
-  maskDiffersAtSend: 'the send builds the text the preview showed: the same mask on both',
   nonceInRecord: 'no nonce reaches a record: only the keys',
   nonceLogged: 'firstmessage.ts logs and writes nothing: no console, no fs, no process output',
   releasedTwice: 'a claim is given back once: a second release() gives back nothing',
@@ -587,7 +585,8 @@ section('first', () => {
   eq(r.first.preview('a1'), undefined, 'all three parts sent: no preview any more');
   // a part claimed by another send: nothing is taken, and only what this send claimed is given back
   const r2 = rig(); const p2 = r2.first.preview('a2'); r2.w.held.add('memory|a2');
-  eq(r2.first.take('a2', p2.id), undefined, 'a part claimed elsewhere in the meantime: the send takes nothing');
+  const t4 = r2.first.take('a2', p2.id); // T012: the memory part is gone from the rebuild, a memory-only difference: the rules still go, the memory note does not
+  eq(t4 && t4.parts, ['general', 'floor'], 'a memory part claimed elsewhere in the meantime: the send takes the rules and not the note'); t4.release();
   const r3 = rig(); const p3 = r3.first.preview('a3'); r3.w.refuse.add('rules:floor:a3');
   eq(r3.first.take('a3', p3.id), undefined, 'the second claim fails: the send takes nothing');
   eq(r3.log, ['claim rules:general:a3', 'claim rules:floor:a3', 'release rules:general:a3'], 'only what this send claimed is given back, once; the part that refused is not released');
@@ -600,13 +599,14 @@ section('first', () => {
   eq(r4.first.take('nobody', q2.id), undefined, 'another agent cannot use the id');
   // rules saved between the preview and the send: refused, the person previews again
   const r5 = rig(); const s1 = r5.first.preview('y'); r5.st.general = view('Be very brief.');
-  eq(r5.first.take('y', s1.id), undefined, 'the rules changed after the preview: the old id takes nothing');
+  eq(r5.first.take('y', s1.id), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'the rules changed after the preview: the old id takes nothing, and is refused (T012)');
   const s2 = r5.first.preview('y'); ok(s2 && s2.text.includes('Be very brief.') && codeOf(s2.text, 'General rules') !== codeOf(s1.text, 'General rules'), 'the rebuilt preview has the new text and new nonces');
   const r6 = rig(); const u1 = r6.first.preview('z'); r6.w.floor = { id: 'f1', name: 'Client B' };
-  eq(r6.first.take('z', u1.id), undefined, 'the floor of the folder changed after the preview: refused');
+  eq(r6.first.take('z', u1.id), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'the floor of the folder changed after the preview: refused');
   // a part that appeared after the preview is never given a nonce at send
   const r7 = rig({ mem: false }); const v1 = r7.first.preview('v'); eq(v1.parts, ['general', 'floor'], 'memory off: the rules alone');
-  r7.w.mem = true; eq(r7.first.take('v', v1.id), undefined, 'a part that appeared after the preview is refused, never given a new nonce');
+  r7.w.mem = true; const t7 = r7.first.take('v', v1.id); // T012: it is not in the preview, so it is not looked at: the previewed rules go as shown, the new part is offered by the next preview
+  eq(t7 && t7.parts, ['general', 'floor'], 'a part that appeared after the preview is left out, never given a new nonce'); ok(t7 && t7.text === v1.text, 'and what goes is exactly the preview');
 });
 
 
@@ -732,7 +732,7 @@ section('firstrules', () => {
   const e = rig({ mem: false }); const pe = e.first.preview('e1'); e.w.now += 10 * 60 * 1000 - 1;
   ok(e.first.take('e1', pe.id), 'a preview takes just under 10 minutes later');
   const e2 = rig({ mem: false }); const pe2 = e2.first.preview('e2'); e2.w.now += 10 * 60 * 1000;
-  eq(e2.first.take('e2', pe2.id), undefined, 'a preview expires after 10 minutes');
+  eq(e2.first.take('e2', pe2.id), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'a preview expires after 10 minutes (one that held rules is refused, T012)');
   const e3 = rig({ mem: false }); const po = e3.first.preview('old'); e3.w.now += 11 * 60 * 1000; e3.first.preview('new');
   eq(e3.first.take('old', po.id), undefined, 'an expired entry is gone');
   // an agent's first and its record: a part already sent is left out
