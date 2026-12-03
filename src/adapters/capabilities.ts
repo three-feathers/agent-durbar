@@ -30,6 +30,8 @@ export interface AdapterCapabilities {
   readonly helpers: boolean;
   /** `listPreviousSessions()` and `history()` exist. */
   readonly history: boolean;
+  /** Spec 059 FR-180: `listPreviousSessions()` may be asked at startup, to title the restored "Not started" desks: it starts no process of its own per call (no prompt, no credits); missing = false (not asked then). */
+  readonly listAtStart?: boolean;
   readonly mcpStatus: boolean;
   /** `setMcpEnabled()` exists. */
   readonly mcpToggle: boolean;

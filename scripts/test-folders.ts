@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { MAX_FOLDER_LABEL } from '../src/shared/names';
-import { FolderStore, hasLegacyClosed, adapterOf, parseAdapterId, parseDefaultAgent, parseLabel, labelError, renameFolderOp, MAX_LABEL, parseLastSession, parseOpenSessions, parsePrevMarks, MAX_PREV_MARKS, parseSavedFloors, parseSavedFolders, restoreMode, sessionsToRestore, MAX_OPEN_SESSIONS, MAX_SESSION_NAMES, parseSessionNames, parseSessionModes, modeForSession, MAX_SESSION_MODES, parseSessionTitles, MAX_SESSION_TITLES, MAX_SAVED_TITLE } from '../src/main/folders';
+import { FolderStore, hasLegacyClosed, adapterOf, parseAdapterId, parseDefaultAgent, parseLabel, labelError, renameFolderOp, MAX_LABEL, parseLastSession, parseOpenSessions, parsePrevMarks, MAX_PREV_MARKS, parseSavedFloors, parseSavedFolders, restoreMode, sessionsToRestore, MAX_OPEN_SESSIONS, MAX_SESSION_NAMES, parseSessionNames, parseSessionModes, modeForSession, MAX_SESSION_MODES } from '../src/main/folders';
 import { GROUND, GROUND_NAME } from '../src/shared/floors';
 
 const abs = (p: string): string => path.resolve('/', p);
@@ -723,84 +723,31 @@ function await_sync(): void {
     fs.rmSync(d8, { recursive: true, force: true });
   }
 }
-// ---- spec 059 FR-180: the last runtime title of each restorable session ----
+// ---- spec 059 FR-180: no session title is saved (constitution III; spec 120 FR-442); an old file's `sessionTitles` is dropped on the next write ----
 {
-  const d9 = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-folders9-'));
+  const dT = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-folders-titles-'));
   try {
-    const f9 = path.join(d9, 'f.json');
-    const st = new FolderStore(f9);
-    st.upsert({ workspace: abs('m'), permMode: 'read-only' });
-    assert.strictEqual(st.setSessionTitle(abs('m'), 's1', 'Fix login'), false, 'a session that is not restorable keeps no title');
-    st.setLastSession(abs('m'), 's1', undefined);
-    st.addOpenSession(abs('m'), 's1', undefined);
+    const fT = path.join(dT, 'f.json');
+    fs.writeFileSync(fT, JSON.stringify({ version: 1, folders: [{ workspace: abs('m'), permMode: 'ask', lastSession: { id: 's1' }, openSessions: [{ id: 's1' }], sessionTitles: [{ id: 's1', title: 'Old title' }] }] }));
+    const st = new FolderStore(fT);
+    const loaded = st.load();
+    assert.strictEqual(loaded.length, 1, 'a file with the old key still loads');
+    assert.strictEqual(loaded[0].permMode, 'ask');
+    assert.deepStrictEqual(sessionsToRestore(loaded[0]).map((x) => x.id), ['s1'], 'and its sessions still come back');
+    assert.ok(!('sessionTitles' in loaded[0]), 'the old key is not kept in memory');
+    assert.ok(fs.readFileSync(fT, 'utf8').includes('sessionTitles'), 'loading alone writes nothing');
+    // what noteLastSession writes for a session that runs (main.ts): none of it carries a title
+    st.setLastSession(abs('m'), 's2', undefined);
     st.addOpenSession(abs('m'), 's2', undefined);
-    assert.strictEqual(st.setSessionTitle(abs('nope'), 's1', 'x'), false, 'only saved folders');
-    assert.strictEqual(st.setSessionTitle(abs('m'), 's1', '   '), false, 'an empty title is refused');
-    assert.strictEqual(st.setSessionTitle(abs('m'), 'bad id', 'x'), false);
-    assert.ok(st.setSessionTitle(abs('m'), 's1', 'Fix  login\nflow'));
-    assert.ok(st.setSessionTitle(abs('m'), 's2', 'Docs'));
-    let back = new FolderStore(f9);
-    back.load();
-    assert.strictEqual(back.sessionTitleOf(abs('m'), 's1'), 'Fix login flow', 'round trip, one line');
-    assert.strictEqual(back.sessionTitleOf(abs('m'), 's2'), 'Docs');
-    const mtime = fs.statSync(f9).mtimeMs;
-    st.setSessionTitle(abs('m'), 's2', 'Docs'); // unchanged: no write
-    assert.strictEqual(fs.statSync(f9).mtimeMs, mtime);
-    // a token-shaped title is stored masked, never raw
-    const tok = 'ghp_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8';
-    st.setSessionTitle(abs('m'), 's2', `Use ${tok} now`);
-    const raw = fs.readFileSync(f9, 'utf8');
-    assert.ok(!raw.includes(tok), 'the token is not in the file');
-    assert.ok(!(st.sessionTitleOf(abs('m'), 's2') ?? '').includes(tok));
-    // capped in length
-    st.setSessionTitle(abs('m'), 's2', 'w'.repeat(500));
-    assert.ok([...(st.sessionTitleOf(abs('m'), 's2') ?? '')].length <= MAX_SAVED_TITLE, 'cut to the title limit');
-    // removal
-    st.removeOpenSession(abs('m'), 's2');
-    assert.strictEqual(st.sessionTitleOf(abs('m'), 's2'), undefined, 'a removed session forgets its title');
-    back = new FolderStore(f9);
-    back.load();
-    assert.strictEqual(back.sessionTitleOf(abs('m'), 's1'), 'Fix login flow');
-    st.clearLastSession(abs('m'), 's1'); // s1 is still an open session: restorable, so it keeps its title
-    assert.strictEqual(st.sessionTitleOf(abs('m'), 's1'), 'Fix login flow');
-    st.removeOpenSession(abs('m'), 's1');
-    assert.ok(!('sessionTitles' in new FolderStore(f9).load()[0]), 'an empty list is not written');
+    st.setSessionMode(abs('m'), 's2', 'allow');
+    const raw = fs.readFileSync(fT, 'utf8');
+    const keys = new Set<string>();
+    JSON.parse(raw, (k, v) => (keys.add(k), v));
+    assert.ok(![...keys].some((k) => /title/i.test(k)), 'no title key in the saved JSON: ' + [...keys].join(','));
+    assert.ok(!raw.includes('Old title'), 'the old title is gone from the file');
   } finally {
-    fs.rmSync(d9, { recursive: true, force: true });
+    fs.rmSync(dT, { recursive: true, force: true });
   }
-  // a session that stops being restorable drops its title (eviction past 6, last session replaced)
-  const dA = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-folders9b-'));
-  try {
-    const st = new FolderStore(path.join(dA, 'f.json'));
-    st.upsert({ workspace: abs('m'), permMode: 'read-only' });
-    for (let i = 1; i <= 6; i++) {
-      st.addOpenSession(abs('m'), 's' + i, undefined);
-      assert.ok(st.setSessionTitle(abs('m'), 's' + i, 'T' + i));
-    }
-    st.addOpenSession(abs('m'), 's7', undefined); // evicts s1
-    assert.strictEqual(st.sessionTitleOf(abs('m'), 's1'), undefined, 'an evicted session drops its title');
-    assert.strictEqual(st.sessionTitleOf(abs('m'), 's2'), 'T2', 'a still-restorable session keeps its title');
-    assert.strictEqual(new FolderStore(path.join(dA, 'f.json')).load()[0].sessionTitles?.some((x) => x.id === 's1'), false, 'and the file agrees');
-    // a last session that is not open: replacing it drops its title
-    st.setLastSession(abs('m'), 'L1', undefined);
-    assert.ok(st.setSessionTitle(abs('m'), 'L1', 'Last one'));
-    st.setLastSession(abs('m'), 'L2', undefined);
-    assert.strictEqual(st.sessionTitleOf(abs('m'), 'L1'), undefined, 'a replaced last session drops its title');
-    assert.strictEqual(st.sessionTitleOf(abs('m'), 's3'), 'T3');
-    // a replaced last session that is still open keeps its title
-    st.setLastSession(abs('m'), 's4', undefined);
-    st.setLastSession(abs('m'), 'L2', undefined);
-    assert.strictEqual(st.sessionTitleOf(abs('m'), 's4'), 'T4', 'still open: keeps its title');
-  } finally {
-    fs.rmSync(dA, { recursive: true, force: true });
-  }
-  // old files without titles load; bad values are ignored; the list is capped
-  const old = parseSavedFolders(JSON.stringify({ folders: [{ workspace: abs('a') }, { workspace: abs('b'), sessionTitles: 5 }, { workspace: abs('c'), sessionTitles: [null, 'x', { id: 'bad id', title: 't' }, { id: 's1', title: 7 }, { id: 's2', title: '' }, { id: 's3', title: 'ok' }] }] }));
-  assert.ok(!('sessionTitles' in old[0]) && !('sessionTitles' in old[1]));
-  assert.deepStrictEqual(old[2].sessionTitles, [{ id: 's3', title: 'ok' }]);
-  const many = parseSessionTitles(Array.from({ length: 30 }, (_, i) => ({ id: 's' + i, title: 't' + i })));
-  assert.strictEqual(many?.length, MAX_SESSION_TITLES);
-  assert.strictEqual(many?.[many.length - 1].id, 's29');
 }
 // ---- spec 059 FR-180: the main.ts wiring, checked as source text (Electron is not loadable here) ----
 {
@@ -813,21 +760,22 @@ function await_sync(): void {
   };
   const checkWiring = (raw: string): void => {
     const src = noComments(raw);
-    // (a) restoreFolders: the saved title goes on info.title before the alias is applied, so the alias still wins
+    // (a) nothing about titles goes to the folder store anywhere in main.ts
+    assert.ok(!/folderStore\??\.\w*[Tt]itle/.test(src), 'main.ts saves no title in the folder store');
+    // (b) restoreFolders collects only restored sessions (ls), after the alias, and asks for their titles once, after the loop, without awaiting
     const rf = body(src, 'function restoreFolders');
-    const t = rf.indexOf('folderStore.sessionTitleOf(f.workspace, ls.id)');
-    const setT = rf.indexOf('info.title = savedTitle');
-    const al = rf.indexOf('applyStoredAlias(info)');
-    assert.ok(t >= 0 && setT > t && al > setT, 'restoreFolders applies the saved title before applyStoredAlias(info)');
-    // (b) the title event handler saves the title
-    const h = body(src, "if (e.type !== 'title') return;");
-    assert.ok(h.includes('folderStore?.setSessionTitle(wsKey(a), resumeIdFor(a.id), e.title);'), 'the title event saves the title');
-    // (c) noteLastSession saves it after setLastSession and addOpenSession
-    const n = body(src, 'function noteLastSession');
-    const l = n.indexOf('folderStore?.setLastSession(');
-    const o = n.indexOf('folderStore?.addOpenSession(');
-    const w = n.indexOf('folderStore?.setSessionTitle(');
-    assert.ok(l >= 0 && o > l && w > o, 'noteLastSession saves the title after setLastSession and addOpenSession');
+    const al = rf.indexOf('applyStoredAlias(info);');
+    const col = rf.indexOf('if (ls) restored.push(info.id);');
+    const call = rf.indexOf('void restoredTitlesOp(');
+    const loopEnd = rf.lastIndexOf('/* folder gone or not a folder any more */');
+    assert.ok(al >= 0 && col > al && loopEnd > col && call > loopEnd, 'restoreFolders collects restored desks and asks for titles after the loop');
+    assert.strictEqual(rf.split('restoredTitlesOp(').length - 1, 1, 'one call');
+    assert.ok(!/await\s+restoredTitlesOp/.test(rf), 'startup does not wait for the listing');
+    const args = rf.slice(call, rf.indexOf('\n', call));
+    assert.ok(args.includes(', restored).catch(() => undefined);'), 'the restored ids, a failure swallowed');
+    assert.ok(!args.includes('folderStore'), 'the folder store is not given to it');
+    assert.ok(args.includes("push: (a) => toRenderer('agents:title', { id: a.id, title: a.title })"), 'the window is told on its own channel (not agent:event: no last activity)');
+    assert.ok(args.includes('held: (id) => !!updateBlocks(id, false)'), 'an app being updated is not asked');
   };
   const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8').replace(/\r\n/g, '\n'); // a Windows checkout has CRLF
   checkWiring(mainSrc);
@@ -838,10 +786,36 @@ function await_sync(): void {
     return m;
   };
   const dies = (m: string, what: string): void => assert.throws(() => checkWiring(m), assert.AssertionError, 'mutant survives: ' + what);
-  dies(mutate('folderStore.sessionTitleOf(f.workspace, ls.id)', 'undefined'), 'restore no longer reads the title');
-  dies(mutate('  folderStore?.setSessionTitle(wsKey(a), resumeIdFor(a.id), e.title);', '  void 0;'), 'title event does not save');
-  dies(mutate('  if (a.title) folderStore?.setSessionTitle(wsKey(a), rid, a.title);', '  void 0;'), 'noteLastSession does not save');
-  const swapFrom = "        if (savedTitle) info.title = savedTitle; // spec 059 FR-180: until the session runs and reports its own\n        applyStoredAlias(info);";
-  dies(mutate(swapFrom, "        applyStoredAlias(info);\n        if (savedTitle) info.title = savedTitle;"), 'title after the alias');
+  dies(mutate('        if (ls) restored.push(info.id);\n', ''), 'restored desks not collected');
+  dies(mutate('  void restoredTitlesOp(', '  void (async (..._x: unknown[]) => 0)('), 'titles never asked');
+  dies(mutate('  void restoredTitlesOp(', '  await restoredTitlesOp('), 'startup waits for the listing');
+  dies(mutate(', restored).catch(() => undefined);', ', restored);'), 'a failure not swallowed');
+  dies(mutate("push: (a) => toRenderer('agents:title',", "push: (a) => toRenderer('agent:event',"), 'pushed as an agent event');
+  dies(mutate('held: (id) => !!updateBlocks(id, false)', 'held: () => false'), 'update hold ignored');
+  dies(mutate('applyStoredAlias(info); // spec 059 FR-014\n        if (ls) restored.push(info.id);', 'if (ls) restored.push(info.id);\n        applyStoredAlias(info); // spec 059 FR-014'), 'collected before the alias');
+  dies(mutate('  syncSessionName(a, e.title); // spec 059 FR-011\n', '  syncSessionName(a, e.title); // spec 059 FR-011\n  folderStore?.setSessionTitle(wsKey(a), resumeIdFor(a.id), e.title);\n'), 'a title saved again');
+  dies(mutate('{ agents, resumeIdFor, router, held:', '{ agents, resumeIdFor, router, folderStore, held:'), 'the store handed in');
+}
+// ---- spec 059 FR-180: the window side of `agents:title` (preload and app.js), source text ----
+{
+  const rd = (rel: string): string => fs.readFileSync(path.join(__dirname, '..', '..', rel), 'utf8').replace(/\r\n/g, '\n');
+  const check = (pre: string, app: string): void => {
+    assert.ok(pre.includes("onAgentTitle: (cb) => sub('agents:title', cb),"), 'preload subscribes agents:title');
+    const at = app.indexOf('if(bridge.onAgentTitle)bridge.onAgentTitle(');
+    assert.ok(at >= 0, 'app.js listens');
+    const line = app.slice(at, app.indexOf('\n', at));
+    assert.ok(line.includes('applyTitle(a,e.title)') && !line.includes('lastEventAt') && !line.includes('onLiveEvent'), 'the title is applied as a runtime title (alias still wins in repaintName), with no activity');
+  };
+  const pre = rd('src/preload/preload.ts'), app = rd('src/renderer/app.js');
+  check(pre, app);
+  const mut = (src: string, from: string, to: string): string => {
+    assert.strictEqual(src.split(from).length - 1, 1, 'the mutant anchor is found once: ' + from);
+    const m = src.replace(from, to);
+    assert.notStrictEqual(m, src, 'the mutant applied');
+    return m;
+  };
+  assert.throws(() => check(mut(pre, "sub('agents:title', cb)", "sub('agents:renamed', cb)"), app), assert.AssertionError, 'mutant survives: preload channel');
+  assert.throws(() => check(pre, mut(app, 'if(a)applyTitle(a,e.title);', 'if(a)onLiveEvent({type:\'title\',sessionId:a.id,title:e.title});')), assert.AssertionError, 'mutant survives: replayed as an event');
+  assert.throws(() => check(pre, mut(app, 'if(bridge.onAgentTitle)bridge.onAgentTitle(', 'if(bridge.onAgentTitleX)bridge.onAgentTitleX(')), assert.AssertionError, 'mutant survives: not listened');
 }
 console.log('folders tests passed');

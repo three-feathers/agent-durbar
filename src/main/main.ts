@@ -30,6 +30,7 @@ import { register as registerModelIpc } from './ipc/model';
 import { onAutoTierFailed } from './ipc/model';
 import { register as registerPreviousIpc } from './ipc/previous';
 import { vsUserDirsOf } from './ipc/previous';
+import { restoredTitlesOp } from './restoredtitles';
 import { register as registerConvSearchIpc } from './ipc/convsearch';
 import { buildScope } from './convscope';
 import { createReadGate, rendererScript } from './convsearch';
@@ -390,7 +391,6 @@ router.onEvent((e) => {
   if (!a) return;
   a.title = e.title;
   syncSessionName(a, e.title); // spec 059 FR-011
-  folderStore?.setSessionTitle(wsKey(a), resumeIdFor(a.id), e.title); // spec 059 FR-180: kept for a restart's lazy desk (written only when it changes)
 });
 router.onEvent((e) => {
   if (e.type !== 'toolCall') return;
@@ -625,6 +625,7 @@ function restoreFolders(): void {
   if (!folderStore) return;
   const saved = folderStore.load();
   dropOrphansAfterLoad(folderStore.lastLoad, rulesStore); // spec 114 T003: only when the floors were really read (a failed read knows the ground floor only)
+  const restored: string[] = [];
   for (const { folder: f, adapterId } of restorable(saved, (i) => registry.has(i), (m) => console.warn(redact(m)))) {
     try {
       if (!fs.existsSync(f.workspace)) continue; // e.g. an unplugged drive: stays saved, just not shown
@@ -644,14 +645,15 @@ function restoreFolders(): void {
         if (f.autoTier) info.autoTier = f.autoTier; // spec 007 FR-016
         router.bind(info.id, kind);
         agents.set(info.id, info);
-        const savedTitle = ls ? folderStore.sessionTitleOf(f.workspace, ls.id) : undefined;
-        if (savedTitle) info.title = savedTitle; // spec 059 FR-180: until the session runs and reports its own
         applyStoredAlias(info); // spec 059 FR-014
+        if (ls) restored.push(info.id);
       }
     } catch {
       /* folder gone or not a folder any more */
     }
   }
+  // spec 059 FR-180: each restored desk's title from the agent app's own listing, after the desks exist and without waiting for it; nothing is saved
+  void restoredTitlesOp({ agents, resumeIdFor, router, held: (id) => !!updateBlocks(id, false), push: (a) => toRenderer('agents:title', { id: a.id, title: a.title }) }, restored).catch(() => undefined);
 }
 /** The VS Code chat files each agent's list last showed (ipc/previous.ts fills it; the handlers that remove an agent or a folder drop their entry). */
 const vsChatRefs = new Map<string, Map<string, ChatFileRef>>();
@@ -830,7 +832,6 @@ function noteLastSession(a: AgentInfo | undefined): void {
   folderStore?.setLastSession(wsKey(a), rid, router.adapterIdOf(a.id));
   folderStore?.addOpenSession(wsKey(a), rid, router.adapterIdOf(a.id)); // spec 052 FR-088: every open session comes back, not only the last
   folderStore?.setSessionMode(wsKey(a), rid, a.permMode); // spec 003 (2026-10-21): it comes back in its own mode
-  if (a.title) folderStore?.setSessionTitle(wsKey(a), rid, a.title); // spec 059 FR-180
   mcp.noteSession(a.id); // spec 058 (2026-11-14 delta): and with its own MCP switches
 }
 /** The id a session is resumed under after a restart (Codex: its thread id; others: the agent id). */

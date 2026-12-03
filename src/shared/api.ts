@@ -1456,6 +1456,8 @@ export interface DurbarApi {
   renameSession?(id: string, sessionId: string | null, name: string): Promise<RenameResult>;
   /** Spec 059 FR-013: a session's user name changed (here or in another window); `alias` undefined = reset. */
   onAgentRenamed?(cb: (e: { id: string; alias?: string }) => void): () => void;
+  /** Spec 059 FR-180: a restored "Not started" desk got its session's title from the agent app's own listing (no activity: not an agent event). */
+  onAgentTitle?(cb: (e: { id: string; title?: string }) => void): () => void;
   /** Resume one of them as a new agent in the same folder; `replace` retires this agent if it was never used. */
   resumeSession?(id: string, sessionId: string, replace: boolean): Promise<ResumeResult>;
   /** Read-only VS Code Copilot Chat history for this agent's folder. */

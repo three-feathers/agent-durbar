@@ -13,6 +13,7 @@ import { resumeModeOp } from '../agentops';
 import type { DevEnv } from '../devhooks';
 import type { FolderStore } from '../folders';
 import type { AgentStateTracker } from '../mcp/agentstate';
+import { listedTitle } from '../restoredtitles';
 import { ALREADY_DELETING, BEING_OPENED, PrevSessions, listPreviousOp, markOp, marksFor, openIdsOf } from '../prevsessions';
 import type { PrevDeps } from '../prevsessions';
 import type { Scheduler } from '../schedules';
@@ -109,7 +110,8 @@ export function register(deps: PreviousIpcDeps): void {
         agentState.remove(removedId);
         scheduler()?.sessionsChanged(); // spec 044 FR-014: a schedule for the replaced session pauses
       }
-      if (prev.title && prev.title !== 'Untitled session') info.title = prev.title; // the list's title (name, else summary) until the runtime sends its own
+      const listed = listedTitle(prev);
+      if (listed) info.title = listed; // the list's title (name, else summary) until the runtime sends its own
       return { ok: true, agent: info, removedId, title: prev.title, history, ...(modeWas ? { modeWas } : {}) };
     } catch (err) {
       return { ok: false, error: failText(err, 'previous sessions') };
