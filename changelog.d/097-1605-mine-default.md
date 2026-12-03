@@ -1,0 +1,1 @@
+- **Test-only:** the Real office people check now also draws a saved "My characters" choice in every world and proves that each world still draws its own default people and no made picture (spec 097, issue #1605).
