@@ -1,1 +1,0 @@
-- **Rules editor check keeps the window's focus** (spec 114): the small-window check that a control reached by Tab stays above the Cancel/Save bar failed once when another window had the keyboard focus, because a window without focus does not run the editor's scroll. The check now asks for the focus and prints it when it fails. Test tooling only, nothing changes in the app.

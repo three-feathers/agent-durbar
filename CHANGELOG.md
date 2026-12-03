@@ -2,11 +2,23 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.36 tag)
+## Unreleased (on `main`, after the v0.1.37 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.37 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.37), 2026-12-03)
+
+- **Build tooling dependency updated** (spec 045): a pattern-matching library used only by the build tooling is moved to a fixed version. It is not part of the installed app. Checked with the supply-chain tests and a clean install of the lockfile.
+- **Test tooling dependency updated** (spec 045): a WebSocket library used only by the unit tests is moved to a fixed version. It is not part of the installed app. Checked with the supply-chain tests and a clean install of the lockfile.
+- **Pencil-ease check shows what a missing plate is painted** (spec 097): when the check cannot find a plate's marks in its end frame it now prints the painted pixel at the centre of the name, status and pencil boxes next to the colour it looks for. Test tooling only, nothing changes in the app.
+- **Rename pencil, no one-frame flash while a desk moves** (spec 097): the pencil's hold and fade-in now carry a fill, so the frame in which a new animation gets its start time no longer shows the pencil for one frame; a live hold is kept and the hand-over has no gap. Reasoned from CI logs, not reproduced; the next macOS runs show whether it helps. Checked with the pencil-ease driver and its mutants.
+- **Text-fit check waits for the visitors** (spec 097): the check that counts the lobby's name chips read them before every visitor had arrived on a slow runner, so it failed once and passed on retry. It now waits for the visits to settle first. Test tooling only, nothing changes in the app.
+- **Font checks say which face they drew** (spec 097): two layout checks force the DejaVu Sans face to measure the widest text. On a Mac or Windows machine without that face they silently measured the default serif. They now assert the face on Linux and print the face they drew on the other systems. Test tooling only, nothing changes in the app.
+- **Rules editor check keeps the window's focus** (spec 114): the small-window check that a control reached by Tab stays above the Cancel/Save bar failed once when another window had the keyboard focus, because a window without focus does not run the editor's scroll. The check now asks for the focus and prints it when it fails. Test tooling only, nothing changes in the app.
+- **Groundwork for sending rules with a chat's first message** (spec 114): Durbar can now tell, in a replayed chat, rules text it sent apart from what you wrote. Nothing changes yet: rules are not sent to agents in this version.
+- **General rules and floor rules in Settings** (spec 114): Settings has a new **General rules** section, just above Floors, and each floor row (in the Floors panel and in Settings > Floors) has a small page-icon button (named "Rules of X: set" or "none"). They open an editor for one plain-text rules text, for the whole office or for that floor, with a count in words, errors on the field, a held save when the text looks like a secret (you can use the masked text), **Remove rules**, and **Preview what an agent gets**. Rules are instructions to the agent, not permissions. **Nothing is sent to an agent yet**: this version only keeps and previews them. Esc on a changed text asks "Discard changes?" first. Deleting a floor now says its rules are deleted too. Checked in the simulator in Open office, Photo office and Retro arcade at 1440x900 and 1280x800; no real agent session.
 
 ## v0.1.36 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.36), 2026-12-02)
 
