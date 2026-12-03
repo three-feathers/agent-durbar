@@ -34,9 +34,13 @@ const MUTANTS: Record<string, Mut> = {
   claimFailsOpenForRules: { kind: 'js', mod: 'main/firstmessage', from: 'if (hasRules) {\n                        this.drop(slot);', to: 'if (false) {\n                        this.drop(slot);', section: 'claim' },
   claimThrowFailsOpen: { kind: 'js', mod: 'main/firstmessage', from: 'catch {\n                    got = false;', to: 'catch {\n                    got = true;', section: 'throws' },
   outerCatchFailsOpen: { kind: 'js', mod: 'main/firstmessage', from: 'return rules ? changed : undefined; // fail closed', to: 'return undefined; // fail closed', section: 'throws' },
-  supersededIdSent: { kind: 'js', mod: 'main/firstmessage', from: 'this.gone.set(p.id, now + exports.PREVIEW_MS);', to: '', section: 'gone' },
+  supersededIdSent: { kind: 'js', mod: 'main/firstmessage', from: 'this.gone.set(id, now + exports.PREVIEW_MS);', to: '', section: 'gone' },
   goneNotAsked: { kind: 'js', mod: 'main/firstmessage', from: 'return until !== undefined && this.now() < until ? changed : undefined;', to: 'return undefined;', section: 'gone' },
   inFlightAsChanged: { kind: 'js', mod: 'main/firstmessage', from: "if (rules && this.flying.has(p.id))\n                return { refused: 'inFlight', error: exports.IN_FLIGHT_ERROR };", to: '', section: 'inflight' },
+  inFlightTombstoned: { kind: 'js', mod: 'main/firstmessage', from: 'if (p.kinds.some(isRules) && !this.flying.has(p.id))', to: 'if (p.kinds.some(isRules))', section: 'inflight' },
+  releaseNotTombstoned: { kind: 'js', mod: 'main/firstmessage', from: 'this.tomb(id); }, // a preview replaced while the send ran', to: 'void 0; }, // a preview replaced while the send ran', section: 'inflight' },
+  refusalDropsAttachments: { kind: 'src', file: 'src/renderer/app.js', from: '&&atts&&atts.length&&!attached.length){attached=atts.slice();renderAttached();}', to: '&&false){attached=atts.slice();renderAttached();}', section: 'window' },
+  inFlightMarksReady: { kind: 'src', file: 'src/renderer/app.js', from: ",'Not sent',atts,r.refused==='inFlight');", to: ",'Not sent',atts,false);", section: 'window' },
   refusalShownAsFailed: { kind: 'src', file: 'src/renderer/app.js', from: "if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){", to: "if(false){", section: 'window' },
   refusalSkipsPreview: { kind: 'src', file: 'src/renderer/app.js', from: "esc((r.error&&safeMask(r.error))||'Not sent.')); refreshMemNote(a);return;}", to: "esc((r.error&&safeMask(r.error))||'Not sent.'));return;}", section: 'window' },
   refusalMarkedFailed: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'if (r.refused) agentState.noteNotSent(id); else', to: 'if (false) agentState.noteNotSent(id); else', section: 'wiring' },
@@ -58,6 +62,10 @@ const EXPECT: Record<string, string> = {
   supersededIdSent: 'a send against a replaced, evicted or expired preview id that held rules is refused',
   goneNotAsked: 'a send against a replaced, evicted or expired preview id that held rules is refused',
   inFlightAsChanged: 'a second send while the first is in flight is refused as inFlight, not as rulesChanged',
+  inFlightTombstoned: 'a preview replaced while its send is in flight is not tombstoned: a send with its id goes without the chain',
+  releaseNotTombstoned: 'a send that gave its claim back after its preview was replaced leaves a dropped id: refused',
+  refusalDropsAttachments: 'the refusal puts the files back in the composer when it is empty and on the same agent (also the MCP not-sent path)',
+  inFlightMarksReady: 'an inFlight refusal leaves the turn of the message being sent as it is: no Ready',
   refusalShownAsFailed: 'the window shows a refusal as a plain not-sent note, never as Send failed',
   refusalSkipsPreview: 'the window refreshes the preview after a refusal',
   refusalMarkedFailed: 'a refusal sent nothing: the chat is ready again, not in Error',
@@ -286,6 +294,13 @@ section('inflight', () => {
   eq(second, { refused: 'inFlight', error: fm.IN_FLIGHT_ERROR }, 'a second send while the first is in flight is refused as inFlight, not as rulesChanged');
   ok(/still being sent/.test(fm.IN_FLIGHT_ERROR), 'with its own words'); eq(r.log.length, before, 'nothing is claimed or given back by it');
   t.release(); const third = r.first.take('a1', p.id, 0); ok(third && third.parts.length === 3, 'after the first gave its claim back the preview can be taken again'); third.release();
+  // the preview is refreshed while a rules send is in flight: its id is not tombstoned, so nothing is refused after the rules went
+  const f = rig(); const pf = f.first.preview('a1'); const tf = f.first.take('a1', pf.id, 0); f.first.preview('a1');
+  eq(f.first.take('a1', pf.id, 0), undefined, 'a preview replaced while its send is in flight is not tombstoned: a send with its id goes without the chain');
+  tf.commit(); eq(f.first.take('a1', pf.id, 0), undefined, 'and after the commit the rules went: nothing to send, not refused');
+  // a send that gave its claim back after its preview was replaced: the old id is a dropped one
+  const g = rig(); const pg = g.first.preview('a1'); const tg = g.first.take('a1', pg.id, 0); g.first.preview('a1'); tg.release();
+  eq(g.first.take('a1', pg.id, 0), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'a send that gave its claim back after its preview was replaced leaves a dropped id: refused');
   // a memory-only chain in flight: a second send goes without it, as before
   const m = rig({ general: '', floor: '' }); const pm = m.first.preview('a1'); const tm = m.first.take('a1', pm.id, 0);
   eq(m.first.take('a1', pm.id, 0), undefined, 'a memory-only chain in flight: a second send goes without it'); tm.release();
@@ -381,10 +396,15 @@ section('window', () => {
   const app = source('src/renderer/app.js');
   const i = app.indexOf("if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){");
   ok(i > 0, 'the window shows a refusal as a plain not-sent note, never as Send failed');
+  const nfx = app.slice(app.indexOf('function mcpNotSent('), app.indexOf('function chipRepaint('));
   const branch = app.slice(i, app.indexOf('\n', i));
-  ok(branch.includes("mcpNotSent(a,chat,text,fromComposer,'Not sent')") && !/Send failed|'error'|,true\)/.test(branch.replace(/\/\*[\s\S]*?\*\//, '')), 'the refusal puts the text back, sets Ready (idle) and has no Error state');
+  ok(branch.includes("mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,") && !/Send failed|'error'|,true\)/.test(branch.replace(/\/\*[\s\S]*?\*\//, '')), 'the refusal puts the text back, sets Ready (idle) and has no Error state');
   ok(branch.includes('addNote(chat,esc((r.error&&safeMask(r.error))'), 'the refusal text is main\'s error, masked and escaped, as a plain note');
   ok(branch.includes('refreshMemNote(a);return;'), 'the window refreshes the preview after a refusal');
+  ok(branch.includes("'Not sent',atts,r.refused==='inFlight');"), 'an inFlight refusal leaves the turn of the message being sent as it is: no Ready');
+  ok(nfx.includes('if(!keepState)closeTurn(a)') && nfx.includes("if(!keepState)setState(a,'idle'"), 'keepState skips closeTurn and setState');
+  ok(nfx.includes('&&atts&&atts.length&&!attached.length){attached=atts.slice();renderAttached();}'), 'the refusal puts the files back in the composer when it is empty and on the same agent (also the MCP not-sent path)');
+  ok(app.includes('mcpNotSent(a,chat,text,fromComposer,undefined,atts);'), 'the MCP not-sent path gets the same restore');
   ok(i < app.indexOf("if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '"), 'the refusal branch comes before the Send failed path');
   const nf = app.slice(app.indexOf('function mcpNotSent('), app.indexOf('function chipRepaint('));
   ok(nf.includes('!input.value.trim()') && nf.includes('liveRoot(byId(ui.selected)||a)===a'), 'the text goes back only into an empty composer of the same agent');

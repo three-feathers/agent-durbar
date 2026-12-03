@@ -219,11 +219,13 @@ export class FirstMessage {
     const p = this.pending.get(slot);
     if (!p) return;
     this.pending.delete(slot);
-    if (!p.kinds.some(isRules)) return;
+    if (p.kinds.some(isRules) && !this.flying.has(p.id)) this.tomb(p.id); // an id whose send is in flight is not tombstoned: the send is about to record it (or give it back, which tombstones it)
+  }
+  private tomb(id: string): void {
     const now = this.now();
-    for (const [id, until] of this.gone) if (until <= now) this.gone.delete(id);
+    for (const [k, until] of this.gone) if (until <= now) this.gone.delete(k);
     if (this.gone.size >= MAX_PENDING) this.gone.delete(this.gone.keys().next().value as string);
-    this.gone.set(p.id, now + PREVIEW_MS);
+    this.gone.set(id, now + PREVIEW_MS);
   }
 
   /** for the composer: the exact text of what the next message carries, or `none` with the reasons a part was refused, or undefined */
@@ -302,8 +304,8 @@ export class FirstMessage {
       return {
         text,
         parts: goes.map((k) => k.kind),
-        commit: () => { this.flying.delete(id); const done = held.splice(0); done.forEach((k) => k.s.commit(k.key)); if (done.length && this.pending.get(slot)?.id === id) this.pending.delete(slot); },
-        release: () => { this.flying.delete(id); held.splice(0).forEach((k) => k.s.release(k.key)); },
+        commit: () => { this.flying.delete(id); this.gone.delete(id); const done = held.splice(0); done.forEach((k) => k.s.commit(k.key)); if (done.length && this.pending.get(slot)?.id === id) this.pending.delete(slot); },
+        release: () => { this.flying.delete(id); held.splice(0).forEach((k) => k.s.release(k.key)); if (rules && this.pending.get(slot)?.id !== id) this.tomb(id); }, // a preview replaced while the send ran is a dropped id now
       };
     } catch {
       for (const h of held.splice(0)) { try { h.s.release(h.key); } catch { /* nothing more to do */ } }
