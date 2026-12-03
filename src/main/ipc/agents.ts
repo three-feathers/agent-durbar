@@ -116,7 +116,7 @@ export function register(deps: AgentsIpcDeps): void {
     // spec 116 T009: the memory note rides only on a message the person typed in Durbar's own window (`typed`), with the id of the preview they saw
     const typed = fromApp(e) && !!opts && typeof opts === 'object' && (opts as { typed?: unknown }).typed === true;
     const r = await sendOp(id, text, attachments, ad, plan, typed ? { noteId: (opts as { noteId?: unknown }).noteId } : undefined);
-    if (!r.ok) agentState.noteSendFailed(id); // and Error when the send fails (app.js sendLive)
+    if (!r.ok) { if (r.refused) agentState.noteNotSent(id); else agentState.noteSendFailed(id); } // Error when the send fails (app.js sendLive); a refusal (spec 114 T012) sent nothing: ready again, no Error
     return r;
   });
   // Stop only interrupts the running turn (the agent returns to Ready); End session frees the runtime session.

@@ -325,7 +325,7 @@ export async function sendWithFirstMessage(
   }
   const got = taken as FirstTaken | undefined; // assigned inside `pick`
   if (got) {
-    if (r.prefixed) { try { got.commit(); } catch { /* the message went; a record that cannot be written must not make it look unsent */ } } else got.release();
+    if (r.prefixed) { try { got.commit(); } catch { /* the message went; a record that cannot be written must not make it look unsent */ } } else got.release(); // defensive: cannot happen while `got` is set only for a line that carries the chain
   }
   const { prefixed, ...rest } = r;
   return prefixed && got ? { ...rest, sentFirst: { parts: got.parts, text: got.text } } : rest;

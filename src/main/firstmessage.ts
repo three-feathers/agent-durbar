@@ -233,7 +233,7 @@ export class FirstMessage {
    * for the send, on a typed first message: the previewed parts that are still exactly what was shown, claimed for this send; a refusal; or undefined.
    * Spec 114 T012 (FR-024): the rebuild (with the previewed nonces, none drawn) is compared PART BY PART. A memory part that changed, or went, is left out and
    * the rest goes (`parts` names exactly what goes); a rules part that changed, went, or whose preview expired refuses with `rulesChanged` before anything is
-   * claimed. `bodyLength` is the length of the text it will be put in front of (the expanded message): chain, a blank line and that text over
+   * claimed; a claim that fails while a rules part goes refuses with `rulesChanged` too (nothing is sent without rules the person was told would go). `bodyLength` is the length of the text it will be put in front of (the expanded message): chain, a blank line and that text over
    * `MAX_FIRST_CHARS` refuses with `tooLong`, the preview kept so the person can shorten the message.
    */
   take(agentId: string, noteId: unknown, bodyLength = 0): FirstTake {
@@ -254,11 +254,20 @@ export class FirstMessage {
       });
       if (rulesChanged) { this.pending.delete(slot); return changed; }
       if (!goes.length) { this.pending.delete(slot); return undefined; }
+      const hasRules = goes.some((k) => isRules(k.kind));
       const text = goes.map((k) => k.block).join('\n\n');
-      if (text.length + 2 + (Number.isFinite(bodyLength) ? bodyLength : 0) > MAX_FIRST_CHARS) return { refused: 'tooLong', error: TOO_LONG_ERROR };
+      if (text.length + 2 + (Number.isFinite(bodyLength) ? bodyLength : 0) > MAX_FIRST_CHARS) {
+        // over the limit: rules are never left out silently, so the send is refused; a chain of the memory note and the role brief alone is left out and the message goes without it (nothing claimed)
+        if (hasRules) return { refused: 'tooLong', error: TOO_LONG_ERROR };
+        return undefined;
+      }
       const held: typeof goes = [];
       for (const k of goes) {
-        if (!k.s.claim(k.key)) { for (const h of held) h.s.release(h.key); return undefined; } // only what this send claimed is given back
+        if (!k.s.claim(k.key)) { // only what this send claimed is given back
+          for (const h of held) h.s.release(h.key);
+          if (hasRules) { this.pending.delete(slot); return changed; } // fail closed for rules: the person sees a new preview; the memory note alone goes without
+          return undefined;
+        }
         held.push(k);
       }
       // `held` is emptied by whichever of commit and release comes first: a part is recorded or given back once, never both, never twice

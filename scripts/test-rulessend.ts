@@ -30,6 +30,10 @@ const MUTANTS: Record<string, Mut> = {
   prefixBeforeExpansion: { kind: 'js', mod: 'main/agentops', from: 'ad.expandSlashCommand(id, text)', to: "ad.expandSlashCommand(id, (typeof prefix === 'function' ? (prefix(text.length) ?? '') : (prefix ?? '')) + '\\n\\n' + text)", section: 'send' },
   prefixOnTypedLine: { kind: 'js', mod: 'main/agentops', from: '(!!expanded || !/^\\s*\\//.test(text))', to: 'true', section: 'send' },
   commitWhenSendThrows: { kind: 'js', mod: 'main/agentops', from: 'taken?.release();', to: 'taken?.commit();', section: 'send' },
+  limitRefusesMemoryOnlyToo: { kind: 'js', mod: 'main/firstmessage', from: "if (hasRules)\n                    return { refused: 'tooLong'", to: "if (true)\n                    return { refused: 'tooLong'", section: 'limit' },
+  claimFailsOpenForRules: { kind: 'js', mod: 'main/firstmessage', from: 'if (hasRules) {\n                        this.pending.delete(slot);', to: 'if (false) {\n                        this.pending.delete(slot);', section: 'claim' },
+  refusalMarkedFailed: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'if (r.refused) agentState.noteNotSent(id); else', to: 'if (false) agentState.noteNotSent(id); else', section: 'wiring' },
+  mainRefusalUnmarked: { kind: 'src', file: 'src/main/main.ts', from: 'error: refused.error, refused: refused.refused, ', to: 'error: refused.error, ', section: 'wiring' },
   mainChainWithoutTyped: { kind: 'src', file: 'src/main/main.ts', from: 'first ? (n) => getFirstMessage()?.take(id, first.noteId, n) : undefined', to: '(n) => getFirstMessage()?.take(id, first?.noteId, n)', section: 'wiring' },
   ipcNoteIdWithoutTyped: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'typed ? { noteId:', to: 'true ? { noteId:', section: 'wiring' },
 };
@@ -40,6 +44,10 @@ const EXPECT: Record<string, string> = {
   prefixBeforeExpansion: 'the slash expansion is asked with the typed text only, the chain goes in front of the expansion',
   prefixOnTypedLine: 'a line that goes as typed carries no chain, claims nothing and keeps the preview',
   commitWhenSendThrows: 'a send that throws records nothing and gives the claim back',
+  limitRefusesMemoryOnlyToo: 'a memory-only chain over the limit goes without the note and records nothing',
+  claimFailsOpenForRules: 'a claim that fails while a rules part goes refuses with rulesChanged and gives back what was held',
+  refusalMarkedFailed: 'a refusal sent nothing: the chat is ready again, not in Error',
+  mainRefusalUnmarked: 'sendOp names the refusal so the handler can tell it from a failed send',
   mainChainWithoutTyped: 'main asks for the chain only when `first` is set (a typed send with a preview id)',
   ipcNoteIdWithoutTyped: 'the preview id is passed only for a typed send',
 };
@@ -95,6 +103,7 @@ function rig(o: { general?: string; floor?: string; mem?: boolean } = {}) {
   const log: string[] = [];
   const done = new Set<string>();
   const held = new Set<string>();
+  const refuse = new Set<string>();
   const mk = (kind: Kind) => ({
     kind,
     build: () => {
@@ -103,12 +112,12 @@ function rig(o: { general?: string; floor?: string; mem?: boolean } = {}) {
     },
     key: () => `${kind}|a1`,
     has: (k: string) => done.has(k) || held.has(k),
-    claim: (k: string) => { if (done.has(k) || held.has(k)) return false; held.add(k); log.push('claim ' + k); return true; },
+    claim: (k: string) => { if (done.has(k) || held.has(k) || refuse.has(k)) return false; held.add(k); log.push('claim ' + k); return true; },
     commit: (k: string) => { held.delete(k); done.add(k); log.push('commit ' + k); },
     release: (k: string) => { held.delete(k); log.push('release ' + k); },
   });
   const first = new fm.FirstMessage([mk('general'), mk('floor'), mk('memory')], { now: () => w.now });
-  return { w, log, first, done, held };
+  return { w, log, first, done, held, refuse };
 }
 const CLAIMS = (log: string[]): string[] => log.filter((x) => x.startsWith('claim'));
 
@@ -204,7 +213,26 @@ section('limit', async () => {
   const a3 = adapter({ expand: async () => undefined });
   const s3 = await ops.sendWithFirstMessage(a3.ad, 'a1', { text: huge }, takeOf(sq3, ps3.id));
   eq(a3.sent[0].text, huge, 'a huge line that goes as typed is sent as typed'); eq(s3.refused, undefined, 'and is not refused for the chain');
+  // the memory note alone over the limit: it is left out, the message goes as it is, nothing is claimed or recorded
+  const mo = rig({ general: '', floor: '' }); const pm = mo.first.preview('a1'); eq(pm.parts, ['memory'], 'rules empty: the memory note alone');
+  const roomM = MAX - pm.text.length - 2;
+  const am = adapter({ expand: async () => ({ where: 'folder', text: 'z'.repeat(roomM + 1) }) });
+  const sm = await ops.sendWithFirstMessage(am.ad, 'a1', { text: '/big' }, takeOf(mo, pm.id));
+  eq(am.sent[0]?.text, 'z'.repeat(roomM + 1), 'a memory-only chain over the limit goes without the note and records nothing');
+  eq([sm.sentFirst, sm.refused, mo.log], [undefined, undefined, []], 'and nothing is claimed, recorded or refused');
+  const fitM = mo.first.take('a1', pm.id, roomM); ok(fitM && fitM.parts[0] === 'memory', 'the note is still offered for a message that fits (the preview is kept)'); fitM.release();
   ok(Date.now() - t0 < 3000, 'a limit-sized message is handled in well under 3 s (took ' + (Date.now() - t0) + ' ms)');
+});
+
+// ---------- a claim that fails ----------
+section('claim', () => {
+  const r = rig(); const p = r.first.preview('a1'); r.refuse.add('floor|a1');
+  eq(r.first.take('a1', p.id, 0), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'a claim that fails while a rules part goes refuses with rulesChanged and gives back what was held');
+  eq(r.log, ['claim general|a1', 'release general|a1'], 'the general rules claimed first were given back');
+  ok(r.held.size === 0, 'nothing stays held');
+  // only droppable parts: the send goes without them
+  const m = rig({ general: '', floor: '' }); const pm = m.first.preview('a1'); m.refuse.add('memory|a1');
+  eq(m.first.take('a1', pm.id, 0), undefined, 'a memory-only claim that fails sends without the note');
 });
 
 // ---------- the send ----------
@@ -269,8 +297,10 @@ section('wiring', () => {
   ok(ipcAgents.includes("const typed = fromApp(e) && !!opts && typeof opts === 'object' && (opts as { typed?: unknown }).typed === true;"), 'typed needs the app frame and `typed: true`');
   ok(ipcAgents.includes('typed ? { noteId:'), 'the preview id is passed only for a typed send');
   eq(main.split('getFirstMessage()?.take(').length - 1, 1, 'one place takes the chain');
+  ok(ipcAgents.includes('if (r.refused) agentState.noteNotSent(id); else agentState.noteSendFailed(id);'), 'a refusal sent nothing: the chat is ready again, not in Error');
+  ok(sendOpBody.includes('error: refused.error, refused: refused.refused, '), 'sendOp names the refusal so the handler can tell it from a failed send');
   ok(/const SEND_RULES = false;/.test(main), 'SEND_RULES stays false: the rules do not reach a session in this build');
-  ok(sendOpBody.includes('if (refused) return { ok: false, error: refused.error, ...(refused.refused === \'rulesChanged\' ? { rulesChanged: true as const } : {}) }'), 'a refusal answers ok false, with rulesChanged for a changed rules part, before the attachments are used up');
+  ok(sendOpBody.includes('if (refused) return { ok: false, error: refused.error, refused: refused.refused, ...(refused.refused === \'rulesChanged\' ? { rulesChanged: true as const } : {}) }'), 'a refusal answers ok false, with rulesChanged for a changed rules part, before the attachments are used up');
   ok(sendOpBody.indexOf('if (refused)') < sendOpBody.indexOf('pickedFiles.delete'), 'a refused send leaves the files picked');
   // `memoryNote` is gone from the answer: `sentFirst` in main, the API, the simulator and the window
   for (const f of ['src/main/main.ts', 'src/main/ipc/types.ts', 'src/shared/api.ts', 'src/renderer/sim.ts', 'src/renderer/app.js', 'src/main/agentops.ts']) ok(!/memoryNote|sendWithMemoryNote/.test(source(f)), f + ' has no memoryNote (one rule in, one out)');
