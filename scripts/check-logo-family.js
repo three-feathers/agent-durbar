@@ -162,6 +162,8 @@ module.exports = async (ctx) => {
       let here = null; // a theme may place the name differently from Clean: every icon on one theme keeps that theme's tile and name position
       for (const id of IDS) {
         await setLogo(id);
+        /* T695: the bar fits one frame after a change (fitTopbar, from its ResizeObserver): read it once it is one row, as the world-switch wait of shots-070-flat-look does (a loaded runner read the unfitted two-row bar, title at y 24 for 11) */
+        await H.until(`document.querySelector('.topbar').getBoundingClientRect().height<=52.5`, 5000);
         const b = await bar();
         here = here || { w: b.w, h: b.h, h1x: b.h1x, h1y: b.h1y };
         assert.deepStrictEqual({ w: b.w, h: b.h, h1x: b.h1x, h1y: b.h1y }, here, `${tag} ${label} icon ${id}: tile size and name position unchanged: ${JSON.stringify(b)}`);
