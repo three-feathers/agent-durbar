@@ -4,7 +4,7 @@ For Real office worlds, see also the [world design guide](world-design.md).
 
 Ten house rules for the Agent Durbar window (plain HTML, CSS and JS in `src/renderer`). They came from a design-systems audit in the usability pass (spec 052, round 7, FR-076..FR-079). Follow them in new UI and when you touch old UI; a theme changes only colours, borders, art and words, never these rules.
 
-1. Controls are `--h-ctl` (32px) or `.btn.sm` (28px). No other heights. (Compact makes `--h-ctl` 28px in the chrome only.) With `html[data-flat-look]` (on by default since 2026-12-03, spec 070 A14, T695; developers can turn it off with `?flatlook=0` or `durbar.flatLook` = `0`; the installed app has no switch yet), Flat's `--h-ctl` and `.btn.sm` are both 24px; approvals stay 28px.
+1. Controls are `--h-ctl` (32px) or `.btn.sm` (28px). No other heights. (Compact makes `--h-ctl` 28px in the chrome only.) With `html[data-flat-look]` (on by default since 2026-12-03, spec 070 A14, T695; developers can turn it off with `?flatlook=0` or `durbar.flatLook` = `0`; Settings > Modern look is the user's switch, kept in localStorage, the same key), Flat's `--h-ctl` and `.btn.sm` are both 24px; approvals stay 28px.
 2. Only radius tokens `--r-sm` / `--r-md` / `--r-lg` / `--r-xl`; pills are `999px`. No raw px.
 3. No hex colours in component rules; use theme tokens (`--surface-2`, `--raised`, `--line-ctl`).
 4. One primary button per view, last in the row; `.btn.danger` deletes or ends, `.primary.warn` grants power.

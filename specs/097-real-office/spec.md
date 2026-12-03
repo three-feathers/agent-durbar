@@ -2494,6 +2494,13 @@ After the arcade's wall labels and place plates moved (spec 102 Changes 2026-11-
 - **Mutant:** `PENCIL_MUTANT=noesc` (a capture listener stops Esc before the field) dies at `Esc closes it` and the message carries the held state (`fieldActive:true, fieldValue:"Ada"`).
 - `[KNOWN GAP]` The next Windows failure of this driver is what shows the cause; until then the cause is unknown. Windows is not run.
 
+## Changes 2026-12-03 (motion capture state): `check-097-motion` prints what the page held when its still-capture assert misses (bug, issue #2167; T701; no FR, no app change; driver only)
+
+- **Found:** on a Windows UI shard `check-097-motion retro` failed once at `reduced: captures are equal: 99.91 % of pixels changed at one place`: under reduced motion the driver compares a person's crop every 250 ms and fails when it changed while the place string (the crop's box and the room's `data-ambient`) stayed the same. 99.91 % means the whole picture of that desk changed with the place string equal, for example another visitor or pose drawn there; that is a guess. It is a capture comparison, not a focus loss, and it did **not reproduce** on a Mac: three runs of the retro entry under ten busy processes passed.
+- **Change:** `scripts/check-097-motion.js`, on that assert's miss, prints one line `capture state at the miss: {placeBefore, placeNow, held, changed, worst, page: {cls, anims, hidden, ambient}, winFocused}` (the place string the read was keyed on before and now, how long it held, the person's classes and running animations, the host's view of the OS focus) before the assert fails. The assert and its text are unchanged.
+- **Mutant:** `MOTION_MUTANT=flip` (the desk's picture is inverted once it has held for three reads) dies at `reduced: captures are equal` in both entries and the line is in the log (`changed` about 44 to 50 %, `held` 4).
+- `[KNOWN GAP]` The cause of the Windows failure stays unknown until the next one prints this line. Windows is not run.
+
 ## Changes 2026-12-03 (mine is a heads value): `check-097-crews` has the stored `mine` case in every world (issue #1605; FR-379; T703; no new FR, no app change; driver only)
 
 - **Found:** FR-379 says a made character ("My characters", the stored value `mine`) is a `heads` value in every Real office world until it has a full set: the room draws the world's default set, no made frame is drawn or requested in a scene (FR-335: one set only), and `check-097-crews` with a stored `mine` shows only the world's default set in the request log. The matrix cell for `mine` was in (`test:realoffice-layout`), but no driver case drew a stored `mine`.
