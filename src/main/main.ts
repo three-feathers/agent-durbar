@@ -43,7 +43,9 @@ import { register as registerNotesIpc } from './ipc/notes';
 import { register as registerTeamsIpc } from './ipc/teams';
 import { register as registerMemoryIpc } from './ipc/memory';
 import { defaultProfileEnv } from './profilefiles';
-import { MemoryNote, StartRoots } from './memorynote';
+import { memorySource, StartRoots } from './memorynote';
+import { FirstMessage } from './firstmessage';
+import { rulesSources } from './rulessource';
 import { gateFirstParts, noFirstSent } from './firstmessage';
 import type { FirstSentLookup } from './firstmessage';
 import { NoteSentStore, fingerprint } from './notesent';
@@ -687,7 +689,7 @@ async function sendOp(id: string, text: string, attachments: PickedFile[], ad: A
       attachments: safe.map((a) => ({ path: a.path, kind: kindOfFile(a.path) })), // FR-009: checked again here, the renderer's kind is not trusted
       ...(plan ? { plan: true } : {}),
     };
-    const note = first ? getMemoryNote()?.take(id, first.noteId) : undefined; // after the message is built: a throw above leaves no claim held
+    const note = first ? getFirstMessage()?.take(id, first.noteId) : undefined; // after the message is built: a throw above leaves no claim held
     const { slash, slashNote, memoryNote } = await sendWithMemoryNote(ad, id, msg, note);
     for (const a of safe) pickedFiles.delete(a.path); // spec 004 FR-015: a sent file must be picked again to be sent again
     noteLastSession(agents.get(id));
@@ -1035,17 +1037,26 @@ const getMemoryOps = (): MemoryOps | undefined => (SIMULATOR || !settingsStore ?
     remote: (real) => memoryGitRemote(fs, memoryGitFlags(fs.constants), path.join, real),
     changed: () => toRenderer('memory:changed', memoryOps?.status()),
   })));
-// spec 116 T009 (FR-022): the memory note for a session's first typed message (`src/main/memorynote.ts`); sent-state in userData (`memory-note-sent.json`)
-let memoryNote: MemoryNote | undefined;
+// spec 116 T009 (FR-022), spec 114 T011: what goes in front of a session's first typed message is one chain of sources (`src/main/firstmessage.ts`): the
+// rules parts and the memory note; the memory note's sent-state is in userData (`memory-note-sent.json`). The chain does not depend on the memory being on.
+/** spec 114 T011: the rules sources are built and tested but NOT in the chain until T012 (send path, `rulesChanged`, size limit) and T014 (`firstSent`) land: nothing of the rules is previewed or sent */
+const SEND_RULES = false;
+let firstMessage: FirstMessage | undefined;
 let noteSent: NoteSentStore | undefined;
-const getMemoryNote = (): MemoryNote | undefined => (SIMULATOR || !getMemoryOps() ? undefined : (memoryNote ??= new MemoryNote({
-  roots: (id) => getMemoryOps()?.readRoots(startingFolders(agents.get(id) as AgentInfo)) ?? [],
-  startRoots: (id) => noteStartRoots.of(id),
-  names: (dir) => fs.readdirSync(dir), // ONE readdir of the top level: names only, no file is opened (FR-050)
-  keyOf: (id, folder) => { const app = appIdOf(id); return app ? fingerprint(app, resumeIdFor(id), folder) : undefined; }, // the memory folder is part of the key
-  sent: (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json'))),
-})));
-registerMemoryIpc({ getOps: getMemoryOps, notePreview: (id) => (agents.has(id) ? getMemoryNote()?.preview(id) : undefined) });
+const getFirstMessage = (): FirstMessage | undefined => (SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([
+  ...(SEND_RULES && rulesStore ? rulesSources({
+    state: () => (rulesStore as RulesStore).state(),
+    floorOf: (id) => { const a = agents.get(id); const f = a ? folderStore?.floorOfFolder(wsKey(a)) : undefined; const n = f ? folderStore?.floors().floors.find((x) => x.id === f)?.name : undefined; return f && n !== undefined ? { id: f, name: n } : undefined; },
+  }) : []),
+  memorySource({
+    roots: (id) => getMemoryOps()?.readRoots(startingFolders(agents.get(id) as AgentInfo)) ?? [],
+    startRoots: (id) => noteStartRoots.of(id),
+    names: (dir) => fs.readdirSync(dir), // ONE readdir of the top level: names only, no file is opened (FR-050)
+    keyOf: (id, folder) => { const app = appIdOf(id); return app ? fingerprint(app, resumeIdFor(id), folder) : undefined; }, // the memory folder is part of the key
+    sent: (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json'))),
+  }),
+])));
+registerMemoryIpc({ getOps: getMemoryOps, firstMessagePreview: (id, opts) => (agents.has(id) ? getFirstMessage()?.preview(id, opts) : undefined) });
 registerOrgPolicyIpc({ view: () => orgPolicies.view() });
 registerSelfUpdateIpc({ getSelfUpdater: () => selfUpdater }); // spec 118 FR-024: version-only channels
 registerAdaptersIpc({ adaptersList });

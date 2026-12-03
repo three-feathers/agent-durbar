@@ -197,11 +197,17 @@
   /* T009 US1.2: the preview above the composer. `p` is main's {id,text} or anything else (nothing to send: the box is empty and hidden). Only after `init` (`shown`). */
   function paintNotePreview(host,p){
     if(!host)return null;
+    /* the 5-minute refresh paints again: an open disclosure stays open, and focus inside it moves to the new summary, so a person reading the note is not interrupted */
+    const prev=host.querySelector?host.querySelector('details'):null,doc0=host.ownerDocument;
+    const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));
     host.textContent='';
     const ok=shown()&&p&&typeof p==='object'&&typeof p.id==='string'&&typeof p.text==='string'&&p.text!=='';
     const d=ok?noteDetails(host.ownerDocument,NOTE_WORDS.preview,p.text,'nt-notice mem-note-box'):null;
     if(!d){host.hidden=true;delete host.dataset.noteId;return null;}
-    host.dataset.noteId=p.id;host.hidden=false;host.appendChild(d);
+    host.dataset.noteId=p.id;host.hidden=false;
+    if(wasOpen)d.open=true;
+    host.appendChild(d);
+    if(hadFocus){const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
     return p.id;
   }
   /* T009 US1.2: the line above the person's bubble; `text` is what main says it sent */

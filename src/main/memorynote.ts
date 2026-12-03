@@ -5,10 +5,9 @@
  * the memory off or refused (`roots` empty), a throw, a path with a hidden character, a changed preview, an already sent session: no note.
  * Durbar reads only the folder's top-level NAMES (one `readdir`): never a file (FR-050).
  */
-import { randomBytes } from 'crypto';
 import { entryNameOf, noteBody, noteClose, noteOpen } from '../shared/memorynote';
 import { unhide } from '../shared/redact';
-import { drawNonce, firstMessageChain } from './firstmessage';
+import type { ChainPart, FirstSource } from './firstmessage';
 
 export interface MemoryNoteDeps {
   /** `MemoryOps.readRoots()`: the real path of the folder while the memory is on and T002 passes now, else none */
@@ -20,64 +19,45 @@ export interface MemoryNoteDeps {
   /** the record key of this session AND this memory folder (`fingerprint(app id, resume id, folder)`): a session resumed later with another memory folder gets one note for it, or undefined when it cannot be told */
   keyOf(agentId: string, folder: string): string | undefined;
   sent: { has(key: string): boolean; claim(key: string): boolean; release(key: string): void; commit(key: string): void };
-  nonce?: () => string;
 }
 export interface NotePreview { id: string; text: string }
 export interface NoteTaken { text: string; commit(): void; release(): void }
 
-const MAX_PENDING = 64;
-
-export class MemoryNote {
-  private pending = new Map<string, { id: string; nonce: string; text: string; key: string }>();
-  constructor(private readonly d: MemoryNoteDeps) {}
-
-  /** the block with this nonce and its record key, or undefined (memory not usable, a bad path, a throw) */
-  private build(agentId: string, nonce: string): { text: string; key: string } | undefined {
+/**
+ * Spec 114 T011: the memory note as a source of the shared chain (`FirstMessage`, `src/main/firstmessage.ts`). `build` and `key` fail closed (undefined:
+ * memory off or refused, a throw, a hidden character in the path, a session that did not start with this folder). The nonce, the mask check, the
+ * preview and the claim are the chain's, not this file's.
+ */
+export function memorySource(d: MemoryNoteDeps): FirstSource {
+  /** the live memory folder and this session's record key for it, or undefined */
+  const locate = (agentId: string): { dir: string; key: string } | undefined => {
     try {
-      const dir = this.d.roots(agentId)[0];
-      if (typeof dir === 'string' && this.d.startRoots(agentId)[0] !== dir) return undefined; // a session started before the memory was on, or with another folder, cannot read this one
+      const dir = d.roots(agentId)[0];
+      if (typeof dir === 'string' && d.startRoots(agentId)[0] !== dir) return undefined; // a session started before the memory was on, or with another folder, cannot read this one
       if (typeof dir !== 'string' || !dir || unhide(dir) !== dir || /[\u0000-\u001f\u007f]/.test(dir)) return undefined;
-      const key = this.d.keyOf(agentId, dir);
-      if (key === undefined) return undefined;
+      const key = d.keyOf(agentId, dir);
+      return key === undefined ? undefined : { dir, key };
+    } catch { return undefined; }
+  };
+  /** the key each part was built with: ONE lookup of the folder gives both the note's folder and its record key, so they cannot come from two different lookups */
+  const made = new WeakMap<ChainPart, string>();
+  return {
+    kind: 'memory',
+    build(agentId): ChainPart | undefined {
+      const at = locate(agentId);
+      if (!at) return undefined;
       let names: string[] = [];
-      try { names = this.d.names(dir); } catch { names = []; } // a folder that cannot be listed still gets its note, without an entry line
-      const part = { id: 'memory', open: noteOpen, body: noteBody(dir, entryNameOf(names)), close: noteClose };
-      const chain = firstMessageChain([part], { nonces: [nonce] });
-      // masking must not touch the note: a token-shaped folder name would be rewritten and the note would name a folder that does not exist (fail closed)
-      return chain && chain.text === [part.open(nonce), part.body, part.close(nonce)].join('\n') ? { text: chain.text, key } : undefined;
-    } catch { return undefined; }
-  }
-
-  /** for the composer: undefined when nothing will be sent (already sent, off, refused, unknown) */
-  preview(agentId: string): NotePreview | undefined {
-    this.pending.delete(agentId);
-    try {
-      const nonce = (this.d.nonce ?? drawNonce)();
-      const b = this.build(agentId, nonce);
-      if (b === undefined || this.d.sent.has(b.key)) return undefined;
-      const id = randomBytes(8).toString('hex');
-      if (this.pending.size >= MAX_PENDING) this.pending.delete(this.pending.keys().next().value as string);
-      this.pending.set(agentId, { id, nonce, text: b.text, key: b.key });
-      return { id, text: b.text };
-    } catch { return undefined; }
-  }
-
-  /** for the send, on a typed first message: the exact previewed text, claimed for this send, or undefined */
-  take(agentId: string, noteId: unknown): NoteTaken | undefined {
-    try {
-      const p = this.pending.get(agentId);
-      if (!p || typeof noteId !== 'string' || noteId !== p.id) return undefined;
-      const b = this.build(agentId, p.nonce);
-      if (b === undefined || b.text !== p.text || b.key !== p.key) { this.pending.delete(agentId); return undefined; }
-      if (!this.d.sent.claim(b.key)) return undefined;
-      const k = b.key;
-      return {
-        text: b.text,
-        commit: () => { this.d.sent.commit(k); this.pending.delete(agentId); },
-        release: () => this.d.sent.release(k),
-      };
-    } catch { return undefined; }
-  }
+      try { names = d.names(at.dir); } catch { names = []; } // a folder that cannot be listed still gets its note, without an entry line
+      const part: ChainPart = { id: 'memory', open: noteOpen, body: noteBody(at.dir, entryNameOf(names)), close: noteClose };
+      made.set(part, at.key);
+      return part;
+    },
+    key: (_agentId, part) => made.get(part),
+    has: (key) => d.sent.has(key),
+    claim: (key) => d.sent.claim(key),
+    commit: (key) => d.sent.commit(key),
+    release: (key) => d.sent.release(key),
+  };
 }
 
 /**

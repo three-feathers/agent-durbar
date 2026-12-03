@@ -1,6 +1,6 @@
 /**
  * Spec 116 T009 (FR-022, FR-050, FR-001, FR-031; shares spec 111 FR-036's builder): the memory note. The shared chain builder
- * (`src/main/firstmessage.ts`: nonce, mask), the fixed words (`src/shared/memorynote.ts`), `MemoryNote` (preview, take), `NoteSentStore`
+ * (`src/main/firstmessage.ts`: nonce, mask), the fixed words (`src/shared/memorynote.ts`), `FirstMessage` with `memorySource` (preview, take), `NoteSentStore`
  * (sent once per session id, across a restart), `sendWithSlash`'s prefix and `sendWithMemoryNote`, the paths that never carry the note, the
  * window's two pieces (`src/renderer/memory.js`) and the simulator's copy of the words. `npm run test:memory-note`. No Electron, no adapter,
  * no credits. Token-like data is built at run time; timing uses large inputs and wide limits.
@@ -15,31 +15,31 @@ import * as path from 'path';
 import * as vm from 'vm';
 import { spawnSync } from 'child_process';
 // type-only imports make tsc compile these modules into dist-scripts (they are loaded by path below, so a mutant can replace one)
-import type { MemoryNote } from '../src/main/memorynote';
+import type { memorySource } from '../src/main/memorynote';
 import type { NoteSentStore } from '../src/main/notesent';
-import type { Chain } from '../src/main/firstmessage';
+import type { Chain, FirstMessage } from '../src/main/firstmessage';
 import type { entryNameOf } from '../src/shared/memorynote';
-void (0 as unknown as [MemoryNote, NoteSentStore, Chain, typeof entryNameOf]);
+void (0 as unknown as [typeof memorySource, FirstMessage, NoteSentStore, Chain, typeof entryNameOf]);
 
 const ROOT = path.join(__dirname, '..', '..');
 const COMPILED = path.join(__dirname, '..', 'src');
 type Mut = ({ kind: 'js'; mod: string; from: string; to: string; section: string } | { kind: 'src'; file: string; from: string; to: string; section: string }) & { posixOnly?: true };
 const MUTANTS: Record<string, Mut> = {
   scheduledCarriesNote: { kind: 'js', mod: 'main/agentops', from: 'await ad.send(a.id, { text: prompt });', to: "await ad.send(a.id, { text: '[Memory note 0123456789abcdef x] ' + prompt });", section: 'paths' },
-  sentTwice: { kind: 'js', mod: 'main/memorynote', from: 'this.d.sent.commit(k);', to: '', section: 'once' },
+  sentTwice: { kind: 'js', mod: 'main/firstmessage', from: '(k) => k.s.commit(k.key)', to: '(k) => 0', section: 'once' },
   maskRemoved: { kind: 'js', mod: 'main/firstmessage', from: ".join('\\n')).text", to: ".join('\\n'))", section: 'builder' },
   fixedNonce: { kind: 'js', mod: 'main/firstmessage', from: "(0, crypto_1.randomBytes)(8).toString('hex')", to: "'0123456789abcdef'", section: 'builder' },
-  nonceAtSend: { kind: 'js', mod: 'main/memorynote', from: 'this.build(agentId, p.nonce)', to: 'this.build(agentId, (0, firstmessage_1.drawNonce)())', section: 'note' },
+  nonceAtSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.assemble(agentId, p.updated, p.nonces)', to: 'this.assemble(agentId, p.updated, undefined)', section: 'note' },
   noteBeforeExpansion: { kind: 'js', mod: 'main/agentops', from: 'ad.expandSlashCommand(id, text)', to: "ad.expandSlashCommand(id, (prefix ? prefix + '\\n\\n' : '') + text)", section: 'slash' },
   noteOnTypedCommand: { kind: 'js', mod: 'main/agentops', from: '(!!expanded || !/^\\s*\\//.test(text))', to: 'true', section: 'slash' },
   sentStateInMemoryOnly: { kind: 'js', mod: 'main/notesent', from: 'this.fs.writeSync(fd, JSON.stringify({ sent: this.list }));', to: '(() => 0)();', section: 'restart' },
   claimless: { kind: 'js', mod: 'main/notesent', from: 'this.claimed.add(key);', to: '', section: 'restart' },
-  previewNotCompared: { kind: 'js', mod: 'main/memorynote', from: 'b.text !== p.text ||', to: '', section: 'note' },
-  offStillBuilds: { kind: 'js', mod: 'main/memorynote', from: 'this.d.roots(agentId)[0]', to: "this.d.roots(agentId)[0] ?? '/example.invalid/brain'", section: 'failclosed' },
+  previewNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'b.text !== p.text ||', to: '', section: 'note' },
+  offStillBuilds: { kind: 'js', mod: 'main/memorynote', from: 'd.roots(agentId)[0]', to: "d.roots(agentId)[0] ?? '/example.invalid/brain'", section: 'failclosed' },
   startRootNotAsked: { kind: 'js', mod: 'main/memorynote', from: 'this.asked.set(a, roots ?? []);', to: 'this.asked.set(a, []);', section: 'startroot' },
   startRootNotBegun: { kind: 'js', mod: 'main/memorynote', from: 'this.started.set(id, this.asked.get(a) ?? []);', to: 'this.started.set(id, []);', section: 'startroot' },
-  startRootIgnored: { kind: 'js', mod: 'main/memorynote', from: 'this.d.startRoots(agentId)[0] !== dir', to: 'false', section: 'startroot' },
-  maskChangeAllowed: { kind: 'js', mod: 'main/memorynote', from: "chain && chain.text === [part.open(nonce), part.body, part.close(nonce)].join('\\n')", to: 'chain', section: 'failclosed' },
+  startRootIgnored: { kind: 'js', mod: 'main/memorynote', from: 'd.startRoots(agentId)[0] !== dir', to: 'false', section: 'startroot' },
+  maskChangeAllowed: { kind: 'js', mod: 'main/firstmessage', from: 'const why = changedByMask(chain.blocks[n], i.part.open(nonce), i.part.body, i.part.close(nonce));', to: 'const why = undefined;', section: 'failclosed' },
   trimOnWriteMissing: { kind: 'js', mod: 'main/notesent', from: 'this.list = this.list.slice(-exports.MAX_SENT);', to: '', section: 'restart' },
   startRootNotRecorded: { kind: 'src', file: 'src/main/main.ts', from: 'noteStartRoots.begin(a.id, a);', to: '', section: 'wiring' },
   hiddenPathAccepted: { kind: 'js', mod: 'main/memorynote', from: 'unhide)(dir) !== dir ||', to: 'unhide)(dir) === 7 ||', section: 'failclosed' },
@@ -55,7 +55,7 @@ const MUTANTS: Record<string, Mut> = {
   writeModeWide: { kind: 'js', mod: 'main/notesent', from: '0o600); // exclusive', to: '0o644); // exclusive', posixOnly: true, section: 'mode' },
   tmpNameFixed: { kind: 'js', mod: 'main/notesent', from: '(0, crypto_1.randomBytes)(8).toString(\'hex\'))', to: '\'0123456789abcdef\')', posixOnly: true, section: 'tmpplant' },
   folderOutOfKey: { kind: 'js', mod: 'main/notesent', from: "folder === '' ? '' : ':' + folder", to: "''", section: 'restart' },
-  folderNotGivenToKey: { kind: 'js', mod: 'main/memorynote', from: 'this.d.keyOf(agentId, dir)', to: "this.d.keyOf(agentId, '')", section: 'once' },
+  folderNotGivenToKey: { kind: 'js', mod: 'main/memorynote', from: 'd.keyOf(agentId, dir)', to: "d.keyOf(agentId, '')", section: 'once' },
   mainKeyIgnoresFolder: { kind: 'src', file: 'src/main/main.ts', from: 'fingerprint(app, resumeIdFor(id), folder)', to: 'fingerprint(app, resumeIdFor(id))', section: 'wiring' },
   unhideCleanedShown: { kind: 'src', file: 'src/renderer/memory.js', from: "&&u!==''&&u===raw?u:null;", to: "&&u!==''?u:null;", section: 'ui' },
   titleKeepsNote: { kind: 'js', mod: 'adapters/history', from: 'cleanTitle((0, memorynote_1.userMessageText)(m.summary))', to: 'cleanTitle(m.summary)', section: 'strip' },
@@ -166,11 +166,13 @@ section('words', () => {
   ok(/does not widen/.test(shared.noteOpen(n)), 'the frame says it widens nothing');
 });
 
-// ---------- MemoryNote over fakes ----------
+/* eslint-disable-next-line @typescript-eslint/no-explicit-any */
+type AnyNote = { preview(id: string, o?: unknown): any; take(id: string, n: unknown): any };
+// ---------- FirstMessage with the memory source over fakes ----------
 interface World { dir: string | undefined; names: string[] | Error; rootsThrows: boolean; reads: string[]; key: string | undefined; start: string[]; sentKeys: Set<string>; claimed: Set<string> }
-function world(over: Partial<World> = {}): { w: World; note: InstanceType<typeof noteMod.MemoryNote> } {
+function world(over: Partial<World> = {}): { w: World; note: AnyNote } {
   const w: World = { dir: '/example.invalid/brain', names: ['README.md', 'a.txt'], rootsThrows: false, reads: [], key: 'k1', start: ['/example.invalid/brain'], sentKeys: new Set(), claimed: new Set(), ...over };
-  const note = new noteMod.MemoryNote({
+  const note = new chain.FirstMessage([noteMod.memorySource({
     roots: () => { if (w.rootsThrows) throw new Error('boom'); return w.dir === undefined ? [] : [w.dir]; },
     names: (d: string) => { w.reads.push(d); if (w.names instanceof Error) throw w.names; return w.names; },
     keyOf: (_id: string, dir: string) => (w.key === undefined ? undefined : w.key + '|' + dir),
@@ -181,7 +183,7 @@ function world(over: Partial<World> = {}): { w: World; note: InstanceType<typeof
       release: (k: string) => { w.claimed.delete(k); },
       commit: (k: string) => { w.claimed.delete(k); w.sentKeys.add(k); },
     },
-  });
+  })]);
   return { w, note };
 }
 section('note', () => {
@@ -231,7 +233,7 @@ section('failclosed', () => {
   for (const nm of ['gh' + 'p_' + 'A1b2C3d4'.repeat(5) + 'Zz9', 'password=' + 'hunter2' + 'XYZ789abc']) {
     const d = '/example.invalid/' + nm;
     ok(redact.maskOutgoing(d).text !== d, 'the fixture really is changed by maskOutgoing: ' + nm.slice(0, 8));
-    eq(world({ dir: d, start: [d] }).note.preview('a'), undefined, 'a path the mask would change: no note: ' + nm.slice(0, 8));
+    eq(world({ dir: d, start: [d] }).note.preview('a'), { none: true, dropped: [{ kind: 'memory', reason: 'masking would change its text' }] }, 'a path the mask would change: no note, and the reason is said without the path: ' + nm.slice(0, 8));
   }
   // take after the memory was switched off in between
   const { w, note } = world();
@@ -245,7 +247,7 @@ section('failclosed', () => {
 });
 section('startroot', () => {
   // behaviour: a session started with the memory on records its start root, so the note is offered; one started without it, or never recorded, gets none
-  { const mk = (sr: { of(id: string): readonly string[] }): InstanceType<typeof noteMod.MemoryNote> => new noteMod.MemoryNote({ roots: () => ['/example.invalid/brain'], startRoots: (id: string) => sr.of(id), names: () => ['README.md'], keyOf: (_i: string, d: string) => 'k|' + d, sent: { has: () => false, claim: () => true, release() { /* */ }, commit() { /* */ } } });
+  { const mk = (sr: { of(id: string): readonly string[] }): AnyNote => new chain.FirstMessage([noteMod.memorySource({ roots: () => ['/example.invalid/brain'], startRoots: (id: string) => sr.of(id), names: () => ['README.md'], keyOf: (_i: string, d: string) => 'k|' + d, sent: { has: () => false, claim: () => true, release() { /* */ }, commit() { /* */ } } })]);
     const sr = new noteMod.StartRoots(); const draft = {}; sr.ask(draft, ['/example.invalid/brain']); sr.begin('s1', draft);
     ok(mk(sr).preview('s1'), 'a session started with the memory on (its start asked for the folder) is offered the note');
     const off = new noteMod.StartRoots(); const d2 = {}; off.ask(d2, undefined); off.begin('s2', d2);
@@ -308,7 +310,7 @@ section('restart', () => {
     const fp = sentMod.fingerprint;
     ok(/^[0-9a-f]{32}$/.test(fp('claude', 's1', '/a')) && fp('claude', 's1', '/a') !== fp('claude', 's2', '/a') && fp('claude', 's1', '/a') !== fp('codex', 's1', '/a') && fp('claude', 's1', '/a') === fp('claude', 's1', '/a'), 'fingerprints: 32 hex, per app and session, stable');
     ok(fp('claude', 's1', '/a') !== fp('claude', 's1', '/b') && fp('claude', 's1', '/a') !== fp('claude', 's1'), 'the memory folder is part of the key');
-    const mk = (store: unknown, key: string) => new noteMod.MemoryNote({ roots: () => ['/example.invalid/brain'], names: () => ['README.md'], startRoots: () => ['/example.invalid/brain'], keyOf: (_i: string, dir: string) => sentMod.fingerprint('claude', key, dir), sent: store });
+    const mk = (store: unknown, key: string) => new chain.FirstMessage([noteMod.memorySource({ roots: () => ['/example.invalid/brain'], names: () => ['README.md'], startRoots: () => ['/example.invalid/brain'], keyOf: (_i: string, dir: string) => sentMod.fingerprint('claude', key, dir), sent: store })]);
     const s1 = new sentMod.NoteSentStore(file);
     const n1 = mk(s1, key1);
     const p = n1.preview('x');
@@ -317,7 +319,7 @@ section('restart', () => {
     const body = fs.readFileSync(file, 'utf8');
     ok(!body.includes('session-1') && !body.includes('example.invalid') && !body.includes('Memory') && /^\{"sent":\["[0-9a-f]{32}"\]\}$/.test(body), 'the file holds a fingerprint only: no id, path or text');
     eq(fs.readdirSync(dir), ['memory-note-sent.json'], 'no temp file left');
-    // restart: a new store and a new MemoryNote over the same file
+    // restart: a new store and a new FirstMessage over the same file
     const n2 = mk(new sentMod.NoteSentStore(file), key1);
     eq(n2.preview('x'), undefined, 'a resumed session (same key) is not sent the note again after a restart');
     const n3 = mk(new sentMod.NoteSentStore(file), key2);
@@ -585,16 +587,16 @@ section('wiring', () => {
   const ipcAgents = source('src/main/ipc/agents.ts');
   const app = source('src/renderer/app.js');
   // main: the note is taken in ONE place, the one function of the person's typed send
-  eq(main.split('getMemoryNote()?.take(').length - 1, 1, 'one place takes the note');
+  eq(main.split('getFirstMessage()?.take(').length - 1, 1, 'one place takes the note');
   const sendOpBody = main.slice(main.indexOf('async function sendOp('), main.indexOf('// ---- scheduled prompts (spec 044)'));
-  ok(sendOpBody.includes('getMemoryNote()?.take(id, first.noteId)') && sendOpBody.includes('first ?'), 'it is taken inside sendOp, only when `first` is set');
+  ok(sendOpBody.includes('getFirstMessage()?.take(id, first.noteId)') && sendOpBody.includes('first ?'), 'it is taken inside sendOp, only when `first` is set');
   eq(main.split('sendOp(').length - 1, 1, 'sendOp is defined once and called in no other place in main.ts (the IPC dep gets it by name)');
   const callers = fs.readdirSync(path.join(ROOT, 'src', 'main'), { recursive: true } as { recursive: true }).map((f) => String(f).split(path.sep).join('/')).filter((f) => f.endsWith('.ts')).filter((f) => /\bsendOp\(/.test(fs.readFileSync(path.join(ROOT, 'src', 'main', ...f.split('/')), 'utf8')));
   eq(callers.sort(), ['ipc/agents.ts', 'main.ts'], 'only the agents:send handler calls sendOp (create, schedule, loop, Autopilot, handover and remote never do)');
-  eq(main.split('getMemoryNote()').length - 1, 2, 'getMemoryNote() is used by the send and by the preview channel only');
+  eq(main.split('getFirstMessage()').length - 1, 2, 'getFirstMessage() is used by the send and by the preview channel only');
   // the schedule, the loop and the nudge are wired to their own functions, never to `first`
   ok(!/scheduledSendOp\([^)]*first/.test(main), 'scheduledSendOp is never given `first`');
-  for (const f of ['src/main/remoteops.ts', 'src/main/autopilotops.ts', 'src/main/schedules.ts', 'src/main/loopwiring.ts']) ok(!/getMemoryNote|MemoryNote|noteId/.test(source(f)), f + ' knows nothing of the note');
+  for (const f of ['src/main/remoteops.ts', 'src/main/autopilotops.ts', 'src/main/schedules.ts', 'src/main/loopwiring.ts']) ok(!/getFirstMessage|FirstMessage|noteId/.test(source(f)), f + ' knows nothing of the note');
   // the IPC: only the window's own typed send, with the id of the preview
   ok(ipcAgents.includes('const typed = fromApp(e) && !!opts && typeof opts === \'object\' && (opts as { typed?: unknown }).typed === true;'), 'typed needs the app frame and `typed: true`');
   ok(ipcAgents.includes('typed ? { noteId:'), 'the preview id is passed only for a typed send');
@@ -602,7 +604,7 @@ section('wiring', () => {
   ok(main.includes('names: (dir) => fs.readdirSync(dir),'), 'main lists the top level with one readdirSync');
   const note = source('src/main/memorynote.ts');
   ok(!/readFile|openSync|statSync|lstat|createReadStream|readlink|realpath/.test(note), 'memorynote.ts reads no file and asks nothing but names (FR-050)');
-  const wiring = main.slice(main.indexOf('const getMemoryNote'), main.indexOf('registerMemoryIpc({ getOps: getMemoryOps, notePreview'));
+  const wiring = main.slice(main.indexOf('const getFirstMessage'), main.indexOf('registerMemoryIpc({ getOps: getMemoryOps, firstMessagePreview'));
   ok(!/readFileSync|statSync|lstatSync|openSync/.test(wiring), 'the note wiring in main reads no file');
   ok(/readRoots\(startingFolders/.test(wiring), 'the folder is the live read root (the live check of T006), never the saved path');
   // the window: only the composer's own send is `typed`; a handover, Send to several, a coffee break and Send again are not
@@ -614,8 +616,8 @@ section('wiring', () => {
   ok(/function refreshMemNote\(a\)\{[\s\S]*?!M\.shown\(\)/.test(app), 'the preview is asked only while the memory UI is shown (T619: after init, simulator or not)');
   // the channel is window-only
   const memIpc = source('src/main/ipc/memory.ts');
-  ok(/'memory:notePreview', \(e, agentId: unknown\) => \(!fromApp\(e\) \? NO/.test(memIpc), 'memory:notePreview is checked with fromApp');
-  ok(source('scripts/test-ipcchannels.ts').includes("'memory:notePreview'"), 'the channel is in test:ipcchannels list of window-only channels');
+  ok(/'firstmessage:preview', \(e, agentId: unknown, opts: unknown\) => \(!fromApp\(e\) \? NO/.test(memIpc) && !memIpc.includes('notePreview'), 'firstmessage:preview is checked with fromApp and memory:notePreview is gone (one rule in, one out)');
+  ok(source('scripts/test-ipcchannels.ts').includes("'firstmessage:preview'"), 'the channel is in test:ipcchannels list of window-only channels');
   eq(main.split('noteStartRoots.begin(').length - 1, 2, 'both starts (new session, lazy start) record the folders the session started with');
   ok(main.includes('startRoots: (id) => noteStartRoots.of(id),') && main.includes('noteStartRoots.ask(a, base.readOnlyFolders);'), 'the note is given the start roots, and a start records what it asked for');
   ok(main.includes('fingerprint(app, resumeIdFor(id), folder)'), 'the once-key holds the memory folder');

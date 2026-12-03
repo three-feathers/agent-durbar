@@ -2781,13 +2781,16 @@ const GENERIC_THINK=[
  'Reading the request and checking which files it touches. I will keep the change small and run the existing tests before reporting back.',
  'This is within the current scope. I will look at the related code first, then make the smallest edit that does what you asked.',
  'Understood. Before changing anything I want to see how this is used elsewhere in the project so I do not break a caller.'];
-/* spec 116 T009 (FR-022): the memory note for a session's first typed message. The preview comes from main (`memory:notePreview`) and its id goes back with the send, so main sends exactly what was shown. */
-let memNoteFor=null;
+/* spec 116 T009 (FR-022): the memory note for a session's first typed message. The preview comes from main (`firstmessage:preview`) and its id goes back with the send, so main sends exactly what was shown. */
+let memNoteFor=null,memNoteTimer=null;
+/* spec 114 T011 (F3): main's pending preview expires after 10 minutes (`PREVIEW_MS`, src/main/firstmessage.ts); while the line is on screen it is asked for again after 5. That keeps it from expiring in an open window, but it is not a promise: after sleep, a throttled hidden window or a send during a refresh the note may still not go. That fails closed: the message goes without it and nothing is recorded, and the note is offered again */
+const MEM_NOTE_REFRESH_MS=5*60*1000;
 function refreshMemNote(a){
   const M=window.DurbarMemory,host=$('memNote'); memNoteFor=null;
-  if(!host||!M||!M.shown()||!a||!a.live||!bridge.memoryNotePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
+  if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}
+  if(!host||!M||!M.shown()||!a||!a.live||!bridge.firstMessagePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
   const my=a.id;
-  Promise.resolve().then(()=>bridge.memoryNotePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r))memNoteFor=my;});
+  Promise.resolve().then(()=>bridge.firstMessagePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
 }
 async function sendMessage(text,forId,typed){
   const a=byId(forId||ui.selected); if(!a)return;
