@@ -84,7 +84,7 @@ import { missingChecker } from './mcpcmdcheck';
 import { mergeLoginPath, nodeLoginPathDeps, readLoginShellPath } from './loginpath';
 import { renameOp, titleSyncOf } from './sessionnames';
 import { adapterForAdd, createRouter, previousSessionsOf } from '../adapters/router';
-import { assistedOnEvent, endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithMemoryNote, startGuardOp, stopTurnOp, validMode } from './agentops';
+import { assistedOnEvent, endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithFirstMessage, startGuardOp, stopTurnOp, validMode } from './agentops';
 import type { OpsDeps, StartGuardDeps } from './agentops';
 import { adapterOf } from './folders';
 import type { AgentAdapter, AgentEvent } from '../adapters/types';
@@ -668,7 +668,7 @@ router.onEvent((e) => {
   if (s) toRenderer('agents:checkpoint', { id: e.sessionId, ...s });
 });
 
-async function sendOp(id: string, text: string, attachments: PickedFile[], ad: AgentAdapter, plan = false, first?: { noteId: unknown }): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string; memoryNote?: string }> {
+async function sendOp(id: string, text: string, attachments: PickedFile[], ad: AgentAdapter, plan = false, first?: { noteId: unknown }): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string; sentFirst?: { parts: string[]; text: string }; rulesChanged?: true; refused?: 'rulesChanged' | 'tooLong' | 'inFlight' }> {
   const safe = (Array.isArray(attachments) ? attachments : []).filter((a) => pickedFiles.has(a.path));
   // Caps are enforced here too, not only in the UI.
   if (safe.length > MAX_ATTACH_FILES) return { ok: false, error: `Up to ${MAX_ATTACH_FILES} attachments per message (got ${safe.length}).` };
@@ -682,18 +682,19 @@ async function sendOp(id: string, text: string, attachments: PickedFile[], ad: A
     checkpoints().beginTurn(id, rootsOf(agents.get(id) as AgentInfo)); // spec 065 FR-002: a send starts a turn (scheduled prompts too)
     // spec 073 FR-005: a leading `/name` of a folder or user entry is sent as that entry's text (the apps do not load them in Durbar's
     // sessions); built-ins and anything else go as typed. Scheduled prompts come through here too.
-    // spec 116 T009: the memory note, only on the person's first typed message of this session id (`first`, set by `agents:send` for the window's own typed
-    // send) and only the text the person was shown (`take`); added after the expansion, written as sent only after the send succeeded
+    // spec 116 T009, spec 114 T012: the first-message chain, only on the person's first typed message of this session id (`first`, set by `agents:send` for the window's own typed
+    // send) and only the parts the person was shown (`take`); added after the expansion, written as sent only after the send succeeded
     const msg = {
       text: String(text),
       attachments: safe.map((a) => ({ path: a.path, kind: kindOfFile(a.path) })), // FR-009: checked again here, the renderer's kind is not trusted
       ...(plan ? { plan: true } : {}),
     };
-    const note = first ? getFirstMessage()?.take(id, first.noteId) : undefined; // after the message is built: a throw above leaves no claim held
-    const { slash, slashNote, memoryNote } = await sendWithMemoryNote(ad, id, msg, note);
+    // spec 114 T012: asked only after the slash is expanded (the limit counts the expanded text) and only when the line carries the chain; a throw above leaves no claim held
+    const { slash, slashNote, sentFirst, refused } = await sendWithFirstMessage(ad, id, msg, first ? (n) => getFirstMessage()?.take(id, first.noteId, n) : undefined);
+    if (refused) return { ok: false, error: refused.error, refused: refused.refused, ...(refused.refused === 'rulesChanged' ? { rulesChanged: true as const } : {}) }; // nothing reached the adapter; the attachments stay picked
     for (const a of safe) pickedFiles.delete(a.path); // spec 004 FR-015: a sent file must be picked again to be sent again
     noteLastSession(agents.get(id));
-    const mem = memoryNote ? { memoryNote } : {};
+    const mem = sentFirst ? { sentFirst } : {};
     return slash ? { ok: true, slash, ...(slashNote ? { slashNote } : {}), ...mem } : { ok: true, ...mem };
   } catch (err) {
     return { ok: false, error: failText(err, '"agents:send"') };

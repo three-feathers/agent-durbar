@@ -14,6 +14,7 @@ import { adapterOf, modeForSession } from './folders';
 import type { FolderStore, SavedFolder } from './folders';
 import { ShownError } from '../shared/shownerror';
 import { failText } from './ipcerror';
+import type { FirstRefused, FirstTake, FirstTaken } from './firstmessage';
 
 export interface OpsDeps {
   agents: Map<string, AgentInfo>;
@@ -274,36 +275,60 @@ export async function sendWithSlash(
   ad: Pick<AgentAdapter, 'send' | 'expandSlashCommand'>,
   id: string,
   msg: AgentMessage,
-  /** Spec 116 T009 / spec 111 FR-036: a framed block that goes in front of the text AFTER the expansion; none on a `/command` that goes as typed. */
-  prefix?: string,
+  /**
+   * Spec 116 T009 / spec 111 FR-036: a framed block that goes in front of the text AFTER the expansion; none on a `/command` that goes as typed.
+   * Spec 114 T012: a function is asked only when the line carries one, with the length of the text it goes in front of (the expansion, if any); it may throw to stop the send.
+   */
+  prefix?: string | ((bodyLength: number) => string | undefined),
 ): Promise<{ slash?: string; slashNote?: string; prefixed?: true }> {
   const text = String(msg.text ?? '');
   const slash = ad.expandSlashCommand ? await ad.expandSlashCommand(id, text).catch(() => undefined) : undefined;
   const expanded = slash && !slash.asTyped ? slash : undefined; // asTyped: over the size cap, the line goes as typed (review on #615)
   const body = expanded ? expanded.text : text;
-  const carries = !!prefix && (!!expanded || !/^\s*\//.test(text)); // a command that goes as typed (a built-in, a failed or capped expansion) carries nothing
-  await ad.send(id, { ...msg, text: carries ? `${prefix}\n\n${body}` : body });
+  const wants = !!prefix && (!!expanded || !/^\s*\//.test(text)); // a command that goes as typed (a built-in, a failed or capped expansion) carries nothing
+  const pre = wants ? (typeof prefix === 'function' ? prefix(body.length) : prefix) : undefined;
+  const carries = !!pre;
+  await ad.send(id, { ...msg, text: carries ? `${pre}\n\n${body}` : body });
   const mark = carries ? { prefixed: true as const } : {};
   if (slash?.asTyped) return { ...(slash.note ? { slashNote: slash.note } : {}), ...mark };
   return expanded ? { slash: expanded.where, ...(expanded.note ? { slashNote: expanded.note } : {}), ...mark } : mark;
 }
 
+/** What `FirstMessage.take` gives (`src/main/firstmessage.ts`), asked with the length of the expanded text it goes in front of. */
+export type TakeFirst = (bodyLength: number) => FirstTake;
+class FirstStop extends Error { constructor(readonly refusal: FirstRefused) { super(refusal.refused); } }
 /**
- * Spec 116 T009: `sendWithSlash` with the memory note of `MemoryNote.take` (claimed, not yet recorded). The note goes after the expansion and is
- * recorded as sent only when the app took the message AND the text really carried it; a send that throws, or a `/command` that went as typed,
- * releases the claim (the note waits for the next message). `memoryNote` is the exact text that went in front.
+ * Spec 116 T009, spec 114 T012: `sendWithSlash` with the first-message chain of `FirstMessage.take` (claimed, not yet recorded). `first` is asked only after the
+ * slash is expanded and only when the line carries the chain: a command that goes as typed claims nothing. The chain goes after the expansion; a refusal
+ * (`rulesChanged`, `tooLong`) is returned and nothing reaches the adapter; every part's record is written only after `ad.send` resolved (a record that cannot be
+ * written does not turn a delivered message into a failure); a send that throws releases the claim and writes nothing. `sentFirst` is the exact text that went in
+ * front and the parts in it.
  */
-export async function sendWithMemoryNote(
+export async function sendWithFirstMessage(
   ad: Pick<AgentAdapter, 'send' | 'expandSlashCommand'>,
   id: string,
   msg: AgentMessage,
-  note: { text: string; commit(): void; release(): void } | undefined,
-): Promise<{ slash?: string; slashNote?: string; memoryNote?: string }> {
+  first: TakeFirst | undefined,
+): Promise<{ slash?: string; slashNote?: string; sentFirst?: { parts: string[]; text: string }; refused?: FirstRefused }> {
+  let taken: FirstTaken | undefined;
+  const pick = (n: number): string | undefined => {
+    const t = first?.(n);
+    if (t && 'refused' in t) throw new FirstStop(t);
+    taken = t;
+    return t?.text;
+  };
   let r: { slash?: string; slashNote?: string; prefixed?: true };
-  try { r = await sendWithSlash(ad, id, msg, note?.text); } catch (e) { note?.release(); throw e; }
-  if (note) { if (r.prefixed) note.commit(); else note.release(); }
+  try { r = await sendWithSlash(ad, id, msg, first ? pick : undefined); } catch (e) {
+    (taken as FirstTaken | undefined)?.release();
+    if (e instanceof FirstStop) return { refused: e.refusal };
+    throw e;
+  }
+  const got = taken as FirstTaken | undefined; // assigned inside `pick`
+  if (got) {
+    if (r.prefixed) { try { got.commit(); } catch { /* the message went; a record that cannot be written must not make it look unsent */ } } else got.release(); // defensive: cannot happen while `got` is set only for a line that carries the chain
+  }
   const { prefixed, ...rest } = r;
-  return prefixed && note ? { ...rest, memoryNote: note.text } : rest;
+  return prefixed && got ? { ...rest, sentFirst: { parts: got.parts, text: got.text } } : rest;
 }
 
 /** What `startGuardOp` asks about the agent app's own organization policy (spec 076 FR-203): `OrgPolicyCache` fits. */

@@ -1,7 +1,7 @@
 /**
  * Spec 116 T009 (FR-022, FR-050, FR-001, FR-031; shares spec 111 FR-036's builder): the memory note. The shared chain builder
  * (`src/main/firstmessage.ts`: nonce, mask), the fixed words (`src/shared/memorynote.ts`), `FirstMessage` with `memorySource` (preview, take), `NoteSentStore`
- * (sent once per session id, across a restart), `sendWithSlash`'s prefix and `sendWithMemoryNote`, the paths that never carry the note, the
+ * (sent once per session id, across a restart), `sendWithSlash`'s prefix and `sendWithFirstMessage`, the paths that never carry the note, the
  * window's two pieces (`src/renderer/memory.js`) and the simulator's copy of the words. `npm run test:memory-note`. No Electron, no adapter,
  * no credits. Token-like data is built at run time; timing uses large inputs and wide limits.
  *
@@ -29,12 +29,12 @@ const MUTANTS: Record<string, Mut> = {
   sentTwice: { kind: 'js', mod: 'main/firstmessage', from: '(k) => k.s.commit(k.key)', to: '(k) => 0', section: 'once' },
   maskRemoved: { kind: 'js', mod: 'main/firstmessage', from: ".join('\\n')).text", to: ".join('\\n'))", section: 'builder' },
   fixedNonce: { kind: 'js', mod: 'main/firstmessage', from: "(0, crypto_1.randomBytes)(8).toString('hex')", to: "'0123456789abcdef'", section: 'builder' },
-  nonceAtSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.assemble(agentId, p.updated, p.nonces)', to: 'this.assemble(agentId, p.updated, undefined)', section: 'note' },
+  nonceAtSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.assemble(agentId, p.updated, p.byKind)', to: 'this.assemble(agentId, p.updated, undefined)', section: 'note' },
   noteBeforeExpansion: { kind: 'js', mod: 'main/agentops', from: 'ad.expandSlashCommand(id, text)', to: "ad.expandSlashCommand(id, (prefix ? prefix + '\\n\\n' : '') + text)", section: 'slash' },
   noteOnTypedCommand: { kind: 'js', mod: 'main/agentops', from: '(!!expanded || !/^\\s*\\//.test(text))', to: 'true', section: 'slash' },
   sentStateInMemoryOnly: { kind: 'js', mod: 'main/notesent', from: 'this.fs.writeSync(fd, JSON.stringify({ sent: this.list }));', to: '(() => 0)();', section: 'restart' },
   claimless: { kind: 'js', mod: 'main/notesent', from: 'this.claimed.add(key);', to: '', section: 'restart' },
-  previewNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'b.text !== p.text ||', to: '', section: 'note' },
+  previewNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'k.block === p.blocks[i] && k.key === p.keys[i]', to: 'true', section: 'note' },
   offStillBuilds: { kind: 'js', mod: 'main/memorynote', from: 'd.roots(agentId)[0]', to: "d.roots(agentId)[0] ?? '/example.invalid/brain'", section: 'failclosed' },
   startRootNotAsked: { kind: 'js', mod: 'main/memorynote', from: 'this.asked.set(a, roots ?? []);', to: 'this.asked.set(a, []);', section: 'startroot' },
   startRootNotBegun: { kind: 'js', mod: 'main/memorynote', from: 'this.started.set(id, this.asked.get(a) ?? []);', to: 'this.started.set(id, []);', section: 'startroot' },
@@ -538,22 +538,23 @@ section('slash', async () => {
     eq(a.sent[0].text, typed, 'a command with leading white space goes as typed, with no note: ' + JSON.stringify(typed));
     eq(r.prefixed, undefined, 'and is not marked sent');
   }
-  // sendWithMemoryNote: commit only when it really went; release otherwise
+  // sendWithFirstMessage: commit only when it really went; release otherwise (the line is asked only when it carries the chain)
   const calls: string[] = [];
-  const note = (): { text: string; commit(): void; release(): void } => ({ text: PRE, commit: () => calls.push('commit'), release: () => calls.push('release') });
+  const asked: number[] = [];
+  const note = (): ((n: number) => unknown) => (n) => { asked.push(n); return { text: PRE, parts: ['memory'], commit: () => calls.push('commit'), release: () => calls.push('release') }; };
   a = adapter();
-  let m = await ops.sendWithMemoryNote(a.ad, 'x', { text: 'hi' }, note());
-  eq(calls, ['commit'], 'a sent note is recorded'); eq(m.memoryNote, PRE, 'and returned as sent');
-  calls.length = 0;
+  let m = await ops.sendWithFirstMessage(a.ad, 'x', { text: 'hi' }, note());
+  eq(calls, ['commit'], 'a sent note is recorded'); eq(m.sentFirst, { parts: ['memory'], text: PRE }, 'and returned as sent'); eq(asked, [2], 'asked with the length of the text it goes in front of');
+  calls.length = 0; asked.length = 0;
   a = adapter(async () => undefined);
-  m = await ops.sendWithMemoryNote(a.ad, 'x', { text: '/help' }, note());
-  eq(calls, ['release'], 'a command as typed: the claim is released'); eq(m.memoryNote, undefined, 'and nothing is reported as sent');
+  m = await ops.sendWithFirstMessage(a.ad, 'x', { text: '/help' }, note());
+  eq(calls, [], 'a command as typed: the chain is never taken, so nothing is claimed'); eq(asked, [], 'and never asked'); eq(m.sentFirst, undefined, 'nothing is reported as sent');
   calls.length = 0;
   a = adapter(undefined, true);
-  await assert.rejects(ops.sendWithMemoryNote(a.ad, 'x', { text: 'hi' }, note()), /refused/); checks++;
+  await assert.rejects(ops.sendWithFirstMessage(a.ad, 'x', { text: 'hi' }, note()), /refused/); checks++;
   eq(calls, ['release'], 'a refused send releases the claim, nothing is recorded');
   a = adapter();
-  m = await ops.sendWithMemoryNote(a.ad, 'x', { text: 'hi' }, undefined);
+  m = await ops.sendWithFirstMessage(a.ad, 'x', { text: 'hi' }, undefined);
   eq(a.sent[0].text, 'hi', 'no note: the text as typed'); eq(m, {}, 'and the answer is empty');
 });
 
@@ -577,7 +578,7 @@ section('paths', async () => {
   // the note text is only ever produced by MemoryNote.take; nothing else in agentops knows it
   const opsSrc = source('src/main/agentops.ts');
   const sched = opsSrc.slice(opsSrc.indexOf('export async function scheduledSendOp'), opsSrc.indexOf('/**', opsSrc.indexOf('export async function scheduledSendOp')));
-  ok(sched.length > 200 && !/prefix|memoryNote|MemoryNote|\.take\(/.test(sched.replace(/\/\/.*$/gm, '')), 'scheduledSendOp knows nothing of a note or a prefix');
+  ok(sched.length > 200 && !/prefix|sentFirst|MemoryNote|\.take\(/.test(sched.replace(/\/\/.*$/gm, '')), 'scheduledSendOp knows nothing of a note or a prefix');
   ok(!/noteOpen|from '\.\/memorynote'|new MemoryNote/.test(opsSrc), 'agentops builds no note: it only takes a prefix it is given');
 });
 
@@ -589,7 +590,7 @@ section('wiring', () => {
   // main: the note is taken in ONE place, the one function of the person's typed send
   eq(main.split('getFirstMessage()?.take(').length - 1, 1, 'one place takes the note');
   const sendOpBody = main.slice(main.indexOf('async function sendOp('), main.indexOf('// ---- scheduled prompts (spec 044)'));
-  ok(sendOpBody.includes('getFirstMessage()?.take(id, first.noteId)') && sendOpBody.includes('first ?'), 'it is taken inside sendOp, only when `first` is set');
+  ok(sendOpBody.includes('first ? (n) => getFirstMessage()?.take(id, first.noteId, n) : undefined'), 'it is taken inside sendOp, only when `first` is set');
   eq(main.split('sendOp(').length - 1, 1, 'sendOp is defined once and called in no other place in main.ts (the IPC dep gets it by name)');
   const callers = fs.readdirSync(path.join(ROOT, 'src', 'main'), { recursive: true } as { recursive: true }).map((f) => String(f).split(path.sep).join('/')).filter((f) => f.endsWith('.ts')).filter((f) => /\bsendOp\(/.test(fs.readFileSync(path.join(ROOT, 'src', 'main', ...f.split('/')), 'utf8')));
   eq(callers.sort(), ['ipc/agents.ts', 'main.ts'], 'only the agents:send handler calls sendOp (create, schedule, loop, Autopilot, handover and remote never do)');
