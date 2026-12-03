@@ -974,3 +974,10 @@ Request (owner Vikram, 2026-11-04, Telegram): "in the main chat, sub agent panel
 - **Tests (first):** `test:railfav` (the rules, hostile ids, caps, the page's wiring read from `app.js`), `check-005-rail-fav` (star by click and keys, Alt+Up/Down and the announcement, setting off = status order, a waiting row keeps its place, reload, 15 agents with 4 favourites at both sizes) and mutants (a patched copy of `dist/renderer`, each dies at its own label, a no-op patch is loud).
 
 **Numbers** (`npm run specs:numbers`, 2026-12-01): FR-505 and T678 new; FR-178..FR-189 and T099..T112 reused.
+
+## Changes 2026-12-03 (rail-folder focus): `check-005-rail-folder` asks for the OS focus before its keyboard steps (bug, issue #2167; T699; no FR, no app change; driver only)
+
+- **Found:** on the Windows UI shards `check-005-rail-folder` failed once at `1440x900: keyboard focus on a group head shows its folder`; the suite's retry (the driver alone) passed. The driver asks for the window's focus once, at load; later a neighbour's window on the shared desktop can take it, and `focusin`, which shows the rail's tooltip, fires only in a focused window. **Reproduced on a Mac** by blurring the window before the keyboard steps (`H.loseFocus`): the driver fails with exactly the Windows text. In the app a person presses keys in a focused window, so this is not an app defect (FR-340 is unchanged).
+- **Change:** `scripts/check-005-rail-folder.js` blurs the window before its keyboard steps (`H.forceBlur`; `RAILF_BLUR=0` turns that off) and asks for the real focus by state (`H.needFocus`), the pattern of `check-102-arcade-labels` (issue #2167). No app code changes.
+- **Mutant:** `RAILF_MUTANT=blurred` (the blur is forced and the driver does not ask) dies at `keyboard focus on a group head shows its folder`, the same label as the existing `nofocus` mutant (which removes the app's `focusin` path) and another cause.
+- `[KNOWN GAP]` Windows is not run: the fix is shown on macOS only, where the blur is honoured; on Windows a refused forced blur prints a skip line (`H.forceBlur`) and the step relies on `needFocus` alone.
