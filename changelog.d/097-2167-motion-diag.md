@@ -1,0 +1,1 @@
+- **Test-only:** the people's motion check now prints what the page held when its still-picture comparison fails, so the next failure on the Windows runner shows the cause (spec 097, issue #2167).

@@ -8,6 +8,7 @@
  *     (mutant: drop `.ro.paused .ro-mood *` in realoffice.css -> "FR-074: nothing runs while hidden" with 'sirenblink', spec 097 T295);
  *   - a pose change without its cross-fade, a desk-to-lobby move without its fade at both ends, a person drawn over the desk after coming back (FR-072, FR-073);
  *   - 40 agents: a desk scrolled out of view keeps moving, or paints (FR-181, spec 097 T030 pacing).
+ * MOTION_MUTANT=flip  issue #2167: the desk's picture is inverted once it has held for three reads: must fail "captures are equal", and the line `capture state at the miss: {placeBefore, placeNow, held, changed, worst, page, winFocused}` must be in the log.
  * MOTION_WORLD=retro: the same driver in the Retro arcade (spec 102 FR-309, FR-310; issue #1428): the page address forces the world, the loops are looked for in the whole room (the arcade's flash, caret and cue
  * loops are not in `.ro-art`), and the parts that are the Photo office's own (the typing rig, a runner on two pictures, the cross-fade of a pose, the desk-to-lobby fades, the count-change ease) are not run: the arcade swaps
  * a frame (FR-261), and its Terminal visitor swaps runA and runB in a stepped loop, a hard swap with no cross-fade (T350). What the arcade owes instead: no loop at the first draw and every loop after it (FR-309), each stepped with FR-260's own period (not the 1/12 s grid), a bob only on a working person, nothing but
@@ -298,6 +299,9 @@ module.exports = async (ctx) => {
       const c = changed(a, b);
       if (held === 0 && c >= 0.001) { a = b; continue; } /* still decoding */
       worst = Math.max(worst, c); held++;
+      if (process.env.MOTION_MUTANT === 'flip' && held === 3) await js(`(()=>{const e=document.querySelector('#stage .ro-person[data-for="'+CSS.escape(${jsLiteral(id)})+'"]');e.style.setProperty('filter','invert(1)');return 1})()`); /* the desk's picture changes at one place (issue #2167: must fail "captures are equal" and print the state) */
+      /* issue #2167: a failure says what the page held at that moment (the place string and ambient the read was keyed on, the person's classes and running animations, the host's view of the focus), so the next Windows failure shows what changed */
+      if (!(c < 0.001)) console.log(`[097-motion] ${tag}: capture state at the miss: ` + JSON.stringify({ placeBefore: at, placeNow: p, held, changed: +(c * 100).toFixed(2), worst: +(worst * 100).toFixed(2), page: await js(`(()=>{const e=document.querySelector('#stage .ro-person[data-for="'+CSS.escape(${jsLiteral(id)})+'"]');return e?{cls:String(e.className).slice(0,60),anims:e.getAnimations({subtree:true}).length,hidden:document.hidden,ambient:document.querySelector('#stage .ro').dataset.ambient}:null})()`).catch(() => null), winFocused: ctx.win.isFocused() }));
       assert.ok(c < 0.001, `${tag}: captures are equal: ${(c * 100).toFixed(2)} % of pixels changed at one place`);
     }
     assert.strictEqual(held, 7, tag + ': the desk held still long enough to compare');
