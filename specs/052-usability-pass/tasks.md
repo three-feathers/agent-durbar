@@ -512,3 +512,4 @@
 
 ## 2026-12-01: the Needs you dialog at 320 px (issue #2263)
 - [x] T674 (delta 2026-12-01 second, issue #2263) spec 052 FR-471: `src/renderer/styles.css` one `@media (max-width:480px)` block (answer buttons, session label and wait label wrap in the Needs you rows); `scripts/check-052-zoom-dialogs.js` opens the dialog at 640x700 zoom 2 (both fonts) with a list-guard entry, skips elements inside inner scrollers, and has the `ZOOM_MUTANT=needs-nowrap` mutant; pictures `docs/screenshots/052-2263-*.jpg`
+- [x] T698 Issue #2167 (2026-12-03 *Changes (settings-nav focus)*, no FR, driver only): `scripts/check-settings-nav.js` blurs the window and asks for the OS focus by state before the narrow rebuild step; mutant `NAV_MUTANT=nofocus` dies at `narrow: the focus stays on the same entry when the list is rebuilt` (default and retro entries); reproduced on macOS by `H.loseFocus`.
