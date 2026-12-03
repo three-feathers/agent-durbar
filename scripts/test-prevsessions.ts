@@ -337,6 +337,16 @@ async function main(): Promise<void> {
       t.ad.listPreviousSessions = async (cwd, ex) => (order.push('list ' + path.basename(cwd)), listing(cwd, ex));
       await restoredTitlesOp({ ...t.d, pause: async () => { order.push('pause'); await nextTask(); } }, [UUID(1), UUID(2)]);
       assert.deepStrictEqual(order, ['pause', 'list proj', 'pause', 'list proj2'], 'one folder per task: a pause before each listing');
+      // a listing that never answers (a client start with no timeout) holds back no other folder
+      const h = tRig([prev(1, 1), prev(2, 2)]);
+      h.agents.set(UUID(1), lazy(UUID(1)));
+      h.agents.set(UUID(2), lazy(UUID(2), { cwd: abs('proj2'), folders: [abs('proj2')] }));
+      const hListing = h.ad.listPreviousSessions!;
+      h.ad.listPreviousSessions = async (cwd, ex) => (path.basename(cwd) === 'proj' ? new Promise<PreviousSession[]>(() => undefined) : hListing(cwd, ex)); // only the second folder reaches the recording listing
+      void restoredTitlesOp(h.d, [UUID(1), UUID(2)]); // never resolves: its first folder hangs
+      for (let i = 0; i < 10; i++) await nextTask();
+      assert.deepStrictEqual([h.calls.map((c) => path.basename(c.cwd)), h.agents.get(UUID(2))!.title, h.pushed], [['proj2'], 'Secret prompt text 2', [`${UUID(2)}=Secret prompt text 2`]], 'a hung folder does not hold back the next: the second folder is listed and titled');
+      assert.strictEqual(h.agents.get(UUID(1))!.title, undefined);
     }
     // a failing listing changes nothing
     {
