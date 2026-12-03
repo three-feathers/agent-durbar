@@ -808,7 +808,8 @@ function await_sync(): void {
   const body = (src: string, head: string): string => {
     const at = src.indexOf(head);
     assert.ok(at >= 0, 'found ' + head);
-    return src.slice(at, at + 1800);
+    const end = src.indexOf('\nfunction ', at + 1); // the function's own text, up to the next top-level function (no fixed window: it fits whatever the line endings)
+    return src.slice(at, end < 0 ? undefined : end);
   };
   const checkWiring = (raw: string): void => {
     const src = noComments(raw);
@@ -828,7 +829,7 @@ function await_sync(): void {
     const w = n.indexOf('folderStore?.setSessionTitle(');
     assert.ok(l >= 0 && o > l && w > o, 'noteLastSession saves the title after setLastSession and addOpenSession');
   };
-  const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8').replace(/\r\n/g, '\n'); // a Windows checkout has CRLF
   checkWiring(mainSrc);
   const mutate = (from: string, to: string): string => {
     assert.strictEqual(mainSrc.split(from).length - 1, 1, 'the mutant anchor is found once: ' + from);
