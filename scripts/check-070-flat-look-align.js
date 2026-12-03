@@ -11,7 +11,7 @@
  * Fails (exit 1) at 1440x900 and 1280x800 when:
  *   - a `.select-wrap` chevron is not centred in its select, or leaves it, or sits where the flag-off look puts it plus the height difference;
  *   - a visible select in those screens is not --h-ctl high;
- *   - the flag-off look changed: its select is not 32 px high or its chevron is not 1 px above the select's centre.
+ *   - the flag-off look (flatlook=0) changed: its select is not 32 px high or its chevron is not 1 px above the select's centre.
  * Page mutants (ALIGN_MUTANT=<name>, a style added to the loaded page, so no file is patched and there is no CRLF case; each must die at its own assert text, and the
  * run fails loudly when the mutant changed nothing):
  *   chevtop   `.select-wrap::after{top:12px}` back (the 32 px value)     -> "the chevron is centred in its select"
@@ -51,9 +51,9 @@ module.exports = async (ctx) => {
   };
   for (const [w, h] of SIZES) {
     // the flag-off look: the offset the chevron has in the 32 px control
-    await H.load({ w, h });
+    await H.load({ w, h, query: { flatlook: '0' } });
     const off = await read();
-    assert.strictEqual(off.flag, false, 'off by default: no data-flat-look');
+    assert.strictEqual(off.flag, false, 'flatlook=0: no data-flat-look');
     assert.ok(off.chev.length >= 1, `the flag-off top bar has its folder select (${off.chev.length})`);
     const offOff = off.chev.map((c) => +(c.chevCy - c.selCy).toFixed(2));
     for (const [i, c] of off.chev.entries()) {
