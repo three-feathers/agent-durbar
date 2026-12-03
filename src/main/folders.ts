@@ -660,6 +660,7 @@ export class FolderStore {
     if (!cur || !next) return false;
     if (cur.lastSession?.id === next.id && cur.lastSession?.adapterId === next.adapterId) return true;
     cur.lastSession = next;
+    this.pruneTitles(cur);
     this.save();
     return true;
   }
@@ -669,13 +670,14 @@ export class FolderStore {
     const cur = this.get(workspace);
     if (!cur || cur.lastSession?.id !== id) return;
     cur.lastSession = undefined;
-    this.dropTitle(cur, id);
+    this.pruneTitles(cur);
     this.save();
   }
 
-  /** Spec 059 FR-180: forgets a session's saved title (no write; the caller saves). */
-  private dropTitle(cur: SavedFolder, id: string): void {
-    const t = cur.sessionTitles?.filter((x) => x.id !== id);
+  /** Spec 059 FR-180: keeps only the titles of sessions `sessionsToRestore` still brings back (no write; the caller saves). */
+  private pruneTitles(cur: SavedFolder): void {
+    const keep = new Set(sessionsToRestore(cur).map((x) => x.id));
+    const t = cur.sessionTitles?.filter((x) => keep.has(x.id));
     if (t && t.length !== cur.sessionTitles?.length) cur.sessionTitles = t.length ? t : undefined;
   }
 
@@ -714,6 +716,7 @@ export class FolderStore {
       out.splice(drop < 0 ? 0 : drop, 1);
     }
     cur.openSessions = out;
+    this.pruneTitles(cur);
     this.save();
     return true;
   }
@@ -726,9 +729,9 @@ export class FolderStore {
     const out = list.filter((x) => x.id !== id);
     const wasLast = cur.lastSession?.id === id;
     if (out.length === list.length && !wasLast) return;
-    this.dropTitle(cur, id); // spec 059 FR-180
     cur.openSessions = out.length ? out : undefined;
     if (wasLast) cur.lastSession = undefined;
+    this.pruneTitles(cur); // spec 059 FR-180
     this.save();
   }
 

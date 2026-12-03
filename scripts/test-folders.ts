@@ -761,10 +761,38 @@ function await_sync(): void {
     back = new FolderStore(f9);
     back.load();
     assert.strictEqual(back.sessionTitleOf(abs('m'), 's1'), 'Fix login flow');
-    st.clearLastSession(abs('m'), 's1');
+    st.clearLastSession(abs('m'), 's1'); // s1 is still an open session: restorable, so it keeps its title
+    assert.strictEqual(st.sessionTitleOf(abs('m'), 's1'), 'Fix login flow');
+    st.removeOpenSession(abs('m'), 's1');
     assert.ok(!('sessionTitles' in new FolderStore(f9).load()[0]), 'an empty list is not written');
   } finally {
     fs.rmSync(d9, { recursive: true, force: true });
+  }
+  // a session that stops being restorable drops its title (eviction past 6, last session replaced)
+  const dA = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-folders9b-'));
+  try {
+    const st = new FolderStore(path.join(dA, 'f.json'));
+    st.upsert({ workspace: abs('m'), permMode: 'read-only' });
+    for (let i = 1; i <= 6; i++) {
+      st.addOpenSession(abs('m'), 's' + i, undefined);
+      assert.ok(st.setSessionTitle(abs('m'), 's' + i, 'T' + i));
+    }
+    st.addOpenSession(abs('m'), 's7', undefined); // evicts s1
+    assert.strictEqual(st.sessionTitleOf(abs('m'), 's1'), undefined, 'an evicted session drops its title');
+    assert.strictEqual(st.sessionTitleOf(abs('m'), 's2'), 'T2', 'a still-restorable session keeps its title');
+    assert.strictEqual(new FolderStore(path.join(dA, 'f.json')).load()[0].sessionTitles?.some((x) => x.id === 's1'), false, 'and the file agrees');
+    // a last session that is not open: replacing it drops its title
+    st.setLastSession(abs('m'), 'L1', undefined);
+    assert.ok(st.setSessionTitle(abs('m'), 'L1', 'Last one'));
+    st.setLastSession(abs('m'), 'L2', undefined);
+    assert.strictEqual(st.sessionTitleOf(abs('m'), 'L1'), undefined, 'a replaced last session drops its title');
+    assert.strictEqual(st.sessionTitleOf(abs('m'), 's3'), 'T3');
+    // a replaced last session that is still open keeps its title
+    st.setLastSession(abs('m'), 's4', undefined);
+    st.setLastSession(abs('m'), 'L2', undefined);
+    assert.strictEqual(st.sessionTitleOf(abs('m'), 's4'), 'T4', 'still open: keeps its title');
+  } finally {
+    fs.rmSync(dA, { recursive: true, force: true });
   }
   // old files without titles load; bad values are ignored; the list is capped
   const old = parseSavedFolders(JSON.stringify({ folders: [{ workspace: abs('a') }, { workspace: abs('b'), sessionTitles: 5 }, { workspace: abs('c'), sessionTitles: [null, 'x', { id: 'bad id', title: 't' }, { id: 's1', title: 7 }, { id: 's2', title: '' }, { id: 's3', title: 'ok' }] }] }));
