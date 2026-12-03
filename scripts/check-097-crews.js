@@ -26,6 +26,7 @@
  *   CREWS_MUTANT=missing|abortmissing|abort: a request of a file that is not in the pack (completes with an error) / one that is cancelled at once (no such file) / one that is
  *   cancelled at once (a file in the pack). `missing` and `abortmissing` must fail; `abort` must pass (the tolerated case).
  *   CREWS_MUTANT=failed (issue #1459): the log gets net::ERR_FAILED for a file that is on disk and in the scene; it must fail at "requested Real office files that did not load with status 200".
+ *   CREWS_MUTANT=minefull|minereq (spec 097 FR-379, issue #1605, T703: the stored value `mine` draws the world's default set and requests no made frame): the room claims a set `mine` / the log holds a made frame's request; each must fail at its own text ("the room draws the <default> people" / "no made frame was requested").
  *   CREWS_MUTANT=latevisit|latevisit-nowait (issue #1459): once the scene is quiet, three agents at their desks start a terminal, a web and a library call (each a visit 600 ms later, which
  *   swaps the lobby's visitor pose frames). `latevisit` passes (quiet() first waits for the visits to settle, the condition H.load's settle uses); `latevisit-nowait` skips that wait and must fail
  *   at "the scene changed between the quiet point and the read". ERR_FAILED is not tolerated; a `bad` entry prints its request's times and type.
@@ -121,6 +122,41 @@ module.exports = async (ctx) => {
     return note;
   };
 
+  /* spec 097 FR-379 (issue #1605, T703): a person the user made ("My characters", the stored value `mine`) is a `heads` value in every Real office world: the room draws the world's default
+     set (Office people, Retro pixel, Prehistoric), no made frame is ever drawn or requested in a scene (FR-335: one set only), and Settings says nothing about it. `mine` is not offered in
+     Settings yet (spec 096 T044), so it is given as a saved choice (`characters=mine`, as the cases above give theirs). CREWS_MUTANT=minefull: the room claims a set of its own (`mine`)
+     (page patch after the load) and must fail at "the room draws the <default> people"; CREWS_MUTANT=minereq: the log gets a request of a made frame (a file under the user's data) and must
+     fail at "no made frame was requested". */
+  for (const [world, defSet] of WORLDS) for (const [w, h] of SIZES) {
+    const tag = `${world}: mine ${w}x${h}`;
+    /* a first load of the session starts with pictures every world preloads (the Photo office's helper kids): the page is loaded once to warm that, then its log is cleared and it is loaded again, as the cases below do */
+    await H.load({ w, h, query: { ...q(false, world, 'mine'), characters: 'mine' }, ready: REAL, settle: false });
+    await ses.clearCache();
+    reqs.clear(); T0 = Date.now();
+    await H.load({ w, h, query: { ...q(false, world, 'mine'), characters: 'mine' }, ready: REAL, settle: false });
+    await must(`window.THEME.characters()==='theme'`, `${tag}: a stored mine with no made person draws the theme's own choice (app.js: THEME.characters() is what is drawn)`);
+    await must(`document.querySelector('#stage .ro .ro-plate')&&document.querySelector('#stage .ro').dataset.set===${jsLiteral(defSet)}`, `${tag}: the room draws the ${defSet} people`);
+    await must(PICS, `${tag}: the pictures loaded (complete and naturalWidth > 0)`);
+    if (MUTANT === 'minereq') reqs.set(-2, { url: 'file:///userdata/characters/mine/real-office-front-v1/p01-typeA.webp', raw: 'file:///userdata/characters/mine/real-office-front-v1/p01-typeA.webp', status: 200, error: '', t0: 0, t1: 1, type: 'image' });
+    const at = await quiet(tag);
+    await H.shot(path.join(OUT, `097-crews-${world === 'photo' ? '' : world + '-'}mine-${w}x${h}.png`), { prep: 'calm' });
+    const log = [...reqs.values()], urls = log.map((e) => e.url); /* taken before Settings opens: its Characters list preloads every crew's pictures (charPreview in app.js), which are not the scene's requests */
+    const r = await js(`(()=>({set:(${jsLiteral(MUTANT === 'minefull')}?document.querySelector('#stage .ro').setAttribute('data-set','mine'):0,document.querySelector('#stage .ro').dataset.set),world:document.querySelector('#stage .ro').dataset.world||'',n:[...document.querySelectorAll('#stage .ro-person,#stage .ro-visitor')].filter(i=>i.tagName==='IMG').length,shown:[...new Set([...document.querySelectorAll('#stage .ro img')].map(i=>decodeURIComponent(i.currentSrc||i.src)))],unloaded:[...document.querySelectorAll('#stage .ro img')].filter(i=>!(i.complete&&i.naturalWidth>0)).length,scroll:window.__durbarSimUi.realLayout().scroll}))()`);
+    assert.strictEqual(r.set, defSet, `${tag}: the room draws the ${defSet} people, not ${r.set} (a made person is a heads value: the world's default set, FR-379)`);
+    const packs = [...new Set(urls.map((n) => /realoffice\/(worlds|sets)\/([a-z0-9-]+)\//.exec(n)).filter(Boolean).map((m) => m[1] + '/' + m[2]))].sort();
+    assert.deepStrictEqual(packs, [`sets/${defSet}`, `worlds/${world}`].sort(), `${tag}: packs requested: ${packs.join(' ')} (outside the scene's own: ${urls.filter((n) => /realoffice\/(worlds|sets)\//.test(n) && !n.includes(`realoffice/sets/${defSet}/`) && !n.includes(`realoffice/worlds/${world}/`)).slice(0, 4).map((n) => n.replace(/^.*realoffice\//, '')).join(' ')})`);
+    assert.deepStrictEqual(urls.filter((n) => /\/mine\/|real-office-front|blob:|characters\/mine|crew\/art\//.test(n)), [], `${tag}: no made frame was requested`);
+    assert.deepStrictEqual(r.shown.filter((u) => !u.includes(`sets/${defSet}/`) && /\/sets\//.test(u)), [], `${tag}: no picture on screen is from another set`);
+    assert.strictEqual(r.unloaded, 0, `${tag}: every picture of the scene loaded`);
+    assert.ok(r.n >= 12, `${tag}: ${r.n} people drawn at 15 agents`);
+    assert.ok(!r.scroll, `${tag}: the office scrolls`);
+    await js(`window.DurbarScreens.openSettings()`);
+    await must(`!!document.getElementById('dsR')`, `${tag}: Settings is open`);
+    const note = await js(`(document.getElementById('dsR')||{}).textContent`);
+    await js(`document.getElementById('scrClose').click()`);
+    assert.strictEqual(note, '', `${tag}: Settings has no line for a made person (FR-379: nothing to say, the default set is drawn): ${JSON.stringify(note)}`);
+    console.log(`[crews] ${tag}: set ${r.set}, ${r.n} people, packs ${packs.join(' ')}, no made frame`);
+  }
   for (const [world, defSet, defName] of WORLDS) for (const [w, h] of SIZES) for (const [value, gate, set0, line0] of CASES) {
     if (gate && world !== 'photo') continue; /* the gate case is the Photo office with the cave flag; the other worlds open their own flag */
     const set = set0 || defSet, line = line0.replace('{def}', defName);
