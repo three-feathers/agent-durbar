@@ -263,6 +263,7 @@ const api: DurbarApi = {
   onEvent: (cb) => sub('agent:event', cb),
   onAgentAdded: (cb) => sub('agent:added', cb),
   onAgentRenamed: (cb) => sub('agents:renamed', cb),
+  onAgentTitle: (cb) => sub('agents:title', cb), // spec 059 FR-180
   // spec 052 FR-083, FR-085: the Mac app menu's Settings… item, full screen (the top bar's traffic-light room) and the platform
   onMenuSettings: (cb) => sub<null>('menu:settings', () => cb()),
   // spec 052 FR-164: File > Add Folder… / Add VS Code Workspace…; spec 093 FR-001a: File > New Folder… ('new'); only the known words pass

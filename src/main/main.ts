@@ -30,6 +30,7 @@ import { register as registerModelIpc } from './ipc/model';
 import { onAutoTierFailed } from './ipc/model';
 import { register as registerPreviousIpc } from './ipc/previous';
 import { vsUserDirsOf } from './ipc/previous';
+import { restoredTitlesOp } from './restoredtitles';
 import { register as registerConvSearchIpc } from './ipc/convsearch';
 import { buildScope } from './convscope';
 import { createReadGate, rendererScript } from './convsearch';
@@ -624,6 +625,7 @@ function restoreFolders(): void {
   if (!folderStore) return;
   const saved = folderStore.load();
   dropOrphansAfterLoad(folderStore.lastLoad, rulesStore); // spec 114 T003: only when the floors were really read (a failed read knows the ground floor only)
+  const restored: string[] = [];
   for (const { folder: f, adapterId } of restorable(saved, (i) => registry.has(i), (m) => console.warn(redact(m)))) {
     try {
       if (!fs.existsSync(f.workspace)) continue; // e.g. an unplugged drive: stays saved, just not shown
@@ -644,12 +646,16 @@ function restoreFolders(): void {
         router.bind(info.id, kind);
         agents.set(info.id, info);
         applyStoredAlias(info); // spec 059 FR-014
+        if (ls) restored.push(info.id);
       }
     } catch {
       /* folder gone or not a folder any more */
     }
   }
+  titlesAfterLoad.push(...restored); // spec 059 FR-180: titled once the window has loaded (createWindow)
 }
+/** Spec 059 FR-180: restored desks whose title is read from the agent app's own listing after the first window load; nothing is saved. */
+const titlesAfterLoad: string[] = [];
 /** The VS Code chat files each agent's list last showed (ipc/previous.ts fills it; the handlers that remove an agent or a folder drop their entry). */
 const vsChatRefs = new Map<string, Map<string, ChatFileRef>>();
 
@@ -1222,6 +1228,8 @@ function createWindow(): void {
     w.on('unmaximize', () => noteWindowZoom(Date.now()));
   }
   win.webContents.on('did-finish-load', () => agentState.clearPaused()); // a fresh page starts with nobody paused (Paused is window-only, spec 041 T014)
+  // spec 059 FR-180: the restored desks' titles from the agent app's own listing, after the office is shown (once: the list is emptied), one folder per task
+  win.webContents.once('did-finish-load', () => { const ids = titlesAfterLoad.splice(0); if (ids.length) void restoredTitlesOp({ agents, resumeIdFor, router, held: (id) => !!updateBlocks(id, false), push: (a) => toRenderer('agents:title', { id: a.id, title: a.title }) }, ids).catch(() => undefined); });
   // spec 081 FR-003, plan D6: the start check for agent-app updates runs once, after the office is shown and detection has finished (never on the simulator)
   // review on #721: a reload (or a crash) of the window drops any open-sessions dialog, so a lock waiting for its answer is released
   win.webContents.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) harnessIpc.releaseAsking(); });

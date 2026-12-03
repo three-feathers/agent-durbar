@@ -92,6 +92,7 @@ export const CLAUDE_CAPABILITIES: AdapterCapabilities = Object.freeze({
   capUnit: 'usd',
   helpers: true,
   history: true, // FR-125/FR-126: read-only from Claude's own session files
+  listAtStart: true, // spec 059 FR-180: the listing reads Claude's own session files, no CLI is started
   mcpStatus: true,
   mcpToggle: true, // FR-133: mcp_toggle + mcp_status
   mcpStart: 'next-message', // spec 058 FR-010: the CLI (and its servers) is launched with the next message

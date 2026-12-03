@@ -11078,6 +11078,7 @@ if(bridge){
   if(bridge.onConvSearch)bridge.onConvSearch(onConvSearchEvent); /* spec 095 */
   csWire();
   if(bridge.onAgentRenamed)bridge.onAgentRenamed(onAgentRenamed);
+  if(bridge.onAgentTitle)bridge.onAgentTitle(e=>{const a=liveById(e&&e.id);if(a)applyTitle(a,e.title);}); /* spec 059 FR-180: a restored desk's title from the app's listing; not an event, so no last activity */
   /* spec 061: a folder's own agent setup is shown when its agent joins the office (once per folder in this run) */
   if(window.DurbarFolderSetup){window.DurbarFolderSetup.init({bridge,esc,toast:(t,ms)=>toast(esc(t),ms),onRules:map=>{for(const id of Object.keys(map)){const a=liveById(id);if(!a||!a.info)continue;a.info.folderRules=map[id]||undefined;const c=$('modeChip'),sel=ui.selected&&liveRoot(byId(ui.selected)||a);if(c&&sel&&sel.id===a.id)setModeChip(c,a);}}});}
   bridge.listAgents().then(l=>{l.forEach(addLiveAgent);agentsListed=true;renderFilter();if(bridge.floorsState)bridge.floorsState().then(applyFloors).catch(()=>{});renderRestoreStrip();
