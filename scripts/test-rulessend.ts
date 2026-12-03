@@ -41,8 +41,9 @@ const MUTANTS: Record<string, Mut> = {
   releaseNotTombstoned: { kind: 'js', mod: 'main/firstmessage', from: 'this.tomb(id); }, // a preview replaced while the send ran', to: 'void 0; }, // a preview replaced while the send ran', section: 'inflight' },
   refusalDropsAttachments: { kind: 'src', file: 'src/renderer/app.js', from: '&&atts&&atts.length&&!attached.length){attached=atts.slice();renderAttached();}', to: '&&false){attached=atts.slice();renderAttached();}', section: 'window' },
   inFlightMarksReady: { kind: 'src', file: 'src/renderer/app.js', from: ",'Not sent',atts,r.refused==='inFlight');", to: ",'Not sent',atts,false);", section: 'window' },
+  refusalNotAnnounced: { kind: 'src', file: 'src/renderer/app.js', from: "noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),", to: "void (addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.'))),void (", section: 'window' },
   refusalShownAsFailed: { kind: 'src', file: 'src/renderer/app.js', from: "if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){", to: "if(false){", section: 'window' },
-  refusalSkipsPreview: { kind: 'src', file: 'src/renderer/app.js', from: "esc((r.error&&safeMask(r.error))||'Not sent.')); refreshMemNote(a);return;}", to: "esc((r.error&&safeMask(r.error))||'Not sent.'));return;}", section: 'window' },
+  refusalSkipsPreview: { kind: 'src', file: 'src/renderer/app.js', from: "(r.error&&safeMask(r.error))||'Not sent.'); refreshMemNote(a);return;}", to: "(r.error&&safeMask(r.error))||'Not sent.');return;}", section: 'window' },
   inFlightMarksIdle: { kind: 'src', file: 'src/main/ipc/agents.ts', from: "if (r.refused === 'inFlight') { /* the first message is still being sent: its state stands */ } else if (r.refused)", to: 'if (r.refused)', section: 'wiring' },
   refusalMarkedFailed: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'if (r.refused) agentState.noteNotSent(id); else', to: 'if (false) agentState.noteNotSent(id); else', section: 'wiring' },
   mainRefusalUnmarked: { kind: 'src', file: 'src/main/main.ts', from: 'error: refused.error, refused: refused.refused, ', to: 'error: refused.error, ', section: 'wiring' },
@@ -67,6 +68,7 @@ const EXPECT: Record<string, string> = {
   releaseNotTombstoned: 'a send that gave its claim back after its preview was replaced leaves a dropped id: refused',
   refusalDropsAttachments: 'the refusal puts the files back in the composer when it is empty and on the same agent (also the MCP not-sent path)',
   inFlightMarksReady: 'an inFlight refusal leaves the turn of the message being sent as it is: no Ready',
+  refusalNotAnnounced: 'the refusal note is brought into view and read out through the live region',
   refusalShownAsFailed: 'the window shows a refusal as a plain not-sent note, never as Send failed',
   refusalSkipsPreview: 'the window refreshes the preview after a refusal',
   inFlightMarksIdle: 'an inFlight refusal leaves main\'s agent state as the running send left it',
@@ -408,6 +410,9 @@ section('window', () => {
   ok(nfx.includes('if(!keepState)closeTurn(a)') && nfx.includes("if(!keepState)setState(a,'idle'"), 'keepState skips closeTurn and setState');
   ok(nfx.includes('&&atts&&atts.length&&!attached.length){attached=atts.slice();renderAttached();}'), 'the refusal puts the files back in the composer when it is empty and on the same agent (also the MCP not-sent path)');
   ok(app.includes('mcpNotSent(a,chat,text,fromComposer,undefined,atts);'), 'the MCP not-sent path gets the same restore');
+  ok(branch.includes("noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),(r.error&&safeMask(r.error))||'Not sent.');"), 'the refusal note is brought into view and read out through the live region');
+  ok(app.includes("function noteSeen(n,text){if(n&&typeof n.scrollIntoView==='function')n.scrollIntoView({block:'nearest'});announce(text,1);}"), 'noteSeen scrolls without smooth behaviour and uses the existing announce helper (the one #srAnnounce region)');
+  ok(app.includes("modeRefusalAction(a,n,r.error);noteSeen(n,'Send failed: '"), 'the Send failed note is seen and heard the same way');
   ok(i < app.indexOf("if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '"), 'the refusal branch comes before the Send failed path');
   const nf = app.slice(app.indexOf('function mcpNotSent('), app.indexOf('function chipRepaint('));
   ok(nf.includes('!input.value.trim()') && nf.includes('liveRoot(byId(ui.selected)||a)===a'), 'the text goes back only into an empty composer of the same agent');
