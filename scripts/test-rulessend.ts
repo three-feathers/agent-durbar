@@ -304,7 +304,7 @@ section('wiring', () => {
   ok(sendOpBody.indexOf('if (refused)') < sendOpBody.indexOf('pickedFiles.delete'), 'a refused send leaves the files picked');
   // `memoryNote` is gone from the answer: `sentFirst` in main, the API, the simulator and the window
   for (const f of ['src/main/main.ts', 'src/main/ipc/types.ts', 'src/shared/api.ts', 'src/renderer/sim.ts', 'src/renderer/app.js', 'src/main/agentops.ts']) ok(!/memoryNote|sendWithMemoryNote/.test(source(f)), f + ' has no memoryNote (one rule in, one out)');
-  ok(source('src/shared/api.ts').includes('sentFirst?: { parts: string[]; text: string }; rulesChanged?: true }>;'), 'the API answer is sentFirst and rulesChanged');
+  ok(source('src/shared/api.ts').includes('sentFirst?: { parts: string[]; text: string }; rulesChanged?: true; refused?: \'rulesChanged\' | \'tooLong\' }>;'), 'the API answer is sentFirst and rulesChanged');
   ok(source('src/renderer/sim.ts').includes("sentFirst: { parts: ['memory'], text: note }"), 'the simulator answers sentFirst');
   ok(source('src/renderer/app.js').includes('r.sentFirst.text'), 'the window shows the line from sentFirst');
 });
