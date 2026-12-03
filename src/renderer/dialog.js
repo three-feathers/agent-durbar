@@ -1,6 +1,6 @@
 /* Small confirmation dialog (spec 003 FR-033, spec 018). Plain script: in the page it defines window.DurbarDialog;
    in Node (tests) `require` gives the same factory. DurbarDialog(document) returns askDialog(opts).
-   askDialog({title,body,lines:[text],input:{label,placeholder,max,value,focus,select,error,submitOnEnter,check,multiline},buttons:[{label,value,cls}],check:{label,checked},returnFocus}) resolves {value,checked,text[,picked]} for a
+   askDialog({title,body,bodyPath:{text,label},lines:[text],input:{label,placeholder,max,value,focus,select,error,submitOnEnter,check,multiline},buttons:[{label,value,cls}],check:{label,checked},returnFocus}) resolves {value,checked,text[,picked]} for a
    button (`text` = the optional input's value, `lines` = a short list under the body; `size` 'm' or 'l' picks the wider dialog widths, default S (spec 052 FR-167); all set with textContent, never HTML), or null when dismissed (Cancel button with value null, Escape, click on the backdrop).
    Spec 099: `custom` {node, value(), valid(), onChange}: a form of its own above the buttons; the primary button follows `valid`; the result carries `custom`: its value. `custom.dismiss()` (spec 111 T009) runs before Escape, the backdrop or a Cancel button closes it: false keeps it open. `custom.confirm(value)` runs before a confirming button closes the dialog: false or a promise of false keeps it open.
    Spec 064: `input.multiline` (a textarea), `picks:[{label,note,value,checked,disabled}]` (a checkbox list, result `picked`: the chosen values),
@@ -14,6 +14,13 @@
 /* Spec 081 FR-013: the words of the "End all sessions?" dialog, shared with the update dialog (Settings > Agent apps) so both say the same. */
 function endAllBody(n,busyN){
   return (n===1?'1 session ends':n+' sessions end')+' and frees '+(n===1?'its place':'their places')+(busyN?' ('+busyN+' still working: '+(busyN===1?'its reply stops':'their replies stop')+')':'')+'. The chats stay; send a message to pick up where you left off.';
+}
+/* Spec 114 FR-031: the one "Discard changes?" question of the editors (member editor, rules editor): Cancel keeps editing (the focus starts there, the other button is
+   danger), Discard drops the draft. `ask` is the page's askDialog; resolves true when the person chose Discard. */
+async function askDiscard(ask,words,opener){
+  const ans=await ask({title:'Discard changes?',body:words,
+    buttons:[{label:'Cancel',value:null},{label:'Discard',value:'discard',cls:'primary danger'}],returnFocus:opener});
+  return !!(ans&&ans.value==='discard');
 }
 /* Spec 052 FR-237 (owner bug report 2026-11-03): a press that starts in a text field and ends outside its popup (a drag that selects
    the text and overshoots, a triple-click that moves) must not close the popup. The browser sends that click to the nearest element that
@@ -55,6 +62,7 @@ const DURBAR_PRESS=(function(){
 })();
 (function(root,factory){
   factory.endAllBody=endAllBody;
+  factory.askDiscard=askDiscard;
   Object.assign(factory,DURBAR_PRESS);
   if(typeof module==='object'&&module.exports) module.exports=factory;
   else root.DurbarDialog=factory;
@@ -62,7 +70,7 @@ const DURBAR_PRESS=(function(){
   'use strict';
   const focusIn=(el,o)=>{if(typeof window!=='undefined'&&window.DurbarScroll)window.DurbarScroll.focus(el,o);else if(el&&typeof el.focus==='function')el.focus({preventScroll:true});}; /* spec 052 FR-176: focus never scrolls the page (innerscroll.js, looked up at call time: this file may load first, or run in Node tests) */
   const FOCUSABLE='button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])';
-  return function askDialog({title,body,lines,input,buttons,check,picks,need,returnFocus,size,custom,overlayClass,role,label,auto}){
+  return function askDialog({title,body,bodyPath,lines,input,buttons,check,picks,need,returnFocus,size,custom,overlayClass,role,label,auto}){
     return new Promise(resolve=>{
       const old=doc.getElementById('modeDlg');if(old)old.remove();
       const opener=returnFocus||(doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null);
@@ -73,6 +81,8 @@ const DURBAR_PRESS=(function(){
       if(overlayClass)String(overlayClass).split(/\s+/).filter(Boolean).forEach(c=>d.classList.add(c));
       if(role==='dialog'){const b=d.querySelector('.dlg');b.setAttribute('role','dialog');b.removeAttribute('aria-describedby');if(label){b.removeAttribute('aria-labelledby');b.setAttribute('aria-label',String(label));}}
       d.querySelector('#mdT').textContent=title;d.querySelector('#mdB').textContent=body;
+      /* spec 116 T618: `bodyPath:{text,label}` shows a folder path as the body, read by `label` ("home folder > notes") instead of "tilde slash"; text and label set with textContent and setAttribute, never HTML; without it nothing changes */
+      if(bodyPath&&typeof bodyPath==='object'){const sp=doc.createElement('span');sp.setAttribute('role','img');sp.setAttribute('aria-label',String(bodyPath.label==null?'':bodyPath.label));sp.textContent=String(bodyPath.text==null?'':bodyPath.text);const mb=d.querySelector('#mdB');mb.textContent='';mb.appendChild(sp);}
       if(lines&&lines.length)lines.forEach(t=>{const li=doc.createElement('li');li.textContent=t;d.querySelector('#mdL').appendChild(li);});
       if(input){d.querySelector('.dinput span').textContent=input.label||'';if(input.hint){d.querySelector('#mdH').textContent=input.hint;d.querySelector('#mdIn').setAttribute('aria-describedby','mdH');}const inp=d.querySelector('#mdIn');inp.placeholder=input.placeholder||'';inp.maxLength=input.max||200;inp.value=input.value||'';}
       if(check){d.querySelector('.chk span').textContent=check.label;d.querySelector('#mdChk').checked=!!check.checked;}

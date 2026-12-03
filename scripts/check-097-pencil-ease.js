@@ -19,11 +19,21 @@
  *     latemedia  reduce at the page's load, no-preference after (the old order): the office is drawn still for good; fails "the plates ease in the lounge move (0 of N easing ...)" with the numbers
  *     oldfocus   the focus listener as it was (the cancelled hold stays the current one): a pencil focused while hidden fades in from 0 at the end of the ease:
  *                "a pencil focused while hidden stays at opacity 1 through the end of its plate's ease"
+
+ *     freshease  a pencil made while its plate eases is not held (`const mv = plEase || (fresh ? easeOf(pl) : null)` -> `plEase || null`, a patched copy of dist; the run fails loudly if the text did not change):
+ *                "a pencil made while its plate eases is held at opacity 0 until the ease ends"
+ *     skipall    the 3-frame rule skipped as if no plate that eases were in view: fails "with every plate in view and on the screen, some plate that eases is in view, so the 3-frame rule has a plate to catch" at the first size
+ *     firstonly  the hold of a pencil made while two plate eases overlap is the first ease only (`hideWhile(rb, [mv], null)`): dies in the two-ease and three-ease cases at the same text
+ *     onekey     the fade-in after a hold is the one-keyframe form `[{ opacity: 0 }]` (it fades the pencil from fully visible DOWN to 0, then pops back: issue #2193): dies in every made-pencil case at "a pencil fades in after its hold, never out"
+ *     norecheck  the hold does not look at the plate again after the eases it started with end: dies in the three-ease case (a third ease, begun meanwhile) at the same text
+ *     nofill     the hold without `fill` (the code before the fix of run 46839042043): dies in every made-pencil case at "a pencil's hold covers the frames before it starts"
+ *     remake     every draw of the ease cancels the pencil's live hold and makes a new one (the code before issue #1627's fix: `if (e._hide && e._hold === e._hide && ...) return;` -> `if (false) return;`): dies in the two-ease cases at "a pencil's live hold is kept when a second ease begins"
  *     pin        the pointer back on a working plate after parking (it did not leave): fails "the hover card closed after the pointer left"; with PENCIL_EASE_SCREEN smaller than the
  *                window it is the labelled "skipped: the pointer-dependent checks ... need the window inside the screen" instead
  *     hover      the pointer left on a working plate before the end frame: "no hover card is open over the plates in the end frame"
+ *   PENCIL_EASE_THROTTLE=<n>         the page's main thread n times slower (CDP CPU throttling), to look for a slow runner's failure on a fast machine
  *   PENCIL_EASE_SIZE=1280x800        only that size
- *   PENCIL_EASE_WORLDS=photo,arcade  only those worlds (photo, cave, arcade)
+ *   PENCIL_EASE_WORLDS=photo,arcade  only those worlds (photo, cave, arcade, arcade1: the arcade with one room, `simrooms=1`; the suite's second entry runs cave and arcade1)
  *   PENCIL_EASE_SLOW_CAPTURE=<ms>    a pause after each mid-move capture, as a slow (software) compositor: the 3-frame assert is then skipped, printed
  *   PENCIL_EASE_CAPTURE_DELAY=<ms>   each capture is requested on time and answered that late: the 3-frame rule is skipped, printed, never failed (`late` is a request made late)
  *   PENCIL_EASE_BLUR=<px>            box-blur every capture first (device px), as a resampling compositor would: the check must still pass and still fail nohide
@@ -53,6 +63,7 @@
  *     hides any pencil. Measured: thinking eases no plate; waiting and working again reorder the room (3 plates move 228..456 px), so those hide.
  */
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const assert = require('assert');
 const { helpers, jsLiteral, STILL_STAGE } = require('./driver-helpers');
@@ -63,7 +74,7 @@ const PLAIN = process.env.PENCIL_EASE_PLAIN === '1';
 const OUT = process.env.SHOTS_OUT || '';
 const SIZE_ENV = /^(\d+)x(\d+)$/.exec(process.env.PENCIL_EASE_SIZE || '');
 const SIZES = SIZE_ENV ? [[Number(SIZE_ENV[1]), Number(SIZE_ENV[2])]] : [[1440, 900], [1280, 800]]; /* PENCIL_EASE_SIZE=<W>x<H>: only that window size, any size (a mutant is otherwise caught at the first size) */
-const ALL = { photo: {}, cave: { worldflags: 'cave', world: 'cave' }, arcade: { worldflags: 'retro', world: 'retro' } };
+const ALL = { photo: {}, cave: { worldflags: 'cave', world: 'cave' }, arcade: { worldflags: 'retro', world: 'retro' }, arcade1: { worldflags: 'retro', world: 'retro', simrooms: '1' } };
 const WORLDS = (process.env.PENCIL_EASE_WORLDS || 'photo,arcade').split(',').filter((w) => ALL[w]);
 const SPAN = 320; /* ms of frames after the move starts: the ease is 280..520 ms, the displacement was seen in its first ~200..300 ms */
 const SLOW_CAP = Number(process.env.PENCIL_EASE_SLOW_CAPTURE || 0); /* a pause after each capture (ms): stands in for a slow compositor, to show the skip below */
@@ -129,6 +140,14 @@ function marks(img, vw) {
   }
   return out;
 }
+/** The painted pixel at the centre of a box (CSS px, `s` device px per CSS px), as the driver reads it: "rgb(r,g,b)", or "off the capture" (issue #1627: a plate whose marks are painted off their colour shows the number in the CI log). */
+function centreOf(img, box, s) {
+  if (!box) return 'no box';
+  const { iw, ih, b } = bitmapOf(img), x = Math.round((box.x + box.w / 2) * s), y = Math.round((box.y + box.h / 2) * s);
+  if (x < 0 || y < 0 || x >= iw || y >= ih) return 'off the capture';
+  const j = (y * iw + x) * 4;
+  return `rgb(${b[j + 2]},${b[j + 1]},${b[j]}) at ${x},${y}`;
+}
 /** For a plate the end frame lacks: per part, the closest colour to its mark inside the plate's box (device px), as max channel distance. */
 function nearest(img, box, s, i) {
   const { iw, ih, b } = bitmapOf(img), out = {};
@@ -147,6 +166,26 @@ const overlap = (a, c) => Math.min(a.r, c.r) - Math.max(a.x, c.x) > 1 && Math.mi
 const rd = (o) => o && [o.x, o.y, o.r, o.b].map((n) => Math.round(n));
 
 module.exports = async (ctx) => {
+  let INDEX;
+  /* a patched copy of dist, each mutant of realoffice.js with a loud guard first (a CRLF checkout, or a moved line, must not leave a mutant a no-op) */
+  const PATCH = {
+    freshease: ['const mv = plEase || (fresh ? easeOf(pl) : null);', 'const mv = plEase || null;'],
+    onekey: ['const f = e.animate([{ opacity: 0 }, {}], { duration: REN_IN', 'const f = e.animate([{ opacity: 0 }], { duration: REN_IN'],
+    firstonly: ['hideWhile(rb, [mv, ...easesOf(pl)], pl);', 'hideWhile(rb, [mv], null);'],
+    norecheck: ['const more = round < HOLD_ROUNDS && plate ? easesOf(plate) : [];', 'const more = [];'],
+    nofill: ["{ duration: Infinity, fill: 'both' });", '{ duration: Infinity });'],
+    remake: ["if (e._hide && e._hold === e._hide && e._hide.playState === 'running') return;", 'if (false) return;'],
+  };
+  if (PATCH[MUTANT]) {
+    const copy = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-pe-'));
+    fs.cpSync(path.join(__dirname, '..', 'dist'), copy, { recursive: true });
+    const f = path.join(copy, 'renderer', 'realoffice.js'); const src = fs.readFileSync(f, 'utf8').replace(/\r\n/g, '\n');
+    const [from, to] = PATCH[MUTANT];
+    assert.strictEqual(src.split(from).length - 1, 1, `the ${MUTANT} mutant finds its line in realoffice.js once`);
+    const out = src.replace(from, () => to); assert.notStrictEqual(out, src, `mutation did not apply: ${MUTANT}: realoffice.js is unchanged`);
+    fs.writeFileSync(f, out);
+    INDEX = path.join(copy, 'renderer', 'index.html');
+  }
   const H = helpers(ctx);
   const { js } = H;
   const must = async (expr, what, ms = 15000) => assert.ok(await H.until(expr, ms), 'timed out waiting for ' + what);
@@ -175,8 +214,9 @@ module.exports = async (ctx) => {
     const ASKED_REDUCE = MUTANT === 'noease'; /* the one run in which the driver itself asks for reduce */
     const media = (v) => dbg.sendCommand('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: MUTANT === 'emufail' ? 'reduce' : v }] }); /* emufail: the override does not apply, the page reports the OS's value (reduce) */
     await media(MUTANT === 'noease' || MUTANT === 'latemedia' ? 'reduce' : 'no-preference');
-    await H.load({ w, h, query: { officeview: 'real', simfreeze: '1', ...(MUTANT === 'hold' ? {} : { romotion: '1' }), ...ALL[world] }, ready: REAL, settle: false });
+    await H.load({ w, h, query: { officeview: 'real', simfreeze: '1', ...(MUTANT === 'hold' ? {} : { romotion: '1' }), ...ALL[world] }, ready: REAL, settle: false, ...(INDEX ? { index: INDEX } : {}) });
     await media(MUTANT === 'noease' ? 'reduce' : 'no-preference');
+    if (process.env.PENCIL_EASE_THROTTLE) await dbg.sendCommand('Emulation.setCPUThrottlingRate', { rate: Number(process.env.PENCIL_EASE_THROTTLE) }); /* a slow machine: the page's main thread this many times slower */
     if (!fits && !SIZE_ENV) { /* the screen is smaller than this window (a Windows runner's 1024x768 under 1440x900): one more size, the largest that fits it, runs the same checks with the plates on the screen */
       const sc1 = await screenInfo(), want = windowOutsideScreen({ win: sc1.view.map((v) => v * sc1.dpr), screen: sc1.screen, at: sc1.at }) ? fitWindow({ win: sc1.view, screen: sc1.screen, dpr: sc1.dpr }) : null;
       if (want && !queue.some((z) => z[2])) queue.push([want[0], want[1], true]);
@@ -224,11 +264,13 @@ module.exports = async (ctx) => {
         if((f?op!=='1':Number(op)>=0.05)&&S.bad.length<12)S.bad.push(Math.round(performance.now()-t0)+' ms '+(p.dataset.peMark||b.dataset.ren)+(f?' (focused)':'')+' opacity '+op+' [plate '+p.getAnimations().filter(a=>!a.animationName).map(a=>Math.round(a.startTime)+'/'+Math.round(a.currentTime)+'/'+a.effect.getTiming().duration+'/'+a.playState).join(',')+' pencil '+b.getAnimations().map(a=>(a.animationName||a.transitionProperty||'waapi')+':'+Math.round(a.startTime)+'/'+Math.round(a.currentTime)+'/'+Math.round(a.effect.getTiming().duration)+'/'+a.playState).join(',')+' cls '+p.className+']');}
         S.samples++;if(performance.now()-t0<900)requestAnimationFrame(step);else S.done=true;};
       step();
+      window.__peMovers=[...document.querySelectorAll('#stage .ro-plate[data-pe-mark]')].filter(p=>${EASE_OF}(p)).map(p=>p.dataset.peMark); /* which plates ease at the start (marks), for the painted frame rule */
       return [...document.querySelectorAll('#stage .ro-plate')].filter(p=>${EASE_OF}(p)).length})()`);
     /* the motion state, always printed: the product draws no ease under the OS's reduced motion (read once at load) or Settings > Motion off */
     const mo = await js(`(()=>({reduce:matchMedia('(prefers-reduced-motion: reduce)').matches,motionOff:document.documentElement.hasAttribute('data-motion-off'),hidden:document.hidden,focus:document.hasFocus()}))()`);
     const motionLine = `matchMedia(prefers-reduced-motion: reduce) ${mo.reduce}, Settings > Motion off ${mo.motionOff}, document hidden ${mo.hidden}, focused ${mo.focus}`;
     log(tag, `motion: ${motionLine}; ${easing} of ${n} plates easing at the start`);
+    console.log(`[evidence] 097-pencil-ease ${tag} motion: ${motionLine}; ${easing} of ${n} plates easing at the start`); /* issue #1623: ui-suite prints this line for a passing driver (the CI log shows the runner's media value) */
     /* the driver emulates no-preference before and after the load: a page that still reports reduce means the emulation did not apply (a runner where the debugger override fails): a failure, never a skip */
     assert.ok(!mo.reduce || ASKED_REDUCE, `${tag}: emulated no-preference but the page reports reduce: the emulation did not apply (${motionLine}; ${easing} of ${n} plates easing at the start)`);
     if (easing === 0 && mo.reduce) {
@@ -294,6 +336,11 @@ module.exports = async (ctx) => {
         off:[...document.querySelectorAll('#stage .ro-plate[data-pe-mark]')].filter(p=>{const r=p.getBoundingClientRect();return ox+r.right>sw||oy+r.bottom>sh||r.bottom>innerHeight||r.right>innerWidth||r.top<0||r.left<0}).map(p=>p.dataset.peMark)}})()`);
     log(tag, `screen ${scr.screen.join('x')} device px, window content ${scr.win.join('x')} device px at ${scr.at.join(',')}; ${scr.off.length} of ${n} plates off the screen${scr.off.length ? ' (' + scr.off.join(',') + ')' : ''}`);
     const off = new Set(scr.off);
+    /* a plate that eases and is in the window's view and on the screen can be caught on its way by a frame; when every plate that eases is outside (the one-room arcade in the 976x658 window a Windows runner's 1024x768 screen
+       leaves: 4 plates ease and none is in view), the 3-frame rule has nothing to catch and is skipped, printed, never passed (issue #1627, run 45834429844); with no plate off the screen (the Mac, a screen as big as the window) the skip is never taken, and a driver asserts it */
+    const movers = await js(`window.__peMovers||[]`);
+    const visibleMovers = MUTANT === 'skipall' ? [] : movers.filter((i) => !off.has(i));
+    if (!off.size) assert.ok(visibleMovers.length > 0, `${tag}: with every plate in view and on the screen, some plate that eases is in view, so the 3-frame rule has a plate to catch (${movers.length} plates ease: ${movers.join(',')})`);
     let endImg = null, end = null, tries = 0;
     for (const until = Date.now() + 3000; ;) {
       await js(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(1))))`);
@@ -319,12 +366,13 @@ module.exports = async (ctx) => {
       if (lost.length) {
         /* say why, per plate: the parts found anywhere, the closest colour near the plate, the boxes, the pencil's style and what is on top of it */
         const pg = await js(`(()=>{const r=e=>{const b=e.getBoundingClientRect();return {x:b.left,y:b.top,w:b.width,h:b.height}};return {dpr:devicePixelRatio,view:[innerWidth,innerHeight],screen:[screen.width,screen.height,screen.availWidth,screen.availHeight],
-          plates:Object.fromEntries([...document.querySelectorAll('#stage .ro-plate[data-pe-mark]')].map(p=>{const b=p.nextElementSibling,ic=b&&(b.querySelector('svg')||b),c=ic&&r(ic),cs=b&&getComputedStyle(b),top=c&&document.elementFromPoint(c.x+c.w/2,c.y+c.h/2),nb=p.querySelector('.ro-l1>b'),nc=nb&&nb.getClientRects().length?r(nb):null,ntop=nc&&document.elementFromPoint(nc.x+nc.w/2,nc.y+nc.h/2);
-            return [p.dataset.peMark,{plate:r(p),icon:c,pen:cs&&[cs.opacity,cs.visibility,cs.display].join('/'),onIcon:top?top.tagName+'.'+String(top.className&&top.className.baseVal!==undefined?top.className.baseVal:top.className).split(' ')[0]:'-',name:nc,onName:ntop?ntop.tagName+'.'+String(ntop.className&&ntop.className.baseVal!==undefined?ntop.className.baseVal:ntop.className).split(' ')[0]:'-'}]}))}})()`);
+          plates:Object.fromEntries([...document.querySelectorAll('#stage .ro-plate[data-pe-mark]')].map(p=>{const b=p.nextElementSibling,ic=b&&(b.querySelector('svg')||b),c=ic&&r(ic),cs=b&&getComputedStyle(b),top=c&&document.elementFromPoint(c.x+c.w/2,c.y+c.h/2),nb=p.querySelector('.ro-l1>b'),nc=nb&&nb.getClientRects().length?r(nb):null,l2=p.querySelector('.ro-l2'),sb=l2&&l2.getClientRects().length?r(l2):null,ntop=nc&&document.elementFromPoint(nc.x+nc.w/2,nc.y+nc.h/2);
+            return [p.dataset.peMark,{plate:r(p),icon:c,pen:cs&&[cs.opacity,cs.visibility,cs.display].join('/'),onIcon:top?top.tagName+'.'+String(top.className&&top.className.baseVal!==undefined?top.className.baseVal:top.className).split(' ')[0]:'-',name:nc,status:sb,onName:ntop?ntop.tagName+'.'+String(ntop.className&&ntop.className.baseVal!==undefined?ntop.className.baseVal:ntop.className).split(' ')[0]:'-'}]}))}})()`);
         const sz = endImg.getSize(), sc = sz.width / w, R = (o) => o && [o.x, o.y, o.w, o.h].map((v) => Math.round(v));
         log(tag, `end frame: capture ${sz.width}x${sz.height} for a ${pg.view.join('x')} view at devicePixelRatio ${pg.dpr} (screen ${pg.screen.join('x')}); ${keys.length - lost.length} of ${keys.length} plates found`);
         for (const i of lost) {
           const q = pg.plates[i] || {}, nr = q.plate ? nearest(endImg, q.plate, sc, i) : {};
+          log(tag, `missing plate ${i} painted centre pixels (the mark is ${EXPECT.name(16 * Number(i))} name, ${EXPECT.status(16 * Number(i))} status, ${EXPECT.pen(16 * Number(i))} pencil): name ${centreOf(endImg, q.name, sc)}; status ${centreOf(endImg, q.status, sc)}; pencil ${centreOf(endImg, q.icon, sc)}`.slice(0, 380));
           log(tag, `missing plate ${i}: found pen ${!!end['pen:' + i]} name ${!!end['name:' + i]} status ${!!end['status:' + i]}; nearest colour in its box: pen ${nr.pen}, name ${nr.name}, status ${nr.status}; plate css ${JSON.stringify(R(q.plate))} device ${JSON.stringify(R(q.plate && { x: q.plate.x * sc, y: q.plate.y * sc, w: q.plate.w * sc, h: q.plate.h * sc }))}; icon ${JSON.stringify(R(q.icon))}; pencil opacity/visibility/display ${q.pen}; on the icon ${q.onIcon}, on the name ${q.onName}`);
         }
         /* DPR 2 under a software compositor (Linux/Xvfb) loses some marks even in a settled frame (review of PR 1555): the painted checks are skipped there,
@@ -342,7 +390,8 @@ module.exports = async (ctx) => {
          in the log, never passed; the opacity reads below do not depend on the capture and still fail a pencil shown while its plate eases */
       const gaps = frames.slice(1).map((f, i) => f.t - frames[i].t).sort((a, b) => a - b), gap = gaps.length ? gaps[gaps.length >> 1] : SPAN;
       const early = frames.filter((f) => f.t <= 200).length; /* some frames, but sparse (a burst of slow captures at DPR 1: 1 mid-move frame of 5, Linux/Xvfb): too slow too; none at all (the late mutant: the capture did not run in time) is a failure, slow or not */
-      if (caught.length < MIN_CAUGHT && early > 0 && (gap > 40 || early < 2 * MIN_CAUGHT)) log(tag, `skipped: capture too slow (${caught.length} frames mid-move and ${early} frames in the first 200 ms, ${frames.length} in ${SPAN} ms, a capture every ${gap} ms): the painted check saw few frames; the opacity reads still apply`);
+      if (!visibleMovers.length) log(tag, `skipped: the 3-frame rule (${movers.length} plates ease at the start: ${movers.join(',')}; every one is outside the window's view or off the X screen: ${[...off].join(',')}); the opacity reads still apply`);
+      else if (caught.length < MIN_CAUGHT && early > 0 && (gap > 40 || early < 2 * MIN_CAUGHT)) log(tag, `skipped: capture too slow (${caught.length} frames mid-move and ${early} frames in the first 200 ms, ${frames.length} in ${SPAN} ms, a capture every ${gap} ms): the painted check saw few frames; the opacity reads still apply`);
       else assert.ok(caught.length >= MIN_CAUGHT, `${tag}: ${MIN_CAUGHT} or more frames caught the plates on their way in the first 200 ms (got ${caught.length}; frames at ${frames.map((f) => f.t).join(',')} ms): too few means the captures are slower than the ease on this machine, so nothing was tested; not a pass`);
       /* in every frame: no pencil's painted icon over its own plate's painted name, role or status (the focused one may be: FR-365's known gap) */
       const bad = [];
@@ -406,6 +455,57 @@ module.exports = async (ctx) => {
     await js(`(()=>{const a=${SIM}.agents().find(x=>x.id===${jsLiteral(who)});a.state='working';a.lastEventAt=Date.now();${SIM}.crew.renderAll();return 1})()`);
     await js(`(()=>{const a=document.activeElement;if(a&&a.blur)a.blur();return 1})()`);
     await must(STILL, `${tag}: still after the focus case`, 5000);
+    /* a pencil made while its plate eases (issue #1627; nightly 45996240743, #2174): the agent stops being renameable (the draw removes its pencil) and is renameable again, so the draw makes the pencil
+       again; FR-365: it is held at opacity 0 as long as ANY ease of its plate runs and shown after the last one ends (every frame sampled; the case must find the plate easing, a still plate never passes).
+       Cases: one ease; two that overlap (a second move 120 and 200 ms after the first: on a slow runner each draw takes ~100 ms and the hold, which ended with the first ease, showed the pencil while the
+       second still moved); three (an ease begun by something other than a draw, while the first two run: the hold looks at its plate again once they end). */
+    const madeCases = [['one ease', 0, false], ['two eases 120 ms apart', 120, false], ['two eases 200 ms apart', 200, false], ['three eases', 120, true]];
+    for (const [what, gap, third] of madeCases) {
+      await js(`(()=>{const a=${SIM}.agents().find(x=>x.id===${jsLiteral(who)});a.state='working';a.lastEventAt=Date.now();${SIM}.crew.renderAll();return 1})()`); /* the case starts from the desk's own place, still */
+      await must(STILL, `${tag}: still before the case ${what}`, 8000);
+      const mk = await js(`(async()=>{const a=${SIM}.agents().find(x=>x.id===${jsLiteral(who)});
+        const k=${jsLiteral(who)},at=()=>document.querySelector('#stage .ren.ro-ren[data-ren="'+k+'"]'),had=!!at(),live0=a.live;
+        a.state='waiting';a.lastEventAt=Date.now();${SIM}.crew.renderAll();
+        const x1=at(),h1=x1&&x1._hide;let kept=null;
+        if(${jsLiteral(gap)}>0){await new Promise(r=>setTimeout(r,${jsLiteral(gap)}));a.state='working';a.lastEventAt=Date.now();${SIM}.crew.renderAll();kept=!!h1&&h1.playState==='running'&&x1._hide===h1;} /* the second draw starts a second ease: the pencil's live hold is kept, not cancelled and made again (issue #1627) */
+        a.live=false;${SIM}.crew.renderAll();const gone=!at();a.live=live0;${SIM}.crew.renderAll();const nb=at();
+        const holdFill=nb&&nb._hide&&nb._hide.effect?nb._hide.effect.getTiming().fill:null;
+        const pl=nb&&nb.previousElementSibling,runs=()=>pl?pl.getAnimations().filter(n=>!n.animationName&&n.playState==='running'&&n.effect&&n.effect.getKeyframes().some(f=>f.translate||f.scale)):[];
+        const n0=runs().length;
+        if(!nb||!gone||!had||!n0||(${jsLiteral(gap)}>0&&n0<2))return {k,had,gone,made:!!nb,running:n0};
+        const geo=()=>({win:[innerWidth,innerHeight],screen:[screen.width,screen.height],at:[screenX,screenY],dpr:devicePixelRatio}),fr=[];
+        const M=window.__peM={max:0,n:0,done:false,final:null,frames:fr,geo:geo(),third:${jsLiteral(third)}?{at:null,running:0,left:null}:null},t0=performance.now();let end=0;
+        const step=()=>{const now=performance.now(),o=Number(getComputedStyle(nb).opacity),e=runs();M.n++;if(e.length){end=0;if(o>M.max)M.max=o;}else if(!end)end=now;
+
+          if(fr.length<160)fr.push([Math.round(now-t0),Math.round(o*100)/100,e.map(x=>Math.round(x.startTime||0)+'/'+Math.round(x.effect.getTiming().duration)+'/'+Math.round(x.currentTime||0)).join(' '),nb._hide?'hold':'-',(nb._hide?nb._hide.playState[0]+Math.round(nb._hide.currentTime||0):'')+(nb.isConnected?'':'!gone')+(document.activeElement===nb?'!focus':'')+(document.hidden?'!hidden':'')]);
+          const fd=nb._hide;if(fd&&fd.effect&&fd.effect.getTiming().duration===120)M.fadeFill=fd.effect.getTiming().fill;
+          const T=M.third;if(T&&T.at===null&&e.length&&pl.isConnected){const left=Math.max(...e.map(x=>x.effect.getComputedTiming().endTime-(x.currentTime||0)));
+            if(left<=Math.max(...e.map(x=>x.effect.getTiming().duration))/2){T.at=Math.round(now-t0);T.running=e.length;T.left=Math.round(left);pl.animate([{translate:'28px 0'},{translate:'0 0'}],{duration:600,easing:'ease-out'})}}
+          if((end&&now-end>300)||now-t0>4000){M.done=true;M.final=o}else requestAnimationFrame(step)};
+        step();return {k,had,gone,made:true,running:n0,kept,holdFill}})()`);
+      assert.ok(mk.had && mk.gone && mk.made && mk.running >= 1 && (gap === 0 || mk.running >= 2), `${tag}: ${what}: a pencil is made again while its plate eases, with ${gap ? 'two' : 'one'} running (${JSON.stringify(mk)})`);
+      await must(`!!(window.__peM||{}).done`, `${tag}: ${what}: the made pencil sampled to 300 ms past its plate's last ease`, 8000);
+      assert.ok(mk.holdFill === 'both' || mk.holdFill === 'backwards', `${tag}: ${what}: a pencil's hold covers the frames before it starts (fill backwards: a fill-less animation has no effect on the frame it gets its start time, and the pencil showed for it; the hold's fill is ${mk.holdFill})`);
+      if (gap > 0) assert.strictEqual(mk.kept, true, `${tag}: ${what}: a pencil's live hold is kept when a second ease begins, not cancelled and made again by the draw (the hold of the first ease still running and still the pencil's: ${mk.kept})`);
+      const M = await js(`window.__peM`);
+      log(tag, `pencil made mid-ease, ${what}: ${M.n} frames, highest opacity while a plate ease ran ${M.max}, after ${M.final}${M.third ? `; the third ease begun at ${M.third.at} ms with ${M.third.running} running, ${M.third.left} ms of them left` : ''}`);
+      const diag = () => `window ${M.geo.win.join('x')} on a ${M.geo.screen.join('x')} screen at ${M.geo.at.join(',')}, dpr ${M.geo.dpr}; frames [ms opacity 'start/duration/currentTime of each running ease' hold]: ${M.frames.map((f) => f.join(' ')).join(' | ')}`.slice(0, 1400);
+      /* the case's premise: the third ease begins while the plate's own eases still run (the hold's second look must find it); it is begun by state, when they are half over, never at a fixed time: a plate's ease is 280 to 520 ms by its distance, so
+         a fixed 400 ms began it after the last one had ended in a 976x658 window (356 ms eases, CI of the merge of T605 on Windows), where the pencil is rightly shown */
+      if (M.third) assert.ok(M.third.at !== null && M.third.running >= 1, `${tag}: ${what}: the third ease is begun while the plate's own eases still run (${JSON.stringify(M.third)}; ${diag()})`);
+      if (M.max >= 0.05) { /* the CI log cuts a line at about 400 characters: the frames go out in short lines of their own, around the first frame the pencil was shown while an ease ran (nightlies of 2026-11-24..30, macOS, #1627) */
+        const at = M.frames.findIndex((f) => f[2] && f[1] >= 0.05), from = Math.max(0, at - 6);
+        log(tag, `evidence ${what}: first shown frame ${at} of ${M.n}; frames [ms opacity 'start/duration/currentTime' hold hold-state] from ${from}:`);
+        for (let i = from; i < Math.min(M.frames.length, from + 24); i += 4) log(tag, `evidence ${i}: ${M.frames.slice(i, i + 4).map((f) => f.join(' ')).join(' | ')}`.slice(0, 380));
+      }
+      assert.ok(M.max < 0.05, `${tag}: a pencil made while its plate eases is held at opacity 0 until the ease ends (${what}: highest ${M.max} in ${M.n} frames; ${diag()})`);
+      assert.ok(M.final >= 0.99, `${tag}: and it is shown once the last ease is over (${what}: opacity ${M.final})`);
+      /* issue #2193: after the hold ends the pencil fades IN (from 0 to its CSS opacity over 120 ms), never out: the frames after the last ease (state: no plate ease runs) are non-decreasing */
+      if (M.fadeFill !== undefined) assert.ok(M.fadeFill === 'backwards' || M.fadeFill === 'both', `${tag}: a pencil's fade-in covers the frames before it starts (${what}: its fill is ${M.fadeFill})`);
+      const post = M.frames.filter((f) => f[2] === '').map((f) => f[1]);
+      assert.ok(post.length >= 3 && post.every((o, i) => i === 0 || o >= post[i - 1] - 0.02), `${tag}: a pencil fades in after its hold, never out (${what}: opacity per frame after the last ease ${post.join(' ')})`);
+      await must(STILL, `${tag}: still after the made pencil's eases (${what})`, 8000);
+    }
     log(tag, 'status changes:', blinks.join('; '));
     assert.ok(blinks.every((b) => / 0 of a still plate$/.test(b)) && /^thinking: 0 plates eased, 0 pencils hidden/.test(blinks[0]), `${tag}: a status change hides only the pencils of plates that move (${blinks.join('; ')})`);
     log(tag, 'ok');

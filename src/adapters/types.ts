@@ -57,6 +57,11 @@ export interface GenerateImageResult {
 export type WriteGuard = (sessionId: string, paths: string[]) => Promise<void>;
 
 export interface StartOptions {
+  /**
+   * Spec 116 FR-020/FR-021: the office memory folder (real path), READ-ONLY. Empty or absent while the memory is off, refused or not found.
+   * Every adapter gives it to its broker as a read path (reason `in-memory`); never an `additionalDirectories` or `--add-dir` (those may grant writes), never a write root.
+   */
+  readOnlyFolders?: string[];
   /** Folder or .code-workspace file; one session per workspace. */
   workspace: string;
   model?: string;
@@ -163,8 +168,11 @@ export interface PermissionInfo {
   /** Shell only: the wider "any arguments of <command>" scope the user may pick instead (never the default). */
   broadScopeKey?: string;
   broadScopeLabel?: string;
-  /** Who decided: the user, an earlier "Approve for this session" grant, the session being stopped, or Allow all (`policy`: no card is shown, spec 052 FR-071). */
-  via?: 'user' | 'session' | 'stopped' | 'policy' | 'quiet';
+  /**
+   * Who decided: the user, an earlier "Approve for this session" grant, the session being stopped, or Allow all (`policy`: no card is shown, spec 052 FR-071).
+   * `app-review` (spec 003 FR-124): Durbar's broker approved it once because the agent app's own reviewer recommended it in Ask first; no card, one log row.
+   */
+  via?: 'user' | 'session' | 'stopped' | 'policy' | 'quiet' | 'app-review';
   /**
    * Spec 003 FR-099 (issue #605): why this request ran without asking, only from what Durbar itself decided. Absent when the user
    * answered it. Display only: nothing reads it back to approve anything. `quiet` events carry it for a read and are never shown as
@@ -184,11 +192,17 @@ export interface PermissionInfo {
    * Codex's Ask first says an approved command or file change may run outside its sandbox. Display text only.
    */
   sandboxNote?: string;
+  /**
+   * Spec 003 FR-130: on a pending card in Ask first with the app's reviewer on, why the reviewer did not approve it, as a closed word the
+   * window turns into fixed text (`declined`: it did not approve; `never`: the app never auto-approves this kind; `undecided`: it could not
+   * decide). Never the reviewer's own text.
+   */
+  review?: 'declined' | 'never' | 'undecided';
 }
 
 /**
  * Spec 003 FR-099: the reason a request ran without a question. `session-grant`: the user's "Approve for this session" rule(s) (`key` is the first,
- * `keys` every rule that allowed it: a write in several folders needs one rule per folder; all can be revoked); `allow-all`: the mode; `in-folder`: a read that Durbar checked to be inside the session's folders; `attachment`: a read of a file the user attached; `app`: set only by an adapter that really
+ * `keys` every rule that allowed it: a write in several folders needs one rule per folder; all can be revoked); `allow-all`: the mode; `in-folder`: a read that Durbar checked to be inside the session's folders; `attachment`: a read of a file the user attached; `in-memory`: a read inside the office memory folder (spec 116 FR-020: read-only, never a write root); `app`: set only by an adapter that really
  * reports the agent app's own decision (`classifier`: Codex auto-review and Copilot assisted approval, FR-109..FR-111; Claude Code reports none, FR-106).
  */
 /** Spec 003 FR-102: most rule keys one `allowedBy` lists. The broker, `eventguard` and the window (`whyallowed.js` `KEYS_MAX`, same number, checked by test:permissions) all use it; more rules are counted in `more`, not dropped silently. */
@@ -198,6 +212,7 @@ export type AllowedBy =
   | { kind: 'allow-all' }
   | { kind: 'in-folder' }
   | { kind: 'attachment' }
+  | { kind: 'in-memory' }
   | { kind: 'app'; source: 'config' | 'hook' | 'classifier' };
 
 /**
@@ -263,6 +278,10 @@ export interface ToolCallEvent extends BaseEvent {
   mcpAuth?: true;
   /** Spec 058 FR-193 (issue #841): set by `maskMcpEvent` (never by an adapter) on a failed MCP call whose masked output reads like an organization access policy refusal. A word only. */
   mcpCall?: 'policy';
+  /** Spec 005 FR-411: set by main (never by an adapter) on the window's copy of an event with `args`: whether main's masking changed the argument the chip shows. A yes/no only. */
+  argsMasked?: boolean;
+  /** Spec 005 FR-438: set by main (never by an adapter) on the window's copy of an event with `args` when main sent the argument the chip shows empty because it is longer than the masks take (`MASK_INPUT_MAX`): that argument's length in characters. A number only, never text. */
+  argsLong?: number;
 }
 
 export interface SubagentEvent extends BaseEvent {
@@ -596,6 +615,17 @@ export interface RemoteEvent extends BaseEvent {
   url?: string;
 }
 
+/**
+ * Spec 003 FR-127: the app's reviewer (assisted approvals) was turned off without the user asking: the organization's policy blocks it, or the
+ * runtime fell back to manual approval. The session goes on in plain Ask first. No vendor text: the window and the log say a fixed sentence.
+ */
+export interface AssistedEvent extends BaseEvent {
+  type: 'assisted';
+  /** Absent: off. Only `{ on: true }` otherwise (eventguard). */
+  assisted?: { on: true };
+  reason?: 'policy';
+}
+
 /** Spec 066 FR-002: a plan the agent proposes (plan first), and its end. */
 export interface PlanEvent extends BaseEvent {
   type: 'plan';
@@ -646,6 +676,7 @@ export interface AutopilotEvent extends BaseEvent {
 export type PlanAnswer = { kind: 'approve' } | { kind: 'reject' } | { kind: 'revise'; feedback: string };
 
 export type AgentEvent =
+  | AssistedEvent
   | AutopilotEvent
   | SandboxEvent
   | PlanEvent
@@ -802,6 +833,12 @@ export interface AgentAdapter {
    * `reason` is why it ends (default `stopped`). Optional (`capabilities.autopilot`). Never saved, never a default; only main's confirmed path calls it.
    */
   setAutopilot?(sessionId: string, settings: AutopilotSettings | null, reason?: AutopilotEnd): Promise<void>;
+  /**
+   * Spec 003 FR-121, FR-123: the agent app's reviewer on or off for a live session in Ask first; resolves with what the app really applied
+   * (`on` only when the app said so). `reason`: `policy` (the organization blocks it), `unsupported` (the app has no such call, failed or
+   * did not answer), `not-ask` (the session is not in Ask first, or not live). Optional (`capabilities.assistedApproval`). Never saved.
+   */
+  setAssisted?(sessionId: string, on: boolean): Promise<{ on: boolean; reason?: 'policy' | 'unsupported' | 'not-ask' }>;
   /**
    * Spec 059 FR-007: store the user's name for a session in the agent app. Optional (`capabilities.renameSession`). `sessionId` is the
    * vendor's own id (also of a stored session that is not live). `name` already passed Durbar's name rule. Throws when the app refuses

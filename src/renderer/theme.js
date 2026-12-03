@@ -781,6 +781,8 @@
      WORLD_GLASS with what is behind (themes.css, color-mix), so contrast is checked on that fill over black (panels, dark text) and
      over white (the bar, light text), the worst backdrops. Status colours never change (070 FR-050). */
   const WORLD_GLASS=0.9; /* the opaque share of a glass fill; themes.css uses the same 90% (test:theme-tokens pins it) */
+  /* spec 097 FR-231, 070 FR-070 and FR-075: the Photo office's and the cave's corners replace the theme's while the world is shown, tighter than Flat's 6, 10, 14, 18 (the arcade keeps its own square art) */
+  const ROOM_CORNERS={'--r-sm':'3px','--r-md':'4px','--r-lg':'6px','--r-xl':'8px'};
   const WORLD_SETS={
     photo:{
       name:'Photo office', ui:'clean', /* #1144: the world's chrome is plain, so a theme's hard button shadows (Retro Pixel) never reach it */
@@ -794,6 +796,7 @@
         '--wb-muted':'#dccab4','--wb-line':'#5c4d40','--wb-line-2':'#6e5c4c','--wb-line-ctl':'#a8927a','--wb-focus':'#f2b35c',
         '--wb-warn-bg':'#4e3618','--wb-warn-ink':'#f7cf8a'}, /* a counter or the inbox that needs you: amber glass with amber text */
       shadow:{'--shadow-card':'0 1px 3px rgba(46,32,18,.10)','--shadow-pop':'0 18px 48px rgba(46,32,18,.30), 0 2px 6px rgba(46,32,18,.12)'},
+      corners:ROOM_CORNERS,
     },
     /* spec 102 FR-263, owner 2026-11-03: the arcade is night only and dark everywhere (page, bar, cards, plates, Settings), plainly not
        Flat. A dark world keeps every status hue and lightens only the status `-ink` shades, same hue, so they read at AA on its dark
@@ -839,6 +842,7 @@
         '--wb-muted':'#dcc29a','--wb-line':'#5c4030','--wb-line-2':'#6e4e3a','--wb-line-ctl':'#b08e6c','--wb-focus':'#f2b46e',
         '--wb-warn-bg':'#4e3010','--wb-warn-ink':'#f7cf8a'},
       shadow:{'--shadow-card':'0 1px 3px rgba(40,22,10,.12)','--shadow-pop':'0 18px 48px rgba(40,22,10,.34), 0 2px 6px rgba(40,22,10,.14)'},
+      corners:ROOM_CORNERS,
     },
   };
   /* the tokens themes.css re-scopes inside the top bar ([--x, --wb-x]); the bar's menu gets the page values back as --wp-x */
@@ -866,6 +870,8 @@
   /* spec 070 FR-053: the bar's own pairs of WORLD_PAIRS, in the shared contrast check too (themegen.ts BAR_PAIRS) */
   const BAR_PAIRS=WORLD_PAIRS.filter(p=>p[0].startsWith('--wb-')&&p[1].startsWith('--wb-'));
   let currentWorld=null, worldResolved=null;
+  /* what a world sets on <html> itself, on top of its token map: its shadows and (FR-231) its corners; leaving gives the theme's value back */
+  function worldOwned(id){const w=WORLD_SETS[id];return Object.assign({},w.shadow,w.corners);}
   function worldTokens(id){
     if(!own(WORLD_SETS,id))return null;
     const w=WORLD_SETS[id], t=Object.assign({},CLEAN_TOKENS,w.page,w.bar);
@@ -911,7 +917,7 @@
     if(currentWorld){
       applyTokens(worldResolved);
       el.style.removeProperty('--red-hover');el.style.removeProperty('--brand-hover'); /* a user theme's repair target (issue #1614) is not the world's; leaving the world re-applies the theme's tokens */
-      for(const [k,v] of Object.entries(WORLD_SETS[currentWorld].shadow))el.style.setProperty(k,v);
+      for(const [k,v] of Object.entries(worldOwned(currentWorld)))el.style.setProperty(k,v);
       el.dataset.world=currentWorld;
       if(WORLD_SETS[currentWorld].dark)el.dataset.dark='';else delete el.dataset.dark; /* a light world's bar is dark by its own rules */
       uiNow();
@@ -934,7 +940,7 @@
       delete el.dataset.world;
       uiNow();
       applyTokens(currentResolved||resolveTokens(currentManifest));
-      for(const k of Object.keys(WORLD_SETS[was].shadow)){const m=currentManifest&&currentManifest.tokens;if(own(m,k))el.style.setProperty(k,m[k]);else el.style.removeProperty(k);}
+      for(const k of Object.keys(worldOwned(was))){const m=currentManifest&&currentManifest.tokens;if(own(m,k))el.style.setProperty(k,m[k]);else el.style.removeProperty(k);}
       if(isDarkColor((currentResolved||{})['--surface']))el.dataset.dark='';else delete el.dataset.dark;
     }
     themeRev++;

@@ -1,9 +1,10 @@
 /**
  * App settings kept as one small JSON file in userData (spec 011 FR-012): the global default AI-credit cap and the app's own choices.
- * No tokens, no content. One path: spec 093 FR-006's `newFolderParent` (where the last new folder was created; a path, never a
+ * No tokens, no content. Two paths: spec 116 FR-001's `memoryFolder` (the office memory folder, checked in main), and spec 093 FR-006's `newFolderParent` (where the last new folder was created; a path, never a
  * token). Tolerant read, atomic write, failures swallowed (like FolderStore).
  */
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { randomInt } from 'crypto';
 import { parseNewFolderParent } from '../shared/newfolder';
@@ -17,7 +18,9 @@ import type { CustomPlace, PlaceError, PlaceMap } from '../shared/places';
 import { migrateLegacyTheme, parseCharacters } from '../shared/characters';
 import { migrateRemovedTheme } from '../shared/themes';
 import type { CharacterChoice } from '../shared/characters';
-import { MAX_CHARACTER_PINS } from '../shared/charrules';
+import { CHARACTER_ID_RE, isFolderKey, MAX_CHARACTER_PINS } from '../shared/charrules';
+import { parseUpdatesPatch, parseUpdatesSettings } from '../shared/selfupdate';
+import type { SelfUpdateSettings } from '../shared/selfupdate';
 
 /** Result of a custom-place call (spec 024 FR-020): the list and the map as they are now, whether the call worked or not. */
 export interface PlaceCallResult {
@@ -101,6 +104,46 @@ export class SettingsStore {
     return true;
   }
 
+  /** Spec 116 FR-001: the office memory folder (a real path main checked), or none. A bad stored value reads as none. */
+  get memoryFolder(): string | undefined {
+    return parseNewFolderParent(this.s.memoryFolder);
+  }
+  /** Off unless the file says exactly `true` and a folder is stored. */
+  get memoryOn(): boolean {
+    return this.s.memoryOn === true && this.memoryFolder !== undefined;
+  }
+  get memoryKeepInGit(): boolean {
+    return this.s.memoryKeepInGit === true;
+  }
+  /** Links a folder (already checked by `checkMemoryFolder`) and turns the memory on, in one write; `undefined` clears both (Stop using). Clearing is the safe direction: in force for this run even when it cannot be saved. Returns whether it reached disk. */
+  setMemory(folder: string | undefined): boolean {
+    const next: AppSettings = { ...this.s };
+    delete next.memoryFolder;
+    delete next.memoryOn;
+    if (folder !== undefined) {
+      const f = parseNewFolderParent(folder);
+      if (!f) return false;
+      next.memoryFolder = f;
+      next.memoryOn = true;
+    }
+    return this.commit(next, folder === undefined ? 'memoryOn' : undefined);
+  }
+  /** Only a boolean changes it; on needs a stored folder. Off is the safe direction (kept for this run when it cannot be saved). */
+  setMemoryOn(v: unknown): boolean {
+    if (typeof v !== 'boolean' || (v && this.memoryFolder === undefined)) return false;
+    const next: AppSettings = { ...this.s };
+    if (v) next.memoryOn = true;
+    else delete next.memoryOn;
+    return this.commit(next, v ? undefined : 'memoryOn');
+  }
+  setMemoryKeepInGit(v: unknown): boolean {
+    if (typeof v !== 'boolean') return false;
+    const next: AppSettings = { ...this.s };
+    if (v) next.memoryKeepInGit = true;
+    else delete next.memoryKeepInGit;
+    return this.commit(next);
+  }
+
   /** Spec 080 FR-031: where a chat link opens on a plain click; the session browser unless the user chose the system browser. */
   get chatLinksIn(): 'session' | 'system' {
     return this.s.chatLinksIn === 'system' ? 'system' : 'session';
@@ -117,14 +160,14 @@ export class SettingsStore {
 
   /** Spec 100 FR-020: the MCP warning levels. */
   get mcpWarnLevels(): McpWarnLevels {
-    return this.s.mcpWarnLevels ?? mcpWarnDefaults();
+    return { ...(this.s.mcpWarnLevels ?? mcpWarnDefaults()) }; // a copy, never the stored object (issue #2066, item 1)
   }
 
   /** Whole percents from 5 to 90, warn below strong. Refused or not written: `ok` false and the value stays as it was. Returns what is in force. */
   setMcpWarnLevels(v: unknown): { ok: boolean; levels: McpWarnLevels } {
     const levels = parseWarnLevels(v);
     if (!levels) return { ok: false, levels: this.mcpWarnLevels };
-    if (this.commit({ ...this.s, mcpWarnLevels: levels })) return { ok: true, levels };
+    if (this.commit({ ...this.s, mcpWarnLevels: levels })) return { ok: true, levels: this.mcpWarnLevels };
     return { ok: false, levels: this.mcpWarnLevels };
   }
 
@@ -173,6 +216,32 @@ export class SettingsStore {
   /** Spec 052 FR-069 (issue #1182): *Motion*, on by default; only `false` is written, so a file of an older version means on. */
   get motion(): boolean {
     return this.s.motion !== false;
+  }
+
+  /** Spec 106 FR-060 (T426): *Brain view*, on by default; only `false` is written, so an unset value or an older file means on. */
+  get brainView(): boolean {
+    return this.s.brainView !== false;
+  }
+
+  setBrainView(v: unknown): Saved<boolean> {
+    if (typeof v !== 'boolean') return { ok: false, value: this.brainView };
+    const next: AppSettings = { ...this.s };
+    if (v) delete next.brainView;
+    else next.brainView = false;
+    return this.commit(next) ? { ok: true, value: v } : { ok: false, value: this.brainView };
+  }
+
+  /** Spec 106 FR-060 (T426): *Brain motion* Full / Calm / Still; Full is not written. */
+  get brainMotion(): 'full' | 'calm' | 'still' {
+    return this.s.brainMotion === 'calm' || this.s.brainMotion === 'still' ? this.s.brainMotion : 'full';
+  }
+
+  setBrainMotion(v: unknown): Saved<'full' | 'calm' | 'still'> {
+    if (v !== 'full' && v !== 'calm' && v !== 'still') return { ok: false, value: this.brainMotion };
+    const next: AppSettings = { ...this.s };
+    if (v === 'full') delete next.brainMotion;
+    else next.brainMotion = v;
+    return this.commit(next) ? { ok: true, value: v } : { ok: false, value: this.brainMotion };
   }
 
   /** Only a real boolean changes it. `ok` only when the write reached disk; `value` the one in force. */
@@ -236,10 +305,10 @@ export class SettingsStore {
     return this.s.autopilotLimit;
   }
 
-  setAutopilotLimit(v: number): void {
-    if (!Number.isInteger(v) || v < 1 || v > 1000) return;
-    this.s = { ...this.s, autopilotLimit: v };
-    this.save();
+  /** A value outside 1..1000 writes nothing. A write that fails puts memory back to what it was (issue #2066, item 2; `commit`); true when it reached the file. */
+  setAutopilotLimit(v: number): boolean {
+    if (!Number.isInteger(v) || v < 1 || v > 1000) return false;
+    return this.commit({ ...this.s, autopilotLimit: v });
   }
 
   /** OS notifications when an agent needs you (spec 052 FR-059): on by default; only `false` is written. */
@@ -268,6 +337,32 @@ export class SettingsStore {
     if (v === 'ask') next.breakResume = 'ask';
     else delete next.breakResume;
     return this.commit(next) ? { ok: true, value: v } : { ok: false, value: this.breakResume };
+  }
+
+  /** Spec 118 FR-021 (T010): Durbar's own update keys as validated on read; a deep copy, so no change to it reaches the store. */
+  get updates(): SelfUpdateSettings {
+    return parseUpdatesSettings(this.s.updates) ?? {};
+  }
+
+  /**
+   * Spec 118 FR-021: the patch is validated first (`parseUpdatesPatch`): one bad field refuses it all (false; nothing changes in memory or on disk).
+   * A valid patch merges only the fields it names (`undefined` removes one). A failed write restores the exact previous value, except a switch
+   * from on to off, which stays in force for this run (`isUnsaved('updates')`): the safe direction.
+   */
+  setUpdates(patch: Partial<SelfUpdateSettings>): boolean {
+    const p = parseUpdatesPatch(patch);
+    if (!p) return false;
+    const prev = this.s.updates;
+    const merged = parseUpdatesSettings({ ...(prev ?? {}), ...p });
+    const next: AppSettings = { ...this.s };
+    if (merged) next.updates = merged;
+    else delete next.updates;
+    if (this.commit(next)) return true;
+    if (prev?.selfCheck !== false && merged?.selfCheck === false) {
+      this.s = { ...this.s, updates: { ...(prev ?? {}), selfCheck: false } };
+      this.kept.add('updates');
+    }
+    return false;
   }
 
   /** Spec 081 FR-022 (Q6 = A): the agent-app update check at start is on by default; only `false` is written. */
@@ -362,8 +457,9 @@ export class SettingsStore {
     return Object.fromEntries(Object.entries(this.s.characterPins ?? {}).filter(([, id]) => ids.includes(id)));
   }
 
-  /** Spec 096 FR-033: set or (with `null`) clear one pin, at most 500. The caller checked the key and the id. False when it could not be kept. */
+  /** Spec 096 FR-033: set or (with `null`) clear one pin, at most 500. The key and the id are checked here too, before anything is merged (issue #2066, item 3: `parseCharacterPins` would drop a bad one on the next read, so it must never be written). False when refused or when it could not be kept. */
   setCharacterPin(key: string, id: string | null): boolean {
+    if (!isFolderKey(key) || (id !== null && !(typeof id === 'string' && CHARACTER_ID_RE.test(id)))) return false;
     const pins: Record<string, string> = Object.fromEntries(Object.entries(this.s.characterPins ?? {}));
     if (id === null) delete pins[key];
     else {
@@ -486,19 +582,13 @@ export class SettingsStore {
   }
 
   private save(): boolean {
-    let tmp: string | undefined;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, ...this.s }, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
-      tmp = undefined; // renamed: nothing left to remove
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, ...this.s }, null, 2)); // a partial write or a failed rename leaves no temp file (issue #1047)
       return true;
     } catch {
       /* read-only profile, disk full, ...: keep working without persistence */
       return false;
-    } finally {
-      if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { /* best effort (issue #1047) */ } } // a partial write or a failed rename leaves no .tmp
     }
   }
 }

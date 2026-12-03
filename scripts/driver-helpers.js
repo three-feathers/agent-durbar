@@ -245,6 +245,7 @@ function helpers(ctx) {
    * `Emulation.setFocusEmulationEnabled`), which makes `hasFocus()` true whatever the OS does and so hides every real blur: the caller owns that
    * and ends it with `releaseFocus()` (try/finally) before any step that tests a focus loss. Nothing turns it on by itself, `H.key` included.
    * `loseFocus()` releases, blurs the window and returns whether the page reports no focus, for a driver that tests a blur (assert its result).
+   * `forceBlur(driver, tag, step)` is `loseFocus()` for a driver's forced-blur red case: true when honoured; a refusal fails (Linux, macOS) or, on Windows only (it keeps the focus on `blur()`), prints a `[focus]` line and returns false.
    * Every wait ends as soon as the condition holds. `webContents.isFocused()` is the host's view and stays real.
    */
   const emulating = new WeakSet();
@@ -289,16 +290,61 @@ function helpers(ctx) {
     return w.until('document.hasFocus()', 1500);
   };
   /**
+   * Spec 097 (issue #2296): the font the browser really drew for the first node of `sel` (CDP `CSS.getPlatformFontsForNode`), not the font stack. `faceProof(tag, sel, family)`
+   * is for a driver that forces a face to measure it (`"DejaVu Sans"`, CI's Linux set): a face that is not installed falls back to the default serif, and the measurement
+   * is then of a font nobody ships. On Linux it asserts the face drawn is `family`; on macOS and Windows it prints a `[font]` line saying which face was drawn (so a pass there
+   * is not read as the proof). `DRIVER_FONT_PLATFORM=linux` runs the assert on any OS (the seam a mutant run on a Mac uses). Returns the face names.
+   */
+  const platformFont = async (sel) => {
+    const dbg = wc().debugger;
+    if (!dbg.isAttached()) dbg.attach('1.3');
+    await dbg.sendCommand('DOM.enable'); await dbg.sendCommand('CSS.enable');
+    /* the first node of `sel` that is drawn and has text (a hidden one has no font), marked for the query and unmarked after */
+    const marked = await js(`(()=>{const e=[...document.querySelectorAll(${jsLiteral(sel)})].find((x)=>x.getClientRects().length&&x.textContent.trim());if(e)e.setAttribute('data-face-probe','1');return !!e})()`);
+    if (!marked) return `(no drawn node for ${sel})`;
+    try {
+      const doc = await dbg.sendCommand('DOM.getDocument', { depth: 0 });
+      const q = await dbg.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '[data-face-probe]' });
+      const r = await dbg.sendCommand('CSS.getPlatformFontsForNode', { nodeId: q.nodeId });
+      return r.fonts.map((f) => f.familyName).join(',') || '(no font)';
+    } finally { await js(`document.querySelectorAll('[data-face-probe]').forEach((x)=>x.removeAttribute('data-face-probe'))`); }
+  };
+  const faceProof = async (tag, sel, family) => {
+    const pf = await platformFont(sel);
+    if ((process.env.DRIVER_FONT_PLATFORM || process.platform) === 'linux') require('assert').ok(new RegExp(family).test(pf), `${tag}: the text is drawn in ${family}, not another face: ${pf}`);
+    else console.log(`[font] ${tag}: drawn in ${pf} (the ${family} proof runs on Linux only, where CI sets the font)`);
+    return pf;
+  };
+  /**
    * Spec 052 (issue #1658): a precheck for a driver that needs `:focus-visible`, which never matches in a page without the OS focus. Asks for the focus
    * through `focusPage` (the one focus step, repeated up to `ms`, default 2000, as it can arrive late) and fails at once, with `tag`, when the page still
-   * reports none, instead of the first `:focus-visible` wait timing out as a product assertion. `expr` (default `document.hasFocus()`) is the reading; a mutant may pass `false`.
+   * reports none, instead of the first `:focus-visible` wait timing out as a product assertion. `expr` (default `document.hasFocus()`) is the reading; a mutant may pass `false`. `host: true` also waits for the host's own focus (`win.isFocused()` and `webContents.isFocused()`, issue #1239).
    */
   const needFocus = async (tag, o = {}) => {
     const ms = o.ms || 2000;
     const had = await focusPage({ ms });
     if (!(had && (!o.expr || await w.until(o.expr, ms)))) require('assert').fail(`${tag}: the window does not have focus (document.hasFocus() is false): bring the app to the front; the machine may have no key window`);
+    /* spec 008 (issue #1239): document.hasFocus() stays true while the window is NOT the key window (macOS: another app in front), so a driver that asserts the host's own focus (webContents.isFocused()) asks for it here, by name, with host: true; a missing key window is not something show(), focus() or app.focus() can fix on macOS */
+    if (o.host) {
+      const hostOk = () => { try { return (typeof ctx.win.isFocused !== 'function' || !!ctx.win.isFocused()) && (typeof wc().isFocused !== 'function' || !!wc().isFocused()); } catch { return false; } };
+      const end = Date.now() + ms;
+      while (!hostOk() && Date.now() < end) {
+        try { if (ctx.win.show) ctx.win.show(); if (ctx.win.focus) ctx.win.focus(); wc().focus(); } catch { /* the window is going away: the guard reports it */ }
+        await ctx.sleep(100);
+      }
+      if (!hostOk()) require('assert').fail(`${tag}: the window is not the key window (win.isFocused() is false while document.hasFocus() is true): another app has the OS focus and macOS does not give it back to a test window; close or move what is in front, or run this check alone (issue 1239)`);
+    }
   };
   const loseFocus = async () => { await releaseFocus(); try { ctx.win.blur(); } catch { /* gone */ } return w.until('!document.hasFocus()', 4000); };
+  /** The forced blur of a driver's red case (the Windows condition of a window without the OS focus): true when the OS honoured it (the page reports no focus, the setup is valid). On Linux and macOS a refused blur is a broken
+   *  setup and FAILS here, named. Only on Windows, where a window cannot be made to give up the OS focus when nothing else takes it (`blur()` leaves `document.hasFocus()` true), it PRINTS one `[focus]` line (driver, tag, step)
+   *  and returns false: the skip removes the SETUP assert only, the caller still asks for the focus by state and runs the product's asserts; a silent skip is not allowed. `platform` is a hook for the cheap test. */
+  const forceBlur = async (driver, tag, step, platform = process.platform) => {
+    if (await loseFocus()) return true;
+    if (platform !== 'win32') require('assert').fail(`${tag}: the window is blurred, so the page reports no focus (the setup of the ${step})`);
+    console.log(`[focus] ${driver} ${tag} (${step}): this OS did not release the window focus on blur(): the forced-blur setup is skipped here (the real condition is the neighbour window of a shared desktop)`);
+    return false; /* refused */
+  };
   /** Give another web contents (a Browser tab's view) the real focus and wait until it reports it; false when it never does. */
   const focusWc = async (target, ms = 3000) => {
     const end = Date.now() + ms;
@@ -462,7 +508,7 @@ function helpers(ctx) {
     await goToFloor(list[0].id);
     for (let i = 0; i < list.length; i++) { await goToFloor(list[i].id); await w.settle(); await fn(list[i], i); }
   };
-  return { ...w, crewTimeout: crewTimeoutH, pointerStep: ptr.step, allowWindowClose: closeGuard.allow, wc, js, click, clickText, exists, text, idOf, key, calm, pointerOff, clearToasts, focusPage, needFocus, releaseFocus, loseFocus, focusWc, load, shot, openSimAgent, floors, shownFloor, goToFloor, eachFloor, INDEX };
+  return { ...w, crewTimeout: crewTimeoutH, pointerStep: ptr.step, allowWindowClose: closeGuard.allow, wc, js, click, clickText, exists, text, idOf, key, calm, pointerOff, clearToasts, focusPage, platformFont, faceProof, needFocus, releaseFocus, loseFocus, forceBlur, focusWc, load, shot, openSimAgent, floors, shownFloor, goToFloor, eachFloor, INDEX };
 }
 
 /**
@@ -493,4 +539,7 @@ async function shotWithView(win, view, file) {
    keep running and do not count). One text for the pencil-ease driver's waits and the release clip's one capture (scripts/release-video.js `glide`). */
 const STILL_STAGE = `!(document.getElementById('stage')||document.body).getAnimations({subtree:true}).some(a=>!a.animationName&&a.playState==='running')`;
 
-module.exports = { STILL_STAGE, waits, helpers, pointerLog, crewDiagLines, crewTimeout, CREW_PROBE_READ, ERR_ARM, CREW_LINE_MAX, POINTER_LOG_MAX, DOM_LOG_MAX, guardWindow, jsLiteral, shotWithView, LIMIT, INDEX, CHECK_DARK, CHECK_DARK_QUERY, darkFixtureProblem, darkProblem };
+/* Spec 102 T650 (issues 2218, 2220): what each running animation of the room is, as a page expression for a failure's text. Every field is a string, a number, a boolean or null: the result is
+   structured-cloned out of the page, and an SVG target's `className` is an SVGAnimatedString, which would reject the whole read ("could not be cloned") at the moment the text is wanted. */
+const runningDetail = (room) => room + '.map(a=>{const t=a.effect.target,r=document.querySelector(\'#stage .ro\');return {n:String(a.animationName||\'waapi\'),t:String(t.getAttribute&&t.getAttribute(\'class\')||\'\'),pe:a.effect.pseudoElement?String(a.effect.pseudoElement):null,ms:Math.round(Number(a.currentTime))||0,fc:matchMedia(\'(forced-colors: active)\').matches===true,go:r&&r.dataset.go?String(r.dataset.go):null,ready:!!(r&&r._ready)};})';
+module.exports = { runningDetail, STILL_STAGE, waits, helpers, pointerLog, crewDiagLines, crewTimeout, CREW_PROBE_READ, ERR_ARM, CREW_LINE_MAX, POINTER_LOG_MAX, DOM_LOG_MAX, guardWindow, jsLiteral, shotWithView, LIMIT, INDEX, CHECK_DARK, CHECK_DARK_QUERY, darkFixtureProblem, darkProblem };

@@ -324,6 +324,7 @@ const bodyOf = (text: string | Buffer, status = 200) => (r: FakeReq) => { const 
     assert.deepStrictEqual(got, { latest: want });
     const r = n.reqs[0];
     assert.deepStrictEqual([r.opts.method, r.opts.redirect, r.opts.credentials, r.opts.useSessionCookies], ['HEAD', 'manual', 'omit', false]);
+    assert.strictEqual(r.opts.cache, 'no-store', 'FR-466: no HTTP cache: a kept redirect or body never answers a version lookup');
     assert.deepStrictEqual(r.headers, { 'User-Agent': 'AgentDurbar', 'Accept': '*/*', 'Accept-Language': 'en' }, 'FR-017: fixed headers; Accept-Language fixed, never the user\'s locale');
     assert.strictEqual(r.followed, false, 'the redirect is read from the event, never followed');
     assert.strictEqual(r.aborted, true, 'and the request is aborted, so no body is fetched');
@@ -350,6 +351,7 @@ const bodyOf = (text: string | Buffer, status = 200) => (r: FakeReq) => { const 
     const n = netWith((r) => bodyOf(r.opts.url.endsWith('/stable') ? fx('claude-channel-stable') : fx('claude-channel-latest') + '\n')(r));
     assert.deepStrictEqual(await lookupLatest('claude', makeLookupGet(n.factory)), { latest: '2.1.309', stable: '2.1.308' });
     assert.deepStrictEqual(n.reqs.map((r) => r.opts.method), ['GET', 'GET']);
+    assert.deepStrictEqual(n.reqs.map((r) => r.opts.cache), ['no-store', 'no-store'], 'FR-466: both channel files bypass the HTTP cache');
     await assert.rejects(lookupLatest('claude', makeLookupGet(netWith(bodyOf('1'.repeat(65))).factory)), /unexpected answer/, 'an oversized body is refused, not cut');
     await assert.rejects(lookupLatest('claude', makeLookupGet(netWith(bodyOf('<html>no</html>')).factory)), /unexpected answer/);
     await assert.rejects(lookupLatest('claude', makeLookupGet(netWith(bodyOf('2.1.308', 404)).factory)), /unexpected answer/);
@@ -714,14 +716,19 @@ const bodyOf = (text: string | Buffer, status = 200) => (r: FakeReq) => { const 
     assert.strictEqual((withWhere({ state: 'ready', version: '1', hint: '', path: '/opt/homebrew/bin/codex' } as never, { platform: 'darwin', homedir: '/Users/v', env: {}, isFile: () => true }) as { where?: string }).where, '/opt/homebrew/bin/codex');
   }
   {
-    // FR-042: "Found at" is a path (a system path in full, ~/ under home, only the name inside another person's folder)
+    // FR-042 (amended 2026-11-23, owner decision, #2060 item 11): "Found at" is the full path as written: under home, in another person's folder, Windows drive
     const e = { platform: 'darwin' as const, homedir: '/Users/vikram' };
     assert.strictEqual(displayWhere('/opt/homebrew/bin/codex', e), '/opt/homebrew/bin/codex');
-    assert.strictEqual(displayWhere('/Users/vikram/.nvm/bin/codex', e), '~/.nvm/bin/codex');
-    assert.strictEqual(displayWhere('/Users/other/bin/codex', e), 'codex');
-    assert.strictEqual(displayWhere('/home/other/bin/codex', { platform: 'linux', homedir: '/home/me' }), 'codex');
+    assert.strictEqual(displayWhere('/Users/vikram/.nvm/bin/codex', e), '/Users/vikram/.nvm/bin/codex', 'no ~ replacement');
+    assert.strictEqual(displayWhere('/Users/other/bin/codex', e), '/Users/other/bin/codex', 'another folder is not cut to the file name');
+    assert.strictEqual(displayWhere('/home/other/bin/codex', { platform: 'linux', homedir: '/home/me' }), '/home/other/bin/codex');
     assert.strictEqual(displayWhere('C:\\Program Files\\nodejs\\codex.cmd', { platform: 'win32', homedir: 'C:\\Users\\a' }), 'C:\\Program Files\\nodejs\\codex.cmd');
-    assert.strictEqual(displayWhere('C:\\Users\\b\\codex.cmd', { platform: 'win32', homedir: 'C:\\Users\\a' }), 'codex.cmd');
+    assert.strictEqual(displayWhere('C:\\Users\\b\\codex.cmd', { platform: 'win32', homedir: 'C:\\Users\\a' }), 'C:\\Users\\b\\codex.cmd');
+    assert.strictEqual(displayWhere('D:\\tools\\Users\\codex.exe', { platform: 'win32', homedir: 'C:\\Users\\a' }), 'D:\\tools\\Users\\codex.exe', 'D:\\tools under a Users folder');
+    // review of PR 2067 (finding 2): the shared mask still runs: a folder named after a token is hidden, the rest of the path is as written
+    const tok = 'ghp' + '_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
+    assert.strictEqual(displayWhere(`/Users/other/${tok}/bin/codex`, e), '/Users/other/[redacted]/bin/codex', 'a token-named folder is masked');
+    assert.strictEqual(displayWhere(`C:\\Users\\b\\${tok}\\codex.cmd`, { platform: 'win32', homedir: 'C:\\Users\\a' }), 'C:\\Users\\b\\[redacted]', 'Windows: the shared mask reads the text glued after a token by a backslash as the token\'s escaped rest and hides it too (over-masking, never under-masking)');
   }
   {
     // the timeout (30 s in the app, injected here) ends a check that never answers

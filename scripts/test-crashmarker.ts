@@ -3,7 +3,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
-import { CrashMarker, REFRESH_MS, UPTIME_MARGIN_S, MAX_BUSY, MAX_SCAN, pidAlive, MAX_MARKER_BYTES, cleanBusy, installCrashMarker, interruptedFrom, markerName, parseMarker, readMarkerFile, serializeMarker } from '../src/main/crashmarker';
+import { CrashMarker, REFRESH_MS, UPTIME_MARGIN_S, MAX_BUSY, MAX_SCAN, pidAlive, MAX_MARKER_BYTES, TMP_RE, cleanBusy, installCrashMarker, interruptedFrom, markerName, parseMarker, readMarkerFile, serializeMarker } from '../src/main/crashmarker';
 
 const A = '11111111-1111-4111-8111-111111111111';
 const B = '22222222-2222-4222-8222-222222222222';
@@ -46,6 +46,16 @@ assert.ok(fs.existsSync(file), 'the marker exists while running');
 if (process.platform !== 'win32') assert.strictEqual(fs.statSync(file).mode & 0o777, 0o600, 'mode 0600');
 assert.deepStrictEqual(fs.readdirSync(sub), [markerName(PID)], 'no temp file is left behind');
 assert.deepStrictEqual(parseMarker(fs.readFileSync(file, 'utf8')), { version: 1, startedAt: 1000, pid: PID, up: 5000, busy: [] });
+{
+  // spec 060 FR-482: the temp name is `<marker>.tmp`, the one `TMP_RE` removes after a crash (a random name would never be cleaned)
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const nodeFs = require('fs') as { openSync: typeof fs.openSync };
+  const realOpen = nodeFs.openSync; const opened: string[] = [];
+  nodeFs.openSync = ((f: fs.PathLike, ...rest: unknown[]) => { opened.push(String(f)); return (realOpen as (...a: unknown[]) => number)(f, ...rest); }) as typeof fs.openSync;
+  try { new CrashMarker(path.join(dir, 'sub2'), { ...deps, pid: 777 }).begin(); } finally { nodeFs.openSync = realOpen; }
+  const tmpName = opened.map((x) => path.basename(x)).find((x) => x.endsWith('.tmp'));
+  assert.ok(tmpName !== undefined && TMP_RE.test(tmpName), 'the crash marker writes through a temp name TMP_RE removes: ' + String(tmpName));
+}
 
 m1.setBusy([{ id: A, adapterId: 'copilot' }]);
 m1.setBusy([{ id: A, adapterId: 'copilot' }, { id: B, adapterId: 'claude' }]);

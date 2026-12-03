@@ -6,7 +6,7 @@ import { historyOf } from '../../adapters/router';
 import type { AddResult, AgentInfo, PickedFile, ResumeResult, SessionOptions } from '../../shared/api';
 import { parseAmount, parseCapIn } from '../../shared/credits';
 import { revokeCallFor, revokeGrantFor } from '../../adapters/permissions';
-import { endSessionOp, errText, sessionOptsOf, setCapOp, setModeOp, stopTurnOp, validMode } from '../agentops';
+import { endSessionOp, sessionOptsOf, setCapOp, setModeAssistedOp, stopTurnOp, validMode } from '../agentops';
 import type { OpsDeps } from '../agentops';
 import { folderGitStatus } from '../gitstatus';
 import type { GitStatus } from '../gitstatus';
@@ -22,6 +22,7 @@ import type { createRemoteOps } from '../remoteops';
 import type { Scheduler } from '../schedules';
 import { listTargets, openInFirstEditor, openWith, ownedAgent, realDeps } from '../openwith';
 import type { AddWorkspace, EnsureLive, SendOp } from './types';
+import { failText } from '../ipcerror';
 
 export interface AgentsIpcDeps {
   /** Spec 080 FR-023: the session's browser view and partition are destroyed when it ends or is removed. */
@@ -56,6 +57,8 @@ export interface AgentsIpcDeps {
   mcpSecrets(id: string): string[];
   /** Spec 087 FR-007a: an ended or removed session's open sandbox note is forgotten (main's one-shot Continue). */
   forgetSandboxNote?(id: string): void;
+  /** Spec 005 FR-411: drop main's kept tool-call values of a removed session. */
+  forgetToolCopies?(id: string): void;
   /** Spec 099: main's Autopilot; its gate is inside (`enabled`). */
   autopilot: Pick<AutopilotOps, 'setAutopilot' | 'forget' | 'stopSeen'>;
   /** Spec 052 activity log row for Restart session (spec 058 FR-022). */
@@ -110,7 +113,9 @@ export function register(deps: AgentsIpcDeps): void {
       agentState.noteNotSent(id);
       return { ok: false, notSent: true, error: 'Not sent: you stopped it while MCP sign-ins were reconnecting.' };
     }
-    const r = await sendOp(id, text, attachments, ad, plan);
+    // spec 116 T009: the memory note rides only on a message the person typed in Durbar's own window (`typed`), with the id of the preview they saw
+    const typed = fromApp(e) && !!opts && typeof opts === 'object' && (opts as { typed?: unknown }).typed === true;
+    const r = await sendOp(id, text, attachments, ad, plan, typed ? { noteId: (opts as { noteId?: unknown }).noteId } : undefined);
     if (!r.ok) agentState.noteSendFailed(id); // and Error when the send fails (app.js sendLive)
     return r;
   });
@@ -176,7 +181,7 @@ export function register(deps: AgentsIpcDeps): void {
       const agent = await addWorkspace(wsKey(a), mode, { model: typeof o.model === 'string' ? o.model.slice(0, 100) : picked !== undefined && picked !== router.adapterIdOf(a.id) ? undefined : a.model, effort: asEffort(o.effort) ?? undefined, maxAiCredits: o.maxAiCredits === null ? null : parseAmount(o.maxAiCredits), adapterId: picked ?? router.adapterIdOf(a.id), readyIds });
       return { ok: true, agent };
     } catch (err) {
-      return { ok: false, error: errText(err) };
+      return { ok: false, error: failText(err, 'agents') };
     }
   });
   ipcHandle('agents:setCap', async (_e, id: unknown, credits: unknown) => {
@@ -195,7 +200,7 @@ export function register(deps: AgentsIpcDeps): void {
       await ad.resolveLimit?.(a.id, requestId, action);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: errText(err) };
+      return { ok: false, error: failText(err, 'agents') };
     }
   });
   // spec 099 FR-004: from Durbar's own window only; never MCP, remote control or a schedule. Validated, confirmed and refused in `autopilotops.ts`
@@ -204,7 +209,7 @@ export function register(deps: AgentsIpcDeps): void {
     if (!fromApp(e)) return { ok: false, error: 'invalid request' };
     // spec 054 FR-011: Allow all and remote control never together (anyone steering on GitHub could run commands unasked)
     if (mode === 'allow' && typeof id === 'string' && remoteOps.has(id)) return { ok: false, error: 'Stop remote control first: Allow all and remote control from GitHub are never on together.' };
-    return setModeOp(opsDeps, id, mode, opts);
+    return setModeAssistedOp(opsDeps, id, mode, opts); // spec 003 FR-122: `opts.assisted` (the app's reviewer) in the same call; from the app window only (above)
   });
   // One-way from the window: the pause button (spec 041 T014). Unknown ids and non-boolean values are ignored.
   ipcOn('agents:setPaused', (_e, id: unknown, paused: unknown) => {
@@ -231,6 +236,7 @@ export function register(deps: AgentsIpcDeps): void {
     finals.drop(a.id);
     deps.profileFreshness?.forget(a.id); // spec 043 FR-041
     deps.forgetSandboxNote?.(a.id); // spec 087
+    deps.forgetToolCopies?.(a.id); // spec 005 FR-411
     deps.browserGone?.(a.id); // spec 080 FR-023
     agents.delete(a.id);
     agentState.remove(a.id);
@@ -246,7 +252,7 @@ export function register(deps: AgentsIpcDeps): void {
     try {
       await ensureLive(a);
     } catch (err) {
-      return { ok: false, error: err instanceof Error ? err.message : String(err) };
+      return { ok: false, error: failText(err, 'agents') };
     }
     const c = continued.get(a.id);
     continued.delete(a.id);

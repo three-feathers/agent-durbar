@@ -54,7 +54,8 @@ function measure() {
   const want = order.filter((x) => seen.includes(x));
   if (seen.join() !== want.join()) P.push('toolbar order ' + seen.join());
   const kids = [...bar.querySelectorAll('#ctItems > .ct > *, #ctMoreBtn')].filter(vis);
-  for (const k of kids) { const r = R(k); if (r.left < pr.left - 1 || r.right > pr.right + 1) P.push(`${k.id || k.className} leaves the panel`); if (r.height > 0 && (r.height < 27.5 || r.height > 28.5)) P.push(`${k.id || k.className} is ${r.height}px high, not 28`); }
+  const CT = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--ct-h')) || 28; /* the toolbar's control height: 28 px, 24 px in Flat's modern look (the default since T695) */
+  for (const k of kids) { const r = R(k); if (r.left < pr.left - 1 || r.right > pr.right + 1) P.push(`${k.id || k.className} leaves the panel`); if (r.height > 0 && (r.height < CT - 0.5 || r.height > CT + 0.5)) P.push(`${k.id || k.className} is ${r.height}px high, not ${CT}`); }
   for (let i = 0; i < kids.length; i++) for (let j = i + 1; j < kids.length; j++) {
     const a = R(kids[i]), b = R(kids[j]); if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 0.5 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 0.5) P.push(`${kids[i].id} overlaps ${kids[j].id}`);
   }

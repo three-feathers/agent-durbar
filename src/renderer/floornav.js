@@ -80,6 +80,13 @@
     const on=onList(floors),i=on.findIndex(x=>x.id===id);
     return i<0?null:{n:i+1,m:on.length};
   }
+  /* The hint of a floor (FR-085): "Client A, floor 2 of 3", + " (you are here)" when `here`, + a new line with `words` (the attention words, FR-015). The number is the one on the
+     floor's lift button (place()). '' when fewer than two floors are on or the floor is not on (no lift, nothing to say). */
+  function floorHint(floors,id,here,words){
+    const p=place(floors,id),f=list(floors).find(x=>x.id===id);
+    if(!p||!f||p.m<2)return '';
+    return String(f.name==null?'':f.name)+', floor '+p.n+' of '+p.m+(here?' (you are here)':'')+(words?'\n'+words:'');
+  }
   /* ---- phase 2: the All floors view (FR-031..FR-037) and the lift's badges (FR-014, FR-015, FR-028) ---- */
   /* The view from its stored value (FR-037): 'all' only for exactly the string 'all'; anything else (absent, blocked storage, a bad value) is the
      one-floor default. */
@@ -129,5 +136,24 @@
     }
     return {up:sum.above,down:sum.below};
   }
-  return {screens,nextOn,nearestOn,keyAction,arriveEdge,topDown,storeysTopDown,keyEligible,announceText,place,TEXT_SEL,viewOf,readView,writeView,VIEW_KEY,announceAll,badgeCounts,badgeText,badgeNum,edgeSummary,KINDS};
+  /* ---- spec 097 FR-103 / FR-105 (issue 1892): the floor display and the All button's building preview, text only, the same in every world ---- */
+  /* The floor display's words (FR-103): "▼ 2 · Client A" (the arrow says which way the lift goes), then, once there, the target floor's needs-you words + " here". c = badgeCounts()[to] taken before the floor was drawn. */
+  function dispText(floors,from,to,c,arrived){
+    const on=onList(floors),i=on.findIndex(x=>x.id===from),j=on.findIndex(x=>x.id===to);
+    if(j<0)return '';
+    if(arrived&&c&&c.n)return badgeText(c)+' here';
+    return (j<i?'\u25B2 ':'\u25BC ')+(j+1)+' \u00B7 '+String(on[j].name==null?'':on[j].name);
+  }
+  const PREVIEW_MAX=8;
+  const agentsWord=a=>a+' agent'+(a===1?'':'s'), needsWord=n=>n+(n===1?' needs':' need')+' you';
+  /* The building preview (FR-105): the floors that are on from the top down, each {n, name, agents, needs, text}; per = {floorId: {agents, needs}}. At most `max` rows (the top ones) and `more` = the floors left out;
+     `name` = the All button's accessible name with every floor's counts ("All floors, 3 floors: Client A, 4 agents, 2 need you; ..."). */
+  function previewRows(floors,per,max){
+    const td=topDown(onList(floors)),cap=max>0?max|0:PREVIEW_MAX,p=per&&typeof per==='object'?per:{};
+    const all=td.map(({f,n})=>{const c=Object.prototype.hasOwnProperty.call(p,f.id)&&p[f.id]||{},a=c.agents|0,k=c.needs|0,nm=String(f.name==null?'':f.name);
+      return {n,name:nm,agents:a,needs:k,text:n+' \u00B7 '+nm,counts:agentsWord(a)+(k?', '+needsWord(k):'')};});
+    const m=all.length;
+    return {rows:all.slice(0,cap),more:Math.max(0,m-cap),name:announceAll(m)+(m?': '+all.map(r=>r.name+', '+r.counts).join('; '):'')};
+  }
+  return {dispText,previewRows,PREVIEW_MAX,screens,nextOn,nearestOn,keyAction,arriveEdge,topDown,storeysTopDown,keyEligible,announceText,place,floorHint,TEXT_SEL,viewOf,readView,writeView,VIEW_KEY,announceAll,badgeCounts,badgeText,badgeNum,edgeSummary,KINDS};
 })());
