@@ -2057,19 +2057,19 @@
     "2026-12-03": {
       "models": {
         "claude-sonnet-5-5": {
-          "input": 148,
-          "output": 15346,
-          "cacheRead": 6679427,
-          "cacheCreation": 41392,
-          "costUsd": 0.9872666999999999,
+          "input": 240,
+          "output": 24594,
+          "cacheRead": 10130960,
+          "cacheCreation": 128368,
+          "costUsd": 1.6498365,
           "bySource": {
             "main": {
-              "tokens": 6736313,
-              "costUsd": 0.9872666999999999
+              "tokens": 7988573,
+              "costUsd": 1.1574689999999999
             },
             "subagent": {
-              "tokens": 0,
-              "costUsd": 0
+              "tokens": 2295589,
+              "costUsd": 0.49236750000000007
             },
             "auxiliary": {
               "tokens": 0,
@@ -2107,11 +2107,11 @@
           }
         },
         "claude-haiku-5-5": {
-          "input": 37139,
-          "output": 2635,
+          "input": 66288,
+          "output": 4213,
           "cacheRead": 0,
           "cacheCreation": 0,
-          "costUsd": 0.0050314,
+          "costUsd": 0.0087353,
           "bySource": {
             "main": {
               "tokens": 0,
@@ -2122,8 +2122,8 @@
               "costUsd": 0
             },
             "auxiliary": {
-              "tokens": 39774,
-              "costUsd": 0.0050314
+              "tokens": 70501,
+              "costUsd": 0.0087353
             },
             "other": {
               "tokens": 0,
