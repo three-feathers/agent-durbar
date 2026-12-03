@@ -16,12 +16,13 @@ import { spawnSync } from 'child_process';
 import type { PART_ORDER } from '../src/shared/rulesframe';
 import type { splitMemoryNote } from '../src/shared/memorynote';
 import type { gateFirstParts, FirstMessage } from '../src/main/firstmessage';
+import type { replayedItems } from '../src/main/convscope';
 import type { rulesSources } from '../src/main/rulessource';
 import type { memorySource } from '../src/main/memorynote';
 import type { eventsToHistory } from '../src/adapters/history';
 import type { claudeHistoryFromText } from '../src/adapters/claudeHistory';
 import type { codexHistory } from '../src/adapters/codexHistory';
-void (0 as unknown as [FirstMessage, typeof rulesSources, typeof memorySource, typeof PART_ORDER, typeof splitMemoryNote, typeof gateFirstParts, typeof eventsToHistory, typeof claudeHistoryFromText, typeof codexHistory]);
+void (0 as unknown as [FirstMessage, typeof rulesSources, typeof memorySource, typeof PART_ORDER, typeof splitMemoryNote, typeof gateFirstParts, typeof eventsToHistory, typeof claudeHistoryFromText, typeof codexHistory, typeof replayedItems]);
 
 const ROOT = path.join(__dirname, '..', '..');
 const COMPILED = path.join(__dirname, '..', 'src');

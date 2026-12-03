@@ -1,1 +1,0 @@
-- **Earlier messages no longer show the rules text** (spec 114): in a replayed chat, the rules Durbar sent with the first message are not shown as part of what you wrote, unless Durbar has a record that it sent them.

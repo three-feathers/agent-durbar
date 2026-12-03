@@ -96,7 +96,8 @@ async function driver(ctx) {
   }
   const refOf = (theme) => (packs[`ref:${theme}`] ? `ref:${theme}` : 'clean-office');
   const query = (theme, sim) => {
-    const q = { sim: String(sim), simfreeze: '1', ...(SIM_QUERY[sim] || {}) };
+    /* T695: Flat's modern look (24 px controls, on by default) is Clean Office's own and no theme gets it (FR-066); the promise here is that a theme keeps Clean Office's geometry, so both sides load the look without it (flatlook=0, the geometry every theme has) */
+    const q = { sim: String(sim), simfreeze: '1', flatlook: '0', ...(SIM_QUERY[sim] || {}) };
     if (packs[theme]) { q.theme = packs[theme].id; q.usertheme = JSON.stringify(packs[theme]); } else q.theme = theme;
     return q;
   };

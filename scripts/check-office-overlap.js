@@ -1089,7 +1089,8 @@ async function driver(ctx) {
       if (Math.max(...tops) - Math.min(...tops) > 2) P.push('the header actions wrap ' + JSON.stringify(tops));
       const id = document.querySelector('#panelHead .ph-id'), nr = R(nb);
       if (id && Math.abs(R(id).top - nr.top) > 12) P.push('the header wraps: name and actions on different rows');
-      if (nr.height < 27 || nr.height > 29.5) P.push('+ New is not the 28px control height (' + nr.height + ')');
+      const smH = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--btn-sm-h')) || 28; /* 28 px, 24 px in Flat's modern look (the default since T695) */
+      if (nr.height < smH - 1 || nr.height > smH + 1.5) P.push('+ New is not the ' + smH + 'px control height (' + nr.height + ')');
     }
     return P;
   };

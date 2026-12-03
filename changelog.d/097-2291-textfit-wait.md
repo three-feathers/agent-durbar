@@ -1,1 +1,0 @@
-- **Text-fit check waits for the visitors** (spec 097): the check that counts the lobby's name chips read them before every visitor had arrived on a slow runner, so it failed once and passed on retry. It now waits for the visits to settle first. Test tooling only, nothing changes in the app.

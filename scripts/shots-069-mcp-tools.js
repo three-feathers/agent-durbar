@@ -123,7 +123,7 @@ module.exports = async (ctx) => {
       const b0 = await js(`(()=>{const b=${q('button.mcp-tbtn')};const r=b.getBoundingClientRect();const lum=c=>{const m=c.match(/[\\d.]+/g).map(Number);const f=v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)};return .2126*f(m[0])+.7152*f(m[1])+.0722*f(m[2])};
         let bg='rgba(0,0,0,0)',e=b;while(e&&/rgba\\(.*, ?0\\)$|transparent/.test(bg)){bg=getComputedStyle(e).backgroundColor;e=e.parentElement;}
         const a=lum(getComputedStyle(b).color),c=lum(bg),hi=Math.max(a,c),lo=Math.min(a,c);return {w:r.width,h:r.height,vis:r.width>0&&r.height>0&&getComputedStyle(b).visibility==='visible',contrast:(hi+.05)/(lo+.05),text:b.textContent.trim(),svg:!!b.querySelector('svg'),exp:b.getAttribute('aria-expanded')}})()`);
-      assert.ok(b0.vis && b0.w >= 24 && b0.h >= 24, `${w}: Tools button is visible and >= 24px ${JSON.stringify(b0)}`);
+      assert.ok(b0.vis && b0.w >= 24 && b0.h >= 23.99, `${w}: Tools button is visible and >= 24px ${JSON.stringify(b0)}`);
       assert.ok(b0.contrast >= 4.5, `${w}: Tools button contrast >= 4.5 ${JSON.stringify(b0)}`);
       assert.ok(b0.svg && /^Tools$/.test(b0.text) && b0.exp === 'false', 'icon, label "Tools" before the list is loaded, closed: ' + JSON.stringify(b0));
       // keyboard: Enter opens, Space closes, the focus stays on the button

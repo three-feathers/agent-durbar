@@ -216,7 +216,7 @@ module.exports = async (ctx) => {
           tok:['--tone-warn-ink','--tone-info-ink','--tone-ok-ink','--tone-bad-ink','--tone-idea-ink','--focus','--sel-border'].map(n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim())};})()`);
       return { ...m, real };
     };
-    const flat = await measure({}, 'Flat');
+    const flat = await measure({ flatlook: '0' }, 'Flat') /* T695: the skins keep the geometry the old Flat had; Flat's own look is 24 px controls (its box is 12 px lower) */;
     const photo = await measure({ officeview: 'real' }, 'Photo office');
     const arc = await measure({ officeview: 'real', worldflags: 'retro', world: 'retro' }, 'Retro arcade');
     assert.ok(await js(`!!document.querySelector('#stage .ro[data-world="retro"]')`), 'arcade skin: the arcade office is the one drawn (a pass in the Photo office would prove nothing)');

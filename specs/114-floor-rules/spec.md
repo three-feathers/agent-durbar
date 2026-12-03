@@ -287,6 +287,10 @@ Spec only. FR, task and question numbers are new to this spec; `npm run specs:nu
 - **Review question 2**: `[KNOWN GAP]` the simulator's preview has no 10-minute expiry; the simulator is not the security boundary, main's expiry is tested (`test:firstchain`).
 - `plan.md` updated to the built chain, sources and channel.
 
+### 2026-12-03: fast lane compiled no `convscope.js` for `test:firstchain` (fix, no FR, no new task)
+
+- `test:firstchain` loads `src/main/convscope` by path (section `search`, mutant `searchGateOff`) with no import for it, and the fast lane compiles only the selected test files and what they import, so `dist-scripts/src/main/convscope.js` was never built and the section failed on every fast-lane leg (full `npm test` compiles everything and passed). A type-only import now sits with the other loaded modules. The other spec 114 suites that load modules by path (`test:memory-note`, `test:memory-ui`, `test:convsearchipc`) were run with `scripts/fast-lane.js` alone and pass; `[KNOWN GAP]` no automatic check finds a path-loaded module with no import, the fix is checked by running `FAST_SUITES=test:firstchain node scripts/fast-lane.js`.
+
 ### 2026-12-03: T012 built, the send path over the chain (decided by the coordinator under Ruben's delegation; Ruben may overrule)
 
 Groundwork only: `SEND_RULES` is still `false` in `src/main/main.ts`, so no rules part is previewed or sent and nothing changes for the person yet; the rules behaviour is built and tested through the chain with test sources and fakes (`test:rulessend`). `[IMPLEMENTED]` FR-021 and FR-024's send half in code, `test:` `test:rulessend`; `[KNOWN GAP]` the composer's wording for a refusal and the *Send rules* switch (T015, T016) and `firstSent` (T014).
