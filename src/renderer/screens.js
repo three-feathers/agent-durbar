@@ -505,6 +505,12 @@
     const logoSec=LG&&LG.IDS?`<section class="scr-sec" aria-labelledby="lgH"><h3 id="lgH">Logo</h3>
         <p class="scr-note">The icon in the top bar; it takes the colours of your world. The app\u2019s own icon in the Dock, taskbar or Finder stays the same.</p>
         <ul class="thlist" id="lgList">${logoItems()}</ul></section>`:'';
+    /* spec 070 FR-061 (T696): Modern look, the way back from Flat's white, tighter look; on by default, applies at once, kept in this window's storage like the logo (no IPC) */
+    const FL=window.DurbarFlatLook;
+    const lookOn=FL?FL.on():true;
+    const lookSec=FL&&FL.choose?`<section class="scr-sec" aria-labelledby="lookH"><h3 id="lookH">Modern look</h3>
+        <p class="scr-note">A white page, thin lines and smaller buttons in the Open office. Turn it off to go back to the earlier cream look with larger buttons. It applies at once and is kept on this computer. The Real office, the Photo office, the Retro arcade and the cave keep their own look either way.</p>
+        <div class="scr-tools"><span class="swrow" style="display:flex;align-items:center;gap:10px"><b>Modern look</b> <small>(white page, smaller buttons)</small>${sw(lookOn,'Modern look: a white page, thin lines and smaller buttons in the Open office; off goes back to the earlier look','id="lookSw"')}</span><span class="scr-note small" id="lookMsg" role="status">${FL.forced()?'This window was opened with a look in its address (a developer way); that address decides again after a reload.':''}</span></div></section>`:'';
     /* spec 052 FR-069 (issue 1182): Motion, on by default; the system's reduced motion still turns it off; Serious mode does not */
     const motionOn=X.isMotion?(typeof app.motion==='boolean'?app.motion:!!X.isMotion()):true;
     if(X.isMotion&&X.setMotion&&typeof app.motion==='boolean'&&app.motion!==!!X.isMotion())X.setMotion(app.motion);
@@ -565,7 +571,7 @@
         <li>It sends nothing to any server of its own.</li>
         <li>Rooms you hide or switch off still run and cost money.</li></ul></section>`;
     const keep=focus?null:keepPlace(r); /* spec 069 FR-069: a repaint (not the opening) keeps the scroll and the focused control */
-    r.innerHTML=head('Settings')+`<div class="scr-wrap"><div class="scr-cols"><nav class="scr-nav" id="scrNav" aria-label="Settings sections" hidden></nav><div class="scr-body">${hsSec}${pfSec}${detailSec}${worldSec}${keySec}${notSec}${themeSec}${charSec}${logoSec}${motionSec}${stillSec}${brainSec}${capSec}${moodSec}${breakSec}${linksSec}${notifySec}${followSec}${schedSec}${rulesSec}${floorsSec}${teamsSec}${memSec}${orgSec}${placesSec}
+    r.innerHTML=head('Settings')+`<div class="scr-wrap"><div class="scr-cols"><nav class="scr-nav" id="scrNav" aria-label="Settings sections" hidden></nav><div class="scr-body">${hsSec}${pfSec}${detailSec}${worldSec}${keySec}${notSec}${themeSec}${charSec}${lookSec}${logoSec}${motionSec}${stillSec}${brainSec}${capSec}${moodSec}${breakSec}${linksSec}${notifySec}${followSec}${schedSec}${rulesSec}${floorsSec}${teamsSec}${memSec}${orgSec}${placesSec}
       <details class="scr-adv" id="advMcp"${advOpen?' open':''}><summary><h3 class="scr-adv-h">Advanced: MCP servers (extra tools for agents)</h3><span class="mtag warn" id="advMcpAtt"${live&&live.agg.attention?'':' hidden'}>${esc(attText(live?live.agg.attention:0))}</span></summary>
       <section class="scr-sec" aria-labelledby="mcpH"><h3 id="mcpH" tabindex="-1">MCP servers</h3>
         ${liveSection()}
@@ -1125,6 +1131,14 @@
       let res=null; try{res=await X.bridge.setSeriousMode(on);}catch(err){res=null;}
       if(saveFailed(res,'seriousMsg',onOff(ss)))return;
       if(res&&res.ok){X.setSerious(!!res.seriousMode);ss.classList.toggle('on',!!res.seriousMode);ss.setAttribute('aria-checked',res.seriousMode?'true':'false');const m=$('seriousMsg');if(m)m.textContent=res.seriousMode?'Serious mode is on: no mood drawings.':'Serious mode is off.';}
+      return;
+    }
+    const lk=e.target.closest('#lookSw');
+    if(lk&&window.DurbarFlatLook){ /* spec 070 T696: applies now, then is kept; no main round trip */
+      const on=lk.getAttribute('aria-checked')!=='true';
+      const kept=window.DurbarFlatLook.choose(on);
+      lk.classList.toggle('on',on);lk.setAttribute('aria-checked',on?'true':'false');
+      const m=$('lookMsg');if(m)m.textContent=kept?(on?'Modern look is on.':'Earlier look is on.'):'Applied now, but this computer would not keep it (storage is blocked).';
       return;
     }
     const mo=e.target.closest('#motionSw');
