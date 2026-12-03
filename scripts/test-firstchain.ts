@@ -588,7 +588,7 @@ section('first', () => {
   const t4 = r2.first.take('a2', p2.id); // T012: the memory part is gone from the rebuild, a memory-only difference: the rules still go, the memory note does not
   eq(t4 && t4.parts, ['general', 'floor'], 'a memory part claimed elsewhere in the meantime: the send takes the rules and not the note'); t4.release();
   const r3 = rig(); const p3 = r3.first.preview('a3'); r3.w.refuse.add('rules:floor:a3');
-  eq(r3.first.take('a3', p3.id), undefined, 'the second claim fails: the send takes nothing');
+  eq(r3.first.take('a3', p3.id), { refused: 'rulesChanged', error: fm.RULES_CHANGED_ERROR }, 'the second claim fails: the send takes nothing, and a rules part is never left out silently (T012)');
   eq(r3.log, ['claim rules:general:a3', 'claim rules:floor:a3', 'release rules:general:a3'], 'only what this send claimed is given back, once; the part that refused is not released');
   eq(r3.first.take('a3', 'zz'), undefined, 'a wrong id claims nothing');
   // one pending per agent; a new preview replaces the old one
