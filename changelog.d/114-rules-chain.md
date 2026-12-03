@@ -1,1 +1,0 @@
-- **Groundwork for sending rules with a chat's first message** (spec 114): Durbar can now tell, in a replayed chat, rules text it sent apart from what you wrote. Nothing changes yet: rules are not sent to agents in this version.

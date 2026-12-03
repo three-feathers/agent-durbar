@@ -2,7 +2,7 @@
   "version": 1,
   "since": "2026-10-25",
   "through": "2026-11-07",
-  "note": "work before 2026-10-25, Copilot and Codex, and machines that publish no usage file yet (Paco's server has none yet; the Mac's file ends 2026-11-09 for now; Ruben's server file ends on 2026-12-01 and the Linux file on 2026-12-02, a partial day (Linux data up to about 04:30 UTC), so those totals may be a little higher).",
+  "note": "work before 2026-10-25, Copilot and Codex, and machines that publish no usage file yet (Paco's server has none yet; the Mac's file ends 2026-11-09 for now; Ruben's server file and the Linux file both end on 2026-12-03, a partial day (Linux data up to about 04:00 UTC), so those totals may be a little higher).",
   "models": { "claude-opus-5-5": 2856, "claude-sonnet-5-5": 902 },
   "machines": { "linux": 3758 }
 }
