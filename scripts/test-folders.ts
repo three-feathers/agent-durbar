@@ -839,6 +839,7 @@ function await_sync(): void {
     { id: 'd', skipped: true },
     { id: 'e', parts: [{ kind: 'general', digest: hex(5).toUpperCase().replace('0000', '000G') }] },
     { id: 'f', parts: [{ kind: 'floor', digest: hex(6) + '0' }] },
+    { id: 'g', parts: [{ kind: 'general', digest: 'ABCDEF0123456789' }] },
     null, 'x',
   ]), [{ id: 'a', parts: [{ kind: 'floor', digest: hex(3) }, { kind: 'general', digest: hex(4) }] }, { id: 'd', parts: [], skipped: true }], 'bad ids, unknown kinds, non-hex or wrong-length digests, empty entries dropped; one part per kind, the later wins');
   assert.strictEqual(parseFirstSent(Array.from({ length: 60 }, (_, i) => ({ id: 's' + i, parts: [{ kind: 'general', digest: hex(i) }] })))?.length, 50, 'the newest 50 kept');
@@ -859,6 +860,15 @@ function await_sync(): void {
     const mtime = fs.statSync(f9).mtimeMs;
     assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(2)));
     assert.strictEqual(fs.statSync(f9).mtimeMs, mtime, 'unchanged: no write');
+    // the same kind with a new digest replaces the digest and writes (FR-026 relies on it); an identical record writes nothing
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(7)));
+    assert.deepStrictEqual(st.firstSentOf(abs('m'), 'A')?.parts, [{ kind: 'general', digest: hex(1) }, { kind: 'floor', digest: hex(7) }], 'a new digest for the same kind replaces it');
+    assert.ok(new FolderStore(f9).load()[0].firstSent?.[0].parts.some((x) => x.digest === hex(7)) && !fs.readFileSync(f9, 'utf8').includes(hex(2)), 'and it is written');
+    const mt2 = fs.statSync(f9).mtimeMs;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(7)));
+    assert.strictEqual(fs.statSync(f9).mtimeMs, mt2, 'an identical record does not write');
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(2)));
     assert.ok(st.skipFirstSent(abs('m'), 'B'));
     const back = new FolderStore(f9).load()[0];
     assert.deepStrictEqual(back.firstSent, [{ id: 'A', parts: [{ kind: 'general', digest: hex(1) }, { kind: 'floor', digest: hex(2) }] }, { id: 'B', parts: [], skipped: true }], 'round trip after a restart');
@@ -867,6 +877,8 @@ function await_sync(): void {
     assert.strictEqual(st2.firstSentOf(abs('m'), 'A')?.parts.length, 2);
     assert.strictEqual(st2.firstSentOf(abs('m'), 'Z'), undefined);
     for (let i = 0; i < 55; i++) st2.recordFirstSent(abs('m'), 'x' + i, 'general', hex(i));
+    assert.strictEqual(st2.get(abs('m'))?.firstSent?.length, 50, 'the live store itself holds at most 50 (not only the parser on re-read)');
+    assert.ok(!st2.get(abs('m'))?.firstSent?.some((x) => x.id === 'A' || x.id === 'x0'), 'the oldest are gone from the live store');
     const capped = new FolderStore(f9).load()[0];
     assert.strictEqual(capped.firstSent?.length, 50, 'capped at 50');
     assert.ok(!fs.readFileSync(f9, 'utf8').includes('"A"') && fs.readFileSync(f9, 'utf8').includes('"x54"'), 'the oldest dropped, the newest kept');

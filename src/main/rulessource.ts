@@ -71,6 +71,10 @@ export interface FolderFirstSentDeps {
   /** the folder key and the session's own id (`resumeIdFor`, the id the memory record and `sessionModes` use) of a chat, or undefined */
   target(agentId: string): { ws: string; sid: string } | undefined;
 }
+/** The folder key and the session's own id of a chat (`resumeIdFor`: Codex's thread id, not Durbar's chat id), the `target` of `folderFirstSent`; one helper for main and the test. */
+export function sessionTarget<A>(d: { agent(id: string): A | undefined; wsKey(a: A): string; resumeIdFor(id: string): string }): (agentId: string) => { ws: string; sid: string } | undefined {
+  return (id) => { const a = d.agent(id); return a ? { ws: d.wsKey(a), sid: d.resumeIdFor(id) } : undefined; };
+}
 const MAX_DONE_SLOTS = 1000;
 /**
  * Spec 114 T014 (FR-025): the rules record on the folder entry. `sent` is the one the rules sources take (`has`, `claim`, `commit`, `release`) and `keyOf` its key (folder,

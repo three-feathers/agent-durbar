@@ -57,6 +57,11 @@ const MUTANTS: Record<string, Mut> = {
   recordOnFailedSend: { kind: 'js', mod: 'main/agentops', from: 'taken?.release();', to: 'taken?.commit();', section: 'record' },
   recordInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'if (d.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest) !== true) {', to: 'if (true) {', section: 'record' },
   firstSentExported: { kind: 'js', mod: 'main/folders', from: 'firstSent: false,', to: 'firstSent: true,', section: 'export' },
+  capOffByOne: { kind: 'js', mod: 'main/folders', from: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }].slice(-exports.MAX_FIRST_SENT);", to: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }].slice(-exports.MAX_FIRST_SENT - 1);", section: 'store' },
+  unchangedSkipLoosened: { kind: 'js', mod: 'main/folders', from: 'old?.parts.some((p) => p.kind === kind && p.digest === digest)', to: 'old?.parts.some((p) => p.kind === kind)', section: 'store' },
+  upperHexDigest: { kind: 'js', mod: 'main/folders', from: 'const DIGEST16 = /^[0-9a-f]{16}$/;', to: 'const DIGEST16 = /^[0-9a-fA-F]{16}$/;', section: 'store' },
+  lookupIgnoresKind: { kind: 'js', mod: 'main/rulessource', from: 'x.kind === kind && x.digest === digest', to: 'x.digest === digest', section: 'store' },
+  targetIsChatId: { kind: 'js', mod: 'main/rulessource', from: 'sid: d.resumeIdFor(id)', to: 'sid: id', section: 'store' },
   gateLookupNone: { kind: 'src', file: 'src/main/main.ts', from: 'const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;', to: 'const firstSentLookup: FirstSentLookup = noFirstSent;', section: 'recordwiring' },
   rulesSourceNoRecord: { kind: 'src', file: 'src/main/main.ts', from: 'sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,', to: '', section: 'recordwiring' },
 };
@@ -66,6 +71,11 @@ const EXPECT: Record<string, string> = {
   recordOnFailedSend: 'a send that throws writes no firstSent record',
   recordInMemoryOnly: 'a restarted store still knows the session: the resumed id gets nothing',
   firstSentExported: 'firstSent is not in the keys a setup export may carry',
+  capOffByOne: 'the live store holds at most 50 sessions of firstSent, the oldest gone',
+  unchangedSkipLoosened: 'the same kind with a new digest replaces the digest and writes',
+  upperHexDigest: 'a digest that is not 16 lower-case hex is dropped',
+  lookupIgnoresKind: 'a general digest does not make a floor part match',
+  targetIsChatId: 'a chat whose resume id differs from its Durbar id records under the resume id',
   gateLookupNone: 'main reads the history gate from the firstSent record',
   rulesSourceNoRecord: 'main gives the rules sources the firstSent record',
   rulesGoWhenMemoryDiffers: 'the memory part changed and a rules part differs too: refused, the rules do not go',
@@ -527,9 +537,45 @@ section('export', () => {
   for (const k of ['lastSession', 'openSessions', 'sessionNames', 'prevPinned', 'prevHidden', 'sessionModes', 'notesIgnoreOwn']) ok(fstore.FOLDER_KEY_EXPORTED[k] === false, k + ' stays out too (109 FR-019)');
 });
 
+// ---------- spec 114 T014: the folder store's record, one by one (review round 1) ----------
+section('store', async () => {
+  const os = await import('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-firstsent2-'));
+  try {
+    const file = path.join(dir, 'f.json');
+    const ws = path.join(dir, 'proj');
+    const hex = (n: number): string => n.toString(16).padStart(16, '0');
+    const st = new fstore.FolderStore(file); st.load(); st.upsert({ workspace: ws, permMode: 'read-only' });
+    for (let i = 0; i < 55; i++) st.recordFirstSent(ws, 'x' + i, 'general', hex(i));
+    const live = st.get(ws).firstSent;
+    ok(live.length === 50 && !live.some((x: { id: string }) => x.id === 'x0' || x.id === 'x4') && live[49].id === 'x54', 'the live store holds at most 50 sessions of firstSent, the oldest gone');
+    ok(st.recordFirstSent(ws, 'A', 'floor', hex(1)) && st.recordFirstSent(ws, 'A', 'floor', hex(2)), 'two records');
+    eq(st.firstSentOf(ws, 'A').parts, [{ kind: 'floor', digest: hex(2) }], 'the same kind with a new digest replaces the digest and writes');
+    ok(new fstore.FolderStore(file).load()[0].firstSent.some((x: { id: string; parts: Array<{ digest: string }> }) => x.id === 'A' && x.parts[0].digest === hex(2)), 'the replaced digest is on disk');
+    const m0 = fs.statSync(file).mtimeMs; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+    st.recordFirstSent(ws, 'A', 'floor', hex(2));
+    ok(fs.statSync(file).mtimeMs === m0, 'an identical record does not write');
+    eq(fstore.parseFirstSent([{ id: 'u', parts: [{ kind: 'general', digest: 'ABCDEF0123456789' }] }]), undefined, 'a digest that is not 16 lower-case hex is dropped');
+    ok(st.recordFirstSent(ws, 'U', 'general', 'ABCDEF0123456789') === false, 'and is not recorded');
+    // the lookup compares the kind: a general digest is no floor digest
+    const rec = rsrc.folderFirstSent({ store: () => st, target: (id: string) => ({ ws, sid: id }) });
+    st.recordFirstSent(ws, 'G', 'general', hex(77));
+    ok(rec.lookup.has('G', 'general', hex(77)) && !rec.lookup.has('G', 'floor', hex(77)), 'a general digest does not make a floor part match');
+    // the target is the session's own id, not the chat id (a Codex thread id differs from Durbar's)
+    const chats: Record<string, string> = { chat1: 'thread-9' };
+    const tgt = rsrc.sessionTarget({ agent: (id: string) => (chats[id] ? { w: ws } : undefined), wsKey: (a: { w: string }) => a.w, resumeIdFor: (id: string) => chats[id] ?? id });
+    const r2 = rsrc.folderFirstSent({ store: () => st, target: tgt });
+    const key = r2.keyOf('chat1', 'general', hex(5));
+    r2.sent.claim(key); r2.sent.commit(key);
+    ok(st.firstSentOf(ws, 'thread-9')?.parts[0].digest === hex(5) && st.firstSentOf(ws, 'chat1') === undefined, 'a chat whose resume id differs from its Durbar id records under the resume id');
+    ok(tgt('nobody') === undefined, 'an unknown chat has no target');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 section('recordwiring', () => {
   const m = source('src/main/main.ts');
   ok(m.includes('const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;'), 'main reads the history gate from the firstSent record');
+  ok(m.includes('target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) })'), 'main takes the record target from sessionTarget with resumeIdFor');
   ok(m.includes('sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,'), 'main gives the rules sources the firstSent record');
   ok(m.includes('const SEND_RULES = false;'), 'the rules still stay out of the chain until T015');
 });
