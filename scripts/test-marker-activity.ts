@@ -271,7 +271,8 @@ async function simulator(): Promise<void> {
 /**
  * Review of #2332 (Ruben, after 750370934): the simulator's LIVE rows. The simulator is run from its source the way test:simevents runs it;
  * the one line that picks the file an edit request names is pointed at a file whose name is the planted value (a harness substitution of
- * the input only), and three requests go through the live path: one Allow all (automatic), one approved and one denied by the person.
+ * the input only), and every permission flow goes through the live path: Allow all, approved once, denied, approved for the session,
+ * the session grant that then approves it, and the app reviewer's approval (each of the four `simLog` sites).
  */
 async function simulatorLive(): Promise<void> {
   const m = marker();
@@ -311,17 +312,37 @@ async function simulatorLive(): Promise<void> {
   const p2 = await pendingFor(ask.id);
   await api.resolvePermission(ask.id, p2.permission!.requestId, false);
   await sleep(30);
-  const { rows } = await api.activityList();
+  // a session-wide grant (approve for this session), then the same request again: the grant approves it (auto-session-grant)
+  await api.send(ask.id, 'please edit the file once more', []);
+  const p3 = await pendingFor(ask.id);
+  await api.resolvePermission(ask.id, p3.permission!.requestId, true, true);
+  await sleep(30);
+  await api.send(ask.id, 'please edit the file a last time', []);
+  await sleep(30);
+  // the app's reviewer (spec 003 FR-124) on for the third agent; its first fixed verdict approves once (auto-app-review)
+  const review = agents.find((a) => a !== ask && a !== allow)!;
+  await api.setPermMode(review.id, 'ask', { assisted: true });
+  const waiting = pending.find((x) => x.sessionId === review.id); // the simulator's waiting agent has its own (fixture) request open: answer it first
+  if (waiting) await api.resolvePermission(review.id, waiting.permission!.requestId, false);
+  const sent = await api.send(review.id, 'please edit the file', []);
+  assert.deepStrictEqual(sent, { ok: true }, 'the reviewer agent takes the message');
+  for (let i = 0; i < 200 && !(await api.activityList()).rows.some((r) => r.decision === 'auto-app-review' && (r as { agent?: string }).agent === (review as { name?: string }).name); i++) await sleep(5);
   const names = new Set(agents.map((a) => (a as { name?: string }).name));
-  const live = (rows as Array<{ decision: string; action: string; agent?: string }>).filter((r) => names.has(r.agent) && ['auto-allow-all', 'allowed-once', 'denied'].includes(r.decision)); // the canned rows are Ana's and Ben's
-  assert.deepStrictEqual(live.map((r) => r.decision).sort(), ['allowed-once', 'auto-allow-all', 'denied'], `the three live requests made rows: ${live.map((r) => r.decision).join(', ')}`);
-  const text = JSON.stringify(rows);
-  const auto = live.filter((r) => r.decision === 'auto-allow-all');
-  assert.ok(!auto.some((r) => has(r.action, m)), `simulator Activity (Allow all, automatic): no planted text: ${JSON.stringify(auto)}`);
-  const answered = live.filter((r) => r.decision === 'allowed-once' || r.decision === 'denied');
-  assert.ok(!answered.some((r) => has(r.action, m)), `simulator Activity (approved or denied by the person): no planted text: ${JSON.stringify(answered)}`);
+  const liveCount = async (): Promise<number> => (await api.activityList()).rows.filter((r) => names.has((r as { agent?: string }).agent) && r.decision !== 'mode-change').length;
+  for (let i = 0; i < 400 && (await liveCount()) < 7; i++) await sleep(5); // six planted rows and Jonas's fixture answer, under a loaded machine too
+  const { rows } = await api.activityList();
+  const PERM = ['auto-allow-all', 'allowed-once', 'allowed-session', 'denied', 'auto-session-grant', 'auto-app-review'];
   const want = `File write · ${[...`write src/${m}.ts`].length} characters`;
-  assert.deepStrictEqual(live.map((r) => r.action), [want, want, want], 'the live rows are in main\'s form');
+  // the planted requests' rows: the live agents' (the canned rows are Ana's and Ben's), in main's form or (a leak) holding the planted value
+  const live = (rows as Array<{ decision: string; action: string; agent?: string }>).filter((r) => names.has(r.agent) && PERM.includes(r.decision) && (r.action === want || has(r.action, m)));
+  const text = JSON.stringify(rows);
+  const only = (...d: string[]) => live.filter((r) => d.includes(r.decision));
+  assert.ok(!only('auto-allow-all').some((r) => has(r.action, m)), `simulator Activity (Allow all, automatic): no planted text: ${JSON.stringify(only('auto-allow-all'))}`);
+  assert.ok(!only('allowed-once', 'allowed-session', 'denied').some((r) => has(r.action, m)), `simulator Activity (approved or denied by the person): no planted text: ${JSON.stringify(only('allowed-once', 'allowed-session', 'denied'))}`);
+  assert.ok(!only('auto-session-grant').some((r) => has(r.action, m)), `simulator Activity (session grant, automatic): no planted text: ${JSON.stringify(only('auto-session-grant'))}`);
+  assert.ok(!only('auto-app-review').some((r) => has(r.action, m)), `simulator Activity (app reviewer, automatic): no planted text: ${JSON.stringify(only('auto-app-review'))}`);
+  assert.deepStrictEqual(live.map((r) => r.decision).sort(), [...PERM].sort(), `every live permission flow made one row: ${JSON.stringify(rows.slice(0, 12).map((r) => [r.decision, (r as { agent?: string }).agent, r.action]))}`);
+  assert.deepStrictEqual(live.map((r) => r.action), PERM.map(() => want), 'the live rows are in main\'s form');
   assert.ok(!has(text, m), 'simulator Activity: no planted text anywhere');
 }
 
