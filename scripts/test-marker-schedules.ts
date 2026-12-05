@@ -18,6 +18,8 @@ import type { LoopPassPush } from '../src/main/loopwiring';
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 /** D2: a fresh marker per call, random letters only. */
 const marker = (): string => 'mrk' + Array.from(crypto.randomBytes(20), (b) => LETTERS[b % 26]).join('');
+/** Review of #2332 (R2): the whole marker, or an 8-letter piece of its body from either end (a cut copy). */
+const has = (text: string, m: string): boolean => text.includes(m) || text.includes(m.slice(3, 11)) || text.includes(m.slice(-8));
 const MIN = 60_000;
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-marker-schedules-'));
 
@@ -60,7 +62,7 @@ async function main(): Promise<void> {
   const m1 = marker();
   sch.turnEnded('s1', { finalText: `done\nLOOP: next 25 min - waiting for ${m1}` });
   await advance(0);
-  assert.ok(!read().includes(m1), `schedules.json lastAsk (agent pace): never the agent's reason: ${JSON.stringify(loopOf())}`);
+  assert.ok(!has(read(), m1), `schedules.json lastAsk (agent pace): never the agent's reason: ${JSON.stringify(loopOf())}`);
   assert.deepStrictEqual(loopOf().lastAsk, { minutes: 25, source: 'agent' }, 'FR-453: the pace minutes and its source');
   assert.ok(pushes.some((p) => p.phase === 'next' && p.reason === `waiting for ${m1}`), 'FR-453: the window gets this run\'s reason from memory');
 
@@ -69,7 +71,7 @@ async function main(): Promise<void> {
   await advance(25 * MIN);
   sch.turnEnded('s1', { finalText: `done\nLOOP: next 2 min - ${m2}` });
   await advance(0);
-  assert.ok(!read().includes(m2), `schedules.json lastAsk (clamped): never the agent's reason: ${JSON.stringify(loopOf())}`);
+  assert.ok(!has(read(), m2), `schedules.json lastAsk (clamped): never the agent's reason: ${JSON.stringify(loopOf())}`);
   assert.deepStrictEqual(loopOf().lastAsk, { minutes: 5, source: 'clamped', asked: 2 }, 'FR-453: clamped minutes, the asked number');
 
   // no pace line: Durbar's own fixed words
@@ -83,7 +85,7 @@ async function main(): Promise<void> {
   await advance(30 * MIN);
   sch.turnEnded('s1', { finalText: `all done\nLOOP: stop - ${m3}` });
   await advance(0);
-  assert.ok(!read().includes(m3), `schedules.json ended (agent stop): never the agent's reason: ${JSON.stringify(loopOf())}`);
+  assert.ok(!has(read(), m3), `schedules.json ended (agent stop): never the agent's reason: ${JSON.stringify(loopOf())}`);
   assert.deepStrictEqual([(loopOf().ended as { reason: string }).reason, (loopOf().ended as { text: string }).text], ['agent', 'Stopped by the agent'], 'FR-453: the fixed end words');
   assert.ok(pushes.some((p) => p.phase === 'end' && p.reason === m3 && p.ended === 'Stopped by the agent'), 'FR-453: the window gets the stop reason from memory');
   sch.stop();
@@ -100,7 +102,7 @@ async function main(): Promise<void> {
     const doc = loadSchedules(old, now);
     assert.ok(saveSchedules(old, doc));
     const text = fs.readFileSync(old, 'utf8');
-    assert.ok(!text.includes(m4) && !text.includes(m5), `schedules.json old file: a stored reason is dropped on load: ${text}`);
+    assert.ok(!has(text, m4) && !has(text, m5), `schedules.json old file: a stored reason is dropped on load: ${text}`);
     assert.strictEqual(doc.schedules.find((s) => s.id === 'aaaaaaaa-2')?.loop?.ended?.text, 'Stopped by the agent', 'the fixed end words of its reason');
   }
 }

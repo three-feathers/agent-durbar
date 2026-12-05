@@ -434,7 +434,8 @@ export interface SchedulerDeps {
 
 /**
  * Spec 072 FR-024: one thing a loop did, for the activity log and the window's chat note. Numbers, closed words and the end text
- * (which holds only the agent's cleaned reason); never the prompt or the reply.
+ * (Durbar's fixed words, `LOOP_END_WORDS`); the agent's own reason only in a pass's `reason` and an end's `said`, which reach the
+ * window's push and never the activity row or the file (spec 120 FR-453); never the prompt or the reply.
  */
 export type LoopNote =
   | { kind: 'start' }

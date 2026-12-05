@@ -16,11 +16,16 @@ import { ACTIVITY_DECISIONS, permissionActivity } from '../src/shared/activity';
 import type { ActivityDecision } from '../src/shared/activity';
 import { loopActivity } from '../src/main/loopwiring';
 import { Scheduler, loopSupport } from '../src/main/schedules';
+import { setCapOp, setModeOp } from '../src/main/agentops';
+import type { OpsDeps } from '../src/main/agentops';
+import type { AgentInfo } from '../src/shared/api';
 import type { LoopNote, Schedule } from '../src/main/schedules';
 
 const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
 /** D2: a fresh marker per call, random letters only. */
 const marker = (): string => 'mrk' + Array.from(crypto.randomBytes(20), (b) => LETTERS[b % 26]).join('');
+/** Review of #2332 (R2): the whole marker, or an 8-letter piece of its body from either end (a cut copy). */
+const has = (text: string, m: string): boolean => text.includes(m) || text.includes(m.slice(3, 11)) || text.includes(m.slice(-8));
 
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-marker-activity-'));
 const noTimer = { setTimer: () => 1, clearTimer: () => undefined };
@@ -70,11 +75,9 @@ async function main(): Promise<void> {
       }
       st.flush();
       const text = fs.readFileSync(file, 'utf8');
-      assert.ok(!text.includes(m), `activity.json permission row (${JSON.stringify(ans)}): no command, URL, path or argument text is written: ${text.slice(0, 600)}`);
-      requests.forEach((req, i) => {
-        assert.ok(kept[i].startsWith(req.word), `FR-443: the row names the kind of request (${req.kind}): ${kept[i]}`);
-        assert.ok(kept[i].endsWith(` · ${[...req.summary].length} characters`), `FR-443: the row keeps the request's length (${req.kind}): ${kept[i]}`);
-      });
+      assert.ok(!has(text, m), `activity.json permission row (${JSON.stringify(ans)}): no command, URL, path or argument text is written: ${text.slice(0, 600)}`);
+      // review of #2332 (R2): the exact action of each kind: no name for any of these (none is a bare tool name)
+      requests.forEach((req, i) => assert.strictEqual(kept[i], `${req.word} · ${[...req.summary].length} characters`, `FR-443: the row is the kind word and the length (${req.kind})`));
     }
     // FR-443: an MCP or custom tool's name is the one name a permission row keeps; arguments never
     {
@@ -87,6 +90,13 @@ async function main(): Promise<void> {
       assert.ok(fs.readFileSync(file, 'utf8').includes('github › create_issue'), 'the tool name is written');
     }
     assert.strictEqual(permissionActivity({ state: 'pending', kind: 'shell', summary: 'run x' }), undefined, 'a pending request is not a row');
+    // review of #2332 (R6): one character is singular, and a stored singular row reads back the same
+    {
+      const one = permissionActivity({ state: 'denied', via: 'user', kind: 'memory', summary: 'x' })!.action;
+      assert.strictEqual(one, 'Request · 1 character');
+      const { st } = store();
+      assert.strictEqual(st.record({ ...who, decision: 'denied', action: one })!.action, 'Request · 1 character', 'the singular form parses back');
+    }
   }
 
   // ---- loop rows: loopActivity and a real Scheduler whose pace lines carry the marker (FR-443, E5) ----
@@ -112,7 +122,7 @@ async function main(): Promise<void> {
     }
     st.flush();
     const text = fs.readFileSync(file, 'utf8');
-    assert.ok(!text.includes(m), `activity.json loop row: never the agent's pace reason: ${text}`);
+    assert.ok(!has(text, m), `activity.json loop row: never the agent's pace reason: ${text}`);
     const actions = st.all().map((r) => r.action);
     assert.ok(actions.includes('Loop pass 1 of 12 · next in 25 min'), `FR-443: an agent-paced pass is fixed words and numbers: ${actions.join(' | ')}`);
     assert.ok(actions.includes('Loop pass 2 of 12 · next in 5 min: asked 2 min (minimum)'), 'a clamped ask keeps its numbers');
@@ -158,12 +168,15 @@ async function main(): Promise<void> {
     st.flush();
     const text = fs.readFileSync(file, 'utf8');
     assert.ok(text.includes('loop-pass') && text.includes('loop-end'), `the scheduler's rows are written: ${text}`);
-    assert.ok(!text.includes(m1) && !text.includes(m2), `activity.json loop row (scheduler): never the agent's pace reason: ${text}`);
+    assert.ok(!has(text, m1) && !has(text, m2), `activity.json loop row (scheduler): never the agent's pace reason: ${text}`);
     sch.stop();
     loopSupport.enabled = false;
   }
 
-  // ---- every other row kind: Durbar's fixed words; agent text offered in other fields is never kept ----
+  // ---- every other row kind: the mode and limit producers driven; the remote, Autopilot, session-deleted and MCP-restart words go
+  // through the store only (their producers take no agent input: read at ipc/remote.ts, autopilotops.ts, prevsessions.ts,
+  // mcpsession.ts, mcpsigninrefresh.ts); agent text offered in other fields is never kept. Limit: a planted-value test cannot see an
+  // encoded copy (reversed, base64) of the value ----
   {
     const m = marker();
     const { st, file } = store();
@@ -178,13 +191,24 @@ async function main(): Promise<void> {
       'autopilot-end': 'Autopilot ended: done, after 3 more turns',
       'autopilot-off': 'Autopilot off',
     };
+    // the mode and limit producers themselves (agentops), on an agent whose agent-chosen title is the marker: their words never take it
+    {
+      const a = { id: 's1', name: 'web-shop', title: m, cwd: '/w/web-shop', folders: [], permMode: 'read-only', adapterId: 'copilot' } as unknown as AgentInfo;
+      const ad = { isLive: () => false, setPermMode: () => ({ pending: 0 }), capabilities: { capUnit: 'aiu' } };
+      const logged: Array<[ActivityDecision, string]> = [];
+      const d: OpsDeps = { agents: new Map([[a.id, a]]), router: { forAgent: () => ad as never }, wsKey: (x) => x.cwd, log: (_a, dec, action) => logged.push([dec, action]) };
+      assert.ok(setModeOp(d, 's1', 'ask', {}).ok);
+      assert.ok((await setCapOp(d, 's1', 120)).ok);
+      assert.deepStrictEqual(logged.map((x) => x[0]), ['mode-change', 'limit-change'], 'the real producers logged');
+      for (const [decision, action] of logged) st.record({ ...who, decision, action });
+    }
     for (const [decision, action] of Object.entries(fixed) as Array<[ActivityDecision, string]>) {
       const r = st.record({ ...who, decision, action, title: m, summary: m, reason: m, prompt: m, reply: m, output: m, stderr: m });
       assert.strictEqual(r?.action, action, `${decision}: the fixed words are kept as today`);
       covered.add(decision);
     }
     st.flush();
-    assert.ok(!fs.readFileSync(file, 'utf8').includes(m), 'activity.json other rows: no field outside the row is written');
+    assert.ok(!has(fs.readFileSync(file, 'utf8'), m), 'activity.json other rows: no field outside the row is written');
   }
   assert.deepStrictEqual(ACTIVITY_DECISIONS.filter((d) => !covered.has(d)), [], 'every row kind of ACTIVITY_DECISIONS is fed the marker here');
 
@@ -206,15 +230,31 @@ async function main(): Promise<void> {
     fs.writeFileSync(file, JSON.stringify({ version: 1, rows: old }));
     const st = new ActivityStore(file, { ...noTimer, env: {} });
     st.load();
-    assert.ok(!JSON.stringify(st.all()).includes(m), `D4: no old action text is served after the first read: ${JSON.stringify(st.all())}`);
+    assert.ok(!has(JSON.stringify(st.all()), m), `D4: no old action text is served after the first read: ${JSON.stringify(st.all())}`);
     st.flush();
     const text = fs.readFileSync(file, 'utf8');
-    assert.ok(!text.includes(m), `activity.json old rows (D4): rewritten on the first read: ${text}`);
+    assert.ok(!has(text, m), `activity.json old rows (D4): rewritten on the first read: ${text}`);
     assert.deepStrictEqual(st.all().map((r) => r.action), ['Command', 'Web address', 'MCP tool', 'MCP tool github › search', 'Request', 'Loop pass 2 of 12 · next in 25 min', 'Loop: Stopped by the agent', 'Read-only to Ask first'], 'D4: the kind, the tool name, the fixed words; no length for an old row (it was not kept)');
   }
 }
 
+async function unreadable(): Promise<void> {
+  // review of #2332 (R9): an old log that does not parse, or is over the 8 MB read limit, loads as empty and is written over at once (its text does not wait for the next row)
+  for (const how of ['corrupt', 'oversize'] as const) {
+    const m = marker();
+    const file = path.join(dir, `unreadable-${how}.json`);
+    const row = JSON.stringify({ t: '2026-11-20T10:00:00.000Z', ...who, action: `run echo ${m}`, decision: 'allowed-once' });
+    fs.writeFileSync(file, how === 'corrupt' ? `{"version":1,"rows":[${row},` : `{"version":1,"rows":[${row}],"pad":"${'x'.repeat(8 * 1024 * 1024 + 10)}"}`);
+    const st = new ActivityStore(file, { ...noTimer, env: {} });
+    st.load();
+    assert.strictEqual(st.all().length, 0, `${how}: an empty log`);
+    st.flush();
+    assert.ok(!has(fs.readFileSync(file, 'utf8'), m), `activity.json unreadable old file (${how}): written over on the first read`);
+  }
+}
+
 main()
+  .then(unreadable)
   .then(() => console.log('marker-activity: ok'))
   .catch((e) => {
     console.error(e);

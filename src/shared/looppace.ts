@@ -34,7 +34,7 @@ export const LOOP_DEFAULT_WHY = ['the pass failed', 'the agent did not say'] as 
 export type LoopDefaultWhy = (typeof LOOP_DEFAULT_WHY)[number];
 export const isLoopDefaultWhy = (v: unknown): v is LoopDefaultWhy => (LOOP_DEFAULT_WHY as readonly unknown[]).includes(v);
 
-export type PaceRequest ={ kind: 'next'; minutes: number; reason?: string } | { kind: 'stop'; reason?: string };
+export type PaceRequest = { kind: 'next'; minutes: number; reason?: string } | { kind: 'stop'; reason?: string };
 export interface DelayLimits {
   minDelay: number;
   maxDelay: number;

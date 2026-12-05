@@ -48,9 +48,17 @@ export class ActivityStore {
   }
 
   load(): void {
+    /** Spec 120 D4 (review of #2332, R9): the file was read but cannot be used (too large, not JSON): it is written over with the empty log, so old text in it does not wait for the next row. A read error (a locked file) leaves it alone. */
+    let unusable = false;
     try {
-      if (fs.statSync(this.file).size > MAX_FILE) throw new Error('too large');
-      const doc = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { rows?: unknown };
+      if (fs.statSync(this.file).size > MAX_FILE) {
+        unusable = true;
+        throw new Error('too large');
+      }
+      const body = fs.readFileSync(this.file, 'utf8');
+      unusable = true;
+      const doc = JSON.parse(body) as { rows?: unknown };
+      unusable = false;
       const list = Array.isArray(doc?.rows) ? doc.rows : [];
       const rows: ActivityRow[] = [];
       let changed = false;
@@ -64,6 +72,7 @@ export class ActivityStore {
       if (changed) this.markDirty();
     } catch {
       this.rows = [];
+      if (unusable) this.markDirty();
     }
   }
 

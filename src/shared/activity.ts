@@ -54,7 +54,7 @@ const OLD_FIRST_WORDS: Record<string, string> = { run: 'shell', fetch: 'url', wr
 const NAME = '[A-Za-z0-9_.-]{1,64}';
 const MCP_SUMMARY = new RegExp(`^mcp (?:(${NAME}) › )?(${NAME})$`);
 const CUSTOM_SUMMARY = new RegExp(`^custom-tool (${NAME})$`);
-const PERM_ACTION = new RegExp(`^(Command|Web address|File write|File read|MCP tool|Custom tool|Request)(?: (${NAME}(?: › ${NAME})?))?(?: · (\\d{1,9}) characters)?$`);
+const PERM_ACTION = new RegExp(`^(Command|Web address|File write|File read|MCP tool|Custom tool|Request)(?: (${NAME}(?: › ${NAME})?))?(?: · (\\d{1,9}) characters?)?$`);
 
 /** The tool name of an MCP or custom-tool request's summary (`mcp <server> › <tool>`, `custom-tool <tool>`), only when the whole summary is that shape. */
 function toolNameOf(kind: string, summary: string): string | undefined {
@@ -80,7 +80,7 @@ function charCount(s: string): number {
 function permAction(kind: string, name: string | undefined, length?: number): string {
   const word = KIND_WORDS[kind] ?? 'Request';
   const tool = kind === 'mcp' || kind === 'custom-tool' ? name : undefined;
-  return `${word}${tool ? ` ${tool}` : ''}${length !== undefined ? ` · ${length} characters` : ''}`;
+  return `${word}${tool ? ` ${tool}` : ''}${length !== undefined ? ` · ${length} character${length === 1 ? '' : 's'}` : ''}`;
 }
 
 /** FR-443, D4: the action of a permission row from what is stored or given: a row already in the new form is rebuilt from its parts; any other text (an older row) keeps only its kind and tool name. */
