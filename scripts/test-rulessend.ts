@@ -15,13 +15,16 @@ import { spawnSync } from 'child_process';
 // type-only imports make tsc compile these modules into dist-scripts (they are loaded by path below, so a mutant can replace one)
 import type { FirstMessage } from '../src/main/firstmessage';
 import type { sendWithFirstMessage } from '../src/main/agentops';
+import type { folderFirstSent } from '../src/main/rulessource';
+import type { loadDigestKey } from '../src/main/digestkey';
+import type { FolderStore } from '../src/main/folders';
 import type { generalPart } from '../src/shared/rulesframe';
 import type { noteOpen } from '../src/shared/memorynote';
-void (0 as unknown as [FirstMessage, typeof sendWithFirstMessage, typeof generalPart, typeof noteOpen]);
+void (0 as unknown as [FirstMessage, typeof sendWithFirstMessage, typeof generalPart, typeof noteOpen, typeof folderFirstSent, FolderStore, typeof loadDigestKey]);
 
 const ROOT = path.join(__dirname, '..', '..');
 const COMPILED = path.join(__dirname, '..', 'src');
-type Mut = { kind: 'js'; mod: string; from: string; to: string; section: string } | { kind: 'src'; file: string; from: string; to: string; section: string };
+type Mut = { needsSymlink?: true } & ({ kind: 'js'; mod: string; from: string; to: string; section: string } | { kind: 'src'; file: string; from: string; to: string; section: string });
 const MUTANTS: Record<string, Mut> = {
   // only the memory part changed in the eyes of the person, but a rules part differs too: the rules must not go
   rulesGoWhenMemoryDiffers: { kind: 'js', mod: 'main/firstmessage', from: 'if (k && k.block === p.blocks[i] && k.key === p.keys[i])', to: "if (k && (k.block === p.blocks[i] && k.key === p.keys[i] || (b.kept.find((x) => x.kind === 'memory')?.block !== p.blocks[p.kinds.indexOf('memory')] && kind !== 'memory')))", section: 'parts' },
@@ -49,8 +52,81 @@ const MUTANTS: Record<string, Mut> = {
   mainRefusalUnmarked: { kind: 'src', file: 'src/main/main.ts', from: 'error: refused.error, refused: refused.refused, ', to: 'error: refused.error, ', section: 'wiring' },
   mainChainWithoutTyped: { kind: 'src', file: 'src/main/main.ts', from: 'first ? (n) => getFirstMessage()?.take(id, first.noteId, n) : undefined', to: '(n) => getFirstMessage()?.take(id, first?.noteId, n)', section: 'wiring' },
   ipcNoteIdWithoutTyped: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'typed ? { noteId:', to: 'true ? { noteId:', section: 'wiring' },
+  // spec 114 T014 (FR-025)
+  digestNotStored: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "Buffer.from(part.body).toString('hex').slice(0, 16)", section: 'record' },
+  recordBeforeSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.flying.add(p.id);', to: 'this.flying.add(p.id); held.forEach((k) => k.s.commit(k.key));', section: 'record' },
+  recordOnFailedSend: { kind: 'js', mod: 'main/agentops', from: 'taken?.release();', to: 'taken?.commit();', section: 'record' },
+  recordInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'd.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest);', to: '', section: 'record' },
+  firstSentExported: { kind: 'js', mod: 'main/folders', from: 'firstSent: false,', to: 'firstSent: true,', section: 'export' },
+  capOffByOne: { kind: 'js', mod: 'main/folders', from: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }].slice(-exports.MAX_FIRST_SENT);", to: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }].slice(-exports.MAX_FIRST_SENT - 1);", section: 'store' },
+  unchangedSkipLoosened: { kind: 'js', mod: 'main/folders', from: 'old?.parts.some((p) => p.kind === kind && p.digest === digest)', to: 'old?.parts.some((p) => p.kind === kind)', section: 'store' },
+  upperHexDigest: { kind: 'js', mod: 'main/folders', from: 'const DIGEST16 = /^[0-9a-f]{16}$/;', to: 'const DIGEST16 = /^[0-9a-fA-F]{16}$/;', section: 'store' },
+  lookupIgnoresKind: { kind: 'js', mod: 'main/rulessource', from: 'x.kind === kind && x.digest === digest', to: 'x.digest === digest', section: 'store' },
+  targetIsChatId: { kind: 'js', mod: 'main/rulessource', from: 'sid: d.resumeIdFor(id)', to: 'sid: id', section: 'store' },
+  unkeyedDigest: { kind: 'js', mod: 'main/firstmessage', from: "(0, crypto_1.createHmac)('sha256', key)", to: "(0, crypto_1.createHash)('sha256')", section: 'digestkey' },
+  constantDigestKey: { kind: 'js', mod: 'main/digestkey', from: '(0, crypto_1.randomBytes)(32)', to: 'Buffer.alloc(32)', section: 'digestkey' },
+  keyInRecord: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "globalThis.__dkey.toString('hex').slice(0, 16)", section: 'record' },
+  standInCollapses: { kind: 'js', mod: 'main/firstmessage', from: "'f' + n.toString(16).padStart(15, '0')", to: '(0x1000000000000000 + n).toString(16).padStart(16, \'0\')', section: 'candidate' },
+  hasByKindAndDigest: { kind: 'js', mod: 'main/rulessource', from: 'return claimed.has(s) || recorded(p.ws, p.sid);', to: "return claimed.has(s) || !!d.store()?.firstSentOf(p.ws, p.sid)?.parts.some((x) => x.kind === p.kind && x.digest === p.digest);", section: 'record' },
+  hasByKind: { kind: 'js', mod: 'main/rulessource', from: 'return claimed.has(s) || recorded(p.ws, p.sid);', to: "return claimed.has(s) || !!d.store()?.firstSentOf(p.ws, p.sid)?.parts.some((x) => x.kind === p.kind);", section: 'record' },
+  unsavedFolderGoes: { kind: 'js', mod: 'main/rulessource', from: 'if (!st || !st.get(ws) ||', to: 'if (!st ||', section: 'record' },
+  skipDropsParts: { kind: 'js', mod: 'main/folders', from: '{ id, parts: old?.parts ?? [], skipped: true }', to: '{ id, parts: [], skipped: true }', section: 'store' },
+  recordDropsSkip: { kind: 'js', mod: 'main/folders', from: '{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }]', to: '{ id, parts }]', section: 'store' },
+  shortKeyOk: { kind: 'js', mod: 'main/digestkey', from: 'const KEY_FILE_RE = /^[0-9a-f]{64}\\s*$/;', to: 'const KEY_FILE_RE = /^[0-9a-f]{2,64}\\s*$/;', section: 'digestkey' },
+  constFallback: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(processKey ??= Buffer.alloc(32))', section: 'digestkey' },
+  fallbackUncached: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(0, crypto_1.randomBytes)(32)', section: 'digestkey' },
+  writeAfterReadError: { kind: 'js', mod: 'main/digestkey', from: "return { mayWrite: r.code === 'missing' || r.code === 'link' || r.code === 'links' || r.code === 'too-big' || r.code === 'not-file' };", to: 'return { mayWrite: true };', section: 'digestkey' },
+  refusedIdSent: { kind: 'js', mod: 'main/rulessource', from: '|| !folders_1.SESSION_ID.test(sid)', to: '', section: 'record' },
+  tooBigKept: { kind: 'js', mod: 'main/digestkey', from: " || r.code === 'too-big'", to: '', section: 'digestkey' },
+  keySourceDeleted: { kind: 'src', file: 'src/main/main.ts', from: 'setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(', to: 'void (() => (digestKeyValue ??= loadDigestKey(', section: 'recordwiring' },
+  linkNotReplaced: { kind: 'js', mod: 'main/digestkey', from: " || r.code === 'link'", to: '', section: 'digestkey' },
+  noLstat: { kind: 'js', mod: 'main/digestkey', from: '(0, samefileread_1.readSameFile)(file, 256, f)', to: "require('../shared/cappedread').readCapped(f, require('./memorygit').memoryGitFlags(f.constants), file, 256)", section: 'digestkey' },
+  notFileKept: { kind: 'js', mod: 'main/digestkey', from: " || r.code === 'not-file'", to: '', section: 'digestkey' },
+  noIdentityCheck: { kind: 'js', mod: 'main/samefileread', from: "id.ino !== st.ino || id.dev !== st.dev ? 'replaced' : undefined", to: 'undefined', section: 'digestkey' },
+  linkWrittenThrough: { needsSymlink: true, kind: 'js', mod: 'main/digestkey', from: '(0, atomicwrite_1.atomicWriteSync)(p, t, undefined, { mode: 0o600 })', to: '(0, atomicwrite_1.atomicWriteSync)(require(\'fs\').existsSync(p) ? require(\'fs\').realpathSync(p) : p, t, undefined, { mode: 0o600 })', section: 'digestkey' },
+  writeFailThrows: { kind: 'js', mod: 'main/digestkey', from: 'catch {\n        return key; /* kept in memory', to: 'catch (e) {\n        throw e; /* kept in memory', section: 'digestkey' },
+  emptyKeyAccepted: { kind: 'js', mod: 'main/firstmessage', from: 'k.length >= 16', to: 'k.length >= 0', section: 'digestkey' },
+  noReadBack: { kind: 'js', mod: 'main/digestkey', from: 'return back ?? key;', to: 'return key;', section: 'digestkey' },
+  gateLookupNone: { kind: 'src', file: 'src/main/main.ts', from: 'const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;', to: 'const firstSentLookup: FirstSentLookup = noFirstSent;', section: 'recordwiring' },
+  rulesSourceNoRecord: { kind: 'src', file: 'src/main/main.ts', from: 'sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,', to: '', section: 'recordwiring' },
 };
 const EXPECT: Record<string, string> = {
+  digestNotStored: 'a restarted chat of the same session id: the history gate strips the parts it recorded',
+  recordBeforeSend: 'nothing is recorded while ad.send is running',
+  recordOnFailedSend: 'a send that throws writes no firstSent record',
+  recordInMemoryOnly: 'a restarted store still knows the session: the resumed id gets nothing',
+  firstSentExported: 'firstSent is not in the keys a setup export may carry',
+  capOffByOne: 'the live store holds at most 50 sessions of firstSent, the oldest gone',
+  unchangedSkipLoosened: 'the same kind with a new digest replaces the digest and writes',
+  upperHexDigest: 'a digest that is not 16 lower-case hex is dropped',
+  lookupIgnoresKind: 'a general digest does not make a floor part match',
+  targetIsChatId: 'a chat whose resume id differs from its Durbar id records under the resume id',
+  unkeyedDigest: 'two installs with two keys give two digests for the same text',
+  constantDigestKey: 'two installs get two different keys',
+  keyInRecord: 'the key is not in durbar-folders.json',
+  standInCollapses: 'the stand-in nonces are distinct 16-hex strings for every n',
+  hasByKindAndDigest: 'rules that changed after a recorded send are not sent again (FR-026 is the note)',
+  hasByKind: 'a floor added after the general rules went is not sent as a first part',
+  unsavedFolderGoes: 'a folder with no saved entry gets no rules part',
+  skipDropsParts: 'a skip keeps the parts already recorded',
+  recordDropsSkip: 'a record after a skip keeps the skip',
+  shortKeyOk: 'a key file that is not 64 hex characters is replaced by a new 32-byte key',
+  constFallback: 'the fallback key is not the all-zero key',
+  fallbackUncached: 'the fallback key of this process is the same for every digest',
+  writeAfterReadError: 'a read error writes nothing: the good key file is untouched',
+  refusedIdSent: 'a session id the store would refuse counts as recorded: no rules part',
+  tooBigKept: 'an oversized key file is replaced by a valid 64-hex key',
+  keySourceDeleted: 'main wires the digest key source to the per-install key file',
+  linkNotReplaced: 'a link reported by lstat is replaced, not read, on every platform',
+  linkWrittenThrough: 'a symlink at the key path is replaced by a regular file and the target is untouched',
+  writeFailThrows: 'a directory at the key path does not throw: a key for this run, the directory untouched',
+  emptyKeyAccepted: 'a key source that gives a too short key falls back to the process key',
+  noReadBack: 'the key on disk after the write is the one adopted',
+  noLstat: 'a link reported by lstat is replaced, not read, on every platform',
+  notFileKept: 'a non-regular file at the key path is rewritten',
+  noIdentityCheck: 'a file swapped between the lstat and the open is never adopted and nothing is written',
+  gateLookupNone: 'main reads the history gate from the firstSent record',
+  rulesSourceNoRecord: 'main gives the rules sources the firstSent record',
   rulesGoWhenMemoryDiffers: 'the memory part changed and a rules part differs too: refused, the rules do not go',
   staleRulesAccepted: 'a rules part that changed after the preview is refused with rulesChanged',
   limitRemoved: 'chain plus message one character over the limit is refused (tooLong)',
@@ -109,8 +185,15 @@ function source(rel: string): string {
 }
 
 const frames = load('shared/rulesframe');
+const rsrc = load('main/rulessource');
+const fstore = load('main/folders');
 const note = load('shared/memorynote');
 const fm = load('main/firstmessage');
+const dkey = load('main/digestkey');
+const sfr = load('main/samefileread');
+const TEST_KEY = Buffer.alloc(32, 9);
+fm.setDigestKeySource(() => TEST_KEY); // spec 114 FR-025 (review round 2): keyed digests
+(globalThis as { __dkey?: Buffer }).__dkey = TEST_KEY; // only the keyInRecord mutant reads it
 const ops = load('main/agentops');
 
 let checks = 0;
@@ -119,6 +202,11 @@ const eq = (a: unknown, b: unknown, m: string): void => { checks++; assert.deepS
 const sections: Array<[string, () => void | Promise<void>]> = [];
 const section = (name: string, fn: () => void | Promise<void>): void => { sections.push([name, fn]); };
 
+/** the same probe as the symlink tests: a platform or account that cannot create a symlink (Windows without the right) skips them and the mutants that need one */
+const CAN_SYMLINK = ((): boolean => {
+  const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'durbar-symprobe-'));
+  try { fs.writeFileSync(path.join(d, 'a'), 'x'); fs.symlinkSync(path.join(d, 'a'), path.join(d, 'b')); return true; } catch { return false; } finally { fs.rmSync(d, { recursive: true, force: true }); }
+})();
 const MAX = 262_144;
 const MEM_BODY = ['Memory folder: /example.invalid/brain', note.NOTE_SENTENCE, 'Start with: README.md'].join('\n');
 type Kind = 'general' | 'floor' | 'memory';
@@ -418,6 +506,278 @@ section('window', () => {
   ok(nf.includes('!input.value.trim()') && nf.includes('liveRoot(byId(ui.selected)||a)===a'), 'the text goes back only into an empty composer of the same agent');
 });
 
+// ---------- spec 114 T014 (FR-025): the firstSent record on the folder entry, through the real store ----------
+section('record', async () => {
+  const os = await import('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-firstsent-'));
+  try {
+    const file = path.join(dir, 'folders.json');
+    const ws = path.join(dir, 'proj');
+    const TEXT = 'Keep every answer under ' + 'ten lines.';
+    const st = { general: { text: TEXT, from: 'own', send: true, chars: 1, lines: 1 }, floors: [{ floor: 'f1', text: 'Floor words for Client A.', from: 'own', send: true, chars: 1, lines: 1 }] };
+    /** one "run" of Durbar: a folder store read from the file, the record, the rules sources on the real chain; `sids` maps a chat to its session id */
+    const run = (sids: Record<string, string>, saved = true) => {
+      const store = new fstore.FolderStore(file);
+      store.load();
+      if (saved && !store.get(ws)) store.upsert({ workspace: ws, permMode: 'read-only' });
+      const rec = rsrc.folderFirstSent({ store: () => store, target: (id: string) => (sids[id] ? { ws, sid: sids[id] } : undefined) });
+      const sources = rsrc.rulesSources({ state: () => st, floorOf: () => ({ id: 'f1', name: 'Client A' }), keyOf: rec.keyOf, sent: rec.sent });
+      return { store, rec, first: new fm.FirstMessage(sources) };
+    };
+    const sendOnce = async (r: ReturnType<typeof run>, id: string, o: { throws?: boolean; during?: () => void } = {}) => {
+      const p = r.first.preview(id);
+      if (!p) return { p, sent: [] as Sent[], res: undefined as unknown };
+      const sent: Sent[] = [];
+      const ad = { send: async (_i: string, m: Sent): Promise<void> => { o.during?.(); if (o.throws) throw new Error('refused'); sent.push(m); } };
+      let res: unknown;
+      try { res = await ops.sendWithFirstMessage(ad, id, { text: 'hello' }, (n: number) => r.first.take(id, p.id, n)); } catch { res = 'threw'; }
+      return { p, sent, res };
+    };
+    const raw = (): string => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+
+    // nothing is written while the send runs; a failed send writes nothing
+    let r = run({ a1: 'S1', a5: 'S5' });
+    let during: unknown = 'unset';
+    const s1 = await sendOnce(r, 'a1', { during: () => { during = r.store.firstSentOf(ws, 'S1'); } });
+    eq(during, undefined, 'nothing is recorded while ad.send is running');
+    eq((s1.res as { sentFirst: { parts: string[] } }).sentFirst.parts, ['general', 'floor'], 'the first send carries both rules parts');
+    const before = raw();
+    const f = await sendOnce(r, 'a5', { throws: true });
+    eq(f.res, 'threw', 'the fake send threw');
+    ok(r.store.firstSentOf(ws, 'S5') === undefined && raw() === before, 'a send that throws writes no firstSent record');
+    ok(r.first.preview('a5'), 'and the rules are offered again');
+    ok(run({ b0: 'S1' }).first.preview('b0') === undefined, 'a restarted store still knows the session: the resumed id gets nothing');
+    const entry = r.store.firstSentOf(ws, 'S1');
+    eq(entry?.parts.map((x: { kind: string }) => x.kind), ['general', 'floor'], 'the record holds the 16-hex digest of each rules part, kind by kind');
+    ok(entry.parts.every((x: { digest: string }) => /^[0-9a-f]{16}$/.test(x.digest)), 'the record holds the 16-hex digest of each rules part, kind by kind');
+    const bytes = raw();
+    ok(!bytes.includes(TEXT) && !bytes.includes('Floor words') && !/General rules|Floor rules|from Agent Durbar/.test(bytes), 'durbar-folders.json holds no rules text, no frame words');
+    const nonces = [...s1.p.text.matchAll(/\[(?:General|Floor) rules ([0-9a-f]{16,})/g)].map((m) => m[1]);
+    const keyHex = TEST_KEY.toString('hex');
+    ok(!bytes.includes(keyHex) && !bytes.includes(keyHex.slice(0, 16)), 'the key is not in durbar-folders.json');
+    ok(nonces.length === 2 && nonces.every((n) => !bytes.includes(n)), 'and no nonce');
+    ok(r.first.preview('a1') === undefined, 'the same run: nothing is offered again');
+    ok(bytes.includes('"firstSent"'), 'the entry holds firstSent');
+
+    // restart: a resumed session id sends nothing again; a new session id gets the chain once
+    r = run({ b7: 'S1' });
+    ok(r.first.preview('b7') === undefined, 'a restarted store still knows the session: the resumed id gets nothing');
+    const lone = await sendOnce(r, 'b7');
+    eq(lone.sent.length, 0, 'no chain and no send of rules for it');
+    r = run({ b7: 'S1', c1: 'S2' });
+    const n1 = await sendOnce(r, 'c1');
+    eq((n1.res as { sentFirst: { parts: string[] } }).sentFirst.parts, ['general', 'floor'], 'a new session id gets the chain once');
+    r = run({ c1: 'S2' });
+    ok(r.first.preview('c1') === undefined, 'and not again after a restart');
+
+    // the gate lookup reads the same record, by session id (not by chat id)
+    const sp = note.splitMemoryNote(n1.p.text + '\n\nhello');
+    const hist = { items: [{ type: 'user', text: sp.text, first: sp.first }] };
+    eq((fm.gateFirstParts('c1', hist, r.rec.lookup).items[0] as { first?: { kinds: string[] } }).first?.kinds, ['general', 'floor'], 'a restarted chat of the same session id: the history gate strips the parts it recorded');
+    const r3 = run({ q: 'S9' });
+    ok(!('first' in (fm.gateFirstParts('q', hist, r3.rec.lookup).items[0] as object)), 'another session id: the same text stays visible');
+    // R2 (a): the text changed after a recorded send: nothing is offered (FR-026's note is the way, never a second first message)
+    st.general.text = TEXT + ' Changed since.';
+    ok(run({ x1: 'S1' }).first.preview('x1') === undefined, 'rules that changed after a recorded send are not sent again (FR-026 is the note)');
+    st.general.text = TEXT;
+    // R2 (b): only the general rules went; a floor added afterwards is not sent as a first part, also after a restart
+    const floors = st.floors; st.floors = [];
+    r = run({ y1: 'S6' });
+    const only = await sendOnce(r, 'y1');
+    eq((only.res as { sentFirst: { parts: string[] } }).sentFirst.parts, ['general'], 'only the general rules went');
+    st.floors = floors;
+    ok(run({ y2: 'S6' }).first.preview('y2') === undefined, 'a floor added after the general rules went is not sent as a first part');
+
+    // a session id the store would refuse cannot be recorded: nothing goes
+    const bad = rsrc.folderFirstSent({ store: () => r.store, target: () => ({ ws, sid: 'bad id/../x' }) });
+    ok(bad.sent.has(bad.keyOf('q', 'general', '0123456789abcdef')) === true, 'a session id the store would refuse counts as recorded: no rules part');
+    // skipped: recorded, nothing is sent, also after a restart
+    r = run({ d1: 'S3' });
+    ok(r.store.skipFirstSent(ws, 'S3'), 'skip is recorded');
+    ok(r.first.preview('d1') === undefined, 'a skipped session never gets the chain');
+    r = run({ d1: 'S3' });
+    ok(r.first.preview('d1') === undefined && r.store.firstSentOf(ws, 'S3')?.skipped === true, 'a skipped session never gets the chain, also after a restart');
+
+    // a folder the store has no entry for cannot keep a record: no rules part goes (fail closed), and the digest of nothing is recorded
+    const u0 = new fstore.FolderStore(path.join(dir, 'none.json'));
+    const ur = rsrc.folderFirstSent({ store: () => u0, target: () => ({ ws, sid: 'S4' }) });
+    const uf = new fm.FirstMessage(rsrc.rulesSources({ state: () => st, floorOf: () => ({ id: 'f1', name: 'Client A' }), keyOf: ur.keyOf, sent: ur.sent }));
+    ok(uf.preview('e1') === undefined, 'a folder with no saved entry gets no rules part');
+    const nostore = rsrc.folderFirstSent({ store: () => undefined, target: () => ({ ws, sid: 'S4' }) });
+    ok(nostore.sent.has(nostore.keyOf('e1', 'general', '0123456789abcdef')) === true, 'no folder store: no rules part either');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+section('export', () => {
+  ok(fstore.FOLDER_KEY_EXPORTED.firstSent === false, 'firstSent is not in the keys a setup export may carry');
+  for (const k of ['lastSession', 'openSessions', 'sessionNames', 'prevPinned', 'prevHidden', 'sessionModes', 'notesIgnoreOwn']) ok(fstore.FOLDER_KEY_EXPORTED[k] === false, k + ' stays out too (109 FR-019)');
+});
+
+// ---------- spec 114 T014: the folder store's record, one by one (review round 1) ----------
+section('store', async () => {
+  const os = await import('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-firstsent2-'));
+  try {
+    const file = path.join(dir, 'f.json');
+    const ws = path.join(dir, 'proj');
+    const hex = (n: number): string => n.toString(16).padStart(16, '0');
+    const st = new fstore.FolderStore(file); st.load(); st.upsert({ workspace: ws, permMode: 'read-only' });
+    for (let i = 0; i < 55; i++) st.recordFirstSent(ws, 'x' + i, 'general', hex(i));
+    const live = st.get(ws).firstSent;
+    ok(live.length === 50 && !live.some((x: { id: string }) => x.id === 'x0' || x.id === 'x4') && live[49].id === 'x54', 'the live store holds at most 50 sessions of firstSent, the oldest gone');
+    ok(st.recordFirstSent(ws, 'A', 'floor', hex(1)) && st.recordFirstSent(ws, 'A', 'floor', hex(2)), 'two records');
+    eq(st.firstSentOf(ws, 'A').parts, [{ kind: 'floor', digest: hex(2) }], 'the same kind with a new digest replaces the digest and writes');
+    ok(new fstore.FolderStore(file).load()[0].firstSent.some((x: { id: string; parts: Array<{ digest: string }> }) => x.id === 'A' && x.parts[0].digest === hex(2)), 'the replaced digest is on disk');
+    const m0 = fs.statSync(file).mtimeMs; Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+    st.recordFirstSent(ws, 'A', 'floor', hex(2));
+    ok(fs.statSync(file).mtimeMs === m0, 'an identical record does not write');
+    eq(fstore.parseFirstSent([{ id: 'u', parts: [{ kind: 'general', digest: 'ABCDEF0123456789' }] }]), undefined, 'a digest that is not 16 lower-case hex is dropped');
+    ok(st.recordFirstSent(ws, 'U', 'general', 'ABCDEF0123456789') === false, 'and is not recorded');
+    // R7: a skip keeps the parts already recorded, a record after a skip keeps the skip
+    ok(st.recordFirstSent(ws, 'K', 'general', hex(11)) && st.skipFirstSent(ws, 'K'), 'a part, then a skip');
+    eq(st.firstSentOf(ws, 'K'), { id: 'K', parts: [{ kind: 'general', digest: hex(11) }], skipped: true }, 'a skip keeps the parts already recorded');
+    ok(st.skipFirstSent(ws, 'L') && st.recordFirstSent(ws, 'L', 'floor', hex(12)), 'a skip, then a part');
+    ok(st.firstSentOf(ws, 'L')?.skipped === true, 'a record after a skip keeps the skip');
+    // the lookup compares the kind: a general digest is no floor digest
+    const rec = rsrc.folderFirstSent({ store: () => st, target: (id: string) => ({ ws, sid: id }) });
+    st.recordFirstSent(ws, 'G', 'general', hex(77));
+    ok(rec.lookup.has('G', 'general', hex(77)) && !rec.lookup.has('G', 'floor', hex(77)), 'a general digest does not make a floor part match');
+    // the target is the session's own id, not the chat id (a Codex thread id differs from Durbar's)
+    const chats: Record<string, string> = { chat1: 'thread-9' };
+    const tgt = rsrc.sessionTarget({ agent: (id: string) => (chats[id] ? { w: ws } : undefined), wsKey: (a: { w: string }) => a.w, resumeIdFor: (id: string) => chats[id] ?? id });
+    const r2 = rsrc.folderFirstSent({ store: () => st, target: tgt });
+    const key = r2.keyOf('chat1', 'general', hex(5));
+    r2.sent.claim(key); r2.sent.commit(key);
+    ok(st.firstSentOf(ws, 'thread-9')?.parts[0].digest === hex(5) && st.firstSentOf(ws, 'chat1') === undefined, 'a chat whose resume id differs from its Durbar id records under the resume id');
+    ok(tgt('nobody') === undefined, 'an unknown chat has no target');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- spec 114 FR-025 (review round 2): the keyed digest and its stand-in nonce ----------
+section('digestkey', async () => {
+  const os = await import('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-digestkey-'));
+  try {
+    const kfile = path.join(dir, 'durbar-digest.key');
+    const k1 = dkey.loadDigestKey(kfile);
+    ok(k1.length === 32 && fs.existsSync(kfile), 'a key of 32 bytes is drawn and written');
+    if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'the key file is 0600');
+    eq(dkey.loadDigestKey(kfile).toString('hex'), k1.toString('hex'), 'the same key is read back');
+    const k2 = dkey.loadDigestKey(path.join(dir, 'other.key'));
+    ok(!k1.equals(k2), 'two installs get two different keys');
+    const part = frames.generalPart('Be brief.');
+    fm.setDigestKeySource(() => k1); const d1 = fm.partDigestOf(part);
+    fm.setDigestKeySource(() => k2); const d2 = fm.partDigestOf(part);
+    fm.setDigestKeySource(() => TEST_KEY);
+    ok(/^[0-9a-f]{16}$/.test(d1) && d1 !== d2, 'two installs with two keys give two digests for the same text');
+    // a lost or damaged key: a new key, no crash, the old digests match nothing
+    for (const bad of ['ab', 'ab'.repeat(31), 'ab'.repeat(16)]) {
+      fs.writeFileSync(kfile, bad);
+      const kb = dkey.loadDigestKey(kfile);
+      ok(kb.length === 32 && fs.readFileSync(kfile, 'utf8') === kb.toString('hex') && kb.toString('hex').length === 64, 'a key file that is not 64 hex characters is replaced by a new 32-byte key');
+    }
+    fs.writeFileSync(kfile, 'ab'.repeat(150)); fs.chmodSync(kfile, 0o644);
+    const kbig = dkey.loadDigestKey(kfile);
+    ok(kbig.length === 32 && /^[0-9a-f]{64}$/.test(fs.readFileSync(kfile, 'utf8')) && fs.readFileSync(kfile, 'utf8') === kbig.toString('hex'), 'an oversized key file is replaced by a valid 64-hex key');
+    if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'the replaced oversized key file is 0600');
+    fs.writeFileSync(kfile, 'not a key'); fs.chmodSync(kfile, 0o644);
+    const k3 = dkey.loadDigestKey(kfile);
+    if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'a rewritten key file is 0600');
+    ok(k3.length === 32 && !k3.equals(k1), 'a damaged key file draws a new key');
+    fs.rmSync(kfile);
+    ok(dkey.loadDigestKey(kfile).length === 32 && fs.existsSync(kfile), 'a missing key file draws a new key');
+    // a link reported by lstat (a fake fs, so it runs where symlinks cannot be created too): replaced, never read
+    const lk = path.join(dir, 'lk.key'); const lkey = Buffer.alloc(32, 4); fs.writeFileSync(lk, lkey.toString('hex'));
+    const lkFs = { ...fs, lstatSync: ((p: string, o?: unknown) => (p === lk ? { isFile: () => false, isSymbolicLink: () => true, size: 0n, ino: 1n, dev: 1n } : fs.lstatSync(p, o as never))) as typeof fs.lstatSync };
+    let wroteLk = 0;
+    const klk = dkey.loadDigestKey(lk, { fs: lkFs, write: () => { wroteLk++; } });
+    ok(wroteLk === 1 && !klk.equals(lkey), 'a link reported by lstat is replaced, not read, on every platform');
+    // a symlink at the key path: replaced by a regular file, never written through (lstat before the read, on every OS)
+    const target = path.join(dir, 'target.txt'); fs.writeFileSync(target, 'precious');
+    fs.rmSync(kfile);
+    let linked = true;
+    try { fs.symlinkSync(target, kfile); } catch { linked = false; } // no symlink right (Windows without developer mode): skipped
+    if (linked) {
+      const kl = dkey.loadDigestKey(kfile);
+      ok(kl.length === 32 && !fs.lstatSync(kfile).isSymbolicLink() && fs.readFileSync(kfile, 'utf8') === kl.toString('hex') && fs.readFileSync(target, 'utf8') === 'precious', 'a symlink at the key path is replaced by a regular file and the target is untouched');
+      if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'the replaced link is a 0600 file');
+    }
+    // a directory at the key path: no throw, a key for this run, the directory stays
+    const kdir = path.join(dir, 'keydir'); fs.mkdirSync(kdir); fs.writeFileSync(path.join(kdir, 'inner'), 'x');
+    let kd: Buffer | undefined; let threw = false;
+    try { kd = dkey.loadDigestKey(kdir); } catch { threw = true; }
+    ok(!threw && kd?.length === 32 && fs.statSync(kdir).isDirectory() && fs.readFileSync(path.join(kdir, 'inner'), 'utf8') === 'x' && fs.readdirSync(dir).every((n) => !n.endsWith('.tmp')), 'a directory at the key path does not throw: a key for this run, the directory untouched');
+    // two writers: the key on disk after the write is the install's
+    const kw = path.join(dir, 'race.key'); const other = Buffer.alloc(32, 5);
+    const raced = dkey.loadDigestKey(kw, { write: (p: string, t: string) => { fs.writeFileSync(p, t, { mode: 0o600 }); fs.writeFileSync(p, other.toString('hex')); } });
+    ok(raced.equals(other), 'the key on disk after the write is the one adopted');
+    const kv = path.join(dir, 'vanish.key');
+    const lost = dkey.loadDigestKey(kv, { write: (p: string, t: string) => { fs.writeFileSync(p, t); fs.rmSync(p); } });
+    ok(lost.length === 32 && !fs.existsSync(kv), 'a read-back that fails keeps the key of this run');
+    // a transient read error never replaces a good key
+    const good = dkey.loadDigestKey(kfile); const goodBytes = fs.readFileSync(kfile, 'utf8');
+    let wrote = 0;
+    const busyFs = { ...fs, openSync: (): number => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } };
+    const kb = dkey.loadDigestKey(kfile, { fs: busyFs, write: () => { wrote++; } });
+    ok(kb.length === 32 && !kb.equals(good) && wrote === 0 && fs.readFileSync(kfile, 'utf8') === goodBytes, 'a read error writes nothing: the good key file is untouched');
+    // no O_NOFOLLOW (Windows) and a link reported by lstat: replaced, never read (the fake open would follow it to a valid key)
+    const kt = path.join(dir, 'target.key'); const tkey = Buffer.alloc(32, 3); fs.writeFileSync(kt, tkey.toString('hex'));
+    const { O_NOFOLLOW: _nf, ...constantsNoFollow } = fs.constants; void _nf;
+    const winFs = { ...fs, constants: constantsNoFollow as typeof fs.constants, lstatSync: ((p: string, o?: unknown) => (p === kt ? { isFile: () => false, isSymbolicLink: () => true, size: 0n, ino: 1n, dev: 1n } : fs.lstatSync(p, o as never))) as typeof fs.lstatSync };
+    let wroteLink = 0;
+    const kwin = dkey.loadDigestKey(kt, { fs: winFs, write: () => { wroteLink++; } });
+    ok(wroteLink === 1 && !kwin.equals(tkey), 'a link reported by lstat is replaced, never read, where the platform has no O_NOFOLLOW');
+    // a file that is neither a regular file nor a link (a FIFO, a device): rewritten
+    let wroteOdd = 0;
+    const oddFs = { ...fs, lstatSync: ((p: string, o?: unknown) => (p === kt ? { isFile: () => false, isSymbolicLink: () => false, size: 0n, ino: 1n, dev: 1n } : fs.lstatSync(p, o as never))) as typeof fs.lstatSync };
+    dkey.loadDigestKey(kt, { fs: oddFs, write: () => { wroteOdd++; } });
+    ok(wroteOdd === 1, 'a non-regular file at the key path is rewritten');
+    // a file swapped between the lstat and the open (the inode differs): never adopted, nothing written
+    let wroteSwap = 0;
+    const swapFs = { ...fs, fstatSync: ((fd: number, o?: unknown) => { const r = fs.fstatSync(fd, o as never) as unknown as { ino: bigint }; return typeof r.ino === 'bigint' ? { ...r, ino: r.ino + 1n } : r; }) as typeof fs.fstatSync };
+    const kswap = dkey.loadDigestKey(kt, { fs: swapFs, write: () => { wroteSwap++; } });
+    const swapped = sfr.readSameFile(kt, 256, swapFs);
+    ok(!swapped.ok && swapped.code === 'vetoed', 'a file swapped between the lstat and the open is never adopted and nothing is written');
+    ok(wroteSwap === 0 && !kswap.equals(tkey) && kswap.length === 32, 'a file swapped between the lstat and the open is never adopted and nothing is written');
+    ok(dkey.loadDigestKey(path.join(dir, 'x', 'y.key'), { write: () => { throw new Error('read only'); } }).length === 32, 'a key that cannot be written still serves this run');
+    fm.setDigestKeySource(() => k3);
+    const g = fm.gateFirstParts('c1', { items: [{ type: 'user', text: 'x', first: undefined }] }, { has: () => false });
+    ok(g.items.length === 1, 'the gate runs with the new key');
+    fm.setDigestKeySource(() => { throw new Error('no key'); });
+    const fb1 = fm.partDigestOf(part);
+    ok(fb1 === fm.partDigestOf(part), 'the fallback key of this process is the same for every digest');
+    fm.setDigestKeySource(() => Buffer.alloc(32)); const zero = fm.partDigestOf(part);
+    fm.setDigestKeySource(() => { throw new Error('no key'); });
+    ok(fb1 !== zero, 'the fallback key is not the all-zero key');
+    fm.setDigestKeySource(() => Buffer.alloc(0));
+    ok(fm.partDigestOf(part) === fb1 && fm.partDigestOf(part) !== fm.partDigest('x', 'f000000000000000', Buffer.alloc(0)), 'a key source that gives a too short key falls back to the process key');
+    fm.setDigestKeySource(() => Buffer.alloc(15, 1));
+    ok(fm.partDigestOf(part) === fb1, 'a 15-byte key is too short too');
+    fm.setDigestKeySource(() => { throw new Error('no key'); });
+    ok(/^[0-9a-f]{16}$/.test(fm.partDigestOf(part)) && fm.partDigestOf(part) !== d1, 'a key source that throws falls back to a key of this process: nothing from before matches');
+    fm.setDigestKeySource(() => TEST_KEY);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+section('candidate', () => {
+  const seen = new Set<string>();
+  for (let n = 0; n <= 2000; n++) { const c = fm.standInNonce(n); ok(/^[0-9a-f]{16}$/.test(c), 'a stand-in nonce is 16 hex'); seen.add(c); }
+  ok(seen.size === 2001, 'the stand-in nonces are distinct 16-hex strings for every n');
+  const body = [0, 1, 2].map((n) => fm.standInNonce(n)).join(' ') + ' end';
+  const part = { id: 'general', open: (n: string) => `[General rules ${n} from Agent Durbar, ${n}]`, body, close: (n: string) => `[End of general rules ${n}]` };
+  const real = 'ab12cd34ef56ab78';
+  eq(fm.partDigestOf(part), fm.partDigest([part.open(real), body, part.close(real)].join('\n'), real), 'a body holding the first stand-in nonces gives the digest the gate computes for the built part');
+});
+
+section('recordwiring', () => {
+  const m = source('src/main/main.ts');
+  ok(m.includes('const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;'), 'main reads the history gate from the firstSent record');
+  ok(m.includes('target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) })'), 'main takes the record target from sessionTarget with resumeIdFor');
+  ok(m.includes("setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(path.join(app.getPath('userData'), 'durbar-digest.key'))))"), 'main wires the digest key source to the per-install key file');
+  ok(m.includes('sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,'), 'main gives the rules sources the firstSent record');
+  ok(m.includes('const SEND_RULES = false;'), 'the rules still stay out of the chain until T015');
+});
+
 (async () => {
   let failed = 0;
   for (const [name, fn] of sections) {
@@ -427,7 +787,9 @@ section('window', () => {
   if (M) { console.error('MUTANT NOT KILLED: ' + mutantName); process.exit(0); }
   let killed = 0;
   const names = Object.keys(MUTANTS);
+  let skipped = 0;
   for (const name of names) {
+    if ((MUTANTS[name] as { needsSymlink?: true }).needsSymlink && !CAN_SYMLINK) { skipped++; console.log(`rulessend: mutant ${name} skipped: this account cannot create a symlink (the same probe as its test)`); continue; }
     const r = spawnSync(process.execPath, [__filename], { env: Object.assign({}, process.env, { RULESSEND_MUTANT: name }), encoding: 'utf8', timeout: 120000 });
     assert.notStrictEqual(r.status, 99, `mutant did not apply: ${name}: ${r.stderr.slice(0, 200)}`);
     assert.notStrictEqual(r.status, 0, 'mutant NOT killed: ' + name);
@@ -436,6 +798,6 @@ section('window', () => {
     assert.ok(died.includes((MUTANTS[name] as { section: string }).section), `mutant "${name}" must die in section "${(MUTANTS[name] as { section: string }).section}", it died in: ${died.join(',') || r.stderr.slice(0, 200)}`);
     killed++;
   }
-  assert.strictEqual(killed, names.length);
-  console.log(`rulessend: ${checks} checks passed, ${killed} mutants killed`);
+  assert.strictEqual(killed + skipped, names.length);
+  console.log(`rulessend: ${checks} checks passed, ${killed} mutants killed${skipped ? `, ${skipped} skipped (no symlink right)` : ''}`);
 })().catch((e) => { console.error(e); process.exit(1); });

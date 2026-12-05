@@ -5,7 +5,7 @@ For a new contributor and their agent: the first-day setup, the steps for one pi
 ## First day
 
 1. **Accept the invitation** to the `three-feathers` organization (email, or https://github.com/three-feathers). You get write access to `agent-durbar`. Turn on two-factor authentication.
-2. **Install the tools**: Git, Node 22 (20.19+ works), the GitHub CLI `gh` (`gh auth login`), `uv`, and Claude Code (macOS/Linux/WSL: `curl -fsSL https://claude.ai/install.sh | bash`; Windows PowerShell: `irm https://claude.ai/install.ps1 | iex`; or `brew install --cask claude-code` / `winget install Anthropic.ClaudeCode`). Check with `claude --version`. You use your own Claude account; this project never asks for or stores your login.
+2. **Install the tools**: Git, Node 22 (22.12+ is required), the GitHub CLI `gh` (`gh auth login`), `uv`, and Claude Code (macOS/Linux/WSL: `curl -fsSL https://claude.ai/install.sh | bash`; Windows PowerShell: `irm https://claude.ai/install.ps1 | iex`; or `brew install --cask claude-code` / `winget install Anthropic.ClaudeCode`). Check with `claude --version`. You use your own Claude account; this project never asks for or stores your login.
 3. **Clone and build**:
    ```bash
    git clone https://github.com/three-feathers/agent-durbar.git
