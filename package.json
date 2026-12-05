@@ -1,6 +1,6 @@
 {
   "name": "agent-durbar",
-  "version": "0.1.37",
+  "version": "0.1.38",
   "description": "Office-style command center to see, chat with and coordinate AI agents across harnesses (GitHub Copilot, Claude Code, OpenAI Codex), for anyone who works with agents.",
   "private": true,
   "desktopName": "agent-durbar.desktop",
@@ -271,6 +271,7 @@
     "test:rules-ui": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rules-ui.js",
     "test:rules-words": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rules-words.js",
     "test:rulesipc": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulesipc.js",
+    "test:rulesnever": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulesnever.js",
     "test:rulessend": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulessend.js",
     "test:rulesstore": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulesstore.js",
     "test:rulestext": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulestext.js",

@@ -1,1 +1,0 @@
-- **Test-only:** the rename-pencil check now prints what the window and the name field held when a wait times out, so the next failure on the Windows runner shows the cause (spec 097, issue #2167).

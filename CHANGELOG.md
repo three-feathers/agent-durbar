@@ -2,11 +2,24 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.37 tag)
+## Unreleased (on `main`, after the v0.1.38 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.38 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.38), 2026-12-04)
+
+- **Build tooling dependency updated** (spec 045): an archive library used only when building the installers is moved to a fixed version. It is not part of the installed app. Checked with the supply-chain tests and a clean install of the lockfile.
+- **Test-only:** the agent rail's folder tooltip check now asks for the window's focus before its keyboard steps, so a neighbour window on the Windows runner no longer fails it on the first try (spec 005, issue #2167).
+- **Test-only:** the Settings section list check now asks for the window's focus before it rebuilds the list, so a neighbour window on the Windows runner no longer fails it on the first try (spec 052, issue #2167).
+- **A restored session shows its title** (spec 059 FR-180, issue #1966): after a restart a "Not started" desk shows the session's title from the agent app's own list of earlier sessions instead of "<folder> #2", until the session runs; a name you gave it still wins. Nothing is saved for it. Claude and Copilot only: a Codex desk keeps the folder name until it runs. Checked with unit tests only; not in a real restart.
+- **A whiter, tighter Open office look** (spec 070): the Open office now has a white page, thin neutral lines and smaller 24 px buttons and fields by default. The Real office, the Photo office, the Retro arcade and the cave look as before. Settings > Modern look turns it off if you prefer the earlier cream look. Checked in the simulator (Linux), no AI credits.
+- **A Settings switch for the modern look** (spec 070): Settings > Modern look turns the whiter, tighter Open office look off (back to the earlier cream look with larger buttons) and on again. It applies at once and is kept on this computer in this window's storage, like the logo; it is not part of a settings export. Checked in the simulator (Linux), no AI credits.
+- **Test-only:** the Real office people check now also draws a saved "My characters" choice in every world and proves that each world still draws its own default people and no made picture (spec 097, issue #1605).
+- **Test-only:** the people's motion check now prints what the page held when its still-picture comparison fails, so the next failure on the Windows runner shows the cause (spec 097, issue #2167).
+- **Test-only:** the rename-pencil check now prints what the window and the name field held when a wait times out, so the next failure on the Windows runner shows the cause (spec 097, issue #2167).
+- **Groundwork for sending your rules (spec 114)**: the code that puts the first-message block in front of a chat's first message now checks each part against what the composer showed, refuses the send when a previewed rules part has changed, and refuses a message that is too long once rules are added (the limit is 262,144 characters). Rules are still not sent to any chat. One change you can see today: a first message that would be over 262,144 characters with the memory note now goes without the note; the memory note works as before otherwise.
 
 ## v0.1.37 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.37), 2026-12-03)
 

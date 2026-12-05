@@ -1,1 +1,0 @@
-- **Test-only:** the Settings section list check now asks for the window's focus before it rebuilds the list, so a neighbour window on the Windows runner no longer fails it on the first try (spec 052, issue #2167).
