@@ -299,4 +299,32 @@ assert.ok(dependabotProblems(depText.replace(/\n      - dependency-name: electro
 assert.ok(dependabotProblems(depText.replace(/update-types: \[minor, patch\]/g, "patterns2: ['*']")).length >= 2, 'a group without update-types is caught');
 assert.strictEqual(dependabotProblems(depText.replace(/\n    cooldown:\n      default-days: 7/g, '')).length, 3, 'a missing cooldown is caught in every block (actions, npm, the bot\'s npm)');
 assert.strictEqual(dependabotProblems(depText.replace(/default-days: 7/g, 'default-days: 3')).length, 3, 'a 3-day cooldown is caught in every block');
+// (e) tar 8 safety (spec 045 delta 2026-12-05, T705, FR-063): while `overrides.tar` is 8.x, node-gyp's streaming `tar.extract()` would break, so a
+// native rebuild must stay off and no new package with an install script (npm sets `hasInstallScript` for a `binding.gyp` too) may arrive unreviewed.
+// Limits: this reads package.json and the lockfile only; it cannot see a rebuild forced on the command line or a native module that ships prebuilt
+// binaries without an install script. The allowlist is the two packages that have one today (electron-winstaller, koffi: prebuilt, not rebuilt).
+const INSTALL_SCRIPT_ALLOWLIST = ['node_modules/electron-winstaller', 'node_modules/koffi'];
+export function tarProblems(pkg: any, lock: any): string[] {
+  const out: string[] = [];
+  const tarPin = pkg && pkg.overrides && pkg.overrides.tar;
+  if (typeof tarPin !== 'string' || !/^\^?~?8\./.test(tarPin)) return out; // the rule holds only while tar is forced to 8.x
+  const b = (pkg.build || {}) as any;
+  if (b.npmRebuild !== false) out.push('tar is pinned to 8.x: build.npmRebuild must be false (node-gyp streams tar.extract(), which 8.x rejects)');
+  if (b.nodeGypRebuild !== false) out.push('tar is pinned to 8.x: build.nodeGypRebuild must be false (node-gyp streams tar.extract(), which 8.x rejects)');
+  for (const [k, e] of Object.entries<any>((lock && lock.packages) || {})) {
+    if (k !== '' && e && e.hasInstallScript && !INSTALL_SCRIPT_ALLOWLIST.includes(k)) out.push(`tar is pinned to 8.x: ${k} has an install script (possible native build); review it, then add it to INSTALL_SCRIPT_ALLOWLIST in test-supplychain.ts`);
+  }
+  return out;
+}
+const pkgJson = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
+const lockJson = JSON.parse(fs.readFileSync(path.join(root, 'package-lock.json'), 'utf8'));
+assert.deepStrictEqual(tarProblems(pkgJson, lockJson), [], 'tar 8 pin: native rebuild stays off, no unreviewed install-script package');
+assert.ok(pkgJson.overrides.tar.startsWith('8.'), 'the tar 8 pin check is live (overrides.tar is 8.x); delete (e) with the override');
+const mutPkg = (build: any) => ({ ...pkgJson, build: { ...pkgJson.build, ...build } });
+assert.ok(tarProblems(mutPkg({ nodeGypRebuild: true }), lockJson).some(p => /build\.nodeGypRebuild must be false/.test(p)), 'mutant nodeGypRebuild:true is caught by the nodeGypRebuild assert');
+assert.ok(tarProblems(mutPkg({ npmRebuild: true }), lockJson).some(p => /build\.npmRebuild must be false/.test(p)), 'mutant npmRebuild:true is caught by the npmRebuild assert');
+assert.ok(tarProblems(mutPkg({ npmRebuild: undefined }), lockJson).some(p => /build\.npmRebuild must be false/.test(p)), 'mutant npmRebuild removed (electron-builder default is true) is caught');
+const nativeLock = { packages: { ...lockJson.packages, 'node_modules/fakenative': { version: '1.0.0', hasInstallScript: true } } };
+assert.ok(tarProblems(pkgJson, nativeLock).some(p => /node_modules\/fakenative has an install script/.test(p)), 'mutant: a new install-script package is caught');
+assert.deepStrictEqual(tarProblems({ ...pkgJson, overrides: { ...pkgJson.overrides, tar: '7.5.24' } }, nativeLock), [], 'the rule is off when tar is not forced to 8.x');
 console.log('supplychain: ok');
