@@ -1,1 +1,0 @@
-- **A Settings switch for the modern look** (spec 070): Settings > Modern look turns the whiter, tighter Open office look off (back to the earlier cream look with larger buttons) and on again. It applies at once and is kept on this computer in this window's storage, like the logo; it is not part of a settings export. Checked in the simulator (Linux), no AI credits.

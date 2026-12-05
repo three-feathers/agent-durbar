@@ -47,7 +47,8 @@ import { defaultProfileEnv } from './profilefiles';
 import { memorySource, StartRoots } from './memorynote';
 import { FirstMessage } from './firstmessage';
 import { folderFirstSent, rulesSources, sessionTarget } from './rulessource';
-import { gateFirstParts } from './firstmessage';
+import { gateFirstParts, setDigestKeySource } from './firstmessage';
+import { loadDigestKey } from './digestkey';
 import type { FirstSentLookup } from './firstmessage';
 import { NoteSentStore, fingerprint } from './notesent';
 import { MemoryOps, OfficeMap, nodeMemoryCtx, collectOfficeFolders, cappedWorkspaceReader } from './memoryops';
@@ -359,8 +360,9 @@ router.onEvent((e) => {
   if (st) a.sandbox = st;
   else delete a.sandbox;
 });
-/** Spec 114 T014 replaces this with the store of `firstSent`; no record means a rules frame in a replayed message is the text it is. */
-// spec 114 T014 (FR-025): `firstSent` on the folder entry, keyed by the session's own id (`resumeIdFor`); the rules sources and the history gate read the same record
+let digestKeyValue: Buffer | undefined;
+setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(path.join(app.getPath('userData'), 'durbar-digest.key')))); // spec 114 FR-025: the per-install key of the firstSent digests, read at the first use, never logged or sent
+/** spec 114 T014 (FR-025): the `firstSent` record on the folder entry, kept by the session's own id (`resumeIdFor`); the rules sources and the history gate's lookup (`firstSentLookup`) read the same record. */
 const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }) });
 const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;
 const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()

@@ -9,6 +9,7 @@ import type { Author } from '../shared/rulesframe';
 import type { RulesEntryView, RulesState } from '../shared/rules';
 import type { ChainPart, FirstSentLookup, FirstSource } from './firstmessage';
 import { partDigestOf } from './firstmessage';
+import { SESSION_ID } from './folders';
 import type { FirstSentEntry, FirstSentKind } from './folders';
 
 export interface RulesSourceDeps {
@@ -70,7 +71,7 @@ export function rulesSources(d: RulesSourceDeps): FirstSource[] {
 
 export interface FolderFirstSentDeps {
   /** the folder store (a getter: main creates it after start-up); undefined while it is not there */
-  store(): { firstSentOf(ws: string, id: string): FirstSentEntry | undefined; recordFirstSent(ws: string, id: string, kind: FirstSentKind, digest: string): boolean } | undefined;
+  store(): { get(ws: string): unknown; firstSentOf(ws: string, id: string): FirstSentEntry | undefined; recordFirstSent(ws: string, id: string, kind: FirstSentKind, digest: string): boolean } | undefined;
   /** the folder key and the session's own id (`resumeIdFor`, the id the memory record and `sessionModes` use) of a chat, or undefined */
   target(agentId: string): { ws: string; sid: string } | undefined;
 }
@@ -78,16 +79,13 @@ export interface FolderFirstSentDeps {
 export function sessionTarget<A>(d: { agent(id: string): A | undefined; wsKey(a: A): string; resumeIdFor(id: string): string }): (agentId: string) => { ws: string; sid: string } | undefined {
   return (id) => { const a = d.agent(id); return a ? { ws: d.wsKey(a), sid: d.resumeIdFor(id) } : undefined; };
 }
-const MAX_DONE_SLOTS = 1000;
 /**
  * Spec 114 T014 (FR-025): the rules record on the folder entry. `sent` is the one the rules sources take (`has`, `claim`, `commit`, `release`) and `keyOf` its key (folder,
  * session id, kind, digest: never a text or a nonce); `lookup` is the one the history gate reads (`gateFirstParts`, FR-051). `has` is true once the session has any record
- * (a part went, or the person skipped): a changed text is FR-026's note, never a second first message. A commit the folder store cannot keep (no saved folder) is held in
- * memory for this run so the part is not sent twice. Written only by `commit`, which the chain calls after `ad.send` resolved.
+ * (a part went, or the person skipped), and for a folder with no saved entry (it cannot keep a record: nothing goes): a changed text is FR-026's note, never a second first message. Written only by `commit`, which the chain calls after `ad.send` resolved.
  */
 export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<RulesSourceDeps['sent']>; keyOf: NonNullable<RulesSourceDeps['keyOf']>; sameKey: NonNullable<RulesSourceDeps['sameKey']>; lookup: FirstSentLookup } {
   const claimed = new Set<string>();
-  const done = new Set<string>();
   const slot = (ws: string, sid: string, kind: string): string => JSON.stringify([ws, sid, kind]);
   const parse = (key: string): { ws: string; sid: string; kind: FirstSentKind; digest: string } | undefined => {
     try {
@@ -96,8 +94,11 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
       return { ws: a[0] as string, sid: a[1] as string, kind: a[2], digest: a[3] as string };
     } catch { return undefined; }
   };
+  /** A folder with no saved entry (or no store) cannot keep a record: it counts as recorded, so no rules part goes (fail closed; review round 2, Q3). */
   const recorded = (ws: string, sid: string): boolean => {
-    const e = d.store()?.firstSentOf(ws, sid);
+    const st = d.store();
+    if (!st || !st.get(ws) || !SESSION_ID.test(sid)) return true; // an id the store would refuse cannot be recorded: nothing goes (fail closed)
+    const e = st.firstSentOf(ws, sid);
     return !!e && (e.skipped === true || e.parts.length > 0);
   };
   const sent: NonNullable<RulesSourceDeps['sent']> = {
@@ -105,7 +106,7 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
       const p = parse(key);
       if (!p) return true; // an unreadable key is never sent
       const s = slot(p.ws, p.sid, p.kind);
-      return claimed.has(s) || done.has(s) || recorded(p.ws, p.sid);
+      return claimed.has(s) || recorded(p.ws, p.sid);
     },
     claim(key) {
       const p = parse(key);
@@ -118,10 +119,7 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
       if (!p) return;
       const s = slot(p.ws, p.sid, p.kind);
       claimed.delete(s);
-      if (d.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest) !== true) {
-        done.add(s);
-        if (done.size > MAX_DONE_SLOTS) done.delete(done.values().next().value as string);
-      }
+      d.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest);
     },
     release(key) {
       const p = parse(key);

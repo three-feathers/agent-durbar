@@ -4,7 +4,7 @@
  * (`crypto.randomBytes(8)`, 16 hex characters, drawn in main, never derived from the text), is masked with `maskOutgoing` as one
  * piece (so what is previewed is what is sent) and the parts are joined by a blank line, in the order given.
  */
-import { createHash, randomBytes } from 'crypto';
+import { createHmac, randomBytes } from 'crypto';
 import { maskOutgoing } from '../shared/redact';
 import { PART_ORDER } from '../shared/rulesframe';
 import type { PartKind } from '../shared/rulesframe';
@@ -57,9 +57,23 @@ export const NONCE_MARK = '\u0000nonce\u0000';
  * The 16-hex digest of a part's masked text with its nonce at the places the fixed words put it (opening line twice, closing line once; the splitter
  * refuses a part that holds it anywhere else) replaced by `NONCE_MARK` (FR-025: never the nonce, never the text; the same text under a new nonce has the same digest).
  */
-export function partDigest(partText: string, nonce: string): string {
-  return createHash('sha256').update(partText.split(nonce).join(NONCE_MARK)).digest('hex').slice(0, 16);
+export function partDigest(partText: string, nonce: string, key: Buffer = digestKey()): string {
+  return createHmac('sha256', key).update(partText.split(nonce).join(NONCE_MARK)).digest('hex').slice(0, 16);
 }
+let keySource: (() => Buffer) | undefined;
+let processKey: Buffer | undefined;
+/**
+ * Spec 114 FR-025 (review round 2): the digest is keyed (HMAC-SHA256) with the per-install key (`src/main/digestkey.ts`), given by main through this source, so the record and
+ * the history gate use the same key. Without a source (or when it throws) a key drawn for this process is used: it matches nothing from an earlier run (fail closed).
+ */
+export function setDigestKeySource(f: (() => Buffer) | undefined): void { keySource = f; }
+function digestKey(): Buffer {
+  try { const k = keySource?.(); if (k && k.length >= 16) return k; } catch { /* fall through */ }
+  return (processKey ??= randomBytes(32));
+}
+
+/** The n-th stand-in nonce of `partDigestOf`: 16 lower-case hex characters, a string (not a number above 2^53, where neighbours collapse), distinct for every n up to 2^60. */
+export const standInNonce = (n: number): string => 'f' + n.toString(16).padStart(15, '0');
 
 /**
  * `partDigest` of a part as built, before any nonce is drawn (FR-025: the digest is what the record keeps and what the history gate compares). The text is
@@ -68,7 +82,7 @@ export function partDigest(partText: string, nonce: string): string {
 export function partDigestOf(part: ChainPart): string {
   let n = 0;
   let nonce = '';
-  do { nonce = (0x1000000000000000 + n++).toString(16).padStart(16, '0'); } while ([part.body, part.open('~'), part.close('~')].some((t) => t.includes(nonce)));
+  do { nonce = standInNonce(n++); } while ([part.body, part.open('~'), part.close('~')].some((t) => t.includes(nonce)));
   return partDigest([part.open(nonce), part.body, part.close(nonce)].join('\n'), nonce);
 }
 

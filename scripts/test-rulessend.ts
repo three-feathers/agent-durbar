@@ -16,10 +16,11 @@ import { spawnSync } from 'child_process';
 import type { FirstMessage } from '../src/main/firstmessage';
 import type { sendWithFirstMessage } from '../src/main/agentops';
 import type { folderFirstSent } from '../src/main/rulessource';
+import type { loadDigestKey } from '../src/main/digestkey';
 import type { FolderStore } from '../src/main/folders';
 import type { generalPart } from '../src/shared/rulesframe';
 import type { noteOpen } from '../src/shared/memorynote';
-void (0 as unknown as [FirstMessage, typeof sendWithFirstMessage, typeof generalPart, typeof noteOpen, typeof folderFirstSent, FolderStore]);
+void (0 as unknown as [FirstMessage, typeof sendWithFirstMessage, typeof generalPart, typeof noteOpen, typeof folderFirstSent, FolderStore, typeof loadDigestKey]);
 
 const ROOT = path.join(__dirname, '..', '..');
 const COMPILED = path.join(__dirname, '..', 'src');
@@ -58,13 +59,28 @@ const MUTANTS: Record<string, Mut> = {
   digestNotStored: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "Buffer.from(part.body).toString('hex').slice(0, 16)", section: 'record' },
   recordBeforeSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.flying.add(p.id);', to: 'this.flying.add(p.id); held.forEach((k) => k.s.commit(k.key));', section: 'record' },
   recordOnFailedSend: { kind: 'js', mod: 'main/agentops', from: 'taken?.release();', to: 'taken?.commit();', section: 'record' },
-  recordInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'if (d.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest) !== true) {', to: 'if (true) {', section: 'record' },
+  recordInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'd.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest);', to: '', section: 'record' },
   firstSentExported: { kind: 'js', mod: 'main/folders', from: 'firstSent: false,', to: 'firstSent: true,', section: 'export' },
   capOffByOne: { kind: 'js', mod: 'main/folders', from: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }].slice(-exports.MAX_FIRST_SENT);", to: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }].slice(-exports.MAX_FIRST_SENT - 1);", section: 'store' },
   unchangedSkipLoosened: { kind: 'js', mod: 'main/folders', from: 'old?.parts.some((p) => p.kind === kind && p.digest === digest)', to: 'old?.parts.some((p) => p.kind === kind)', section: 'store' },
   upperHexDigest: { kind: 'js', mod: 'main/folders', from: 'const DIGEST16 = /^[0-9a-f]{16}$/;', to: 'const DIGEST16 = /^[0-9a-fA-F]{16}$/;', section: 'store' },
   lookupIgnoresKind: { kind: 'js', mod: 'main/rulessource', from: 'x.kind === kind && x.digest === digest', to: 'x.digest === digest', section: 'store' },
   targetIsChatId: { kind: 'js', mod: 'main/rulessource', from: 'sid: d.resumeIdFor(id)', to: 'sid: id', section: 'store' },
+  unkeyedDigest: { kind: 'js', mod: 'main/firstmessage', from: "(0, crypto_1.createHmac)('sha256', key)", to: "(0, crypto_1.createHash)('sha256')", section: 'digestkey' },
+  constantDigestKey: { kind: 'js', mod: 'main/digestkey', from: '(0, crypto_1.randomBytes)(32)', to: 'Buffer.alloc(32)', section: 'digestkey' },
+  keyInRecord: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "globalThis.__dkey.toString('hex').slice(0, 16)", section: 'record' },
+  standInCollapses: { kind: 'js', mod: 'main/firstmessage', from: "'f' + n.toString(16).padStart(15, '0')", to: '(0x1000000000000000 + n).toString(16).padStart(16, \'0\')', section: 'candidate' },
+  hasByKindAndDigest: { kind: 'js', mod: 'main/rulessource', from: 'return claimed.has(s) || recorded(p.ws, p.sid);', to: "return claimed.has(s) || !!d.store()?.firstSentOf(p.ws, p.sid)?.parts.some((x) => x.kind === p.kind && x.digest === p.digest);", section: 'record' },
+  hasByKind: { kind: 'js', mod: 'main/rulessource', from: 'return claimed.has(s) || recorded(p.ws, p.sid);', to: "return claimed.has(s) || !!d.store()?.firstSentOf(p.ws, p.sid)?.parts.some((x) => x.kind === p.kind);", section: 'record' },
+  unsavedFolderGoes: { kind: 'js', mod: 'main/rulessource', from: 'if (!st || !st.get(ws) ||', to: 'if (!st ||', section: 'record' },
+  skipDropsParts: { kind: 'js', mod: 'main/folders', from: '{ id, parts: old?.parts ?? [], skipped: true }', to: '{ id, parts: [], skipped: true }', section: 'store' },
+  recordDropsSkip: { kind: 'js', mod: 'main/folders', from: '{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }]', to: '{ id, parts }]', section: 'store' },
+  shortKeyOk: { kind: 'js', mod: 'main/digestkey', from: 'const KEY_FILE_RE = /^[0-9a-f]{64}\\s*$/;', to: 'const KEY_FILE_RE = /^[0-9a-f]{2,64}\\s*$/;', section: 'digestkey' },
+  constFallback: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(processKey ??= Buffer.alloc(32))', section: 'digestkey' },
+  fallbackUncached: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(0, crypto_1.randomBytes)(32)', section: 'digestkey' },
+  writeAfterReadError: { kind: 'js', mod: 'main/digestkey', from: "mayWrite = r.code === 'missing' || r.code === 'link' || r.code === 'links' || r.code === 'too-big' || r.code === 'not-file';", to: 'mayWrite = true;', section: 'digestkey' },
+  refusedIdSent: { kind: 'js', mod: 'main/rulessource', from: '|| !folders_1.SESSION_ID.test(sid)', to: '', section: 'record' },
+  tooBigKept: { kind: 'js', mod: 'main/digestkey', from: " || r.code === 'too-big'", to: '', section: 'digestkey' },
   gateLookupNone: { kind: 'src', file: 'src/main/main.ts', from: 'const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;', to: 'const firstSentLookup: FirstSentLookup = noFirstSent;', section: 'recordwiring' },
   rulesSourceNoRecord: { kind: 'src', file: 'src/main/main.ts', from: 'sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,', to: '', section: 'recordwiring' },
 };
@@ -79,6 +95,21 @@ const EXPECT: Record<string, string> = {
   upperHexDigest: 'a digest that is not 16 lower-case hex is dropped',
   lookupIgnoresKind: 'a general digest does not make a floor part match',
   targetIsChatId: 'a chat whose resume id differs from its Durbar id records under the resume id',
+  unkeyedDigest: 'two installs with two keys give two digests for the same text',
+  constantDigestKey: 'two installs get two different keys',
+  keyInRecord: 'the key is not in durbar-folders.json',
+  standInCollapses: 'the stand-in nonces are distinct 16-hex strings for every n',
+  hasByKindAndDigest: 'rules that changed after a recorded send are not sent again (FR-026 is the note)',
+  hasByKind: 'a floor added after the general rules went is not sent as a first part',
+  unsavedFolderGoes: 'a folder with no saved entry gets no rules part',
+  skipDropsParts: 'a skip keeps the parts already recorded',
+  recordDropsSkip: 'a record after a skip keeps the skip',
+  shortKeyOk: 'a key file that is not 64 hex characters is replaced by a new 32-byte key',
+  constFallback: 'the fallback key is not the all-zero key',
+  fallbackUncached: 'the fallback key of this process is the same for every digest',
+  writeAfterReadError: 'a read error writes nothing: the good key file is untouched',
+  refusedIdSent: 'a session id the store would refuse counts as recorded: no rules part',
+  tooBigKept: 'an oversized key file is replaced by a valid 64-hex key',
   gateLookupNone: 'main reads the history gate from the firstSent record',
   rulesSourceNoRecord: 'main gives the rules sources the firstSent record',
   rulesGoWhenMemoryDiffers: 'the memory part changed and a rules part differs too: refused, the rules do not go',
@@ -146,6 +177,10 @@ const rsrc = load('main/rulessource');
 const fstore = load('main/folders');
 const note = load('shared/memorynote');
 const fm = load('main/firstmessage');
+const dkey = load('main/digestkey');
+const TEST_KEY = Buffer.alloc(32, 9);
+fm.setDigestKeySource(() => TEST_KEY); // spec 114 FR-025 (review round 2): keyed digests
+(globalThis as { __dkey?: Buffer }).__dkey = TEST_KEY; // only the keyInRecord mutant reads it
 const ops = load('main/agentops');
 
 let checks = 0;
@@ -500,6 +535,8 @@ section('record', async () => {
     const bytes = raw();
     ok(!bytes.includes(TEXT) && !bytes.includes('Floor words') && !/General rules|Floor rules|from Agent Durbar/.test(bytes), 'durbar-folders.json holds no rules text, no frame words');
     const nonces = [...s1.p.text.matchAll(/\[(?:General|Floor) rules ([0-9a-f]{16,})/g)].map((m) => m[1]);
+    const keyHex = TEST_KEY.toString('hex');
+    ok(!bytes.includes(keyHex) && !bytes.includes(keyHex.slice(0, 16)), 'the key is not in durbar-folders.json');
     ok(nonces.length === 2 && nonces.every((n) => !bytes.includes(n)), 'and no nonce');
     ok(r.first.preview('a1') === undefined, 'the same run: nothing is offered again');
     ok(bytes.includes('"firstSent"'), 'the entry holds firstSent');
@@ -521,6 +558,21 @@ section('record', async () => {
     eq((fm.gateFirstParts('c1', hist, r.rec.lookup).items[0] as { first?: { kinds: string[] } }).first?.kinds, ['general', 'floor'], 'a restarted chat of the same session id: the history gate strips the parts it recorded');
     const r3 = run({ q: 'S9' });
     ok(!('first' in (fm.gateFirstParts('q', hist, r3.rec.lookup).items[0] as object)), 'another session id: the same text stays visible');
+    // R2 (a): the text changed after a recorded send: nothing is offered (FR-026's note is the way, never a second first message)
+    st.general.text = TEXT + ' Changed since.';
+    ok(run({ x1: 'S1' }).first.preview('x1') === undefined, 'rules that changed after a recorded send are not sent again (FR-026 is the note)');
+    st.general.text = TEXT;
+    // R2 (b): only the general rules went; a floor added afterwards is not sent as a first part, also after a restart
+    const floors = st.floors; st.floors = [];
+    r = run({ y1: 'S6' });
+    const only = await sendOnce(r, 'y1');
+    eq((only.res as { sentFirst: { parts: string[] } }).sentFirst.parts, ['general'], 'only the general rules went');
+    st.floors = floors;
+    ok(run({ y2: 'S6' }).first.preview('y2') === undefined, 'a floor added after the general rules went is not sent as a first part');
+
+    // a session id the store would refuse cannot be recorded: nothing goes
+    const bad = rsrc.folderFirstSent({ store: () => r.store, target: () => ({ ws, sid: 'bad id/../x' }) });
+    ok(bad.sent.has(bad.keyOf('q', 'general', '0123456789abcdef')) === true, 'a session id the store would refuse counts as recorded: no rules part');
     // skipped: recorded, nothing is sent, also after a restart
     r = run({ d1: 'S3' });
     ok(r.store.skipFirstSent(ws, 'S3'), 'skip is recorded');
@@ -528,13 +580,13 @@ section('record', async () => {
     r = run({ d1: 'S3' });
     ok(r.first.preview('d1') === undefined && r.store.firstSentOf(ws, 'S3')?.skipped === true, 'a skipped session never gets the chain, also after a restart');
 
-    // a folder the store has no entry for: held for this run, not sent twice
+    // a folder the store has no entry for cannot keep a record: no rules part goes (fail closed), and the digest of nothing is recorded
     const u0 = new fstore.FolderStore(path.join(dir, 'none.json'));
     const ur = rsrc.folderFirstSent({ store: () => u0, target: () => ({ ws, sid: 'S4' }) });
-    const usrc = rsrc.rulesSources({ state: () => st, floorOf: () => ({ id: 'f1', name: 'Client A' }), keyOf: ur.keyOf, sent: ur.sent });
-    const uf = new fm.FirstMessage(usrc);
-    const up = uf.preview('e1'); const ut = uf.take('e1', up.id, 0); ut.commit();
-    ok(uf.preview('e1') === undefined, 'an unsaved folder: the same run does not send the rules twice');
+    const uf = new fm.FirstMessage(rsrc.rulesSources({ state: () => st, floorOf: () => ({ id: 'f1', name: 'Client A' }), keyOf: ur.keyOf, sent: ur.sent }));
+    ok(uf.preview('e1') === undefined, 'a folder with no saved entry gets no rules part');
+    const nostore = rsrc.folderFirstSent({ store: () => undefined, target: () => ({ ws, sid: 'S4' }) });
+    ok(nostore.sent.has(nostore.keyOf('e1', 'general', '0123456789abcdef')) === true, 'no folder store: no rules part either');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
@@ -563,6 +615,11 @@ section('store', async () => {
     ok(fs.statSync(file).mtimeMs === m0, 'an identical record does not write');
     eq(fstore.parseFirstSent([{ id: 'u', parts: [{ kind: 'general', digest: 'ABCDEF0123456789' }] }]), undefined, 'a digest that is not 16 lower-case hex is dropped');
     ok(st.recordFirstSent(ws, 'U', 'general', 'ABCDEF0123456789') === false, 'and is not recorded');
+    // R7: a skip keeps the parts already recorded, a record after a skip keeps the skip
+    ok(st.recordFirstSent(ws, 'K', 'general', hex(11)) && st.skipFirstSent(ws, 'K'), 'a part, then a skip');
+    eq(st.firstSentOf(ws, 'K'), { id: 'K', parts: [{ kind: 'general', digest: hex(11) }], skipped: true }, 'a skip keeps the parts already recorded');
+    ok(st.skipFirstSent(ws, 'L') && st.recordFirstSent(ws, 'L', 'floor', hex(12)), 'a skip, then a part');
+    ok(st.firstSentOf(ws, 'L')?.skipped === true, 'a record after a skip keeps the skip');
     // the lookup compares the kind: a general digest is no floor digest
     const rec = rsrc.folderFirstSent({ store: () => st, target: (id: string) => ({ ws, sid: id }) });
     st.recordFirstSent(ws, 'G', 'general', hex(77));
@@ -576,6 +633,70 @@ section('store', async () => {
     ok(st.firstSentOf(ws, 'thread-9')?.parts[0].digest === hex(5) && st.firstSentOf(ws, 'chat1') === undefined, 'a chat whose resume id differs from its Durbar id records under the resume id');
     ok(tgt('nobody') === undefined, 'an unknown chat has no target');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- spec 114 FR-025 (review round 2): the keyed digest and its stand-in nonce ----------
+section('digestkey', async () => {
+  const os = await import('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-digestkey-'));
+  try {
+    const kfile = path.join(dir, 'durbar-digest.key');
+    const k1 = dkey.loadDigestKey(kfile);
+    ok(k1.length === 32 && fs.existsSync(kfile), 'a key of 32 bytes is drawn and written');
+    if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'the key file is 0600');
+    eq(dkey.loadDigestKey(kfile).toString('hex'), k1.toString('hex'), 'the same key is read back');
+    const k2 = dkey.loadDigestKey(path.join(dir, 'other.key'));
+    ok(!k1.equals(k2), 'two installs get two different keys');
+    const part = frames.generalPart('Be brief.');
+    fm.setDigestKeySource(() => k1); const d1 = fm.partDigestOf(part);
+    fm.setDigestKeySource(() => k2); const d2 = fm.partDigestOf(part);
+    fm.setDigestKeySource(() => TEST_KEY);
+    ok(/^[0-9a-f]{16}$/.test(d1) && d1 !== d2, 'two installs with two keys give two digests for the same text');
+    // a lost or damaged key: a new key, no crash, the old digests match nothing
+    for (const bad of ['ab', 'ab'.repeat(31), 'ab'.repeat(16)]) {
+      fs.writeFileSync(kfile, bad);
+      const kb = dkey.loadDigestKey(kfile);
+      ok(kb.length === 32 && fs.readFileSync(kfile, 'utf8') === kb.toString('hex') && kb.toString('hex').length === 64, 'a key file that is not 64 hex characters is replaced by a new 32-byte key');
+    }
+    fs.writeFileSync(kfile, 'ab'.repeat(150)); fs.chmodSync(kfile, 0o644);
+    const kbig = dkey.loadDigestKey(kfile);
+    ok(kbig.length === 32 && /^[0-9a-f]{64}$/.test(fs.readFileSync(kfile, 'utf8')) && fs.readFileSync(kfile, 'utf8') === kbig.toString('hex'), 'an oversized key file is replaced by a valid 64-hex key');
+    if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'the replaced oversized key file is 0600');
+    fs.writeFileSync(kfile, 'not a key'); fs.chmodSync(kfile, 0o644);
+    const k3 = dkey.loadDigestKey(kfile);
+    if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'a rewritten key file is 0600');
+    ok(k3.length === 32 && !k3.equals(k1), 'a damaged key file draws a new key');
+    fs.rmSync(kfile);
+    ok(dkey.loadDigestKey(kfile).length === 32 && fs.existsSync(kfile), 'a missing key file draws a new key');
+    // a transient read error never replaces a good key
+    const good = dkey.loadDigestKey(kfile); const goodBytes = fs.readFileSync(kfile, 'utf8');
+    let wrote = 0;
+    const busyFs = { ...fs, openSync: (): number => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } };
+    const kb = dkey.loadDigestKey(kfile, { fs: busyFs, write: () => { wrote++; } });
+    ok(kb.length === 32 && !kb.equals(good) && wrote === 0 && fs.readFileSync(kfile, 'utf8') === goodBytes, 'a read error writes nothing: the good key file is untouched');
+    ok(dkey.loadDigestKey(path.join(dir, 'x', 'y.key'), { write: () => { throw new Error('read only'); } }).length === 32, 'a key that cannot be written still serves this run');
+    fm.setDigestKeySource(() => k3);
+    const g = fm.gateFirstParts('c1', { items: [{ type: 'user', text: 'x', first: undefined }] }, { has: () => false });
+    ok(g.items.length === 1, 'the gate runs with the new key');
+    fm.setDigestKeySource(() => { throw new Error('no key'); });
+    const fb1 = fm.partDigestOf(part);
+    ok(fb1 === fm.partDigestOf(part), 'the fallback key of this process is the same for every digest');
+    fm.setDigestKeySource(() => Buffer.alloc(32)); const zero = fm.partDigestOf(part);
+    fm.setDigestKeySource(() => { throw new Error('no key'); });
+    ok(fb1 !== zero, 'the fallback key is not the all-zero key');
+    ok(/^[0-9a-f]{16}$/.test(fm.partDigestOf(part)) && fm.partDigestOf(part) !== d1, 'a key source that throws falls back to a key of this process: nothing from before matches');
+    fm.setDigestKeySource(() => TEST_KEY);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+section('candidate', () => {
+  const seen = new Set<string>();
+  for (let n = 0; n <= 2000; n++) { const c = fm.standInNonce(n); ok(/^[0-9a-f]{16}$/.test(c), 'a stand-in nonce is 16 hex'); seen.add(c); }
+  ok(seen.size === 2001, 'the stand-in nonces are distinct 16-hex strings for every n');
+  const body = [0, 1, 2].map((n) => fm.standInNonce(n)).join(' ') + ' end';
+  const part = { id: 'general', open: (n: string) => `[General rules ${n} from Agent Durbar, ${n}]`, body, close: (n: string) => `[End of general rules ${n}]` };
+  const real = 'ab12cd34ef56ab78';
+  eq(fm.partDigestOf(part), fm.partDigest([part.open(real), body, part.close(real)].join('\n'), real), 'a body holding the first stand-in nonces gives the digest the gate computes for the built part');
 });
 
 // ---------- a chat previewed before its session started: the resume id becomes known at ensureLive (spec 114 T015, T014 hand-over) ----------
