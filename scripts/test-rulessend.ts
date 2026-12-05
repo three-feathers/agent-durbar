@@ -24,7 +24,7 @@ void (0 as unknown as [FirstMessage, typeof sendWithFirstMessage, typeof general
 
 const ROOT = path.join(__dirname, '..', '..');
 const COMPILED = path.join(__dirname, '..', 'src');
-type Mut = { kind: 'js'; mod: string; from: string; to: string; section: string } | { kind: 'src'; file: string; from: string; to: string; section: string };
+type Mut = { needsSymlink?: true } & ({ kind: 'js'; mod: string; from: string; to: string; section: string } | { kind: 'src'; file: string; from: string; to: string; section: string });
 const MUTANTS: Record<string, Mut> = {
   // only the memory part changed in the eyes of the person, but a rules part differs too: the rules must not go
   rulesGoWhenMemoryDiffers: { kind: 'js', mod: 'main/firstmessage', from: 'if (k && k.block === p.blocks[i] && keyKept(k.s, agentId, p.keys[i], k.key))', to: "if (k && (k.block === p.blocks[i] && keyKept(k.s, agentId, p.keys[i], k.key) || (b.kept.find((x) => x.kind === 'memory')?.block !== p.blocks[p.kinds.indexOf('memory')] && kind !== 'memory')))", section: 'parts' },
@@ -86,7 +86,7 @@ const MUTANTS: Record<string, Mut> = {
   noLstat: { kind: 'js', mod: 'main/digestkey', from: '(0, samefileread_1.readSameFile)(file, 256, f)', to: "require('../shared/cappedread').readCapped(f, require('./memorygit').memoryGitFlags(f.constants), file, 256)", section: 'digestkey' },
   notFileKept: { kind: 'js', mod: 'main/digestkey', from: " || r.code === 'not-file'", to: '', section: 'digestkey' },
   noIdentityCheck: { kind: 'js', mod: 'main/samefileread', from: "id.ino !== st.ino || id.dev !== st.dev ? 'replaced' : undefined", to: 'undefined', section: 'digestkey' },
-  linkWrittenThrough: { kind: 'js', mod: 'main/digestkey', from: '(0, atomicwrite_1.atomicWriteSync)(p, t, undefined, { mode: 0o600 })', to: '(0, atomicwrite_1.atomicWriteSync)(require(\'fs\').existsSync(p) ? require(\'fs\').realpathSync(p) : p, t, undefined, { mode: 0o600 })', section: 'digestkey' },
+  linkWrittenThrough: { needsSymlink: true, kind: 'js', mod: 'main/digestkey', from: '(0, atomicwrite_1.atomicWriteSync)(p, t, undefined, { mode: 0o600 })', to: '(0, atomicwrite_1.atomicWriteSync)(require(\'fs\').existsSync(p) ? require(\'fs\').realpathSync(p) : p, t, undefined, { mode: 0o600 })', section: 'digestkey' },
   writeFailThrows: { kind: 'js', mod: 'main/digestkey', from: 'catch {\n        return key; /* kept in memory', to: 'catch (e) {\n        throw e; /* kept in memory', section: 'digestkey' },
   emptyKeyAccepted: { kind: 'js', mod: 'main/firstmessage', from: 'k.length >= 16', to: 'k.length >= 0', section: 'digestkey' },
   noReadBack: { kind: 'js', mod: 'main/digestkey', from: 'return back ?? key;', to: 'return key;', section: 'digestkey' },
@@ -120,12 +120,12 @@ const EXPECT: Record<string, string> = {
   refusedIdSent: 'a session id the store would refuse counts as recorded: no rules part',
   tooBigKept: 'an oversized key file is replaced by a valid 64-hex key',
   keySourceDeleted: 'main wires the digest key source to the per-install key file',
-  linkNotReplaced: 'a symlink at the key path is replaced by a regular file and the target is untouched',
+  linkNotReplaced: 'a link reported by lstat is replaced, not read, on every platform',
   linkWrittenThrough: 'a symlink at the key path is replaced by a regular file and the target is untouched',
   writeFailThrows: 'a directory at the key path does not throw: a key for this run, the directory untouched',
   emptyKeyAccepted: 'a key source that gives a too short key falls back to the process key',
   noReadBack: 'the key on disk after the write is the one adopted',
-  noLstat: 'a link reported by lstat is replaced, never read, where the platform has no O_NOFOLLOW',
+  noLstat: 'a link reported by lstat is replaced, not read, on every platform',
   notFileKept: 'a non-regular file at the key path is rewritten',
   noIdentityCheck: 'a file swapped between the lstat and the open is never adopted and nothing is written',
   gateLookupNone: 'main reads the history gate from the firstSent record',
@@ -208,6 +208,11 @@ const eq = (a: unknown, b: unknown, m: string): void => { checks++; assert.deepS
 const sections: Array<[string, () => void | Promise<void>]> = [];
 const section = (name: string, fn: () => void | Promise<void>): void => { sections.push([name, fn]); };
 
+/** the same probe as the symlink tests: a platform or account that cannot create a symlink (Windows without the right) skips them and the mutants that need one */
+const CAN_SYMLINK = ((): boolean => {
+  const d = fs.mkdtempSync(path.join(require('os').tmpdir(), 'durbar-symprobe-'));
+  try { fs.writeFileSync(path.join(d, 'a'), 'x'); fs.symlinkSync(path.join(d, 'a'), path.join(d, 'b')); return true; } catch { return false; } finally { fs.rmSync(d, { recursive: true, force: true }); }
+})();
 const MAX = 262_144;
 const MEM_BODY = ['Memory folder: /example.invalid/brain', note.NOTE_SENTENCE, 'Start with: README.md'].join('\n');
 type Kind = 'general' | 'floor' | 'memory';
@@ -687,6 +692,12 @@ section('digestkey', async () => {
     ok(k3.length === 32 && !k3.equals(k1), 'a damaged key file draws a new key');
     fs.rmSync(kfile);
     ok(dkey.loadDigestKey(kfile).length === 32 && fs.existsSync(kfile), 'a missing key file draws a new key');
+    // a link reported by lstat (a fake fs, so it runs where symlinks cannot be created too): replaced, never read
+    const lk = path.join(dir, 'lk.key'); const lkey = Buffer.alloc(32, 4); fs.writeFileSync(lk, lkey.toString('hex'));
+    const lkFs = { ...fs, lstatSync: ((p: string, o?: unknown) => (p === lk ? { isFile: () => false, isSymbolicLink: () => true, size: 0n, ino: 1n, dev: 1n } : fs.lstatSync(p, o as never))) as typeof fs.lstatSync };
+    let wroteLk = 0;
+    const klk = dkey.loadDigestKey(lk, { fs: lkFs, write: () => { wroteLk++; } });
+    ok(wroteLk === 1 && !klk.equals(lkey), 'a link reported by lstat is replaced, not read, on every platform');
     // a symlink at the key path: replaced by a regular file, never written through (lstat before the read, on every OS)
     const target = path.join(dir, 'target.txt'); fs.writeFileSync(target, 'precious');
     fs.rmSync(kfile);
@@ -838,7 +849,9 @@ section('recordwiring', () => {
   if (M) { console.error('MUTANT NOT KILLED: ' + mutantName); process.exit(0); }
   let killed = 0;
   const names = Object.keys(MUTANTS);
+  let skipped = 0;
   for (const name of names) {
+    if ((MUTANTS[name] as { needsSymlink?: true }).needsSymlink && !CAN_SYMLINK) { skipped++; console.log(`rulessend: mutant ${name} skipped: this account cannot create a symlink (the same probe as its test)`); continue; }
     const r = spawnSync(process.execPath, [__filename], { env: Object.assign({}, process.env, { RULESSEND_MUTANT: name }), encoding: 'utf8', timeout: 120000 });
     assert.notStrictEqual(r.status, 99, `mutant did not apply: ${name}: ${r.stderr.slice(0, 200)}`);
     assert.notStrictEqual(r.status, 0, 'mutant NOT killed: ' + name);
@@ -847,6 +860,6 @@ section('recordwiring', () => {
     assert.ok(died.includes((MUTANTS[name] as { section: string }).section), `mutant "${name}" must die in section "${(MUTANTS[name] as { section: string }).section}", it died in: ${died.join(',') || r.stderr.slice(0, 200)}`);
     killed++;
   }
-  assert.strictEqual(killed, names.length);
-  console.log(`rulessend: ${checks} checks passed, ${killed} mutants killed`);
+  assert.strictEqual(killed + skipped, names.length);
+  console.log(`rulessend: ${checks} checks passed, ${killed} mutants killed${skipped ? `, ${skipped} skipped (no symlink right)` : ''}`);
 })().catch((e) => { console.error(e); process.exit(1); });
