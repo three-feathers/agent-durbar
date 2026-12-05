@@ -3,8 +3,8 @@
 <!-- specs-index (the row of the generated specs index; npm run specs:index shows it)
 group: 046
 title: Remove masking as app functionality (proposal 2026-11-24, accepted 2026-12-01): the screen shows what the agent sent; Durbar keeps agent text out of its own logs, saved state and anything that leaves the machine by structure, not by masking; options A, B, C, inventory, the principle III clarification and a staged deletion plan
-status: specified
-note: accepted; all questions settled 2026-12-05 (see Changes); nothing built; stage 0 first
+status: building
+note: accepted; all questions settled 2026-12-05 (see Changes); stage 0 merged; stage 1 building (slice B: the log sinks)
 -->
 
 **Feature Branch**: `120-remove-masking` (spec, plan and tasks only).
@@ -263,3 +263,13 @@ Open masking items since section 2.4 was written (2026-11-24): #2119 merged on 2
 ### 2026-12-05: T546, the owners' rule line
 
 `AGENTS.md` gains one line under *Claim, label, branch*: "**Masking freeze** (spec 120 T546): no new masking work or daily batch; spec 119 paused." It replaces the daily masking batch in `docs/rules/review-rounds.md` (*Land before building*: "Masking hardening: one batched PR a day"), which now says "Masking: frozen (AGENTS.md); a confirmed leak lands alone at once" (FR-063: one rule in, one rule out). To keep `AGENTS.md` within its 2000-word budget, two lines that repeat other text are removed: the dated "Checked 2026-10-27: none does." audit note in the *Fork PR CI* row, and "Merge condition 2 once; UI changes add simulator screenshots at both sizes." under *Before you finish*, whose "at both sizes" moves into merge condition 2 ("UI screenshots at both sizes"); and the "More: review-rounds.md" pointer in *Delivery speed*, which the *Reviews and merge* pointer already gives. T548 is ticked too: the amendment PR #2274 merged on 2026-12-05. Written by Ruben's side, as the owners agreed on #2121 (question 7). With the constitution amendment (#2274) merged, stage 1 may start once this merges.
+
+### 2026-12-05: stage 1 slice B, the log sinks (T550 part, T551 part, T553, T554)
+
+Stage 1 is built in two slices so two agents do not edit the same files: slice A takes `activity.json` and `schedules.json` (T552, T557), slice B the log sinks. What slice B decides, within FR-444 and FR-445 (no requirement changes):
+
+- **A class name and a code** (FR-444) are kept only when they have that shape: a class name is one identifier starting with a capital, a code an all-capitals errno or Node code or a whole number (`src/shared/errorfacts.ts`). Honest limit: a thrower that puts a short identifier of its own into `name` or `code` gets it logged; anything with a space, a path or lower-case text is dropped.
+- **`DURBAR_LOG` events** (FR-445) keep an event's top-level fields only: numbers, booleans, ids (`sessionId`, `callId` and the other id fields, one token) and fixed-word fields (`type`, `phase`, `status` and the other kinds the adapters choose); every other string becomes its length, every nested object or list its size. Honest limit: an id or word field is kept by its shape, not by where its value came from; the adapters fill them from the agent app's ids and their own fixed words.
+- **Adapters' debug lines** keep fixed words, ids, codes and counts: Claude's and Codex's exit lines give the exit code, the signal and the stderr length; caught errors give `errorFacts`; Copilot's send line gives the prompt's length and the attachments' types and sizes (no file names); MCP server and elicitation field names become counts; the runtime path becomes `unpacked` or `sdk default`. A source scan in `test:marker-adapters` refuses a debug line built from an error's message or stack, a stderr tail or the prompt; it reads one line at a time, so a value built on an earlier line is not seen (a reviewer still reads the code).
+- **Not changed:** `DRIVER FAILED` (the named exception of FR-444), the window's text from `failText` (a `ShownError` stays masked until stage 3), the `redact()` around each console line (check-console-mask wants it; stage 3 or 4 removes it), and the two advisory fixes (T547: no line of `claudeMdPrompt`, `claudeMdNodeIo`, `notPath` or the #1416 functions changed).
+

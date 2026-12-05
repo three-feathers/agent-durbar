@@ -163,6 +163,8 @@
     "test:loops": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-loops.js",
     "test:macos": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-macos.js",
     "test:markdown": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-markdown.js",
+    "test:marker-adapters": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-marker-adapters.js",
+    "test:marker-logs": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-marker-logs.js",
     "test:maskoutgoing": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-maskoutgoing.js",
     "test:maskoutgoing-fuzz": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-maskoutgoing-fuzz.js a",
     "test:maskoutgoing-fuzz-b": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-maskoutgoing-fuzz.js b",

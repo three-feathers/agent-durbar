@@ -579,7 +579,7 @@ async function main(): Promise<void> {
     // stderr text is never an event; a log line, if any, is redacted
     const all = JSON.stringify(events) + debug.join('\n');
     assert.ok(!all.includes(SECRET_KEY) && !all.includes(SECRET_ENV), 'a planted secret in stderr reaches neither an event nor a debug line');
-    assert.ok(debug.some((l) => l.startsWith('codex stderr') && l.includes('[redacted')), 'the stderr tail is logged, redacted');
+    assert.ok(debug.some((l) => /^codex exited \(code 139\b.*stderr 1 lines\)$/.test(l)), 'the exit is logged by code and stderr line count, never its text (spec 120 FR-445)');
     assert.ok(!JSON.stringify(events).includes('fatal'), 'stderr text is never an event');
     await ad.dispose();
     // a secret that exists only in process.env (e.g. a deny-listed variable the child never got) is still redacted by value
@@ -596,7 +596,7 @@ async function main(): Promise<void> {
         pc.exit(1, null);
         await settle();
         const dump = p.debug.join('\n') + JSON.stringify(p.events);
-        assert.ok(p.debug.some((l) => l.startsWith('codex stderr')), 'the stderr tail is logged');
+        assert.ok(p.debug.some((l) => l.startsWith('codex exited')), 'the exit is logged');
         assert.ok(!dump.includes(VALUE), 'a secret present only in process.env does not reach the debug output');
       } finally {
         if (saved === undefined) delete process.env[NAME];

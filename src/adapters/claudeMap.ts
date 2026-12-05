@@ -6,6 +6,7 @@
  * Same pattern as `EventMapper` in map.ts: stateful, emits event bodies (the adapter adds `sessionId` and `timestamp`).
  * Needs the SDK options `includePartialMessages: true` and `forwardSubagentText: true`.
  */
+import { errorFacts } from '../shared/errorfacts';
 import { isAuthError } from './autherrors';
 import { isMcpAuthChallenge } from './mcpauth';
 import { claudeLimitText, resetMs, usageLimitClosing } from './usagelimit';
@@ -128,6 +129,9 @@ export function claudeMcpServerErrors(list: unknown, listed: readonly string[]):
   return out;
 }
 
+/** A stream message's `type` for a debug line: one short word, or `other` (spec 120 FR-445). */
+const wireType = (t: unknown): string => (typeof t === 'string' && /^[a-z_]{1,40}$/.test(t) ? t : 'other');
+
 /** A later `mcp_status` list does not name the servers skipped at launch: keep them, unless the CLI now lists that name. */
 export function withSkipped(list: McpServerStatus[], skipped: readonly McpServerStatus[]): McpServerStatus[] {
   if (!skipped.length) return list;
@@ -222,7 +226,7 @@ export class ClaudeMapper {
       this.dispatch(m);
     } catch (e) {
       // A shape the mapper does not expect must not end the session (FR-020).
-      this.opts.onDropped?.(`message ${String(m.type)}: ${e instanceof Error ? e.message : 'error'}`);
+      this.opts.onDropped?.(`message ${wireType(m.type)}: ${errorFacts(e)}`); // spec 120 FR-445: no agent app text in the debug line
     }
   }
 
@@ -450,7 +454,7 @@ export class ClaudeMapper {
           }
         }
       } catch (e) {
-        this.opts.onDropped?.(`assistant block ${String(b.type)}: ${e instanceof Error ? e.message : 'error'}`);
+        this.opts.onDropped?.(`assistant block ${wireType(b.type)}: ${errorFacts(e)}`);
       }
     });
     const u = msg.usage;

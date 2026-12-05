@@ -23,11 +23,11 @@ export interface ElicitInput {
 export async function runElicitation(emit: (b: EventBody) => void, pending: Map<string, ElicitWaiter>, requestId: string, input: ElicitInput, debug?: (m: string) => void): Promise<ElicitAnswer> {
   const parsed = parseElicitRequest(input);
   if (!parsed.ok) {
-    debug?.(`elicitation declined: ${parsed.reason}`);
+    debug?.('elicitation declined: a required field or an address Durbar cannot show'); // spec 120 FR-445: fixed words and counts, not the MCP server's field names
     emit({ type: 'status', status: 'working', intent: `Declined an MCP request: ${parsed.reason}` });
     return { action: 'decline' };
   }
-  if (parsed.dropped.length) debug?.(`elicitation: optional fields not shown: ${parsed.dropped.join(',')}`);
+  if (parsed.dropped.length) debug?.(`elicitation: ${parsed.dropped.length} optional field${parsed.dropped.length === 1 ? '' : 's'} not shown`);
   const request = parsed.request;
   const answer = await new Promise<ElicitAnswer>((resolve) => {
     pending.set(requestId, { request, resolve });
