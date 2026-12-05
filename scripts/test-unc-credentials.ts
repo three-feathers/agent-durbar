@@ -41,6 +41,8 @@ const rows: Row[] = [
   { name: 'device form', text: (p) => `${BS}${BS}.${BS}UNC${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}.${BS}UNC${BS}bob:${H}@files.example.invalid${BS}share` },
   { name: 'JSON-doubled long form', text: (p) => `${BS}${BS}${BS}${BS}?${BS}${BS}UNC${BS}${BS}bob:${p}@files.example.invalid${BS}${BS}share`, want: () => `${BS}${BS}${BS}${BS}?${BS}${BS}UNC${BS}${BS}bob:${H}@files.example.invalid${BS}${BS}share` },
   { name: 'JSON-doubled device form', text: (p) => `${BS}${BS}${BS}${BS}.${BS}${BS}UNC${BS}${BS}bob:${p}@files.example.invalid${BS}${BS}share`, want: () => `${BS}${BS}${BS}${BS}.${BS}${BS}UNC${BS}${BS}bob:${H}@files.example.invalid${BS}${BS}share` },
+  { name: 'lower-case unc long form', text: (p) => `${BS}${BS}?${BS}unc${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}?${BS}unc${BS}bob:${H}@files.example.invalid${BS}share` },
+  { name: 'mixed-case unc device form', text: (p) => `${BS}${BS}.${BS}uNc${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}.${BS}uNc${BS}bob:${H}@files.example.invalid${BS}share` },
   { name: 'JSON-escaped slash lead', text: (p) => `"${BS}/${BS}/bob:${p}@files.example.invalid${BS}/share"`, want: () => `"${BS}/${BS}/bob:${H}@files.example.invalid${BS}/share"` },
   { name: 'three-backslash lead', text: (p) => `${BS}${BS}${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}${BS}bob:${H}@files.example.invalid${BS}share` },
 ];
@@ -187,6 +189,7 @@ const MUTANTS: Array<[string, (src: string) => (t: string) => string, RegExp]> =
   ['lead of backslashes or two slashes only', mut('|[\\\\/]{2,8})', '|\\\\{2,8})'), /table "mixed lead|table "forward-slash lead"|table "JSON-escaped slash lead"/],
   ['lead of two backslashes or two slashes (no mixed)', mut('|[\\\\/]{2,8})', '|\\\\{2,8}|\\/\\/)'), /table "mixed lead backslash-slash"/],
   ['no long or device form', mut('[\\\\/]{2,8}[?.][\\\\/]{1,8}[Uu][Nn][Cc][\\\\/]{1,8}|', ''), /table "long form UNC"/],
+  ['UNC read case-sensitive', mut('[Uu][Nn][Cc]', 'UNC'), /table "lower-case unc long form"/],
   ['no device form (long form only)', mut('[?.]', '\\?'), /table "device form"/],
   ['separators of the long form not doubled', mut('[?.][\\\\/]{1,8}', '[?.][\\\\/]'), /table "JSON-doubled long form"/],
   ['a lead of three needed', mut('|[\\\\/]{2,8})', '|[\\\\/]{3,8})'), /table "user and password"/],
