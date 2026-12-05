@@ -108,6 +108,10 @@ Four reviewers worked from 17 simulator screenshots: the office at 1440x900 and 
 
 ## Changes
 
+### 2026-12-05: activity rows keep no request text (spec 120 FR-443)
+
+Spec 120 stage 1 slice A ([spec 120](../120-remove-masking/spec.md) FR-443, D4, `## Changes` 2026-12-05) changes FR-071's `action` for the permission decisions (`allowed-once`, `allowed-session`, `denied`, `auto-allow-all`, `auto-session-grant`, `auto-app-review`): it is no longer the request's summary through the permission-card mask but the kind of request as a fixed word, an MCP or custom tool's name (only for `mcp [server ›] tool` or `custom-tool tool` in name characters) and the request's length (`Command · 57 characters`); `loop-pass` and `loop-end` rows keep Durbar's words and numbers only. Older rows are rewritten on the first read; a file that is not JSON or is over 8 MB is written over with the empty log. The simulator's canned and live rows follow the same shape (`simPermAction` in `src/renderer/sim.ts`, checked against `permissionActivity` by `test:marker-activity`). The other decisions keep their words, still masked, until spec 120 stage 3. Where FR-071 and the store line above say "summary through the permission-card mask", read this. No FR or task number changes here.
+
 ### 2026-11-24: the Needs you panel driver presses an answer key only on an armed row (FR-198, T196, T197; issue #1668, T534)
 
 - **Found** (issue #1668, three CI sightings on unrelated PRs): `check-needs-panel` sometimes saw `A answers []` with focus on the row's heading. A local loop (20 runs, 60 presses) and a forced run showed why: the driver's `answered` step pressed `A` 18 to 182 ms after the focused row's rise guard ran out, and a press inside the guard is dropped by design (FR-198, 400 ms after the panel opened, `src/renderer/app.js` `run`). A driver race, not an app bug; the app is unchanged.

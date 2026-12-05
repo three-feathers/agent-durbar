@@ -1,7 +1,8 @@
 /**
  * Activity log (spec 052 FR-071): one small JSON file in userData (`activity.json`) with the newest 5000 rows of permission
  * answers, automatic approvals, mode changes and limit changes. Rows are cleaned by `sanitizeActivityRow` (names, a folder base
- * name and a redacted summary of at most 160 characters; never prompts, replies, file contents or tool output). Writes are atomic
+ * name and a summary of at most 160 characters; never prompts, replies, file contents or tool output; spec 120 FR-443: a permission
+ * row keeps the kind of request, a tool name and a length, a loop row no pace reason, and an older file is rewritten on its first read). Writes are atomic
  * (tmp + rename), debounced and flushed on quit; a missing, corrupt or oversized file is an empty log. No Electron import: the
  * file path is injected.
  */
@@ -47,18 +48,31 @@ export class ActivityStore {
   }
 
   load(): void {
+    /** Spec 120 D4 (review of #2332, R9): the file was read but cannot be used (too large, not JSON): it is written over with the empty log, so old text in it does not wait for the next row. A read error (a locked file) leaves it alone. */
+    let unusable = false;
     try {
-      if (fs.statSync(this.file).size > MAX_FILE) throw new Error('too large');
-      const doc = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { rows?: unknown };
+      if (fs.statSync(this.file).size > MAX_FILE) {
+        unusable = true;
+        throw new Error('too large');
+      }
+      const body = fs.readFileSync(this.file, 'utf8');
+      unusable = true;
+      const doc = JSON.parse(body) as { rows?: unknown };
+      unusable = false;
       const list = Array.isArray(doc?.rows) ? doc.rows : [];
       const rows: ActivityRow[] = [];
+      let changed = false;
       for (const r of list) {
         const ok = sanitizeActivityRow(r, this.env);
         if (ok) appendCapped(rows, ok, this.max);
+        if (!ok || ok.action !== (r as { action?: unknown })?.action) changed = true;
       }
       this.rows = rows;
+      // spec 120 D4: an older row's action text (a command, a URL, a pace reason) is rewritten on this first read; the file follows soon
+      if (changed) this.markDirty();
     } catch {
       this.rows = [];
+      if (unusable) this.markDirty();
     }
   }
 
@@ -67,9 +81,13 @@ export class ActivityStore {
     const clean = sanitizeActivityRow({ ...row, t: this.now().toISOString() }, this.env);
     if (!clean) return undefined;
     appendCapped(this.rows, clean, this.max);
+    this.markDirty();
+    return clean;
+  }
+
+  private markDirty(): void {
     this.dirty = true;
     if (this.timer === undefined) this.timer = this.setTimer(() => { this.timer = undefined; this.flush(); }, this.delayMs);
-    return clean;
   }
 
   /** The newest `limit` rows, newest first. */
