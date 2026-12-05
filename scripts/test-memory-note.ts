@@ -34,7 +34,7 @@ const MUTANTS: Record<string, Mut> = {
   noteOnTypedCommand: { kind: 'js', mod: 'main/agentops', from: '(!!expanded || !/^\\s*\\//.test(text))', to: 'true', section: 'slash' },
   sentStateInMemoryOnly: { kind: 'js', mod: 'main/notesent', from: 'this.fs.writeSync(fd, JSON.stringify({ sent: this.list }));', to: '(() => 0)();', section: 'restart' },
   claimless: { kind: 'js', mod: 'main/notesent', from: 'this.claimed.add(key);', to: '', section: 'restart' },
-  previewNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'k.block === p.blocks[i] && k.key === p.keys[i]', to: 'true', section: 'note' },
+  previewNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'k.block === p.blocks[i] && keyKept(k.s, agentId, p.keys[i], k.key)', to: 'true', section: 'note' },
   offStillBuilds: { kind: 'js', mod: 'main/memorynote', from: 'd.roots(agentId)[0]', to: "d.roots(agentId)[0] ?? '/example.invalid/brain'", section: 'failclosed' },
   startRootNotAsked: { kind: 'js', mod: 'main/memorynote', from: 'this.asked.set(a, roots ?? []);', to: 'this.asked.set(a, []);', section: 'startroot' },
   startRootNotBegun: { kind: 'js', mod: 'main/memorynote', from: 'this.started.set(id, this.asked.get(a) ?? []);', to: 'this.started.set(id, []);', section: 'startroot' },
@@ -614,7 +614,7 @@ section('wiring', () => {
   const typedLines = app.split('\n').filter((l) => /typed:true/.test(l));
   ok(typedLines.every((l) => /sendLive\(text,forId,typed\?\{typed:true\}:undefined\)|Object\.assign\(\{\},planFirst/.test(l)), 'typed:true appears in no other call');
   for (const re of [/sendLive\(COFFEE\.RESUME_TEXT[^)]*\)/, /sendLive\(text,id,\{fromComposer:false[^)]*\}\)/, /sendLive\(first,r\.agent\.id\)/, /sendLive\(p\.text,a\.id\)/]) { const m = app.match(re); ok(m && !/typed/.test(m[0]), 'no note on ' + String(re)); }
-  ok(/function refreshMemNote\(a\)\{[\s\S]*?!M\.shown\(\)/.test(app), 'the preview is asked only while the memory UI is shown (T619: after init, simulator or not)');
+  ok(/function refreshMemNote\(a(?:,said)?\)\{[\s\S]*?!M\.shown\(\)/.test(app), 'the preview is asked only while the memory UI is shown (T619: after init, simulator or not)');
   // the channel is window-only
   const memIpc = source('src/main/ipc/memory.ts');
   ok(/'firstmessage:preview', \(e, agentId: unknown, opts: unknown\) => \(!fromApp\(e\) \? NO/.test(memIpc) && !memIpc.includes('notePreview'), 'firstmessage:preview is checked with fromApp and memory:notePreview is gone (one rule in, one out)');
@@ -645,17 +645,17 @@ section('ui', () => {
   const doc = new Doc();
   const TEXT = '[Memory note 0123456789abcdef from Agent Durbar. x]\nMemory folder: /example.invalid/m\n<b>bold</b> & "q"\n[End of memory note 0123456789abcdef]';
   const on = make(true);
-  eq(JSON.parse(JSON.stringify(on.NOTE_WORDS)), { preview: 'Sent with your next message: memory note', sent: 'Memory note sent', lead: 'This is what the agent reads first:' }, 'the fixed words');
+  eq(JSON.parse(JSON.stringify(on.NOTE_WORDS)), { preview: 'Sent with your next message: ', sent: 'Memory note sent', lead: 'This is what the agent reads first:' }, 'the fixed words');
   const host = doc.createElement('div');
-  eq(on.paintNotePreview(host, { id: 'abc', text: TEXT }), 'abc', 'a preview is painted and its id returned');
+  eq(on.paintNotePreview(host, { id: 'abc', text: TEXT, parts: ['memory'] }), 'abc', 'a preview is painted and its id returned');
   eq(host.hidden, false, 'shown'); eq(host.dataset.noteId, 'abc', 'the id is kept for the send');
   const d = host.children[0];
   eq(d.tag, 'details', 'a disclosure'); eq(d.children[0].textContent, 'Sent with your next message: memory note', 'summary words');
   eq(d.children[1].textContent, 'This is what the agent reads first:', 'a plain line says what it is, above the note');
   eq(d.children[2].textContent, TEXT, 'the box holds the exact text, byte for byte, as text (not HTML)');
   ok(!d.children[2].innerHTMLSet, 'never innerHTML');
-  { const hh = doc.createElement('div'); const HOST = 'x\u202ey\u200bz\nline2'; eq(on.paintNotePreview(hh, { id: 'h', text: HOST }), null, 'a text that unhide would change is not shown at all (not shown cleaned)'); ok(hh.hidden === true && hh.children.length === 0, 'the box stays empty and hidden'); eq(on.sentLine(doc, HOST), null, 'and no sent line either'); const okText = 'line1\nline2 plain'; ok(on.paintNotePreview(hh, { id: 'h2', text: okText }) === 'h2' && hh.children[0].children[2].textContent === okText, 'a clean text with line breaks is shown as it is'); }
-  { const hh = doc.createElement('div'); const bare = make(true); bare.init({ bridge: {}, sim: true, esc: (s: string) => s }); eq(bare.paintNotePreview(hh, { id: 'h', text: TEXT }), null, 'no unhide: nothing is shown (fails closed)'); eq(hh.hidden, true, 'and the box is hidden'); eq(bare.sentLine(doc, TEXT), null, 'and no sent line'); }
+  { const hh = doc.createElement('div'); const HOST = 'x\u202ey\u200bz\nline2'; eq(on.paintNotePreview(hh, { id: 'h', text: HOST, parts: ['memory'] }), null, 'a text that unhide would change is not shown at all (not shown cleaned)'); ok(hh.hidden === true && hh.children.length === 0, 'the box stays empty and hidden'); eq(on.sentLine(doc, HOST), null, 'and no sent line either'); const okText = 'line1\nline2 plain'; ok(on.paintNotePreview(hh, { id: 'h2', text: okText, parts: ['memory'] }) === 'h2' && hh.children[0].children[2].textContent === okText, 'a clean text with line breaks is shown as it is'); }
+  { const hh = doc.createElement('div'); const bare = make(true); bare.init({ bridge: {}, sim: true, esc: (s: string) => s }); eq(bare.paintNotePreview(hh, { id: 'h', text: TEXT, parts: ['memory'] }), null, 'no unhide: nothing is shown (fails closed)'); eq(hh.hidden, true, 'and the box is hidden'); eq(bare.sentLine(doc, TEXT), null, 'and no sent line'); }
   { const bl = on.sentLineBare(doc); ok(bl && bl.textContent === 'Memory note sent' && /bare/.test(bl.className), 'the plain line for a reloaded chat'); }
   for (const bad of [null, undefined, 5, {}, { id: 'a' }, { id: 'a', text: '' }, { id: 1, text: 'x' }, { ok: true, none: true }]) {
     on.paintNotePreview(host, bad);
@@ -675,12 +675,12 @@ section('ui', () => {
   // T619: the gate is "after init", not "simulator": the same with sim false (the real window), and nothing before init
   const real = make(false);
   const h2 = doc.createElement('div');
-  eq(real.paintNotePreview(h2, { id: 'abc', text: TEXT }), 'abc', 'real window (sim false): the preview is painted');
+  eq(real.paintNotePreview(h2, { id: 'abc', text: TEXT, parts: ['memory'] }), 'abc', 'real window (sim false): the preview is painted');
   ok(h2.hidden === false && h2.children.length > 0, 'real window: the box shows');
   ok(real.sentLine(doc, TEXT) !== null, 'real window: the sent line is made');
   const early = make(false); early.init(null);
   const h3 = doc.createElement('div');
-  eq(early.paintNotePreview(h3, { id: 'abc', text: TEXT }), null, 'before init: no preview');
+  eq(early.paintNotePreview(h3, { id: 'abc', text: TEXT, parts: ['memory'] }), null, 'before init: no preview');
   ok(h3.hidden === true && h3.children.length === 0, 'before init: the box stays empty');
   eq(early.sentLine(doc, TEXT), null, 'before init: no sent line');
   // the simulator's copy of the fixed words is the real one

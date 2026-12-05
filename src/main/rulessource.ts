@@ -18,6 +18,8 @@ export interface RulesSourceDeps {
   floorOf(agentId: string): { id: string; name: string } | undefined;
   /** the record key of a part for a session; default `rules:<kind>:<agentId>`. `digest` is the 16-hex digest of the part (`partDigestOf`), for a record that keeps it (`folderFirstSent`). */
   keyOf?(agentId: string, kind: 'general' | 'floor', digest: string): string | undefined;
+  /** true when `now` is `previewed` with only the session id resolved (see `FirstSource.same`) */
+  sameKey?(agentId: string, previewed: string, now: string): boolean;
   sent?: { has(key: string): boolean; claim(key: string): boolean; commit(key: string): void; release(key: string): void };
 }
 
@@ -57,6 +59,7 @@ export function rulesSources(d: RulesSourceDeps): FirstSource[] {
       return kind === 'general' ? generalPart(x.e.text, author) : floorPart(x.name ?? '', x.e.text, author);
     },
     key: (agentId, part) => keyOf(agentId, kind, partDigestOf(part)), // the key depends on the session, the kind and the digest of the built part
+    ...(d.sameKey ? { same: d.sameKey } : {}),
     has: (key) => sent.has(key),
     claim: (key) => sent.claim(key),
     commit: (key) => sent.commit(key),
@@ -82,7 +85,7 @@ const MAX_DONE_SLOTS = 1000;
  * (a part went, or the person skipped): a changed text is FR-026's note, never a second first message. A commit the folder store cannot keep (no saved folder) is held in
  * memory for this run so the part is not sent twice. Written only by `commit`, which the chain calls after `ad.send` resolved.
  */
-export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<RulesSourceDeps['sent']>; keyOf: NonNullable<RulesSourceDeps['keyOf']>; lookup: FirstSentLookup } {
+export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<RulesSourceDeps['sent']>; keyOf: NonNullable<RulesSourceDeps['keyOf']>; sameKey: NonNullable<RulesSourceDeps['sameKey']>; lookup: FirstSentLookup } {
   const claimed = new Set<string>();
   const done = new Set<string>();
   const slot = (ws: string, sid: string, kind: string): string => JSON.stringify([ws, sid, kind]);
@@ -127,6 +130,8 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
   };
   return {
     sent,
+    // spec 114 T015: a chat previewed before its session started has the chat id as `sid`; after `ensureLive` it is the adapter's resume id (Codex's thread id). That alone is not a changed key.
+    sameKey: (agentId, previewed, now) => { const a = parse(previewed); const b = parse(now); return !!a && !!b && a.ws === b.ws && a.kind === b.kind && a.digest === b.digest && (a.sid === b.sid || a.sid === agentId); },
     keyOf: (agentId, kind, digest) => { const t = d.target(agentId); return t ? JSON.stringify([t.ws, t.sid, kind, digest]) : undefined; },
     lookup: { has: (agentId, kind, digest) => { const t = d.target(agentId); return !!t && (d.store()?.firstSentOf(t.ws, t.sid)?.parts.some((x) => x.kind === kind && x.digest === digest) ?? false); } },
   };

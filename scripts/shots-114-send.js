@@ -1,0 +1,108 @@
+/*
+ * Spec 114 T015 (FR-024; US1): the composer line for the first-message chain and the send, in the simulator (rules and memory in RAM, example path, no AI
+ * credits, nothing written). Extends spec 116's `shots-116-note.js` (the same host `#memNote`). At 1440x900 and 1280x800, Open office and Real office in one
+ * run; the Retro arcade with DRIVER_WORLD=retro:
+ *  - with the rules (simrules=on) and the memory (simmemory=on) the line reads "Sent with your next message: rules, memory note", a closed disclosure holding
+ *    the chain: the general rules part, then the memory note part;
+ *  - with only the rules it reads "...: rules"; with neither there is no line;
+ *  - the first typed message goes: the sent line above the bubble opens the SAME text the preview held, byte for byte (what the simulator's fake received),
+ *    and the line is gone; the second message carries nothing;
+ *  - the rules are changed after the preview (the bridge's rulesPut): the send is refused, the chat is Ready (not Error), the text is back in the message box,
+ *    the line is refreshed with the new text and says "The rules changed. Check what is sent and press Send again."; pressing Send again sends, and what was
+ *    sent is the new preview;
+ *  - text >= 10.5px, no sideways overflow in the composer.
+ * Shots: 114-send-[<world>-]<state>-<w>x<h>.png in OUT. Prints "[114] send PASS". Linux with xvfb-run (never display :99):
+ *
+ *   npm run build
+ *   OUT=$PWD/test-results/114-send DURBAR_USER_DATA=$(mktemp -d) DURBAR_SIM=15 DURBAR_SIM_FREEZE=1 \
+ *     DURBAR_DRIVER=$PWD/scripts/shots-114-send.js xvfb-run -a npx electron . --no-sandbox
+ *   (add DRIVER_WORLD=retro for the Retro arcade)
+ */
+const assert = require('assert');
+const fs = require('fs');
+const path = require('path');
+const { helpers, jsLiteral } = require('./driver-helpers');
+const OUT = process.env.OUT || '/tmp';
+
+module.exports = async (ctx) => {
+  fs.mkdirSync(OUT, { recursive: true });
+  const H = helpers(ctx);
+  const { js, until } = H;
+  const retro = process.env.DRIVER_WORLD === 'retro';
+  const worlds = retro ? [['retro', { officeview: 'real' }]] : [['flat', {}], ['real', { officeview: 'real' }]];
+  const readyReal = `!!document.querySelector('#stage .ro .ro-plate')&&document.getElementById('stage').dataset.d==='real'`;
+  const readyRetro = `!!document.querySelector('#stage .ro[data-world="retro"]')`;
+  const opts = (world) => (world === 'real' ? { ready: readyReal, settle: false } : world === 'retro' ? { ready: readyRetro, settle: false } : {});
+  const openAgent = (world) => world !== 'flat' ? js(`(()=>{const d=[...document.querySelectorAll('#stage .ro .ro-plate[data-id]')].find(x=>!/needs your|asks you|waiting/i.test(x.innerText));if(d)d.click();return d?d.dataset.id:''})()`) : js(`(()=>{const d=[...document.querySelectorAll('#stage .desk[data-id]')].find(x=>!/needs your|asks you|waiting/i.test(x.innerText));if(d)d.click();return d?d.dataset.id:''})()`);
+  const type = (t) => js(`(()=>{const i=document.getElementById('msgInput');i.value=${jsLiteral(t)};i.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('sendBtn').click();})()`);
+  const SENTENCE = 'The rules changed. Check what is sent and press Send again.';
+  for (const [world, base] of worlds) for (const [w, h] of [[1440, 900], [1280, 800]]) {
+    const name = (state) => path.join(OUT, `114-send-${world === 'flat' ? '' : world + '-'}${state}-${w}x${h}.png`);
+    const shot = (state) => H.shot(name(state), { prep: 'calm', blur: false, delay: 300 });
+    const shotNow = (state) => H.shot(name(state), { prep: 'mouse', blur: false, delay: 0 }); // the chat sticks to the bottom while the simulator's reply streams
+    const open = async (query) => { await H.load({ w, h, query: { ...base, ...query }, ...opts(world) }); await openAgent(world); assert.ok(await until(`document.body.classList.contains('panel-open')&&!!document.getElementById('msgInput')`), 'the chat is open'); };
+    const summary = `document.querySelector('#memNote summary').textContent`;
+
+    // neither: no line
+    await open({});
+    assert.ok(await js(`document.getElementById('memNote').hidden===true&&document.getElementById('memNote').children.length===0`), `${w}: no rules, no memory: no line`);
+    // the rules only
+    await open({ simrules: 'on' });
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), `${w}: the line is in the composer with the rules only`);
+    assert.strictEqual(await js(summary), 'Sent with your next message: rules');
+    // both
+    await open({ simrules: 'on', simmemory: 'on' });
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), `${w}: the line is in the composer`);
+    assert.strictEqual(await js(summary), 'Sent with your next message: rules, memory note');
+    const text = await js(`document.querySelector('#memNote pre').textContent`);
+    assert.ok(/^\[General rules [0-9a-f]{16} from Agent Durbar\./.test(text) && text.includes('Answer in short plain sentences.') && /\[End of general rules [0-9a-f]{16}\]\n\n\[Memory note [0-9a-f]{16} from Agent Durbar\./.test(text) && /\[End of memory note [0-9a-f]{16}\]$/.test(text), 'the preview holds the rules part, then the memory note part');
+    assert.ok(await js(`!document.querySelector('#memNote details').open`), 'closed by default');
+    await shot('preview');
+    await js(`document.querySelector('#memNote summary').click();true`);
+    assert.ok(await until(`document.querySelector('#memNote details').open`), 'the summary opens it');
+    await shot('preview-open');
+    assert.strictEqual(await js(`[...document.querySelectorAll('#memNote summary,#memNote pre,#memNote .mem-note-lead')].filter(e=>parseFloat(getComputedStyle(e).fontSize)<10.5).length`), 0, 'text is at least 10.5px');
+    assert.ok(await js(`(()=>{const c=document.querySelector('.composer');return c.scrollWidth<=c.clientWidth+1})()`), `${w}: no sideways overflow in the composer`);
+
+    // the first typed message: the sent line opens the text that was previewed
+    await type('Please read the notes and tell me what you find');
+    assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), `${w}: the sent line appears`);
+    await js(`document.querySelector('#chat .mem-note-sent button').click();true`);
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent pre').textContent`), text, 'what the simulator received is the text the preview held, byte for byte');
+    assert.ok(await until(`document.getElementById('memNote').hidden===true&&document.getElementById('memNote').children.length===0`), 'the line is gone once the chain was sent');
+    await shotNow('sent');
+    await type('And one more thing');
+    assert.ok(await until(`[...document.querySelectorAll('#chat .msg.user .bubble')].some(b=>b.textContent==='And one more thing')`), 'the second message is in the chat');
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .mem-note-sent').length`), 1, 'the second message carries nothing');
+
+    // the rules change after the preview: the send is refused, the line says so and shows the new text
+    await open({ simrules: 'on', simmemory: 'on' });
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), `${w}: the line is back on a new chat`);
+    const old = await js(`document.querySelector('#memNote pre').textContent`);
+    // the person saves other rules in Settings (the real editor, rules in RAM) while the chat's preview is on screen
+    await H.click('#settingsBtn');
+    assert.ok(await until(`!!document.querySelector('#rulesBox #rlEdit')`), 'Settings shows the General rules section');
+    await js(`document.getElementById('rlEdit').click();true`);
+    assert.ok(await until(`!!document.getElementById('rlText')`), 'the editor is open');
+    await js(`(()=>{const t=document.getElementById('rlText');t.value='Answer in plain words, one idea per line.';t.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+    await js(`[...document.querySelectorAll('#modeDlg button')].find(b=>b.textContent==='Save').click();true`);
+    assert.ok(await until(`!document.querySelector('#modeDlg')&&document.getElementById('rlView').textContent.includes('plain words')`), 'the rules were saved after the preview');
+    await H.key('Escape');
+    assert.ok(await until(`!document.querySelector('#rulesBox')&&!!document.getElementById('msgInput')`), 'Settings is closed and the chat is still open');
+    await type('Show me the registry');
+    assert.ok(await until(`!!document.querySelector('#memNote .mem-note-said')`), `${w}: the line says why nothing was sent`);
+    assert.strictEqual(await js(`document.querySelector('#memNote .mem-note-said').textContent`), SENTENCE);
+    const fresh = await js(`document.querySelector('#memNote pre').textContent`);
+    assert.ok(fresh !== old && fresh.includes('Answer in plain words, one idea per line.') && !fresh.includes('Answer in short plain sentences.'), 'the line was refreshed with the new text');
+    assert.ok(await js(`document.getElementById('msgInput').value==='Show me the registry'`), 'the typed text is back in the message box');
+    assert.ok(await js(`!document.querySelector('#chat .mem-note-sent')`), 'no sent line: nothing went');
+    assert.ok(await js(`!/error/i.test(document.querySelector('#chat').dataset.state||'')&&!document.querySelector('#chat .note.err, #chat .msg.error')`), 'the chat is not in Error');
+    await shot('refused');
+    await js(`document.getElementById('sendBtn').click();true`);
+    assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), 'pressing Send again sends');
+    await js(`document.querySelector('#chat .mem-note-sent button').click();true`);
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent pre').textContent`), fresh, 'and what went is the refreshed preview');
+    assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the line is gone');
+  }
+  console.log('[114] send PASS ' + worlds.map((x) => x[0]).join(','));
+};

@@ -2781,16 +2781,16 @@ const GENERIC_THINK=[
  'Reading the request and checking which files it touches. I will keep the change small and run the existing tests before reporting back.',
  'This is within the current scope. I will look at the related code first, then make the smallest edit that does what you asked.',
  'Understood. Before changing anything I want to see how this is used elsewhere in the project so I do not break a caller.'];
-/* spec 116 T009 (FR-022): the memory note for a session's first typed message. The preview comes from main (`firstmessage:preview`) and its id goes back with the send, so main sends exactly what was shown. */
+/* spec 116 T009 (FR-022), spec 114 T015 (FR-024): the line above the composer for a session's first typed message: the parts of the chain that will go (rules, memory note), with the exact text; `said` is main's words after a refused send, shown on the refreshed line. The preview comes from main (`firstmessage:preview`) and its id goes back with the send, so main sends exactly what was shown. */
 let memNoteFor=null,memNoteTimer=null;
 /* spec 114 T011 (F3): main's pending preview expires after 10 minutes (`PREVIEW_MS`, src/main/firstmessage.ts); while the line is on screen it is asked for again after 5. That keeps it from expiring in an open window, but it is not a promise: after sleep, a throttled hidden window or a send during a refresh the note may still not go. That fails closed: the message goes without it and nothing is recorded, and the note is offered again */
 const MEM_NOTE_REFRESH_MS=5*60*1000;
-function refreshMemNote(a){
+function refreshMemNote(a,said){
   const M=window.DurbarMemory,host=$('memNote'); memNoteFor=null;
   if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}
   if(!host||!M||!M.shown()||!a||!a.live||!bridge.firstMessagePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
   const my=a.id;
-  Promise.resolve().then(()=>bridge.firstMessagePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
+  Promise.resolve().then(()=>bridge.firstMessagePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r,said)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
 }
 async function sendMessage(text,forId,typed){
   const a=byId(forId||ui.selected); if(!a)return;
@@ -8314,8 +8314,8 @@ async function sendLive(text,forId,opts){
   const sendOpts=Object.assign({},planFirst?{plan:true}:null,noteId?{typed:true,noteId}:null);
   const r=await bridge.send(a.id,text||'Please look at the attached file(s).',atts.map(x=>({path:x.path,name:x.name,kind:x.kind})),Object.keys(sendOpts).length?sendOpts:undefined);
   if(r&&r.ok&&r.sentFirst&&window.DurbarMemory){const ln=window.DurbarMemory.sentLine(document,r.sentFirst.text);if(ln&&userMsg&&userMsg.parentNode)userMsg.parentNode.insertBefore(ln,userMsg);} /* T009: the line above the bubble opens the exact text */
-  if(noteId)refreshMemNote(a);
-  if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,r.refused==='inFlight'); noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),(r.error&&safeMask(r.error))||'Not sent.'); refreshMemNote(a);return;} /* spec 114 T012 (review of PR 2309): a refusal sent nothing: the text is back in the composer (if it is still empty), the words of main are a plain note, the line shows the new preview; no Error, no "Send failed" */
+  if(noteId&&!(r&&r.refused))refreshMemNote(a); /* a refusal refreshes once, below, with main's words on the line */
+  if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,r.refused==='inFlight'); noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),(r.error&&safeMask(r.error))||'Not sent.'); refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;} /* spec 114 T012 (review of PR 2309): a refusal sent nothing: the text is back in the composer (if it is still empty), the words of main are a plain note, the line shows the new preview; no Error, no "Send failed" */
   if(r&&r.notSent){mcpNotSent(a,chat,text,fromComposer,undefined,atts);return;} /* spec 058 FR-208: Stop during the MCP sign-in wait: nothing was sent */
   if(r.ok&&!(opts&&opts.coffee))afOnAccepted(a,afShown,!!(opts&&opts.several)); /* spec 052 FR-183: accepted by the agent app; a break resuming by itself is not the person's send */
   if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '+esc((r.error&&safeMask(r.error))||'unknown error'),true); /* spec 041 FR-065 (delta 2026-10-23): the app's error is masked (shown whole, not cut); no mask: a neutral word */modeRefusalAction(a,n,r.error);noteSeen(n,'Send failed: '+((r.error&&safeMask(r.error))||'unknown error'));setState(a,'error',null,'Send failed: '+safeExcerpt(r.error,100,'unknown error'));}

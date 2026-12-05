@@ -4,7 +4,7 @@
      one dialog for both kinds of rules: a form of the shared askDialog (size l, so Esc cancels, Tab stays inside and the focus goes back), painted with
      textContent only. The text is checked by main (and by the simulator's copy of the same validator); this file adds no rule of its own, it only
      shows what `rules:put` answers: an error (names the field and maybe the line, never the text) or `masked` (the held save, FR-005).
-   Rules are instructions the agent reads, never permissions (FR-012). Nothing is sent to an agent in this build (spec 114 P2).
+   Rules are instructions the agent reads, never permissions (FR-012). Sent with a chat's first typed message, shown in the composer before it goes (spec 114 T015).
    In the page: window.DurbarRules; in Node: module.exports. */
 (function(root, api){
   if(typeof module==='object'&&module.exports) module.exports=api; else root.DurbarRules=api;
@@ -14,8 +14,8 @@
   const LIMITS={chars:4000,lines:80};
   const WORDS={
     note:'Sent to every agent, in front of the first message of each chat. These are instructions to the agent, not permissions: Durbar’s mode, limits and approvals still apply.',
-    notSent:'Nothing is sent yet: this version only keeps your rules.',
-    floorNote:'Instructions to the agent, not permissions: Durbar’s mode, limits and approvals still apply. Nothing is sent yet.',
+    goes:'They go with a chat’s first typed message; the composer shows them before you send it.',
+    floorNote:'Instructions to the agent, not permissions: Durbar’s mode, limits and approvals still apply. They go with a chat’s first typed message.',
     none:'No general rules.',
     aside:'The rules file could not be read, so it was kept aside; rules that could not be read are not in the list.',
     blocked:'The rules file cannot be read or set aside, so changes may not be saved.',
@@ -175,7 +175,7 @@
       box.textContent='';
       const g=ST&&ST.general?ST.general:null, text=g&&g.text?g.text:'';
       box.appendChild(el('p','scr-note',WORDS.note));
-      box.appendChild(el('p','scr-note small',WORDS.notSent)).id='rlNotSent';
+      box.appendChild(el('p','scr-note small',WORDS.goes)).id='rlNotSent';
       if(loadFailed){
         const f=el('p','scr-note warn',WORDS.loadFailed+' ');f.id='rlFailed';f.setAttribute('role','note');
         const b=el('button','btn sm','Try again');b.type='button';b.id='rlRetry';b.onclick=()=>{void refresh().then(()=>focusEl(box.querySelector(loadFailed?'#rlRetry':'#rlEdit')));};
@@ -214,7 +214,7 @@
           const h=el('p','rl-prevh',p.title);h.id='rlPrevH'+i;wrap.appendChild(h);
           const pre=el('pre','rl-view',p.text);pre.tabIndex=0;pre.setAttribute('role','region');pre.setAttribute('aria-labelledby','rlPrevH'+i);wrap.appendChild(pre);
         });
-        wrap.appendChild(el('p','scr-note small','Shown as the two texts in order. '+WORDS.notSent));
+        wrap.appendChild(el('p','scr-note small','Shown as the two texts in order. '+WORDS.goes));
         box.appendChild(wrap);
       }
       if(keep){const e=box.querySelector('#'+keep);if(e&&!e.disabled)focusEl(e);}

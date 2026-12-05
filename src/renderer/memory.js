@@ -17,7 +17,19 @@
     intro:'A folder of your own notes that every agent can read. Durbar never runs git, pushes or pulls.',
   };
   /* T009 (FR-022): the two words of the memory note. The text itself is main's (`src/main/memorynote.ts`) and is shown exactly as it came, with textContent. */
-  const NOTE_WORDS={preview:'Sent with your next message: memory note',sent:'Memory note sent',lead:'This is what the agent reads first:'};
+  const NOTE_WORDS={preview:'Sent with your next message: ',sent:'Memory note sent',lead:'This is what the agent reads first:'};
+  /* spec 114 T015 (FR-024): the composer line names the parts of the first-message chain that will go, in the order they go. PART_ORDER is a copy of `PART_ORDER` in
+     `src/shared/rulesframe.ts` (the window cannot import it; `test:firstchain` keeps the two equal); `updated` is the Updated rules frame, which goes alone and first. */
+  const PART_ORDER=['general','floor','memory','role'];
+  const PART_LABEL={updated:'updated rules',general:'rules',floor:'rules',memory:'memory note',role:'role brief'};
+  /* "rules, memory note": the known kinds of main's `parts`, in PART_ORDER (never in the order main happened to list them), each name once. '' when there is no part. */
+  function partsLine(parts){
+    if(!Array.isArray(parts))return '';
+    const have=PART_ORDER.filter(k=>parts.includes(k)),names=[];
+    if(parts.includes('updated'))names.push(PART_LABEL.updated);
+    for(const k of have){const n=PART_LABEL[k];if(!names.includes(n))names.push(n);}
+    return names.join(', ');
+  }
   const HOST_CUT=64;
 
   /* Text from main or from a folder's own name, made safe to show: the shared hidden-character definition (`unhide`, src/shared/redact.ts, passed in
@@ -195,18 +207,21 @@
     d.appendChild(s);d.appendChild(p);d.appendChild(pre);return d;
   }
   /* T009 US1.2: the preview above the composer. `p` is main's {id,text} or anything else (nothing to send: the box is empty and hidden). Only after `init` (`shown`). */
-  function paintNotePreview(host,p){
+  function paintNotePreview(host,p,said){
     if(!host)return null;
     /* the 5-minute refresh paints again: an open disclosure stays open, and focus inside it moves to the new summary, so a person reading the note is not interrupted */
     const prev=host.querySelector?host.querySelector('details'):null,doc0=host.ownerDocument;
     const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));
     host.textContent='';
-    const ok=shown()&&p&&typeof p==='object'&&typeof p.id==='string'&&typeof p.text==='string'&&p.text!=='';
-    const d=ok?noteDetails(host.ownerDocument,NOTE_WORDS.preview,p.text,'nt-notice mem-note-box'):null;
+    const ok=shown()&&p&&typeof p==='object'&&typeof p.id==='string'&&typeof p.text==='string'&&p.text!==''&&partsLine(p.parts)!=='';
+    /* spec 114 T015: the gate is "there is a part": the line names exactly the parts main says will go, and nothing left to send hides it */
+    const d=ok?noteDetails(host.ownerDocument,NOTE_WORDS.preview+partsLine(p.parts),p.text,'nt-notice mem-note-box'):null;
     if(!d){host.hidden=true;delete host.dataset.noteId;return null;}
     host.dataset.noteId=p.id;host.hidden=false;
     if(wasOpen)d.open=true;
     host.appendChild(d);
+    /* spec 114 T015 (FR-024): after a refusal of a send (`rulesChanged`, `tooLong`) the line says why, in main's own words, as text; the chat note already carries it for a screen reader */
+    if(typeof said==='string'&&said!==''){const sd=safeText(said);if(sd!==null){const q=host.ownerDocument.createElement('p');q.className='mem-note-said';q.textContent=sd;host.appendChild(q);}}
     if(hadFocus){const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
     return p.id;
   }
@@ -231,5 +246,5 @@
     if(!shown())return null;
     const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=NOTE_WORDS.sent;return d;
   }
-  return {WORDS,NOTE_WORDS,paintNotePreview,sentLine,sentLineBare,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
+  return {WORDS,NOTE_WORDS,PART_ORDER,partsLine,paintNotePreview,sentLine,sentLineBare,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
 })());

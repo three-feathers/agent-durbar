@@ -139,6 +139,11 @@ export interface FirstSource {
    * something up to build (the memory folder) takes the key from that same lookup, never from a second one.
    */
   key(agentId: string, part: ChainPart): string | undefined;
+  /**
+   * optional: true when `now` is the same part's key as `previewed` once the session's own id became known (a chat previewed before its session started has the chat id in
+   * the key; after `ensureLive` the adapter's resume id, Codex's thread id, is). Anything else that differs is a changed key (T015).
+   */
+  same?(agentId: string, previewed: string, now: string): boolean;
   has(key: string): boolean;
   claim(key: string): boolean;
   commit(key: string): void;
@@ -156,7 +161,7 @@ export type FirstTake = FirstTaken | FirstRefused | undefined;
 export const MAX_FIRST_CHARS = 262_144;
 export const RULES_CHANGED_ERROR = 'The rules changed. Check what is sent and press Send again.';
 export const IN_FLIGHT_ERROR = 'Your previous message is still being sent with the rules. Send this one when it has gone.';
-export const TOO_LONG_ERROR = 'Not sent: the rules and your message together are over 262,144 characters. Shorten the message, or turn off Send rules for this chat and send again.';
+export const TOO_LONG_ERROR = 'Not sent: the rules and your message together are over 262,144 characters. Shorten the message or the rules and send again.';
 export interface FirstMessageDeps { nonce?: () => string; now?: () => number; id?: () => string }
 
 export const MAX_PENDING = 64;
@@ -180,6 +185,8 @@ interface Built { kept: Array<{ s: FirstSource; key: string; kind: string; block
 /** `byKind`: the nonce each previewed part was built with (the key is the part's kind, so a part that vanished does not shift the others' codes); `blocks` and `keys` are the kept parts one by one (T012: compared part by part) */
 interface Pending { id: string; updated: boolean; byKind: Map<string, string>; text: string; keys: string[]; kinds: string[]; blocks: string[]; expires: number }
 /** a rules part (general, floor, updated) must go exactly as previewed or the send is refused; the memory note and the role brief that changed are left out of a send (FR-024) */
+/** a part's key is the one previewed, or the same with only the session id resolved since (`FirstSource.same`, spec 114 T015) */
+const keyKept = (s: FirstSource, agentId: string, previewed: string, now: string): boolean => previewed === now || s.same?.(agentId, previewed, now) === true;
 const isRules = (kind: string): boolean => kind === 'general' || kind === 'floor' || kind === 'updated';
 
 export class FirstMessage {
@@ -287,7 +294,7 @@ export class FirstMessage {
       let rulesChanged = false;
       p.kinds.forEach((kind, i) => {
         const k = b?.kept.find((x) => x.kind === kind);
-        if (k && k.block === p.blocks[i] && k.key === p.keys[i]) goes.push(k);
+        if (k && k.block === p.blocks[i] && keyKept(k.s, agentId, p.keys[i], k.key)) goes.push(k);
         else if (isRules(kind)) rulesChanged = true;
       });
       if (rulesChanged) { this.drop(slot); return changed; }
