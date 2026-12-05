@@ -9,6 +9,7 @@ import type { Author } from '../shared/rulesframe';
 import type { RulesEntryView, RulesState } from '../shared/rules';
 import type { ChainPart, FirstSentLookup, FirstSource } from './firstmessage';
 import { partDigestOf } from './firstmessage';
+import { SESSION_ID } from './folders';
 import type { FirstSentEntry, FirstSentKind } from './folders';
 
 export interface RulesSourceDeps {
@@ -93,7 +94,7 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
   /** A folder with no saved entry (or no store) cannot keep a record: it counts as recorded, so no rules part goes (fail closed; review round 2, Q3). */
   const recorded = (ws: string, sid: string): boolean => {
     const st = d.store();
-    if (!st || !st.get(ws)) return true;
+    if (!st || !st.get(ws) || !SESSION_ID.test(sid)) return true; // an id the store would refuse cannot be recorded: nothing goes (fail closed)
     const e = st.firstSentOf(ws, sid);
     return !!e && (e.skipped === true || e.parts.length > 0);
   };

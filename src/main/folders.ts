@@ -120,7 +120,8 @@ export function restoreMode(saved: SavedPermMode): { mode: SavedPermMode; restor
   return { mode: saved, restored: saved === 'allow' };
 }
 
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+/** The session ids the folder store keeps records for (`sessionModes`, `firstSent`, ...); `rulessource.ts` counts any other id as already recorded (fail closed). */
+export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 /** Spec 003 (2026-10-21): how many per-session modes a folder remembers; the oldest are dropped. */
 export const MAX_SESSION_MODES = 50;
