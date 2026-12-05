@@ -75,8 +75,9 @@ const MUTANTS: Record<string, Mut> = {
   shortKeyOk: { kind: 'js', mod: 'main/digestkey', from: 'const KEY_FILE_RE = /^[0-9a-f]{64}\\s*$/;', to: 'const KEY_FILE_RE = /^[0-9a-f]{2,64}\\s*$/;', section: 'digestkey' },
   constFallback: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(processKey ??= Buffer.alloc(32))', section: 'digestkey' },
   fallbackUncached: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(0, crypto_1.randomBytes)(32)', section: 'digestkey' },
-  writeAfterReadError: { kind: 'js', mod: 'main/digestkey', from: "mayWrite = r.code === 'missing' || r.code === 'link' || r.code === 'links';", to: 'mayWrite = true;', section: 'digestkey' },
+  writeAfterReadError: { kind: 'js', mod: 'main/digestkey', from: "mayWrite = r.code === 'missing' || r.code === 'link' || r.code === 'links' || r.code === 'too-big' || r.code === 'not-file';", to: 'mayWrite = true;', section: 'digestkey' },
   refusedIdSent: { kind: 'js', mod: 'main/rulessource', from: '|| !folders_1.SESSION_ID.test(sid)', to: '', section: 'record' },
+  tooBigKept: { kind: 'js', mod: 'main/digestkey', from: " || r.code === 'too-big'", to: '', section: 'digestkey' },
   gateLookupNone: { kind: 'src', file: 'src/main/main.ts', from: 'const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;', to: 'const firstSentLookup: FirstSentLookup = noFirstSent;', section: 'recordwiring' },
   rulesSourceNoRecord: { kind: 'src', file: 'src/main/main.ts', from: 'sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,', to: '', section: 'recordwiring' },
 };
@@ -105,6 +106,7 @@ const EXPECT: Record<string, string> = {
   fallbackUncached: 'the fallback key of this process is the same for every digest',
   writeAfterReadError: 'a read error writes nothing: the good key file is untouched',
   refusedIdSent: 'a session id the store would refuse counts as recorded: no rules part',
+  tooBigKept: 'an oversized key file is replaced by a valid 64-hex key',
   gateLookupNone: 'main reads the history gate from the firstSent record',
   rulesSourceNoRecord: 'main gives the rules sources the firstSent record',
   rulesGoWhenMemoryDiffers: 'the memory part changed and a rules part differs too: refused, the rules do not go',
@@ -650,6 +652,10 @@ section('digestkey', async () => {
       const kb = dkey.loadDigestKey(kfile);
       ok(kb.length === 32 && fs.readFileSync(kfile, 'utf8') === kb.toString('hex') && kb.toString('hex').length === 64, 'a key file that is not 64 hex characters is replaced by a new 32-byte key');
     }
+    fs.writeFileSync(kfile, 'ab'.repeat(150)); fs.chmodSync(kfile, 0o644);
+    const kbig = dkey.loadDigestKey(kfile);
+    ok(kbig.length === 32 && /^[0-9a-f]{64}$/.test(fs.readFileSync(kfile, 'utf8')) && fs.readFileSync(kfile, 'utf8') === kbig.toString('hex'), 'an oversized key file is replaced by a valid 64-hex key');
+    if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'the replaced oversized key file is 0600');
     fs.writeFileSync(kfile, 'not a key'); fs.chmodSync(kfile, 0o644);
     const k3 = dkey.loadDigestKey(kfile);
     if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'a rewritten key file is 0600');
