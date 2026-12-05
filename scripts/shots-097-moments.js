@@ -35,7 +35,7 @@ module.exports = async (ctx) => {
   const PICS = `[...document.querySelectorAll('#stage .ro img')].every(i=>i.complete)`;
   const q = (world, extra = {}) => ({ officeview: 'real', ...(world === 'cave' || world === 'retro' ? { worldflags: world, world } : {}), ...extra });
   const run = (id) => !ONLY.length || ONLY.includes(id);
-  const shot = (world, name, w, h) => H.shot(path.join(OUT, `${world}-${name}-${w}x${h}.png`), { prep: 'calm', settle: true, tag: 'moments', what: `${world}-${name}-${w}x${h}` });
+  const shot = (world, name, w, h, more = {}) => H.shot(path.join(OUT, `${world}-${name}-${w}x${h}.png`), { prep: 'calm', settle: true, ...more, tag: 'moments', what: `${world}-${name}-${w}x${h}` });
   /* CDP media emulation (reduced motion, forced colours), always undone */
   const emulate = async (features, fn) => {
     const dbg = ctx.win.webContents.debugger;
@@ -457,6 +457,12 @@ module.exports = async (ctx) => {
         await H.key('PageUp', [], { pause: 30 });
         await must(`localStorage.getItem('durbar.floor')!==${jsLiteral(f1)}`, 'the floor changed');
         assert.strictEqual(await js(`document.querySelectorAll('.ro-ride').length`), 0, `${tag}: reduced motion: no ride, the floor changes at once`);
+        /* issue 1892 (097 FR-103, 102 `floor-indicator`): where no ride plays the same display says where the lift went, in every world, and goes in about a second.
+           Mutant (edit src/renderer/app.js, `npm run build`, run, `git checkout -- src`): drop `showFloorDisp(from,f.id,counts)` from goToFloor => "floor-indicator: the display shows after a reduced-motion change". */
+        await must(`!!document.querySelector('.floor-disp')`, 'floor-indicator: the display shows after a reduced-motion change');
+        const fd = await js(`(()=>{const e=document.querySelector('.floor-disp'),cs=getComputedStyle(e),r=e.getBoundingClientRect(),f=document.getElementById('floor').getBoundingClientRect();return {t:e.textContent,size:parseFloat(cs.fontSize),hidden:e.getAttribute('aria-hidden'),tabs:e.querySelectorAll('button,a,[tabindex]').length,bg:cs.backgroundColor,inFloor:r.left>=f.left&&r.right<=f.right&&r.top>=f.top&&r.bottom<=f.bottom}})()`);
+        assert.ok(/^[\u25B2\u25BC] \d \u00B7 \S/.test(fd.t) && fd.size >= 10.5 && fd.hidden === 'true' && !fd.tabs && fd.bg !== 'rgba(0, 0, 0, 0)' && fd.inFloor, `${tag}: floor-indicator: the arrow, the number and the name, 10.5px or more, aria-hidden, opaque, inside the office: ${JSON.stringify(fd)}`);
+        await must(`!document.querySelector('.floor-disp')`, 'floor-indicator: the display gone after about a second', 4000);
       });
     }
     // ---- FR-123 coffee break ----
@@ -713,7 +719,27 @@ module.exports = async (ctx) => {
       ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: bp.x, y: bp.y });
       await must(`window.__bpEnter===true&&document.querySelector('#lift [data-lift="*all"]').matches(':hover')`, 'the pointer on the All button');
       await H.settle();
-      await shot(world, 'cell-preview', w, h);
+      /* issue 1892 (097 FR-105; spec 102 `building-preview` is built in every world): the pointer on All shows the building preview, text on opaque chips in the world's own tokens, the same rows in Photo, the cave and the arcade.
+         Mutant (edit src/renderer/app.js, `npm run build`, run, `git checkout -- src`): drop the `mouseover` listener of showLiftPreview => "building-preview: the preview shows". */
+      await js('window.__cx=(()=>{' + CX + 'return {Pa,Lm,over,bgOf,rat,phc}})();0');
+      await must(`!!document.querySelector('.lift-preview')`, 'building-preview: the preview shows when the pointer rests on All');
+      const pv = await js(`(()=>{const {Pa,over,bgOf,rat}=window.__cx,e=document.querySelector('.lift-preview'),r=e.getBoundingClientRect(),lf=document.getElementById('lift').getBoundingClientRect(),de=document.documentElement,rows=[...e.querySelectorAll('.lp-row')],rr=rows.map(x=>x.getBoundingClientRect());
+        const ratio=x=>{const b=bgOf(x,document.documentElement);return rat(over(Pa(getComputedStyle(x).color),b),b)};
+        return {n:rows.length,hidden:e.getAttribute('aria-hidden'),tabs:e.querySelectorAll('button,a,[tabindex]').length,small:[...e.querySelectorAll('.lp-n,.lp-name,.lp-c')].filter(x=>parseFloat(getComputedStyle(x).fontSize)<10.5).length,
+          low:[...e.querySelectorAll('.lp-n,.lp-name,.lp-c')].map(ratio).filter(x=>x<4.5).length,opaque:rows.every(x=>getComputedStyle(x).backgroundColor!=='rgba(0, 0, 0, 0)'),
+          inWin:r.left>=0&&r.top>=0&&r.right<=de.clientWidth&&r.bottom<=de.clientHeight,overLift:r.right>lf.left&&r.left<lf.right&&r.bottom>lf.top&&r.top<lf.bottom,
+          overlap:rr.some((a,i)=>rr.some((c,j)=>j>i&&a.bottom>c.top+0.5&&a.top<c.bottom-0.5)),clipped:rows.some(x=>x.scrollWidth>x.clientWidth+1)}})()`);
+      assert.ok(pv.n === 3 && pv.hidden === 'true' && !pv.tabs && !pv.small && !pv.low && pv.opaque && pv.inWin && !pv.overLift && !pv.overlap && !pv.clipped, `${tag}: building-preview: three opaque chips, aria-hidden, no tab stop, text 10.5px or more at 4.5:1, inside the window, beside the lift, none over another or clipped: ${JSON.stringify(pv)}`);
+      await shot(world, 'cell-preview', w, h, { keepHover: true }); /* the pointer stays on All: the picture shows the preview */
+      /* WCAG 1.4.13 (hoverable, persistent): the pointer moves onto the preview and rests there; it stays open past its close delay in every world.
+         Mutant (edit src/renderer/styles.css, `npm run build`, run, `git checkout -- src`): `.lift-preview{...pointer-events:auto}` back to `none` => "building-preview: the pointer rests on the preview". */
+      const pr = await js(`(()=>{const r=document.querySelector('.lift-preview .lp-row').getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+      ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: Math.round((bp.x + pr.x) / 2), y: Math.round((bp.y + pr.y) / 2) });
+      ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: pr.x, y: pr.y });
+      await must(`!!document.querySelector('.lift-preview:hover')`, 'building-preview: the pointer rests on the preview');
+      await new Promise((r) => setTimeout(r, 600)); /* a negative check: longer than the close delay */
+      assert.ok(await js(`!!document.querySelector('.lift-preview:hover')`), `${tag}: building-preview: the preview stays open while the pointer rests on it`);
+      await shot(world, 'cell-preview-held', w, h, { keepHover: true });
       ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: 0, y: 0 });
       await must(`!document.querySelector('#lift [data-lift="*all"]').matches(':hover')`, 'the pointer off the All button');
       await js(`document.querySelector('#lift [data-lift="*all"]').click()`);

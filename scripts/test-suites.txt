@@ -9,6 +9,8 @@ test:rendersyntax
 test:perfrecord
 test:permissions
 test:attachments
+test:atomicstores
+test:atomicwrite
 test:vscode
 test:runtime-core
 test:runtime-redact
@@ -135,6 +137,13 @@ test:uisuite
 test:cichanges
 test:ciossensitive
 test:uievents
+test:ciaptpackages
+test:instructiontext
+test:rulestext
+test:rulesstore
+test:rulesipc
+test:rules-ui
+test:rules-words
 test:workflowconcurrency
 test:fastlane
 test:pathdirs
@@ -159,6 +168,7 @@ test:skeleton
 test:teamtemplate
 test:teamstore
 test:teamstore-fs
+test:unlinksites
 test:teams-editor
 test:teams-ui
 test:teamsipc
@@ -205,10 +215,14 @@ test:memoryfolder
 test:memoryremote
 test:memoryops
 test:memory-note
+test:firstchain
+test:rulessend
+test:rulesnever
 test:memory-ui
 test:memoryroots
 test:railorder
 test:railsort
+test:railfav
 test:composersize
 test:innerscroll
 test:ctxbreakdown
@@ -323,3 +337,4 @@ test:pencilpark
 test:arcade-wall-signs
 test:force-blur
 test:unc-credentials
+test:gitretry

@@ -127,7 +127,6 @@ export function ownValue(o: unknown, key: string): unknown {
   return isPlainObject(o) && Object.prototype.hasOwnProperty.call(o, key) ? o[key] : undefined;
 }
 
-export const hasOwn = (o: unknown, key: string): boolean => isPlainObject(o) && Object.prototype.hasOwnProperty.call(o, key);
 
 /** A list read the vendor's way: `null` when it is not an array; `tooLong` when over Durbar's limits; otherwise the good items and how many were stripped. */
 export type OrgList<T> = null | { tooLong: true } | { tooLong?: false; items: T[]; stripped: number };

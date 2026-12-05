@@ -13,13 +13,14 @@
  * Not run on Windows or macOS here (the paths use `path.join`/`path.extname` only).
  */
 import * as nodeFs from 'fs';
+import { atomicWriteSync, pauseSync, pidAlive, renameRetrying, unlinkFile } from './atomicwrite';
+import type { AtomicIo } from './atomicwrite';
 import * as path from 'path';
 import * as crypto from 'crypto';
 import { readCapped, type CappedFs, type CappedFlags } from '../shared/cappedread';
 import { checkTeamTemplate, copyName, LIMITS, type TeamMember, type TeamTemplate } from '../shared/teamtemplate';
 import { nameKey } from '../shared/skeleton';
 import { removeStaleTemps } from './schedules';
-import { pidAlive } from './crashmarker';
 
 /** 50 templates of 8 members of 4,000 characters (up to 4 bytes each) stay far below this; a bigger file is not ours. */
 export const MAX_STORE_BYTES = 16 * 1024 * 1024;
@@ -32,9 +33,14 @@ export interface TeamFs extends CappedFs {
   writeFileSync(file: string, data: string, opts: { mode: number; flag: string }): void;
   /** flushes the temp file to disk before the rename (power loss); best effort */
   fsyncFile(file: string): void;
+  /** flushes the folder after the rename (POSIX, best effort); absent: not flushed (spec 060 FR-482) */
+  flushDir?(dir: string): void;
   readdirSync(dir: string): string[];
   renameSync(from: string, to: string): void;
-  rmSync(p: string, opts: { force: true }): void;
+  /** removes ONE file (`unlink`): a folder or a link to one is never removed, so a folder swapped in at the path keeps its content (Node 22's `rmSync` falls back to a recursive delete) */
+  unlinkSync(p: string): void;
+  /** Windows only: `unlinkFile` clears a read-only flag of a plain file once, then unlinks again */
+  chmodSync?(p: string, mode: number): void;
 }
 export interface TeamStoreDeps {
   fs?: TeamFs; flags?: CappedFlags; now?: () => number; newId?: () => string; newMemberId?: () => string; pid?: number; alive?: (pid: number) => boolean;
@@ -45,17 +51,17 @@ export interface TeamStoreDeps {
 export type StoredTemplate = TeamTemplate & { id: string; origin: 'own' | 'imported'; createdAt: number; updatedAt: number };
 export type StoreResult<T> = ({ ok: true } & T) | { ok: false; errors: string[] };
 
-const realFs: TeamFs = {
+export const realFs: TeamFs = {
   openSync: (f, fl) => nodeFs.openSync(f, fl), fstatSync: (fd) => nodeFs.fstatSync(fd), readSync: (fd, b, o, l, p) => nodeFs.readSync(fd, b, o, l, p), closeSync: (fd) => nodeFs.closeSync(fd),
   mkdirSync: (d, o) => nodeFs.mkdirSync(d, o), lstatSync: (p) => nodeFs.lstatSync(p), writeFileSync: (f, d, o) => nodeFs.writeFileSync(f, d, o),
-  renameSync: (a, b) => nodeFs.renameSync(a, b), rmSync: (p, o) => nodeFs.rmSync(p, o), readdirSync: (d) => nodeFs.readdirSync(d),
+  renameSync: (a, b) => nodeFs.renameSync(a, b), unlinkSync: (p) => nodeFs.unlinkSync(p), chmodSync: (p, m) => nodeFs.chmodSync(p, m), readdirSync: (d) => nodeFs.readdirSync(d),
   fsyncFile: (f) => { const fd = nodeFs.openSync(f, 'r+'); try { nodeFs.fsyncSync(fd); } finally { nodeFs.closeSync(fd); } },
+  flushDir: process.platform === 'win32' ? undefined : (d) => { const fd = nodeFs.openSync(d, 'r'); try { nodeFs.fsyncSync(fd); } finally { nodeFs.closeSync(fd); } },
 };
 const FORMAT = 'agent-durbar-team-templates';
 /** The newest schemaVersion this build writes. Older files are upgraded in memory by `MIGRATIONS[v]` (v -> v + 1), pure; none exists yet (FR-004). */
 export const SCHEMA_VERSION = 1;
 export const MIGRATIONS: Record<number, (doc: Record<string, unknown>) => Record<string, unknown>> = {};
-const pauseSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 /** how many `team-templates.bad-<time>.json` files are kept (each may hold briefs) */
 export const KEEP_BAD = 5;
 /** the fixed texts of a refused save (T007 tells `changed` and `failed` from a validation error by these) */
@@ -304,7 +310,7 @@ export class TeamTemplateStore {
         if (m && name !== path.basename(dest) && this.isRegular(path.join(dir, name))) found.push({ name, at: m[1], n: m[2] ? Number(m[2]) : 1 });
       }
       found.sort((x, y) => (x.at < y.at ? -1 : x.at > y.at ? 1 : x.n - y.n));
-      for (const f of found.slice(0, Math.max(0, found.length - (KEEP_BAD - 1)))) { try { this.fs.rmSync(path.join(dir, f.name), { force: true }); } catch { /* next time */ } }
+      for (const f of found.slice(0, Math.max(0, found.length - (KEEP_BAD - 1)))) { try { this.removeFile(path.join(dir, f.name)); } catch { /* next time */ } }
     } catch { /* best effort */ }
   }
 
@@ -319,21 +325,25 @@ export class TeamTemplateStore {
     }
   }
 
+  /** Removes one file with `unlink`, never a folder or a recursive delete; a file that is not there (ENOENT, by code only) is fine, anything else throws. */
+  private removeFile(p: string): void { unlinkFile(this.fs, this.platform, p); }
+
   private isRegular(p: string): boolean {
     try { return this.fs.lstatSync(p).isFile(); } catch { return false; }
   }
 
+  private atomicIo(): AtomicIo {
+    const f = this.fs;
+    return {
+      platform: this.platform, pause: this.pause, renameSync: (a, b) => f.renameSync(a, b), rmSync: (p) => this.removeFile(p), // AtomicIo names it rmSync; here it is an unlink (a folder at the path throws and is kept)
+      writeNew: (t, d, m) => { f.writeFileSync(t, String(d), { mode: m, flag: 'wx' }); try { f.fsyncFile(t); } catch { /* best effort, as schedules */ } },
+      flushDir: f.flushDir ? (d) => f.flushDir!(d) : undefined,
+    };
+  }
+
   /** Windows: an antivirus or indexer may hold the file for a moment, so a rename that fails with EPERM, EBUSY or EACCES is tried once more after a pause (as `saveSchedules`). */
   private rename(from: string, to: string): void {
-    try {
-      this.fs.renameSync(from, to);
-    } catch (e) {
-      const code = (e as { code?: string } | null)?.code ?? '';
-      if (this.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
-        this.pause(200);
-        this.fs.renameSync(from, to);
-      } else throw e;
-    }
+    renameRetrying({ renameSync: (x, y) => this.fs.renameSync(x, y), platform: this.platform, pause: this.pause }, from, to);
   }
 
   /**
@@ -356,18 +366,14 @@ export class TeamTemplateStore {
     const tmp = `${this.file}.${this.pid}.tmp`;
     try {
       this.fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 }); // POSIX; Windows ignores the mode
-      this.fs.rmSync(tmp, { force: true });
       const text = JSON.stringify({ format: FORMAT, schemaVersion: SCHEMA_VERSION, templates: next }, null, 1) + '\n';
-      this.fs.writeFileSync(tmp, text, { mode: 0o600, flag: 'wx' });
-      try { this.fs.fsyncFile(tmp); } catch { /* best effort, as schedules */ }
-      // KNOWN GAP (spec 111): the folder is not flushed after the rename (as `saveSchedules`, see #1620); after a power cut the new name may be lost and the old file stays
-      this.rename(tmp, this.file);
+      // temp name `<file>.<pid>.tmp` is read by the stale-temp cleanup at load; the write is the shared helper (spec 060 FR-482, #1620)
+      atomicWriteSync(this.file, text, this.atomicIo(), { tmp });
       this.items = next;
       this.fp = sha(text);
       return 'ok';
     } catch {
-      try { this.fs.rmSync(tmp, { force: true }); } catch { /* best effort */ }
-      return 'failed';
+      return 'failed'; // the helper removed its temp file
     }
   }
 }

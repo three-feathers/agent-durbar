@@ -426,9 +426,23 @@ const GEO_PINS: Array<[RegExp, string]> = [
   [/typeof window\.__durbarSimUi\.paint==='function'/, 'the driver hook check reads the paint hook (spec 035 FR-414 (b))'],
   [/document\.head\.appendChild\(st\);\r?\n  \}\r?\n  redraw\(\);[^\r\n]*\r?\n  const out = \{\};/, 'measure lays the page out again in the neutral font before it measures (spec 035 FR-414 (b))'],
   [/await ctx\.js\(`\(\$\{measure\.toString\(\)\}\)\(null, true\)`\);\r?\n    const more = /, 'the +N more chip is looked for in the neutral font (spec 035 FR-414 (b))'],
+  /* issue 1979: the refit and the stale-fit step that proves it (a late display font once left the cost hidden on the theme page only) */
+  [/u\.paint\(\); u\.settleNow\(\);\r?\n    if \(window\.DurbarFit\) window\.DurbarFit\(\);/, 'the relayout in the neutral font refits every room header (issue 1979)'],
+  [/t = await snap\(theme, sim, w, h, true\)/, 'the theme page is fitted in a hostile font before it is measured (issue 1979)'],
+  [/if \(stale\) await staleFit\([^\r\n]*\);\r?\n    let base = /, 'the stale fit comes right before the first measure (issue 1979)'],
 ];
 for (const [ends, src] of [['as checked out', geo], ['LF', geo.replace(/\r\n/g, '\n')], ['CRLF', geo.replace(/\r?\n/g, '\r\n')]] as const) {
   for (const [re, what] of GEO_PINS) assert.ok(re.test(src), `check-theme-geometry: ${what} [${ends} line ends]`);
+}
+// issue 1979, mutants: a driver that no longer refits (or no longer goes stale first) must be refused by the pins, with their assert text; a mutation that changes nothing stops the test
+for (const [name, from, to, pin] of [
+  ['no refit in measure', /\r?\n    if \(window\.DurbarFit\) window\.DurbarFit\(\);/, '', 'refits every room header'],
+  ['no stale fit', /snap\(theme, sim, w, h, true\)/, 'snap(theme, sim, w, h)', 'hostile font'],
+] as const) {
+  const mutated = geo.replace(from, to);
+  assert.notStrictEqual(mutated, geo, `mutation did not apply: ${name}`);
+  const refused = GEO_PINS.filter(([re]) => !re.test(mutated)).map(([, what]) => what);
+  assert.ok(refused.some((w) => w.includes(pin)), `check-theme-geometry mutant "${name}" was not refused: ${pin}`);
 }
 // review of FR-414: every "spec 035 FR-n (delta d)" pointer in the check names an FR that delta d of spec 035 really holds
 {
@@ -1291,5 +1305,24 @@ console.log('ui-suite: check-parallel and ui-suite install Electron once before 
       fs.rmSync(evOut, { recursive: true, force: true });
     }
   }
+// ---- spec 102 T650 (issues 2218, 2220): the failure text's read of the running animations returns only values that clone out of the page ----
+{
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const { runningDetail } = require(path.join(ROOT, 'scripts', 'driver-helpers.js')) as { runningDetail: (room: string) => string };
+  const vm = require('vm') as typeof import('vm');
+  const plain = (v: unknown): boolean => v === null || ['string', 'number', 'boolean'].includes(typeof v);
+  /* a page of one running animation whose target is an SVG element: className is an SVGAnimatedString (an object that does not clone), the class lives in the attribute */
+  const read = (code: string) => {
+    const svgTarget = { className: { baseVal: 'ro-ck', animVal: 'ro-ck', fn() { /* not cloneable */ } }, getAttribute: (n: string) => (n === 'class' ? 'ro-ck' : null) };
+    const room = { dataset: { go: '1' }, _ready: true };
+    const anim = { animationName: 'ro-arc-flash', currentTime: 1234.5, effect: { target: svgTarget, pseudoElement: '::after' } };
+    return vm.runInNewContext(code, { document: { querySelector: () => room }, matchMedia: () => ({ matches: true }), ROOMLIST: [anim] }) as Array<Record<string, unknown>>;
+  };
+  const check = (code: string, tag: string) => { const r = read(code); assert.strictEqual(r.length, 1, tag + ': one animation read'); for (const [k, v] of Object.entries(r[0])) assert.ok(plain(v), tag + ': running detail: every field is a string, number, boolean or null; "' + k + '" is not (an SVG target\'s className is not cloneable)'); return r[0]; };
+  const good = check(runningDetail('ROOMLIST'), 'as built');
+  assert.deepStrictEqual(JSON.parse(JSON.stringify(good)), { n: 'ro-arc-flash', t: 'ro-ck', pe: '::after', ms: 1235, fc: true, go: '1', ready: true }, 'running detail: the fields read');
+  const mutant = (from: string, to: string, name: string) => { const src = runningDetail('ROOMLIST'); const m = src.replace(from, to); if (m === src) throw new Error('mutation did not apply: ' + name); return m; };
+  assert.throws(() => check(mutant("String(t.getAttribute&&t.getAttribute('class')||'')", 't.className', 'className'), 'mutant className'), /running detail: every field is a string, number, boolean or null; "t" is not/, 'the className mutant dies at the intended assert');
+}
   console.log('ui-suite signals: ok');
 })().catch((e) => { console.error(e); process.exitCode = 1; });

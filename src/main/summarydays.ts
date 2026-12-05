@@ -6,6 +6,7 @@
  */
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteSync } from './atomicwrite';
 import { readCapped } from '../shared/cappedread';
 
 export interface DayTotals { day: string; sessions: number; files: number; added: number; removed: number; commits: number; minutes: number; uncounted: number }
@@ -84,9 +85,7 @@ export class SummaryDays {
   private save(): void {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, days: this.days }), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, days: this.days }));
     } catch {
       /* read-only profile, disk full: the rollup still works in memory */
     }

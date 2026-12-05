@@ -170,7 +170,7 @@
     const cw=x.status==='connected'?W.callWord(x.lastCall):'';
     const stat=`<span class="mst ${esc(c.state.cls)}"${c.state.key.startsWith('unknown')?` title="${esc(W.plain(x.status,120))}"`:''}>${W.iconSvg(c.state.icon)}<span class="mst-w">${esc(c.state.word)}</span>${cw?`<span class="mst-call">\u00b7 ${esc(cw)}</span>`:''}</span>`;
     /* FR-082: the chat dialog's own hint (FR-006) with the agent app's name; Details shows the masked text main sent (FR-007, FR-086) */
-    const hint=W.hintFor({status:x.status,errorClass:x.errorClass,error:x.error,tokenRefused:x.tokenRefused,tokenVars:x.tokenVars,app:rp.app||(m&&m.o.appName)})||(cw?W.callHint(x.lastCall,rp.app||(m&&m.o.appName)):'');
+    const hint=W.hintFor({status:x.status,errorClass:x.errorClass,error:x.error,tokenRefused:x.tokenRefused,tokenVars:x.tokenVars,app:rp.app||(m&&m.o.appName)})||(cw?W.callHint(x.lastCall,rp.app||(m&&m.o.appName),x.tokenVars):'');
     const detOpen=!!x.error&&liveDet.has(k);
     const det=x.error?`<button class="btn sm srv-detbtn" type="button" data-lvdet="1" aria-expanded="${detOpen}" aria-label="${esc((detOpen?'Hide':'Show')+' details of '+r.name+' for '+c.name)}">Details</button>`:'';
     const detBox=detOpen?`<div class="srv-det"><pre class="srv-err" tabindex="0" data-lverr="1" aria-label="${esc('Error text of '+r.name+' for '+c.name)}">${esc(x.error)}</pre><button class="btn sm" type="button" data-lvcopy="1" aria-label="${esc('Copy the error text of '+r.name+' for '+c.name)}">Copy</button></div>`:'';
@@ -433,6 +433,9 @@
         <h4 class="scr-sub">Where each server goes</h4>`:''}
         ${names.length?`<ul class="plrows" id="plList">${rows}</ul>`:'<p class="scr-note small">No MCP servers yet. They appear here when your Copilot CLI list has some, or after an agent uses one in this run.</p>'}</section>`;
     }
+    /* spec 114 T007 (FR-010): Settings > General rules, painted by rules.js into #rulesBox, just above Floors; instructions to the agent, not permissions (FR-012) */
+    const rulesSec=window.DurbarRules&&window.DurbarRules.shown()?`<section class="scr-sec" aria-labelledby="rlH"><h3 id="rlH" tabindex="-1">General rules</h3>
+        <div id="rulesBox"></div></section>`:'';
     /* Floors (spec 033 FR-023): the same controls as the top-bar Floors panel, painted by app.js into #floorsSet */
     const floorsSec=X.floors&&X.floors.on()?`<section class="scr-sec" aria-labelledby="flH"><h3 id="flH">Floors</h3>
         <p class="scr-note">Groups of folders: a floor that is <b>off</b> is hidden from the office, but <b>its agents keep running</b> and can spend credits.</p>
@@ -489,7 +492,7 @@
       const mineD=mineN>0&&window.DurbarCrew?window.DurbarCrew.idsFor('mine').length:0; /* how many can be drawn: with none, the theme's own figures are */
       if(mineN>=0)list.push({id:'mine',name:'My characters',sub:!mineN?'Make one first':!mineD?'Pictures cannot be read':mineN+(mineN===1?' character':' characters'),closed:!mineN});
       const tab=(list.find((c)=>c.id===cur)||list.find((c)=>!c.closed)).id; /* roving tabindex: the chosen radio is the one Tab stop (World row's pattern, FR-301) */
-      return list.map((c)=>`<li class="throw" role="presentation"><button class="thpick" type="button" role="radio" data-characters="${esc(c.id)}"${c.closed?' aria-disabled="true"':''} aria-checked="${c.id===cur}" tabindex="${c.id===tab?'0':'-1'}" aria-label="Characters ${esc(c.name)}: ${esc(c.sub)}"><span class="chsw" aria-hidden="true">${c.set?setPreview(c.set):X.charPreview?X.charPreview(c.id):''}</span><span class="thtx"><b title="${esc(c.name)}">${esc(c.name)}</b><small>${esc(c.sub)}</small></span></button></li>`).join('');
+      return list.map((c)=>`<li class="throw" role="presentation"><button class="thpick" type="button" role="radio" data-characters="${esc(c.id)}"${c.closed?' aria-disabled="true"':''} aria-checked="${c.id===cur}" tabindex="${c.id===tab?'0':'-1'}" aria-label="Characters ${esc(c.name)}: ${esc(c.sub)}"><span class="chsw" aria-hidden="true">${c.set?setPreview(c.set):X.charPreview?X.charPreview(c.id):''}</span><span class="thtx"><b title="${esc(c.name)}">${esc(c.name)}</b><small title="${esc(c.sub)}">${esc(c.sub)}</small></span></button></li>`).join('');
     };
     charsRefresh=()=>{const l=$('chList');if(l)l.innerHTML=charItems();};
     const charSec=window.THEME&&window.THEME.setCharacters&&X.applyCharacters?`<section class="scr-sec" aria-labelledby="chH"><h3 id="chH">Characters</h3>
@@ -502,6 +505,12 @@
     const logoSec=LG&&LG.IDS?`<section class="scr-sec" aria-labelledby="lgH"><h3 id="lgH">Logo</h3>
         <p class="scr-note">The icon in the top bar; it takes the colours of your world. The app\u2019s own icon in the Dock, taskbar or Finder stays the same.</p>
         <ul class="thlist" id="lgList">${logoItems()}</ul></section>`:'';
+    /* spec 070 FR-061 (T696): Modern look, the way back from Flat's white, tighter look; on by default, applies at once, kept in this window's storage like the logo (no IPC) */
+    const FL=window.DurbarFlatLook;
+    const lookOn=FL?FL.on():true;
+    const lookSec=FL&&FL.choose?`<section class="scr-sec" aria-labelledby="lookH"><h3 id="lookH">Modern look</h3>
+        <p class="scr-note">A white page, thin lines and smaller buttons in the Open office. Turn it off to go back to the earlier cream look with larger buttons. It applies at once and is kept on this computer. The Real office, the Photo office, the Retro arcade and the cave keep their own look either way.</p>
+        <div class="scr-tools"><span class="swrow" style="display:flex;align-items:center;gap:10px"><b>Modern look</b> <small>(white page, smaller buttons)</small>${sw(lookOn,'Modern look: a white page, thin lines and smaller buttons in the Open office; off goes back to the earlier look','id="lookSw"')}</span><span class="scr-note small" id="lookMsg" role="status">${FL.forced()?'This window was opened with a look in its address (a developer way); that address decides again after a reload.':''}</span></div></section>`:'';
     /* spec 052 FR-069 (issue 1182): Motion, on by default; the system's reduced motion still turns it off; Serious mode does not */
     const motionOn=X.isMotion?(typeof app.motion==='boolean'?app.motion:!!X.isMotion()):true;
     if(X.isMotion&&X.setMotion&&typeof app.motion==='boolean'&&app.motion!==!!X.isMotion())X.setMotion(app.motion);
@@ -544,7 +553,7 @@
     const pfSec=profilesOn()?`<section class="scr-sec" id="pfSec" aria-labelledby="pfH">${await profilesInner()}</section>`:'';
     const detailSec=`<section class="scr-sec" aria-labelledby="detH"><h3 id="detH">Display</h3>
         <p class="scr-note">How the office and the windows look and behave on this computer.</p>
-        ${X.density?densityRow():''}${X.liveAct&&X.liveAct.usable()?liveActRow():''}${X.shutters&&X.shutters.usable()?shuttersRow():''}</section>`;
+        ${X.density?densityRow():''}${X.liveAct&&X.liveAct.usable()?liveActRow():''}${X.shutters&&X.shutters.usable()?shuttersRow():''}${X.railManual?railManualRow():''}</section>`;
     const worldSec=worldSection();
     /* spec 074 FR-013 (issue 548): the navigator shortcut, recorded here, checked for clashes, kept for this window */
     const keySec=X.navKey?`<section class="scr-sec" aria-labelledby="keyH"><h3 id="keyH">Keyboard</h3>
@@ -562,7 +571,7 @@
         <li>It sends nothing to any server of its own.</li>
         <li>Rooms you hide or switch off still run and cost money.</li></ul></section>`;
     const keep=focus?null:keepPlace(r); /* spec 069 FR-069: a repaint (not the opening) keeps the scroll and the focused control */
-    r.innerHTML=head('Settings')+`<div class="scr-wrap"><div class="scr-cols"><nav class="scr-nav" id="scrNav" aria-label="Settings sections" hidden></nav><div class="scr-body">${hsSec}${pfSec}${detailSec}${worldSec}${keySec}${notSec}${themeSec}${charSec}${logoSec}${motionSec}${stillSec}${brainSec}${capSec}${moodSec}${breakSec}${linksSec}${notifySec}${followSec}${schedSec}${floorsSec}${teamsSec}${memSec}${orgSec}${placesSec}
+    r.innerHTML=head('Settings')+`<div class="scr-wrap"><div class="scr-cols"><nav class="scr-nav" id="scrNav" aria-label="Settings sections" hidden></nav><div class="scr-body">${hsSec}${pfSec}${detailSec}${worldSec}${keySec}${notSec}${themeSec}${charSec}${logoSec}${lookSec}${motionSec}${stillSec}${brainSec}${capSec}${moodSec}${breakSec}${linksSec}${notifySec}${followSec}${schedSec}${rulesSec}${floorsSec}${teamsSec}${memSec}${orgSec}${placesSec}
       <details class="scr-adv" id="advMcp"${advOpen?' open':''}><summary><h3 class="scr-adv-h">Advanced: MCP servers (extra tools for agents)</h3><span class="mtag warn" id="advMcpAtt"${live&&live.agg.attention?'':' hidden'}>${esc(attText(live?live.agg.attention:0))}</span></summary>
       <section class="scr-sec" aria-labelledby="mcpH"><h3 id="mcpH" tabindex="-1">MCP servers</h3>
         ${liveSection()}
@@ -609,6 +618,7 @@
     if($('navKeyRec'))wireKeyRec({rec:'navKeyRec',msg:'navKeyMsg',now:'navKeyNow',reset:'navKeyReset'},X.navKey,'opens Go to');
     if($('csKeyRec'))wireKeyRec({rec:'csKeyRec',msg:'csKeyMsg',now:'csKeyNow',reset:'csKeyReset'},X.searchKey,'focuses Search conversations'); /* spec 095 FR-003 */
     if(X.sched&&$('schedSet'))X.sched.render();
+    if($('rulesBox'))window.DurbarRules.mount($('rulesBox'));
     if($('teamsBox'))window.DurbarTeams.mount($('teamsBox'));
     if($('memBox'))window.DurbarMemory.mount($('memBox'));
     /* spec 044 FR-030: the top-bar Schedules button, Ctrl+Shift+S and Ctrl+K open Settings at the Schedules heading (also when Settings is open already) */
@@ -850,6 +860,11 @@
   function shuttersRow(){
     const on=!!X.shutters.get();
     return `<div class="scr-row"><span class="scr-row-l" id="shL">Finished agents rest in the lounge</span>${sw(on,'Finished agents rest in the lounge: in a room where others still work, finished agents move to a couch, then to a nap bed','id="shutSw" aria-describedby="shN"')}<span class="scr-note small" id="shN">In a room where others still work, finished agents rest on a couch, and after 10 minutes on a nap bed, so the busy desks get the space.</span></div>`;
+  }
+  /* spec 005 FR-505 (issue 880): the chat list's own order inside folders, off by default, kept per window like Spacing */
+  function railManualRow(){
+    const on=!!X.railManual.get();
+    return `<div class="scr-row"><span class="scr-row-l" id="rmL">Keep my own order inside folders</span>${sw(on,'Keep my own order inside folders: in the chat list, Alt+Up and Alt+Down move the focused session inside its folder, and it keeps its place when its status changes','id="railManualSw" aria-describedby="rmN"')}<span class="scr-note small" id="rmN">In the chat list, Alt+Up and Alt+Down (Option on a Mac) move the focused session inside its folder, and it keeps its place when its status changes. Off: sessions that need you come first.</span></div>`;
   }
   /* spec 102 FR-300, FR-301 (owner, 2026-11-03; T266, first step): the World section, picture cards in one radio group. Plain is today's flat office
      (officeview flat); the other cards are Real office in that world (officeview real + the world), both kept where they always were. A world
@@ -1118,6 +1133,14 @@
       if(res&&res.ok){X.setSerious(!!res.seriousMode);ss.classList.toggle('on',!!res.seriousMode);ss.setAttribute('aria-checked',res.seriousMode?'true':'false');const m=$('seriousMsg');if(m)m.textContent=res.seriousMode?'Serious mode is on: no mood drawings.':'Serious mode is off.';}
       return;
     }
+    const lk=e.target.closest('#lookSw');
+    if(lk&&window.DurbarFlatLook){ /* spec 070 T696: applies now, then is kept; no main round trip */
+      const on=lk.getAttribute('aria-checked')!=='true';
+      const kept=window.DurbarFlatLook.choose(on);
+      lk.classList.toggle('on',on);lk.setAttribute('aria-checked',on?'true':'false');
+      const m=$('lookMsg');if(m)m.textContent=kept?(on?'Modern look is on.':'Earlier look is on.'):'Applied now, but this computer would not keep it (storage is blocked).';
+      return;
+    }
     const mo=e.target.closest('#motionSw');
     if(mo&&X.bridge.setMotion){
       if(mo.dataset.busy==='1')return; /* a save is in flight */
@@ -1167,6 +1190,8 @@
     if(wb&&X.view&&X.view.world){pickWorld(wb);return;}
     const shs=e.target.closest('#shutSw');
     if(shs&&X.shutters){const on=!X.shutters.get();X.shutters.set(on);shs.classList.toggle('on',on);shs.setAttribute('aria-checked',on?'true':'false');return;}
+    const rms=e.target.closest('#railManualSw');
+    if(rms&&X.railManual){const on=!X.railManual.get();X.railManual.set(on);rms.classList.toggle('on',on);rms.setAttribute('aria-checked',on?'true':'false');return;}
     const bs=e.target.closest('#breakSw');
     if(bs&&X.bridge.setBreakResume){
       const want=bs.getAttribute('aria-checked')==='true'?'ask':'auto';
@@ -1613,7 +1638,7 @@
         const rnw=x.status==='connected'&&typeof x.renewedAt==='number'&&W.renewedWord?W.renewedWord(x.renewedAt):''; /* spec 058 FR-221: "Renewed 12:40", a quiet note, no chat line */
         const ckU=x.status==='connected'&&x.checkUnknown===true; /* spec 058 FR-225: the last check before a message got no answer in 30 s */
         const stat=`<span class="mst ${esc(sv.cls)}"${x.status&&sv.cls==='unknown'?` title="${esc(W.plain(x.status,120))}"`:''}>${W.iconSvg(sv.icon)}<span class="mst-w">${esc(sv.word)}</span>${cw?`<span class="mst-call">\u00b7 ${esc(cw)}</span>`:''}${rnw?`<span class="mst-call mst-renew">\u00b7 ${esc(rnw)}</span>`:''}${ckU?`<span class="mst-call mst-unk">\u00b7 Did not answer a check</span>`:''}</span>`;
-        const hint=W.hintFor({status:x.status,errorClass:x.errorClass,error:x.error,tokenRefused:x.tokenRefused,tokenVars:x.tokenVars,app,by})||(cw?W.callHint(x.lastCall,app):'');
+        const hint=W.hintFor({status:x.status,errorClass:x.errorClass,error:x.error,tokenRefused:x.tokenRefused,tokenVars:x.tokenVars,app,by})||(cw?W.callHint(x.lastCall,app,x.tokenVars):'');
         const detOpen=x.error&&openDet.has(x.name);
         /* FR-007: the masked text (main masked it; never the runtime's raw text) behind Details, and Copy copies exactly that */
         const det=x.error?`<button class="btn sm srv-detbtn" type="button" data-det="${esc(x.name)}" aria-expanded="${detOpen?'true':'false'}" aria-label="${esc((detOpen?'Hide':'Show')+' details of '+x.name)}">Details</button>`:'';

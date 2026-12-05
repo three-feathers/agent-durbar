@@ -72,6 +72,7 @@ import type { GoalTextResult } from './autopilot';
 import { AUTOPILOT_NOT_ALLOW, AUTOPILOT_NO_PLAN, AUTOPILOT_ONE_RUN, AUTOPILOT_TEXT_ONLY, AUTOPILOT_WAIT_TURN, AUTOPILOT_WIRED, AutopilotState, CLEAR_WAIT_MS, LINE_CLOSED, LINE_SELF_STARTED, LINE_UNCONFIRMED, capInForce, emitAutoAnswered, goalRefusal, lineNotCleared, within } from './autopilotHost';
 import type { AutopilotTuning } from './autopilotHost';
 import { ShownError } from '../shared/shownerror';
+import { setOwn } from '../shared/guards';
 
 export const CLAUDE_ID = 'claude';
 export const CLAUDE_NAME = 'Claude Code';
@@ -91,6 +92,7 @@ export const CLAUDE_CAPABILITIES: AdapterCapabilities = Object.freeze({
   capUnit: 'usd',
   helpers: true,
   history: true, // FR-125/FR-126: read-only from Claude's own session files
+  listAtStart: true, // spec 059 FR-180: the listing reads Claude's own session files, no CLI is started
   mcpStatus: true,
   mcpToggle: true, // FR-133: mcp_toggle + mcp_status
   mcpStart: 'next-message', // spec 058 FR-010: the CLI (and its servers) is launched with the next message
@@ -261,11 +263,11 @@ export function mcpConfigOf(servers: Record<string, McpServerSpec> | undefined, 
   const out: Record<string, unknown> = {};
   for (const [name, spec] of Object.entries(servers)) {
     if (!spec || disabled.includes(name)) continue;
-    if (spec.type === 'stdio' && spec.command) out[name] = { type: 'stdio', command: spec.command, args: spec.args ?? [], ...(spec.env ? { env: spec.env } : {}) };
+    if (spec.type === 'stdio' && spec.command) setOwn(out, name, { type: 'stdio', command: spec.command, args: spec.args ?? [], ...(spec.env ? { env: spec.env } : {}) });
     else if ((spec.type === 'http' || spec.type === 'sse') && spec.url) {
       // spec 058 FR-186: only the allow-listed oauth fields, picked again here (never a client secret, whatever the spec object holds)
       const oauth = spec.oauth ? claudeOAuthOf(spec.oauth) : undefined;
-      out[name] = { type: spec.type, url: spec.url, ...(spec.headers ? { headers: spec.headers } : {}), ...(oauth ? { oauth } : {}) };
+      setOwn(out, name, { type: spec.type, url: spec.url, ...(spec.headers ? { headers: spec.headers } : {}), ...(oauth ? { oauth } : {}) });
     }
   }
   return Object.keys(out).length ? JSON.stringify({ mcpServers: out }) : undefined;
@@ -568,7 +570,11 @@ export interface TransportInput {
   handlers: TransportHandlers;
 }
 /** May be async (the SDK transport loads its package first). */
-export type TransportFactory = (o: TransportInput) => ClaudeTransport | Promise<ClaudeTransport>;
+/**
+ * `kindFor` (spec 012 FR-491, review of PR 2214): a factory that can build either transport says which one the next launch gets, before
+ * anything is written or spawned. Without it the launch is treated as a CLI launch (every FR-179 gate applies).
+ */
+export type TransportFactory = ((o: TransportInput) => ClaudeTransport | Promise<ClaudeTransport>) & { kindFor?: () => Promise<ClaudeTransport['kind']> };
 
 /** The CLI transport (FR-111). */
 /** Spec 012 FR-159: the entrypoint Claude records for the chat sessions Durbar starts (not an SDK value, so `claude --resume` lists them). */
@@ -1636,16 +1642,18 @@ export class ClaudeAdapter implements AgentAdapter {
       ...(claudeNameOk(s.pendingName) ? { name: s.pendingName } : {}),
       ...(claudeForwardsSubagentText((await this.sandboxFactsNow()).version) ? { forwardSubagentText: true } : {}), // spec 015 FR-016
     };
-    // spec 012 FR-179: content that needs a file flag this Claude Code lacks is never sent on the command line instead (CLI transport
-    // only: the SDK transport does not use these files)
-    const refusal = this.deps.sdkTransport ? undefined : claudeLaunchFilesRefusal((await this.sandboxFactsNow()).version, launch);
+    // spec 012 FR-179: content that needs a file flag this Claude Code lacks is never sent on the command line instead; FR-491: the SDK
+    // transport passes the CLAUDE.md text as the same prompt file and no agent profile, so only that gate applies to it. Which transport
+    // is decided by the one the factory will really build (`kindFor`), never by the developer flag: with the SDK missing it is the CLI
+    const make = this.deps.makeTransport ?? cliTransportFactory;
+    const kind = make.kindFor ? await make.kindFor() : 'cli';
+    const refusal = claudeLaunchFilesRefusal((await this.sandboxFactsNow()).version, kind === 'sdk' ? { appendSystemPrompt: launch.appendSystemPrompt } : launch);
     if (refusal) throw new ShownError(refusal);
     const handlers: TransportHandlers = {
       message: (m) => this.onMessage(s, m),
       control: (req) => this.onControl(s, req),
       exit: (info) => this.onExit(s, info),
     };
-    const make = this.deps.makeTransport ?? cliTransportFactory;
     s.initSeen = false;
     s.mapper.reset();
     // spec 012 FR-159 (real, 2.1.304): a `-p` session is recorded as entrypoint `sdk-cli`, which `claude --resume`'s picker leaves out;

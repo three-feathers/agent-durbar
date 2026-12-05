@@ -6,7 +6,7 @@
 import * as assert from 'assert';
 import { REDACT_MAX_CHARS, _runReadsForTest, _shapePassesForTest, _shellPassesForTest, _uncappedForTest, bareStepsForTest, cut, redact } from '../src/shared/redact';
 import { spawnSync } from 'child_process';
-import { BASE_MIN_OF, YARD_MAX_REPS, YARD_MIN_MS, type YardTimer, assertLinearGrowth, assertLinearShape, assertWithinYardstick, cpuMs, minBaseMsFor, worstGrowth, workerRun, yardMinMs } from './redact-growth-lib';
+import { BASE_MIN_OF, YARD_MAX_REPS, YARD_MIN_MS, type YardTimer, assertLinearGrowth, assertLinearShape, assertWithinYardstick, cpuMs, MAX_GROWTH_RATIO, minBaseMsFor, worstGrowth, workerRun, yardMinMs } from './redact-growth-lib';
 
 const part = process.argv[2];
 const BT = '`';
@@ -30,16 +30,26 @@ if (part === 'tokens') {
     discordBotMDash: 'M-',
     discordBotMDot: 'M', // plus a `.abcdef.` tail so the cheap marker lets it through
   };
+  const timed = (text: string, tail: string, reps: number): { cpu: number; wall: number } => {
+    let wall = 0;
+    const cpu = cpuMs(() => { const w = process.hrtime.bigint(); for (let i = 0; i < reps; i++) redact(text + tail, {}); wall = Number(process.hrtime.bigint() - w) / 1e6; }, 1000 * reps);
+    return { cpu: cpu / reps, wall };
+  };
   for (const [k, unit] of Object.entries(units)) {
     const tail = k.endsWith('Dot') ? '.abcdef.' : '';
     const input = unit.repeat(Math.ceil(256_000 / unit.length));
-    const run = (text: string, reps = 1): { cpu: number; wall: number } => {
-      let wall = 0;
-      const cpu = cpuMs(() => { const w = process.hrtime.bigint(); for (let i = 0; i < reps; i++) redact(text + tail, {}); wall = Number(process.hrtime.bigint() - w) / 1e6; }, 1000 * reps);
-      return { cpu: cpu / reps, wall };
-    };
-    run(input.slice(0, 16_000)); // warm up
+    const run = (text: string, reps = 1): { cpu: number; wall: number } => timed(text, tail, reps);
+    run(input.slice(0, 16_000)); run(input); // warm up, also at the full size (issue #2097: the first 256k run read about twice a warm one, so slackSession read 30 of 40 with linear code, 18 warm)
     assertLinearGrowth(`growth ${k}`, run, input, 100, 16); // 256k vs 16k x 16 runs
+  }
+  // issue #2097 mutant: the real linear reading plus a quadratic cost added as milliseconds (no real time, so a slow machine cannot reach a backstop first) fails at the ratio assert
+  {
+    const unit = units.slackSession;
+    const input = unit.repeat(Math.ceil(256_000 / unit.length));
+    const worst = { ...worstGrowth }; // the mutant's ratio is not the code's
+    const quadratic = (text: string, reps = 1): { cpu: number; wall: number } => ({ cpu: timed(text, '', reps).cpu + text.length ** 2 * 3e-8, wall: 0 });
+    assert.throws(() => assertLinearGrowth('growth mutant quadratic', quadratic, input, 100, 16), /growth mutant quadratic: .* \(ratio \d/);
+    Object.assign(worstGrowth, worst);
   }
 }
 // spec 012 T138 delta 2026-11-11: the retry baseline of `assertLinearGrowth` without timers. A Windows-like reading (PR 1510): one run of the 1/16 input reads one timer step,
@@ -55,6 +65,11 @@ if (part === 'tokens') {
   assert.throws(() => assertLinearGrowth('fake linear, one-run baseline', linear, big, 100, 1), /fake linear, one-run baseline: 687\.5 ms CPU .*limit 40/);
   assertLinearGrowth('fake linear, retry baseline', linear, big, 100, 1, undefined, 16);
   assert.throws(() => assertLinearGrowth('fake quadratic, retry baseline', quadratic, big, 100, 1, undefined, 16), /fake quadratic, retry baseline: .*\(ratio \d/);
+  // issue #2097: `fullMinOf` reaches the full-input run only (the baseline gets `baseMinOf`), so a cold first reading of a fresh worker is not the one compared
+  const seen: Array<[number, number | undefined]> = [];
+  assertLinearGrowth('fake fullMinOf', (x, _reps, minOf) => { seen.push([x.length, minOf]); return { cpu: x.length * 0.7e-3, wall: 0 }; }, big, 100, 1, undefined, 16, { fullMinOf: 2, baseMinOf: 4, minBaseMs: 2 });
+  assert.deepStrictEqual(seen[0], [big.length, 2], 'the full input is read with fullMinOf');
+  assert.ok(seen.slice(1).every(([n, m]) => n < big.length && m === 4), 'the baseline is read with baseMinOf');
   Object.assign(worstGrowth, worst);
 }
 }
@@ -207,7 +222,7 @@ if (part === 'adversarial' || part === 'adversarial2' || part === 'masks') {
   // and adds its cut marker, so the big side was another shape than its baseline: on `slackHookEsc` (one escaped run) the cut text's run no longer equals the text,
   // and the marker's blank after the cut's last backslash is an escaped blank, a run FR-184's shell readings read once more, while the uncut baseline is read once
   // (the run is the whole text): 3 rule passes over the whole text against 1, a ratio near 46 with linear code (the same shape, cut and 1/16 the size, reads 15.8)
-  for (const [k, v] of part === 'masks' ? Object.entries(maskCases) : Object.entries(adversarial).filter((_e, i) => i % 2 === (part === 'adversarial' ? 0 : 1))) assertLinearGrowth(`adversarial ${k}`, (input, reps, minOf) => workerRun(`adversarial ${k}`, code, { mod, input, reps, minOf }, 30000), v.slice(0, REDACT_MAX_CHARS), 100, 1, undefined, 16, { baseFloorMs: YARD_MIN_MS, baseMinOf: BASE_MIN_OF });
+  for (const [k, v] of part === 'masks' ? Object.entries(maskCases) : Object.entries(adversarial).filter((_e, i) => i % 2 === (part === 'adversarial' ? 0 : 1))) assertLinearGrowth(`adversarial ${k}`, (input, reps, minOf) => workerRun(`adversarial ${k}`, code, { mod, input, reps, minOf }, 30000), v.slice(0, REDACT_MAX_CHARS), 100, 1, undefined, 16, { baseFloorMs: YARD_MIN_MS, baseMinOf: BASE_MIN_OF, fullMinOf: 2 });
   // spec 012 T138 delta 2026-11-11 (PR 1510's Windows run): (1) each worker first masks 4 KB of the same input untimed, so the compile costs of a fresh worker (about 20-30 ms on
   // Linux) no longer sit in the 1/16 baseline, where they hid a quadratic rule (ratio 29 instead of 65); (2) a try that fails times the baseline again as 16 runs in one worker and
   // takes the mean (`retryReps`): one run of 62,500 characters read 15.0 ms of thread CPU on Windows (one timer step, clamped to 16), so the check was a fixed 640 ms limit there,
@@ -607,4 +622,4 @@ if (part === 'shapes' || part === 'shapes2') {
 }
 }
 
-console.log(`redact growth ${part}: all checks passed; worst ratio ${worstGrowth.ratio.toFixed(1)} (${worstGrowth.label})`);
+console.log(`redact growth ${part}: all checks passed; worst ratio ${worstGrowth.ratio.toFixed(1)} of ${MAX_GROWTH_RATIO} (${worstGrowth.label})`);

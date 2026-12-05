@@ -38,6 +38,7 @@ export const cpuMs = (f: () => void, capMs: number, probe: CpuProbe & { cpuCap?:
 // in a worker and gives its CPU and wall time in ms.
 const FACTOR = 16;
 const MAX_RATIO = 40;
+export const MAX_GROWTH_RATIO = MAX_RATIO; // printed next to the worst ratio of every part (issue #2097)
 // CPU timers tick in about 15.6 ms on Windows (as in test-browserurl), so a fast 1/16 baseline can read 0: never divide by less than one tick there
 export const minBaseMsFor = (platform: NodeJS.Platform): number => platform === 'win32' ? 16 : 2;
 const MIN_BASE_MS = minBaseMsFor(process.platform);
@@ -69,9 +70,10 @@ export const repsToFloor = (timing: (reps: number) => number, minMs: number, max
 // `baseMinOf` (issue #1848, review of PR 1856: on a slower host the 1/16 baseline read 26-42 ms, so the floor never engaged and one reading varied 1.6x): `run` times
 // the baseline that many times in one worker and gives the lowest reading, before and inside the floor loop and on the retries (`BASE_MIN_OF`). A lower baseline reads a higher
 // ratio, so the check is never looser; the full input is timed as before. `run` gets it as its third argument.
+// `fullMinOf` (issue #2097; off by default): the full input is read that many times in one worker and the lowest kept, as `baseMinOf` does for the baseline. A fresh worker's first run of a large input reads about 1.4 times a warm one (heap growth), so linear code read ratios of 20-24 of 40; the lowest of 2 reads about 16-18.
 // `minBaseMs` (default `MIN_BASE_MS`, the real platform's): the base floor a baseline is never read under; a fake-timer self-test passes it, so it reads no real platform.
 // Returns the figures of the deciding try: `baseReps` is the runs in the last baseline timing.
-export const assertLinearGrowth = (label: string, run: (input: string, reps?: number, minOf?: number) => { cpu: number; wall: number }, input: string, floorMs = 100, reps = 1, baseline?: string, retryReps = reps, opts: { baseFloorMs?: number; baseMinOf?: number; minBaseMs?: number } = {}): { full: number; base: number; ratio: number; baseReps: number } => {
+export const assertLinearGrowth = (label: string, run: (input: string, reps?: number, minOf?: number) => { cpu: number; wall: number }, input: string, floorMs = 100, reps = 1, baseline?: string, retryReps = reps, opts: { baseFloorMs?: number; baseMinOf?: number; minBaseMs?: number; fullMinOf?: number } = {}): { full: number; base: number; ratio: number; baseReps: number } => {
   const small = baseline ?? input.slice(0, Math.ceil(input.length / FACTOR));
   const minBase = opts.minBaseMs ?? MIN_BASE_MS; // the self-test pins it (review of PR 1856, as of PR 1844): no fake case reads the real platform
   let full = Infinity;
@@ -81,7 +83,7 @@ export const assertLinearGrowth = (label: string, run: (input: string, reps?: nu
   for (let i = 0; i < 3; i++) {
     const r = i === 0 ? reps : retryReps;
     if (i === 1 && r !== reps) base = Infinity; // a mean of more runs replaces a reading that may be one timer step
-    const f = run(input);
+    const f = run(input, undefined, opts.fullMinOf);
     wall = Math.max(wall, f.wall);
     full = Math.min(full, f.cpu);
     const floor = opts.baseFloorMs;

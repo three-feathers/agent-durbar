@@ -94,7 +94,7 @@ async function driver(ctx) {
     await click('#stage [data-id=' + JSON.stringify(idOf('proj-b')) + ']');
     await ctx.sleep(1200);
     const note = await js(`(()=>{const h=document.getElementById('memNote');return h?{hidden:h.hidden,text:h.innerText.slice(0,160)}:null})()`);
-    const pv = await js(`window.agentDurbar.memoryNotePreview(${jsLiteral(idOf('proj-b'))})`);
+    const pv = await js(`window.agentDurbar.firstMessagePreview(${jsLiteral(idOf('proj-b'))})`);
     log('note preview of a folder that was restored, not started (no agent session may start): composer box=' + JSON.stringify(note && note.hidden) + ' main preview=' + JSON.stringify(pv && typeof pv.text === 'string' ? 'a note' : pv));
     log('SKIPPED, on purpose: the note is made for a session started WITH the folder; starting one means an agent app, so a composer with a note is not driven here (spec 116 T030..T032)');
     await click('#settingsBtn');

@@ -2,7 +2,7 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import { devEnv, devWarning, hooksEnabled } from '../src/main/devhooks';
+import { devEnv, devWarning, hooksEnabled, simIgnoredWarning } from '../src/main/devhooks';
 
 const env = { DURBAR_SIM: '15', DURBAR_DRIVER: '/tmp/x.js', DURBAR_LOG: '/tmp/l', DURBAR_OPEN: '/a', DURBAR_PERM: 'allow', DURBAR_PICK: '/f', DURBAR_USER_DATA: '/u', DURBAR_SHOT: '/s.png', DURBAR_NEW_HOOK: 'x', HOME: '/h' } as NodeJS.ProcessEnv;
 const HOOKS = ['DURBAR_SIM', 'DURBAR_DRIVER', 'DURBAR_LOG', 'DURBAR_OPEN', 'DURBAR_PERM', 'DURBAR_PICK', 'DURBAR_USER_DATA', 'DURBAR_SHOT', 'DURBAR_NEW_HOOK'];
@@ -29,6 +29,14 @@ d = devEnv(on, true);
 for (const k of HOOKS) assert.strictEqual(d[k], env[k], k);
 assert.ok(/ACTIVE/.test(devWarning(on, true) ?? ''), 'packaged + opt-in warns');
 assert.strictEqual(devWarning(on, false), undefined);
+
+// spec 010 FR-507 (issue #2280): DURBAR_SIM on a packaged build without the opt-in is a real run: one warning, only then
+const REAL_RUN = 'FR-507: packaged + DURBAR_SIM without the opt-in says the run is real';
+assert.ok(/DURBAR_SIM is ignored/.test(simIgnoredWarning(env, true) ?? '') && /REAL run/.test(simIgnoredWarning(env, true) ?? ''), REAL_RUN);
+assert.strictEqual(simIgnoredWarning(env, false), undefined, 'FR-507: from source the simulator runs, no warning');
+assert.strictEqual(simIgnoredWarning(on, true), undefined, 'FR-507: packaged with DURBAR_DEV=1 the simulator runs, no warning');
+for (const v of [undefined, '', '  ']) assert.strictEqual(simIgnoredWarning({ ...env, DURBAR_SIM: v } as NodeJS.ProcessEnv, true), undefined, `FR-507: no DURBAR_SIM (${JSON.stringify(v)}), no warning`);
+assert.ok(/simIgnoredWarning\(process\.env, app\.isPackaged\)/.test(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8')), 'FR-507: main.ts logs the warning at start');
 
 // regression guard: main-process code reads hooks only through devhooks.ts
 const root = path.join(__dirname, '..', '..');

@@ -6,7 +6,8 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { pidAlive } from './crashmarker';
+import { atomicWriteSync, nodeAtomicIo, pauseSync, pidAlive, unlinkFile } from './atomicwrite';
+import type { UnlinkFs } from './atomicwrite';
 import { localTime, nextRuleRun, parseRule } from '../shared/schedrules';
 import type { CalendarRule } from '../shared/schedrules';
 import { LOOP_MAX_DELAY, LOOP_MAX_HOURS, LOOP_MAX_PASSES, LOOP_MIN_DELAY, clampPace, cleanReason, oneLine, parsePace } from '../shared/looppace';
@@ -1266,12 +1267,11 @@ export class Scheduler {
 
 /** What `loadSchedules` needs from the system; tests inject failures. */
 export interface LoadIo {
-  fs: Pick<typeof fs, 'readFileSync' | 'renameSync' | 'existsSync' | 'readdirSync' | 'rmSync'>;
+  fs: Pick<typeof fs, 'readFileSync' | 'renameSync' | 'existsSync' | 'readdirSync' | 'unlinkSync'>;
   pause(ms: number): void;
   alive(pid: number): boolean;
   pid: number;
 }
-const pauseSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const realLoadIo: LoadIo = { fs, pause: pauseSync, alive: pidAlive, pid: process.pid };
 /** Files whose move to `.bad-<time>` failed: `saveSchedules` retries the move first and never writes over them (FR-038). */
 const pendingAside = new Set<string>();
@@ -1325,14 +1325,14 @@ function setAside(file: string, now: number, io: { fs: Pick<typeof fs, 'existsSy
 }
 
 /** Temp files of a process that died mid-save may hold prompt text: removed at load. Exact name `<file>.<pid>.tmp`, never our own pid, never a running process. */
-export function removeStaleTemps(file: string, io: Pick<LoadIo, 'pid' | 'alive'> & { fs: { readdirSync(dir: string): string[]; rmSync(p: string, o: { force: true }): void } }): void {
+export function removeStaleTemps(file: string, io: Pick<LoadIo, 'pid' | 'alive'> & { fs: { readdirSync(dir: string): string[] } & UnlinkFs }): void {
   try {
     const dir = path.dirname(file), base = path.basename(file);
     for (const name of io.fs.readdirSync(dir)) {
       const m = name.startsWith(base + '.') && name.endsWith('.tmp') ? /^(\d{1,10})$/.exec(name.slice(base.length + 1, -4)) : null;
       const pid = m ? Number(m[1]) : 0;
       if (!m || pid <= 0 || pid === io.pid || io.alive(pid)) continue;
-      try { io.fs.rmSync(path.join(dir, name), { force: true }); } catch { /* next start */ }
+      try { unlinkFile(io.fs, process.platform, path.join(dir, name)); } catch { /* next start */ }
     }
   } catch { /* no folder yet */ }
 }
@@ -1344,7 +1344,7 @@ export interface SaveIo {
   /** A short blocking pause (win32 retry). */
   pause(ms: number): void;
 }
-const realIo: SaveIo = { fs, platform: process.platform, pause: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } };
+const realIo: SaveIo = { fs, platform: process.platform, pause: pauseSync };
 
 /** Writes the file; true when it is on disk. A failure is reported, not thrown (the caller keeps the change and retries, FR-037). */
 export function saveSchedules(file: string, doc: SchedulesDoc, io: SaveIo = realIo): boolean {
@@ -1353,30 +1353,12 @@ export function saveSchedules(file: string, doc: SchedulesDoc, io: SaveIo = real
   // the process id is in the name: two instances never share a temp file (there is no single-instance lock)
   // a file that could not be set aside is still there: try the move again first, and never write over it
   if (pendingAside.has(file) && !setAside(file, Date.now(), { fs: { existsSync: io.fs.existsSync, renameSync: io.fs.renameSync } })) return false;
-  const tmp = `${file}.${process.pid}.tmp`;
   try {
-    const buf = Buffer.from(JSON.stringify(doc, (k, v: unknown) => (k === 'hold' || k === 'inPass' ? undefined : v), 2), 'utf8');
-    const fd = io.fs.openSync(tmp, 'w', 0o600);
-    try {
-      let off = 0;
-      while (off < buf.length) off += io.fs.writeSync(fd, buf, off, buf.length - off);
-      try { io.fs.fsyncSync(fd); } catch { /* best effort */ }
-    } finally {
-      io.fs.closeSync(fd);
-    }
-    try {
-      io.fs.renameSync(tmp, file);
-    } catch (e) {
-      // Windows: an antivirus or indexer may hold the file for a moment (as notesstore.ts)
-      const code = (e as { code?: string }).code ?? '';
-      if (io.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
-        io.pause(200);
-        io.fs.renameSync(tmp, file);
-      } else throw e;
-    }
+    const text = JSON.stringify(doc, (k, v: unknown) => (k === 'hold' || k === 'inPass' ? undefined : v), 2);
+    // the temp name keeps `<file>.<pid>.tmp`: `removeStaleTemps` reads it (spec 060 FR-482: the write itself is the shared helper)
+    atomicWriteSync(file, text, nodeAtomicIo(io.fs, io.platform, io.pause), { tmp: `${file}.${process.pid}.tmp` });
     return true;
   } catch {
-    try { io.fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
-    return false; // not saved
+    return false; // not saved (the helper removed its temp file)
   }
 }

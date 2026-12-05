@@ -303,6 +303,7 @@ export const COPILOT_CAPABILITIES: AdapterCapabilities = Object.freeze({
   caps: true,
   helpers: true,
   history: true,
+  listAtStart: true, // spec 059 FR-180: client.listSessions on the one shared runtime client every Copilot session uses (no session, no prompt, no credits)
   mcpStatus: true,
   mcpToggle: true,
   mcpStart: 'next-message', // spec 058 FR-010 (real 2026-10-21, runtime 1.0.22: the servers start with the first message, not at create or resume)

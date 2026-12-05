@@ -53,7 +53,11 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   gateRemoved: ['screens', 'window.DurbarMemory&&window.DurbarMemory.shown()&&X.bridge.memoryStatus?', 'window.DurbarMemory&&X.bridge.memoryStatus?'],
   simFlag: ['app', 'DurbarMemory.init({bridge,sim:!!SIM,', 'DurbarMemory.init({bridge,sim:true,'],
   noUnhideWired: ['app', 'unhide:t=>window.DurbarRedact.unhide(t),', ''],
-  retroSwitch: ['css', 'html[data-world="retro"] .swt:not(.on){border-color:var(--line-ctl)}', ''],
+  noteOpenLost: ['memory', 'if(wasOpen)d.open=true;', ''],
+  noteFocusLost: ['memory', 'if(hadFocus){const sm=d.querySelector?d.querySelector(\'summary\'):d.children&&d.children[0];if(sm&&typeof sm.focus===\'function\')sm.focus({preventScroll:true});}', ''],
+  noteFocusStolen: ['memory', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(doc0&&doc0.activeElement);'],
+  timerNotClearedBeforeSet: ['app', 'if(M.paintNotePreview(host,r)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(', 'if(M.paintNotePreview(host,r)){memNoteFor=my;memNoteTimer=setTimeout('],
+  retroSwitch: ['css', '.swt:not(.on){border-color:var(--line-ctl)}', ''],
 };
 const mutant = process.env.MEMORY_UI_MUTANT || '';
 const SRC = {} as Record<Which, string>;
@@ -302,7 +306,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
   ok(/const memSec=window\.DurbarMemory&&window\.DurbarMemory\.shown\(\)&&X\.bridge\.memoryStatus\?/.test(SRC.screens), 'screens.js: the section needs DurbarMemory.shown()');
   ok(/DurbarMemory\.init\(\{bridge,sim:!!SIM,/.test(SRC.app), 'app.js: sim is !!SIM');
   ok(/unhide:t=>window\.DurbarRedact\.unhide\(t\)/.test(SRC.app), 'app.js: the shared unhide is passed in');
-  ok(/html\[data-world="retro"\] \.swt:not\(\.on\)\{border-color:var\(--line-ctl\)\}/.test(SRC.css), 'screens.css: the Retro off switch has the 3:1 edge');
+  ok(/(^|\r?\n)\.swt:not\(\.on\)\{border-color:var\(--line-ctl\)\}/.test(SRC.css), 'screens.css: the Retro off switch has the 3:1 edge (one rule for every world since spec 070 T623)');
   // T619: the gate is "initialised", not "simulator": the real app shows the section too
   M.init({ bridge: {}, sim: false, esc: String }); ok(M.shown(), 'T619: shown without the simulator (the real app)');
   M.init({ bridge: {}, sim: true, esc: String }); ok(M.shown(), 'T619: shown with the simulator');
@@ -312,7 +316,30 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     ok(rr.els.memStatus && /^On/.test(rr.els.memStatus.textContent), 'T619: the section mounts and shows On with sim false');
   }
   // T619: the composer note's gate is the same `shown()`, with no simulator check of its own: asked for and painted in a window with sim false
-  ok(/function refreshMemNote\(a\)\{[^]*?!M\.shown\(\)\|\|!a\|\|!a\.live\|\|!bridge\.memoryNotePreview\)/.test(SRC.app) && !/function refreshMemNote\(a\)\{[^}]*SIM/.test(SRC.app), 'the composer note is gated by DurbarMemory.shown() alone (app.js refreshMemNote)');
+  ok(/function refreshMemNote\(a\)\{[^]*?!M\.shown\(\)\|\|!a\|\|!a\.live\|\|!bridge\.firstMessagePreview\)/.test(SRC.app) && !/function refreshMemNote\(a\)\{[^}]*SIM/.test(SRC.app), 'the composer note is gated by DurbarMemory.shown() alone (app.js refreshMemNote)');
+  // spec 114 T011 (F3): the shown preview is asked for again before main's 10 minutes run out; the timer is cleared by the next refresh and checks the agent and host
+  { const m = /const MEM_NOTE_REFRESH_MS=(\d+)\*60\*1000;/.exec(SRC.app);
+    ok(m && Number(m[1]) >= 1 && Number(m[1]) < 10, 'the composer asks for the preview again within 10 minutes (' + (m ? m[1] : '?') + ' min)');
+    const fn = SRC.app.slice(SRC.app.indexOf('function refreshMemNote(a){'), SRC.app.indexOf('async function sendMessage(text,forId,typed){'));
+    ok(fn.includes('if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}') && fn.includes('setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$(\'memNote\')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS)'), 'the refresh timer is cleared on every refresh and fires only for the same agent and host'); }
+  // spec 114 T011 (round 3, R3): the old timer is cleared right before the new one is set, so two overlapping refreshes leave one timer
+  ok(SRC.app.includes('if(M.paintNotePreview(host,r)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout('), 'the refresh timer is cleared again just before it is set (two overlapping refreshes leave one timer)');
+  // spec 114 T011 (round 3, R1): a repaint of the shown preview keeps the disclosure open and the focus inside it; it never takes focus from elsewhere
+  { class FEl { tag: string; children: FEl[] = []; dataset: Record<string, string> = {}; hidden = false; open = false; className = ''; text = ''; constructor(t: string, public ownerDocument: FDoc) { this.tag = t; }
+      get textContent(): string { return this.text; } set textContent(v: string) { this.text = v; this.children = []; }
+      appendChild(c: FEl): FEl { this.children.push(c); return c; }
+      querySelector(sel: string): FEl | null { for (const c of this.children) { if (c.tag === sel) return c; const f = c.querySelector(sel); if (f) return f; } return null; }
+      contains(n: unknown): boolean { return n === this || this.children.some((c) => c.contains(n)); }
+      focus(): void { this.ownerDocument.activeElement = this; } }
+    class FDoc { activeElement: unknown = null; createElement(t: string): FEl { return new FEl(t, this); } }
+    const doc = new FDoc(); const host = doc.createElement('div'); const outside = doc.createElement('input');
+    const T = '[Memory note 0123456789abcdef from Agent Durbar. x]\nMemory folder: /example.invalid/m\n[End of memory note 0123456789abcdef]';
+    eq(M.paintNotePreview(host, { id: 'one', text: T }), 'one', 'the preview is painted');
+    const d1 = host.children[0]; ok(d1.open === false, 'a new preview starts closed');
+    M.paintNotePreview(host, { id: 'two', text: T }); ok(host.children[0] !== d1 && host.children[0].open === false, 'a closed disclosure stays closed after a repaint');
+    host.children[0].open = true; M.paintNotePreview(host, { id: 'three', text: T }); ok(host.children[0].open === true && host.dataset.noteId === 'three', 'an open disclosure stays open after a repaint, with the new id');
+    doc.activeElement = outside; M.paintNotePreview(host, { id: 'four', text: T }); ok(doc.activeElement === outside, 'a repaint does not take focus from elsewhere');
+    const sm = host.children[0].children[0]; sm.focus(); M.paintNotePreview(host, { id: 'five', text: T }); ok(doc.activeElement === host.children[0].children[0] && doc.activeElement !== sm, 'focus inside the note moves to the new summary after a repaint'); }
   // a path with markup is text, never HTML
   r = await run({ on: false, path: '~/<img src=x onerror=y>', state: 'off', keepInGit: false }, null, null);
   ok(!r.html().includes('<img'), 'the path is set as text');

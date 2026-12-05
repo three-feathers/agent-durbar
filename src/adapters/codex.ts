@@ -75,6 +75,7 @@ export const CODEX_CAPABILITIES: AdapterCapabilities = Object.freeze({
   caps: false,
   helpers: true, // FR-149: subAgentActivity by agent thread (real, Codex 0.163)
   history: true, // FR-141: thread/list and thread/read
+  // no `listAtStart` (spec 059 FR-180): each thread/list starts a short-lived app-server, so restored Codex desks are not titled at startup
   mcpStatus: true, // FR-147: mcpServerStatus/list and startup notifications
   mcpToggle: true, // FR-147: from the next message (fresh child, same thread)
   mcpStart: 'session', // spec 058 FR-010

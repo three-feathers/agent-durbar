@@ -694,6 +694,45 @@ assert.ok(cl.parseFragment('- x <!-- hidden -->\n').errors.some((e) => /HTML com
   for (const [, u] of wf.matchAll(/uses: (?!\.\/)(\S+)/g)) assert.match(u, /^[\w.-]+\/[\w.-]+@[0-9a-f]{40}$/, `${u} pinned by commit sha`);
 }
 
+/**
+ * The exact line allowlist of a manual real-run workflow (spec 058 T160; spec 087 FR-502 reuses it). `label` prefixes every failure,
+ * `EXPECTED` is the line list (a string is exact, a RegExp is free text), `secrets` how many `secrets.` env entries are allowed (0 or 1),
+ * `hint` names where to update EXPECTED.
+ */
+function checkWorkflowLines(label, EXPECTED, text, { secrets, hint: where }) {
+  const fail = (m) => { throw new assert.AssertionError({ message: `${label}: ${m}` }); };
+  // CRLF to LF; drop comment lines, trailing ` # comment`, trailing spaces and blank lines, but keep each line's real number in the file.
+  // The body of the `path: |` block scalar is content for YAML (a `#` line or ` # x` there is part of the upload path): compared raw.
+  // Only printable ASCII, tab and LF may appear: JS `\s` matches NBSP and U+3000 but YAML starts a comment only after a space or tab,
+  // so a look-alike character could hide run content from this guard. Whitespace below is the YAML one: `[ \t]`, never `\s`.
+  const norm = text.replace(/\r\n?/g, '\n');
+  const bad = /[^\t\n\x20-\x7e]/.exec(norm);
+  if (bad) fail(`non-ASCII or control character U+${bad[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} on file line ${norm.slice(0, bad.index).split('\n').length}: only printable ASCII, tab and newline are allowed in this file`);
+  const lines = [];
+  let block = false;
+  norm.split('\n').forEach((raw, idx) => {
+    if (block && (raw === '' || /^ {11}/.test(raw))) { lines.push({ n: idx + 1, l: raw }); return; }
+    block = false;
+    if (/^[ \t]*#/.test(raw)) return;
+    const l = raw.replace(/[ \t]+#.*$/, '').replace(/[ \t]+$/, '');
+    if (l === '') return;
+    lines.push({ n: idx + 1, l });
+    if (l === '          path: |') block = true;
+  });
+  const hint = ` (if this change is intended, update EXPECTED in scripts/test-changelog.js, ${where})`;
+  // the secret boundary: `secrets.` once, on an env entry, never in a run body
+  const withSecret = lines.filter(({ l }) => /secrets\./i.test(l));
+  if (withSecret.length !== secrets || (secrets === 1 && !/^ +\w+: \$\{\{ secrets\.\w+ \}\}$/.test(withSecret[0].l))) fail(`secrets. must appear exactly ${secrets === 1 ? 'once, on an env: entry' : '0 times'}, got ${JSON.stringify(withSecret.map((x) => `line ${x.n}: ${x.l}`))}`);
+  lines.forEach(({ n, l }, i) => {
+    if (i >= EXPECTED.length) fail(`unexpected extra line ${n}: ${JSON.stringify(l)}${hint}`);
+    const e = EXPECTED[i];
+    // the free-text lines may hold text and the matrix label only
+    const probe = e instanceof RegExp ? l.replace(/\$\{\{ matrix\.os \}\}/g, 'X') : l;
+    if (e instanceof RegExp ? !e.test(probe) : l !== e) fail(`unexpected line ${n}: ${JSON.stringify(l)} (expected ${e instanceof RegExp ? `a line like ${e}` : JSON.stringify(e)})${hint}`);
+  });
+  if (lines.length < EXPECTED.length) fail(`missing line after file line ${lines.length ? lines[lines.length - 1].n : 0}: ${EXPECTED[lines.length]}${hint}`);
+}
+
 // --- spec 058 T160 (#509): the safety properties of .github/workflows/mcp-oauth-real.yml (a manual run with the real CI secret) ---
 // An exact structural allowlist: after dropping comments, blank lines and trailing spaces, EVERY line of the workflow must be the next
 // expected line below. Any other trigger, job, runner, matrix key, permission, input use or secret placement is an unexpected line.
@@ -722,39 +761,7 @@ assert.ok(cl.parseFragment('- x <!-- hidden -->\n').errors.some((e) => /HTML com
     '            ${{ runner.temp }}/mcp-oauth.json', '            ${{ runner.temp }}/mcp-oauth.md',
     '          retention-days: 30', '          if-no-files-found: ignore',
   ];
-  const checkOauthWorkflow = (text) => {
-    const fail = (m) => { throw new assert.AssertionError({ message: `mcp-oauth-real.yml: ${m}` }); };
-    // CRLF to LF; drop comment lines, trailing ` # comment`, trailing spaces and blank lines, but keep each line's real number in the file.
-    // The body of the `path: |` block scalar is content for YAML (a `#` line or ` # x` there is part of the upload path): compared raw.
-    // Only printable ASCII, tab and LF may appear: JS `\s` matches NBSP and U+3000 but YAML starts a comment only after a space or tab,
-    // so a look-alike character could hide run content from this guard. Whitespace below is the YAML one: `[ \t]`, never `\s`.
-    const norm = text.replace(/\r\n?/g, '\n');
-    const bad = /[^\t\n\x20-\x7e]/.exec(norm);
-    if (bad) fail(`non-ASCII or control character U+${bad[0].codePointAt(0).toString(16).toUpperCase().padStart(4, '0')} on file line ${norm.slice(0, bad.index).split('\n').length}: only printable ASCII, tab and newline are allowed in this file`);
-    const lines = [];
-    let block = false;
-    norm.split('\n').forEach((raw, idx) => {
-      if (block && (raw === '' || /^ {11}/.test(raw))) { lines.push({ n: idx + 1, l: raw }); return; }
-      block = false;
-      if (/^[ \t]*#/.test(raw)) return;
-      const l = raw.replace(/[ \t]+#.*$/, '').replace(/[ \t]+$/, '');
-      if (l === '') return;
-      lines.push({ n: idx + 1, l });
-      if (l === '          path: |') block = true;
-    });
-    const hint = ' (if this change is intended, update EXPECTED in scripts/test-changelog.js, spec 058 T160)';
-    // the secret boundary: `secrets.` once, on an env entry, never in a run body
-    const withSecret = lines.filter(({ l }) => /secrets\./i.test(l));
-    if (withSecret.length !== 1 || !/^ +\w+: \$\{\{ secrets\.\w+ \}\}$/.test(withSecret[0].l)) fail(`secrets. must appear exactly once, on an env: entry, got ${JSON.stringify(withSecret.map((x) => `line ${x.n}: ${x.l}`))}`);
-    lines.forEach(({ n, l }, i) => {
-      if (i >= EXPECTED.length) fail(`unexpected extra line ${n}: ${JSON.stringify(l)}${hint}`);
-      const e = EXPECTED[i];
-      // the free-text lines may hold text and the matrix label only
-      const probe = e instanceof RegExp ? l.replace(/\$\{\{ matrix\.os \}\}/g, 'X') : l;
-      if (e instanceof RegExp ? !e.test(probe) : l !== e) fail(`unexpected line ${n}: ${JSON.stringify(l)} (expected ${e instanceof RegExp ? `a line like ${e}` : JSON.stringify(e)})${hint}`);
-    });
-    if (lines.length < EXPECTED.length) fail(`missing line after file line ${lines.length ? lines[lines.length - 1].n : 0}: ${EXPECTED[lines.length]}${hint}`);
-  };
+  const checkOauthWorkflow = (text) => checkWorkflowLines('mcp-oauth-real.yml', EXPECTED, text, { secrets: 1, hint: 'spec 058 T160' });
   // read once with LF endings: the mutants below match on "\n"; the check itself also takes CRLF (a Windows checkout)
   const file = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', 'mcp-oauth-real.yml'), 'utf8').replace(/\r\n?/g, '\n');
   checkOauthWorkflow(file);
@@ -816,6 +823,54 @@ assert.ok(cl.parseFragment('- x <!-- hidden -->\n').errors.some((e) => /HTML com
   }
 }
 
+// --- spec 087 FR-502, T671 (#834): the safety properties of .github/workflows/sandbox-probe-windows-dry-run.yml (owner OK 2026-12-01:
+// ONE free dry run on a Windows runner). The same exact line allowlist (checkWorkflowLines), with NO secret, plus: no `--spend` on any
+// line that is not a comment. One mutant per property: manual only, contents: read, each token variable empty, no --spend,
+// persist-credentials false, the action pins.
+{
+  const FIXED = (ind, dash) => new RegExp(`^ {${ind}}${dash}name: (?:'[A-Za-z0-9][A-Za-z0-9 .,()/+_-]*'|[A-Za-z0-9][A-Za-z0-9 .,()/+_-]*)$`);
+  const SHA = (a) => new RegExp(`^ {6}- uses: actions/${a}@[0-9a-f]{40}$`);
+  const EXPECTED = [
+    FIXED(0, ''), 'on:', '  workflow_dispatch:',
+    'permissions:', '  contents: read', 'concurrency:', '  group: sandbox-probe-windows-dry-run', '  cancel-in-progress: false',
+    'jobs:', '  dry-run:', '    runs-on: windows-latest', '    timeout-minutes: 15', '    steps:',
+    SHA('checkout'), '        with:', '          persist-credentials: false',
+    SHA('setup-node'), '        with:', '          node-version: 22', '          cache: npm',
+    '      - run: npm ci --ignore-scripts', '      - run: npx tsc -p tsconfig.scripts.json',
+    FIXED(6, '- '), '        shell: bash', '        env:', "          GH_TOKEN: ''", "          GITHUB_TOKEN: ''", "          COPILOT_GITHUB_TOKEN: ''",
+    '        run: node dist-scripts/scripts/sandbox-floor-real.js copilot "$RUNNER_TEMP/sandbox-probe.json" switch',
+    FIXED(6, '- '), '        if: always()', '        shell: bash',
+    '        run: if [ -f "$RUNNER_TEMP/sandbox-probe.json" ]; then cat "$RUNNER_TEMP/sandbox-probe.json"; else echo "no result file"; fi',
+  ];
+  const LABEL = 'sandbox-probe-windows-dry-run.yml';
+  const checkProbeWorkflow = (text) => {
+    const spend = text.replace(/\r\n?/g, '\n').split('\n').findIndex((l) => !/^[ \t]*#/.test(l) && /--spend/.test(l.replace(/[ \t]+#.*$/, '')));
+    if (spend >= 0) throw new assert.AssertionError({ message: `${LABEL}: --spend on file line ${spend + 1}: the Windows run is the dry run only (FR-502)` });
+    checkWorkflowLines(LABEL, EXPECTED, text, { secrets: 0, hint: 'spec 087 FR-502' });
+  };
+  const file = fs.readFileSync(path.join(__dirname, '..', '.github', 'workflows', LABEL), 'utf8').replace(/\r\n?/g, '\n');
+  checkProbeWorkflow(file);
+  checkProbeWorkflow(file.replace(/\n/g, '\r\n'));
+  checkProbeWorkflow(file.replace('timeout-minutes: 15', 'timeout-minutes: 15 # no --spend here, a comment'));
+  const sub = (a, b) => { assert.strictEqual(file.split(a).length - 1, 1, `mutant anchor once: ${a}`); return file.replace(a, () => b); };
+  const mutants = {
+    'a push trigger': [sub('  workflow_dispatch:\n', '  workflow_dispatch:\n  push:\n'), /unexpected line \d+: "  push:"/],
+    'a pull_request trigger': [sub('on:\n', 'on:\n  pull_request:\n'), /unexpected line \d+: "  pull_request:"/],
+    'a dispatch input': [sub('  workflow_dispatch:\n', '  workflow_dispatch:\n    inputs:\n'), /unexpected line \d+: "    inputs:"/],
+    'contents: write': [sub('contents: read', 'contents: write'), /"  contents: write"/],
+    'GH_TOKEN from a secret': [sub("GH_TOKEN: ''", 'GH_TOKEN: ${{ secrets.X }}'), /secrets\. must appear exactly 0 times/],
+    'GITHUB_TOKEN set': [sub("          GITHUB_TOKEN: ''", '          GITHUB_TOKEN: ${{ github.token }}'), /"          GITHUB_TOKEN: \$\{\{ github\.token \}\}"/],
+    'COPILOT_GITHUB_TOKEN dropped': [sub("          COPILOT_GITHUB_TOKEN: ''\n", ''), /"        run: node dist-scripts\/scripts\/sandbox-floor-real\.js/],
+    '--spend on the run line': [sub('sandbox-probe.json" switch\n', 'sandbox-probe.json" switch --spend\n'), /--spend on file line \d+: the Windows run is the dry run only/],
+    'persist-credentials true': [sub('persist-credentials: false', 'persist-credentials: true'), /"          persist-credentials: true"/],
+    'checkout by tag': [file.replace(/actions\/checkout@[0-9a-f]{40}/, 'actions/checkout@v7'), /"      - uses: actions\/checkout@v7"/],
+  };
+  for (const [name, [text, reason]] of Object.entries(mutants)) {
+    assert.notStrictEqual(text, file, `mutation "${name}" changed the file`);
+    assert.throws(() => checkProbeWorkflow(text), (e) => e instanceof assert.AssertionError && e.message.startsWith(`${LABEL}: `) && reason.test(e.message), `the check must fail for "${name}" with ${reason}`);
+  }
+}
+
 // spec 008 FR-272 (#1834): a fragment fails in its own PR when it would fail the site's rules at the fold (build-site.js, the same functions)
 {
   const site = require('./build-site.js');
@@ -835,6 +890,41 @@ assert.ok(cl.parseFragment('- x <!-- hidden -->\n').errors.some((e) => /HTML com
   assert.deepStrictEqual(site.bulletSiteProblems('- **Lead** (spec 001 T167): text.', ['Cheeky loft']), [], 'bulletSiteProblems: a (spec NNN) group is stripped');
   // the real fragments and unreleased list pass or fail the same way as the build: nothing here is copied from build-site.js
   assert.strictEqual(typeof site.landingBullet, 'function');
+}
+
+// spec 008 FR-486 (issue #2127): a fragment marked "Security: yes" leads the CHANGELOG section and the release notes; the rest keeps file-name order
+{
+  const sc = { scenes: ['crews'] };
+  const f = cl.parseFragment('- **Fix** (spec 120): masked.\n  Security: yes\n  Highlight: **Fix**.\n', sc);
+  assert.deepStrictEqual(f.errors, []);
+  assert.strictEqual(f.fields.security, true);
+  assert.ok(!f.bullets.join('\n').includes('Security:'), 'the marker is not part of the bullet');
+  assert.ok(cl.parseFragment('- A\n  Security: no\n', sc).errors.some((e) => /"Security:" takes the value "yes"/.test(e)), 'only "yes" marks a fragment');
+  assert.ok(cl.parseFragment('- A\n  Security: yes\n  Security: yes\n', sc).errors.some((e) => /a second "Security:"/.test(e)), 'one marker per fragment');
+  const files = { 'a-first.md': '- A first.\n', 'b-second.md': '- B second.\n', 'c-sec.md': '- C security one.\n  Security: yes\n', 'd-third.md': '- D third.\n', 'z-last-sec.md': '- Z security last by name.\n  Security: yes\n' };
+  const d = repo('', files);
+  const bullets = (text) => text.split('\n').filter((l) => /^- /.test(l)).map((l) => l.slice(2));
+  const want = ['C security one.', 'Z security last by name.', 'A first.', 'B second.', 'D third.'];
+  assert.deepStrictEqual(bullets(cl.build(d, { release: 'v0.1.1 (2026-11-29)', dryRun: true }).section), want, 'FAIL security-order: the fold lists Security: yes first, then file-name order');
+  assert.deepStrictEqual(bullets(cl.notes(d, { release: 'v0.1.1 (2026-11-29)' }).section), want, 'FAIL security-order: the release notes list the same order as the fold');
+  assert.strictEqual(cl.build(d, { release: 'v0.1.1 (2026-11-29)', dryRun: true }).section, cl.notes(d, { release: 'v0.1.1 (2026-11-29)' }).section, 'the CHANGELOG section and the notes are identical');
+  // old fragments (no marker): the order is untouched
+  const plain = repo('', { 'a.md': '- One.\n', 'b.md': '- Two.\n', 'c.md': '- Three.\n  Highlight: **Three**.\n' });
+  assert.deepStrictEqual(bullets(cl.notes(plain, { release: 'v0.1.1 (2026-11-29)' }).section), ['One.', 'Two.', 'Three.'], 'no marker: file-name order as before');
+  assert.deepStrictEqual(cl.securityFirst([{ file: 'b', fields: {} }, { file: 'a', fields: {} }]).map((x) => x.file), ['b', 'a'], 'unmarked fragments keep the order given');
+  // the text mutant: the sort dropped (rules 20 and 21: CRLF-safe match, loud when it does not apply, require.cache cleared per load)
+  const src = fs.readFileSync(path.join(__dirname, 'changelog.js'), 'utf8');
+  const from = /return \[\.\.\.security, \.\.\.frs\.filter\(\(f\) => !\(f\.fields && f\.fields\.security\)\)\];/;
+  const mutated = src.replace(from, 'return [...frs];');
+  assert.notStrictEqual(mutated, src, 'mutation did not apply: security-first sort dropped');
+  const mdir = mkTmp('changelog-mutant-');
+  const mpath = path.join(mdir, 'changelog.js');
+  fs.writeFileSync(mpath, mutated);
+  delete require.cache[require.resolve(mpath)];
+  const mut = require(mpath);
+  assert.notDeepStrictEqual(bullets(mut.notes(d, { release: 'v0.1.1 (2026-11-29)', siteRules: false }).section), want, 'mutant survived');
+  assert.throws(() => assert.deepStrictEqual(bullets(mut.build(d, { release: 'v0.1.1 (2026-11-29)', dryRun: true, siteRules: false }).section), want, 'FAIL security-order: the fold lists Security: yes first, then file-name order'), /FAIL security-order/, 'the mutant dies at the security-order assert');
+  delete require.cache[require.resolve(mpath)];
 }
 
 console.log('test-changelog: ok');

@@ -9,7 +9,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { ClaudeAdapter, PRE_TOOL_USE_HOOK, cliTransportFactory } from '../src/adapters/claude';
 import type { TransportInput } from '../src/adapters/claude';
-import { createSdkTransport, loadSdk, sdkOptionsOf, SDK_PACKAGE } from '../src/adapters/claudeSdk';
+import { createSdkTransport, loadSdk, sdkLaunchOptions, sdkOptionsOf, SDK_PACKAGE } from '../src/adapters/claudeSdk';
 import type { SdkModule, SdkQuery } from '../src/adapters/claudeSdk';
 import { claudeTransportFor, offeredDescriptors } from '../src/adapters/experimental';
 import type { AgentEvent } from '../src/adapters/types';
@@ -90,7 +90,7 @@ async function main(): Promise<void> {
   // options: the same rules as the CLI flags (explicit mode, no settings, strict MCP, the user's claude, partial messages)
   {
     const base: TransportInput = { file: '/usr/bin/claude', cwd: WS, env: { A: '1' }, handlers: { message: () => undefined, control: async () => ({ response: {} }), exit: () => undefined }, launch: { mode: 'read-only', sessionId: 'sid-1', resume: false, appendSystemPrompt: 'MD', mcpConfig: '{"mcpServers":{"fs":{"type":"stdio","command":"x","args":[]}}}', model: 'auto' } };
-    const o = sdkOptionsOf(base, 'CAN', 'HOOK');
+    const o = sdkOptionsOf(base, 'CAN', 'HOOK', { 'instructions.md': '/p/instructions.md', 'mcp-config.json': '/p/mcp-config.json' });
     assert.strictEqual(o.pathToClaudeCodeExecutable, '/usr/bin/claude');
     assert.strictEqual(o.permissionMode, 'dontAsk');
     assert.deepStrictEqual(o.settingSources, []);
@@ -98,15 +98,22 @@ async function main(): Promise<void> {
     assert.strictEqual(o.includePartialMessages, true);
     assert.strictEqual(o.canUseTool, 'CAN');
     assert.deepStrictEqual(o.hooks, { PreToolUse: [{ matcher: '*', hooks: ['HOOK'] }] });
-    assert.deepStrictEqual(o.mcpServers, { fs: { type: 'stdio', command: 'x', args: [] } });
-    assert.deepStrictEqual(o.systemPrompt, { type: 'preset', preset: 'claude_code', append: 'MD' });
+    assert.ok(!('mcpServers' in o), 'FR-491: the MCP config goes as a file, not as mcpServers');
+    assert.deepStrictEqual(o.extraArgs, { 'mcp-config': '/p/mcp-config.json', 'append-system-prompt-file': '/p/instructions.md' }, 'FR-491: extraArgs name only the files');
+    assert.deepStrictEqual(o.systemPrompt, { type: 'preset', preset: 'claude_code' }, 'FR-491: the Claude Code prompt, with no append text');
+    for (const [k, name] of [['appendSystemPrompt', 'instructions.md'], ['settingsJson', 'settings.json'], ['mcpConfig', 'mcp-config.json']] as const) {
+      const only = { mode: 'ask' as const, sessionId: 's', resume: false, [k]: 'X' };
+      assert.throws(() => sdkOptionsOf({ ...base, launch: only }, 0, 0), new RegExp(`no private file for ${name.replace('.', '\\.')}`), `FR-491: ${k} without its file fails closed`);
+    }
     assert.strictEqual(o.sessionId, 'sid-1');
     assert.strictEqual(o.resume, undefined);
     assert.strictEqual(o.model, undefined, 'a Copilot model id is not passed');
     assert.ok(!('allowDangerouslySkipPermissions' in o));
     assert.ok(!('forwardSubagentText' in o), 'spec 015 FR-016: off unless the launch asks');
-    assert.strictEqual(sdkOptionsOf({ ...base, launch: { ...base.launch, forwardSubagentText: true } }, 0, 0).forwardSubagentText, true);
-    const all = sdkOptionsOf({ ...base, launch: { ...base.launch, mode: 'allow', resume: true, model: 'claude-haiku-5-5' } }, 0, 0);
+    const bare = { ...base.launch, appendSystemPrompt: undefined, mcpConfig: undefined };
+    assert.ok(!('extraArgs' in sdkOptionsOf({ ...base, launch: bare }, 0, 0)) && !('systemPrompt' in sdkOptionsOf({ ...base, launch: bare }, 0, 0)), 'nothing to pass: no extraArgs, no systemPrompt');
+    assert.strictEqual(sdkOptionsOf({ ...base, launch: { ...bare, forwardSubagentText: true } }, 0, 0).forwardSubagentText, true);
+    const all = sdkOptionsOf({ ...base, launch: { ...bare, mode: 'allow', resume: true, model: 'claude-haiku-5-5' } }, 0, 0);
     assert.strictEqual(all.permissionMode, 'bypassPermissions');
     assert.strictEqual(all.allowDangerouslySkipPermissions, true);
     assert.strictEqual(all.resume, 'sid-1');
@@ -171,6 +178,80 @@ async function main(): Promise<void> {
     await ad.stop(sid);
   }
 
+  // spec 012 FR-491 (issue #1926): the folder's CLAUDE.md text, the settings JSON and the MCP config reach the SDK only as private file paths
+  {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-fr491-'));
+    const left = (): string[] => fs.readdirSync(root).filter((n) => n.startsWith('durbar-mcp-'));
+    const MD = 'Project rules. SENTINEL-MD-4c19e7 token=ghp_FR491_not_real';
+    const SETTINGS = '{"hooks":{},"env":{"X":"SENTINEL-SETTINGS-8d02b6"}}';
+    const MCP = '{"mcpServers":{"x":{"type":"stdio","command":"x","args":[],"env":{"TOKEN":"SENTINEL-MCP-e573a1"}}}}';
+    const SENTINELS = ['SENTINEL-MD-4c19e7', 'ghp_FR491_not_real', 'SENTINEL-SETTINGS-8d02b6', 'SENTINEL-MCP-e573a1'];
+    const input = (exit: () => void = () => undefined): TransportInput => ({ file: '/usr/bin/claude', cwd: WS, env: {}, handlers: { message: () => undefined, control: async () => ({ response: {} }), exit }, launch: { mode: 'ask', sessionId: 'sid-491', resume: false, appendSystemPrompt: MD, settingsJson: SETTINGS, mcpConfig: MCP } });
+    /** Every string in the options the SDK gets (functions skipped: they are Durbar's callbacks, not values the SDK can pass on). */
+    const strings = (v: unknown, out: string[] = []): string[] => {
+      if (typeof v === 'string') out.push(v);
+      else if (Array.isArray(v)) v.forEach((x) => strings(x, out));
+      else if (v && typeof v === 'object') Object.entries(v).forEach(([k, x]) => (out.push(k), strings(x, out)));
+      return out;
+    };
+    const noContent = (opts: Record<string, unknown>, label: string): void => {
+      const all = strings(opts);
+      for (const s of SENTINELS) assert.ok(!all.some((x) => x.includes(s)), `FR-491: ${label}: no SDK option holds ${s}`);
+    };
+    // sdkLaunchOptions: only paths, in one 0700 folder, each file 0600 holding exactly its content; cleanup removes it
+    {
+      const { options, cleanup } = sdkLaunchOptions(input(), 0, 0, root);
+      noContent(options, 'sdkLaunchOptions');
+      assert.strictEqual(left().length, 1, 'FR-491: one private folder');
+      const dir = path.join(root, left()[0]);
+      const extra = options.extraArgs as Record<string, string>;
+      for (const [flag, name, content] of [['append-system-prompt-file', 'instructions.md', MD], ['settings', 'settings.json', SETTINGS], ['mcp-config', 'mcp-config.json', MCP]] as Array<[string, string, string]>) {
+        assert.strictEqual(extra[flag], path.join(dir, name), `FR-491: extraArgs ${flag} is the private file's path`);
+        assert.strictEqual(fs.readFileSync(extra[flag], 'utf8'), content, `FR-491: ${name} holds its content`);
+        if (process.platform !== 'win32') assert.strictEqual(fs.statSync(extra[flag]).mode & 0o777, 0o600, `FR-491: ${name} is 0600`);
+      }
+      assert.deepStrictEqual(Object.keys(extra).sort(), ['append-system-prompt-file', 'mcp-config', 'settings'], 'FR-491: no other extraArgs');
+      if (process.platform !== 'win32') assert.strictEqual(fs.statSync(dir).mode & 0o777, 0o700, 'FR-491: the folder is 0700');
+      assert.ok(!('mcpServers' in options), 'FR-491: no mcpServers (the SDK writes them on the argv)');
+      assert.deepStrictEqual(options.systemPrompt, { type: 'preset', preset: 'claude_code' }, 'FR-491: no systemPrompt.append');
+      cleanup();
+      assert.deepStrictEqual(left(), [], 'FR-491: cleanup removes the folder');
+    }
+    // nothing to pass: no folder
+    {
+      const { options, cleanup } = sdkLaunchOptions({ ...input(), launch: { mode: 'ask', sessionId: 's', resume: false } }, 0, 0, root);
+      assert.ok(!('extraArgs' in options));
+      assert.deepStrictEqual(left(), [], 'FR-491: no content, no folder');
+      cleanup();
+    }
+    // through the transport: the fake SDK gets no content; the folder lives while the stream runs and goes when it is closed
+    {
+      const { sdk, rec } = fakeSdk(() => undefined);
+      let exited = 0;
+      const t = createSdkTransport(sdk, input(() => exited++), root);
+      noContent(rec.options[0], 'query() options');
+      assert.strictEqual(left().length, 1, 'FR-491: the folder is there while the SDK runs');
+      await t.close();
+      await until('FR-491: exit after close', () => exited > 0);
+      assert.deepStrictEqual(left(), [], 'FR-491: closed: nothing left');
+    }
+    // the stream fails: nothing left
+    {
+      const failing: SdkModule = { query: () => ({ async *[Symbol.asyncIterator]() { throw new Error('auth failed'); }, interrupt: async () => undefined, close: () => undefined }) };
+      let exited = 0;
+      createSdkTransport(failing, input(() => exited++), root);
+      await until('FR-491: exit after a stream error', () => exited > 0);
+      assert.deepStrictEqual(left(), [], 'FR-491: stream error: nothing left');
+    }
+    // query() throws: nothing left
+    {
+      const throwing: SdkModule = { query: () => { throw new Error('bad options'); } };
+      assert.throws(() => createSdkTransport(throwing, input(), root), /bad options/);
+      assert.deepStrictEqual(left(), [], 'FR-491: query() threw: nothing left');
+    }
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+
   // selection and registration (FR-114, FR-135: always registered, no hook)
   {
     assert.deepStrictEqual(offeredDescriptors({ DURBAR_CLAUDE: '0' }).map((d) => d.id), ['claude', 'codex'], 'the old hook no longer hides it; Codex is offered too (FR-145)');
@@ -181,6 +262,8 @@ async function main(): Promise<void> {
     let loads = 0;
     const f = claudeTransportFor({ DURBAR_CLAUDE_TRANSPORT: 'sdk' }, async () => (loads++, undefined));
     const input: TransportInput = { file: '/nonexistent/claude', cwd: WS, env: {}, launch: { mode: 'read-only', sessionId: 's', resume: false }, handlers: { message: () => undefined, control: async () => ({ response: {} }), exit: () => undefined } };
+    assert.strictEqual(await f.kindFor?.(), 'cli', 'FR-491: no SDK package: the factory says it builds the CLI');
+    assert.strictEqual(cliTransportFactory.kindFor, undefined, 'FR-491: the CLI factory needs no kindFor (a launch without one is a CLI launch)');
     const t1 = await f(input);
     assert.strictEqual(t1.kind, 'cli', 'no SDK package: the CLI');
     await t1.close();
@@ -189,6 +272,7 @@ async function main(): Promise<void> {
     assert.strictEqual(loads, 1, 'the SDK is looked for once');
     const { sdk } = fakeSdk(() => undefined);
     const g = claudeTransportFor({ DURBAR_CLAUDE_TRANSPORT: 'sdk' }, async () => sdk);
+    assert.strictEqual(await g.kindFor?.(), 'sdk', 'FR-491: SDK package loaded: the factory says it builds the SDK transport');
     const t3 = await g(input);
     assert.strictEqual(t3.kind, 'sdk');
     await t3.close();

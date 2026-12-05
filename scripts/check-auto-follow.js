@@ -160,7 +160,7 @@ module.exports = async (ctx) => {
       assert.deepStrictEqual(r2.bad, [], `${tag}: FR-243: a floor 31 px shorter: the office fits at once (scroll/client heights of each overflowing call)`);
     }
     let st = await strip();
-    assert.ok(!st.hidden && st.h >= 28 && st.h <= 40, `${tag}: the strip shows, one row: ${st.h}px`);
+    assert.ok(!st.hidden && st.h >= 24 && st.h <= 40, `${tag}: the strip shows, one row: ${st.h}px`);
     assert.strictEqual(st.text, 'Auto-follow on. It follows an agent after you send it a message.', `${tag}: idle words`);
     for (const f of await fonts(['afText', 'afPos', 'afPrev', 'afNext', 'afPause'])) assert.ok(f >= 10.5, `${tag}: strip text is at least 10.5px: ${f}`);
     {

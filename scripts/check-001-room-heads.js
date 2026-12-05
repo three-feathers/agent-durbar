@@ -9,6 +9,7 @@
  *     title     no `data-tip`, the old native title on the name only          -> "no native title on the name (one tooltip, not two)"
  *     onepiece  the name is one piece again (cut at the end)                  -> "a cut name keeps its tail whole"
  *     nofocus   the keyboard focus never reaches the tooltip                  -> "keyboard focus on a head's control shows its tooltip"
+ *     nohover   the page never sees a pointerover (the tooltip waits for one)    -> "hovering the name of <folder> shows its tooltip", with the two [heads-wait] lines
  *     raw       the tooltip's path is the raw one, not `~`                    -> "the path is masked, home as ~"
  *     sign      the Real office sign loses its `data-tip` (native title again) -> "the sign of <folder> says its folder, masked"
  *     escape    a tooltip the pointer is on takes the Escape again (a patched copy of the built app) -> "Escape hides a tooltip the pointer is on, and the key goes on"
@@ -90,6 +91,18 @@ module.exports = async (ctx) => {
     }
     assert.fail(`the pointer never reached ${what}`);
   };
+  /* issue 2048: a first-try failure on a Windows shard, seen only as `hovering the name of X shows its tooltip`; the log does not say why. Every hover step is watched (trusted blur, resize, scroll, pointer events the page saw) and on a timeout the page's state is printed, in short lines (the suite keeps 240 characters of a line); the assert is the same. */
+  const watch = () => js(`(()=>{window.__hv={ev:[],over:0,move:0};if(!window.__hvOn){window.__hvOn=1;['blur','resize','scroll'].forEach((t)=>window.addEventListener(t,(e)=>{if(e.isTrusted&&(t!=='blur'||e.target===window))window.__hv.ev.push(t);},true));document.addEventListener('pointerover',(e)=>{if(e.isTrusted)window.__hv.over++;},true);document.addEventListener('pointermove',(e)=>{if(e.isTrusted)window.__hv.move++;},true);}})()`);
+  const DIAG = (pt, sel) => `(()=>{const t=document.getElementById('appTip'),e=document.elementFromPoint(${jsLiteral(pt.x)},${jsLiteral(pt.y)}),r=document.querySelector(${jsLiteral(sel)}),h=window.__hv||{};return {tip:t?{hidden:t.hidden,rects:t.getClientRects().length,text:t.textContent.slice(0,30)}:null,hasFocus:document.hasFocus(),under:e?String(e.className).slice(0,30):null,inHead:!!(e&&e.closest(${jsLiteral(sel)})),hover:!!(r&&r.matches(':hover')),os:(h.ev||[]).join(','),over:h.over,move:h.move}})()`;
+  const hoverShown = async (sel, pt, what, label) => {
+    await watch();
+    await hoverAt(sel, pt, what);
+    if (await until(shown, 2000)) return;
+    const d = await js(DIAG(pt, sel));
+    console.log(`[heads-wait] ${label}: the tooltip did not show in 2000 ms; at ${JSON.stringify(pt)}; window focus ${d.hasFocus}; OS events since the hover began: ${d.os || 'none'}`);
+    console.log(`[heads-wait] the tooltip ${JSON.stringify(d.tip)}; under the pointer ${JSON.stringify(d.under)}, in the head ${d.inHead}, :hover ${d.hover}; the page saw ${d.over} pointerover and ${d.move} pointermove`);
+    assert.fail(label);
+  };
   /* the tip is for this folder: first line its name, second its path with ~ and no home prefix */
   const checkTip = (txt, name, what) => {
     const lines = txt.split('\n');
@@ -106,6 +119,7 @@ module.exports = async (ctx) => {
     if (MUTANT === 'title') await js(`(()=>{for(const hd of document.querySelectorAll('#stage .room-head')){const n=hd.querySelector('.room-name');n.title=n.textContent+'\\n'+hd.dataset.tip.split('\\n')[1];hd.removeAttribute('data-tip');}})()`);
     if (MUTANT === 'onepiece') await js(`(()=>{for(const n of document.querySelectorAll('#stage .room-name'))n.textContent=n.textContent;})()`);
     if (MUTANT === 'nofocus') await js(`window.addEventListener('focusin',e=>e.stopImmediatePropagation(),true)`);
+    if (MUTANT === 'nohover') await js(`for(const t of ['pointerover','mouseover','pointermove','mousemove','pointerenter'])window.addEventListener(t,e=>e.stopImmediatePropagation(),true)`);
     if (MUTANT === 'raw') await js(`(()=>{for(const hd of document.querySelectorAll('#stage .room-head'))hd.dataset.tip=hd.dataset.tip.replace(/\\n~/,'\\n/Users/paco');})()`);
 
     /* ---- the cut names ---- */
@@ -139,18 +153,15 @@ module.exports = async (ctx) => {
       out.push({id,name:n.textContent,room:'.room[data-room='+JSON.stringify(id)+'] .room-head',nameAt:{x:Math.round(nb.left+nb.width/2),y:Math.round(nb.top+nb.height/2)},gap:{x:Math.round((rest+b.right)/2),y:Math.round(b.top+b.height/2)},gapWide:b.right-rest,
         more:(()=>{const m=hd.querySelector('.room-more');if(!m)return null;const r=m.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)};})()});}return out})()`);
     for (const p of points) {
-      await hoverAt(p.room, p.nameAt, `the name of ${p.name}`);
-      await ok(shown, `${tag}: hovering the name of ${p.name} shows its tooltip`, 2000);
+      await hoverShown(p.room, p.nameAt, `the name of ${p.name}`, `${tag}: hovering the name of ${p.name} shows its tooltip`);
       checkTip(await tipText(), p.name, `${tag}: ${p.name} (name)`);
     }
     const pic = points.find((p) => p.name === 'iot-platform-form-2');
-    await hoverAt(pic.room, pic.nameAt, `the name of ${pic.name} (the picture)`);
-    await ok(shown, `${tag}: the tooltip of the cut head ${pic.name} shows (the picture)`, 2000);
+    await hoverShown(pic.room, pic.nameAt, `the name of ${pic.name} (the picture)`, `${tag}: the tooltip of the cut head ${pic.name} shows (the picture)`);
     await H.shot(`${process.env.OUT || require('os').tmpdir()}/1905-heads-tip-${tag}.png`, { prep: 'none', delay: 300 });
     const wide = points.find((p) => p.gapWide >= 4);
     assert.ok(wide, `${tag}: a head has an empty part to hover`);
-    await hoverAt(wide.room, wide.gap, `the empty part of ${wide.name}`);
-    await ok(shown, `${tag}: hovering the empty part of a head shows its tooltip`, 2000);
+    await hoverShown(wide.room, wide.gap, `the empty part of ${wide.name}`, `${tag}: hovering the empty part of a head shows its tooltip`);
     checkTip(await tipText(), wide.name, `${tag}: ${wide.name} (empty part)`);
     await js(`window.__esc=0;if(!window.__escOn){window.__escOn=1;document.addEventListener('keydown',e=>{if(e.key==='Escape')window.__esc++;});}`);
     await H.key('Escape', [], { pause: 60 });
