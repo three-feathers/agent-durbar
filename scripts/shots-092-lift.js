@@ -102,11 +102,11 @@ module.exports = async (ctx) => {
     assert.ok(!st.room && !st.floor, `${tag}: no aria-describedby on the room or the floor: ${JSON.stringify(st)}`);
     /* issue 2167: on a Windows shard three drivers share one desktop and a neighbour's window takes the OS focus, so the Tab to the head fires no focusin and its tip does not show. The window is blurred on purpose here (LIFT_BLUR=0 turns that off), the page is asserted to report no focus (the setup is valid; on Windows only, where a window keeps the focus on blur(), H.forceBlur prints a skip line instead and the step goes on), and the driver asks for the real focus by state (needFocus), not the emulation (it would keep the page "focused"). The blur and focus the driver made itself are dropped from the recorder, so a later failure names only a loss it did not cause. LIFT_MUTANT=nofocus skips the ask: it must die at the tip assert. */
     if (BLUR_TIP) await H.forceBlur('shots-092-lift', tag, 'room-head tip step'); /* H.forceBlur: ends any emulation, blurs, waits for no focus; fails named on Linux and macOS, prints a skip line on Windows (it keeps the focus on blur()) and the step goes on */
+    if (process.env.LIFT_MUTANT !== 'nofocus') { await H.needFocus(tag + ': before the room-head tip step'); await js('window.__dragFocusLog.length=0'); }
     const READ = `(()=>{const t=document.getElementById('appTip'),d=document.activeElement,h=d.closest('.room-head');return {tip:t&&!t.hidden?t.textContent:'',want:h?h.dataset.tip:'',hasFocus:document.hasFocus(),ae:d.tagName+'.'+d.className,tipHidden:t?t.hidden:null,events:window.__dragFocusLog||[]};})()`;
     /* issue 2167 (T707): a neighbour window can take the OS focus again AFTER the ask above, during the Tab and the settle (seen on the Windows shards: "blur at 1504 ms", 15 first-try failures in 48 Windows jobs after T608). A tip step that saw a window blur it did not make asks for the real focus again and repeats the Tab, at most 3 tries, each named on the log; a step with no blur (a missing tip) fails on the first try as before. LIFT_MUTANT=nofocus keeps one try with no ask; LIFT_MUTANT=steal makes a blur after every Tab (must die with the environment text after the 3 tries). */
     let hd = null;
     for (let tries = 1; tries <= 3; tries++) {
-      if (process.env.LIFT_MUTANT !== 'nofocus') { await H.needFocus(tag + ': before the room-head tip step'); await js('window.__dragFocusLog.length=0'); }
       assert.ok(await tabTo('#stage .room-head button'), `${tag}: Tab reaches a button of a room head`);
       if (process.env.LIFT_MUTANT === 'steal') await js(`window.dispatchEvent(new Event('blur'))`);
       await settle();
@@ -114,6 +114,7 @@ module.exports = async (ctx) => {
       const ok = hd.want && hd.tip === hd.want && !NOT_HINT.test(hd.tip);
       if (ok || process.env.LIFT_MUTANT === 'nofocus' || !hd.events.some((x) => x.n === 'blur')) break;
       console.log(`[tip-step] ${tag}: the window lost the OS focus after the ask (${hd.events.map((x) => `${x.n}@${x.t}ms`).join(', ')}); asking again (try ${tries} of 3)`);
+      if (process.env.LIFT_MUTANT !== 'nofocus') { await H.needFocus(tag + ': again before the room-head tip step, try ' + (tries + 1)); await js('window.__dragFocusLog.length=0'); } /* every retry asks for the real focus by state first (test-force-blur keeps the ask right after the forced blur and in the retry) */
     }
     try {
       assert.ok(hd.want && hd.tip === hd.want && !NOT_HINT.test(hd.tip), `${tag}: keyboard focus in a room head keeps its own tip (FR-270): ${JSON.stringify({ tip: hd.tip, want: hd.want })}`);
