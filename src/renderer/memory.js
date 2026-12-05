@@ -203,7 +203,7 @@
     const d=doc.createElement('details');d.className=cls;
     const s=doc.createElement('summary');s.textContent=summary;
     const p=doc.createElement('p');p.className='mem-note-lead';p.textContent=NOTE_WORDS.lead;
-    const pre=doc.createElement('pre');pre.className='mem-note-text';pre.textContent=t;
+    const pre=doc.createElement('pre');pre.className='mem-note-text';pre.textContent=t;pre.tabIndex=0; /* spec 114 T015: the open text is capped in height and scrolls inside itself, so the keyboard reaches it */
     d.appendChild(s);d.appendChild(p);d.appendChild(pre);return d;
   }
   /* T009 US1.2: the preview above the composer. `p` is main's {id,text} or anything else (nothing to send: the box is empty and hidden). Only after `init` (`shown`). */
@@ -225,15 +225,17 @@
     if(hadFocus){const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
     return p.id;
   }
+  /* spec 114 T015 (R4): the words above the first bubble follow what went. The memory note alone keeps spec 116's words; anything with rules or a role brief reads "Sent first: rules, memory note" (FR-050; T017 makes it the one line for every case). */
+  function sentLabel(parts){const l=partsLine(parts);return l===''||l==='memory note'?NOTE_WORDS.sent:'Sent first: '+l;}
   /* T009 US1.2: the line above the person's bubble; `text` is what main says it sent */
-  function sentLine(doc,text){
+  function sentLine(doc,text,parts){
     if(!shown()||typeof text!=='string'||text==='')return null;
     const t=safeText(text);if(t===null)return null;
     /* collapsed by default: one line, a button (Enter and Space work, aria-expanded says the state) that opens the exact text */
     const box=doc.createElement('div');box.className='note mem-note-sent';
     const btn=doc.createElement('button');btn.type='button';btn.className='mem-note-toggle';btn.setAttribute('aria-expanded','false');
     const chev=doc.createElement('span');chev.setAttribute('aria-hidden','true');chev.className='mem-note-chev';chev.textContent='\u25b8 '; /* decorative: the state is aria-expanded */
-    const lab=doc.createElement('span');lab.textContent=NOTE_WORDS.sent;btn.appendChild(chev);btn.appendChild(lab);
+    const lab=doc.createElement('span');lab.textContent=sentLabel(parts);btn.appendChild(chev);btn.appendChild(lab);
     const body=doc.createElement('div');body.className='mem-note-body';body.hidden=true;
     const p=doc.createElement('p');p.className='mem-note-lead';p.textContent=NOTE_WORDS.lead;
     const pre=doc.createElement('pre');pre.className='mem-note-text';pre.textContent=t;
@@ -246,5 +248,5 @@
     if(!shown())return null;
     const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=NOTE_WORDS.sent;return d;
   }
-  return {WORDS,NOTE_WORDS,PART_ORDER,partsLine,paintNotePreview,sentLine,sentLineBare,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
+  return {WORDS,NOTE_WORDS,PART_ORDER,partsLine,sentLabel,paintNotePreview,sentLine,sentLineBare,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
 })());

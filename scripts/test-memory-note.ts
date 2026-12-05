@@ -68,7 +68,7 @@ const MUTANTS: Record<string, Mut> = {
   cutShortBlanked: { kind: 'js', mod: 'shared/memorynote', from: 'return { text: t, note: false, cutShort };', to: "return { text: cutShort ? '' : t, note: false, cutShort };", section: 'strip' },
   chevronNotDecorative: { kind: 'src', file: 'src/renderer/memory.js', from: "chev.setAttribute('aria-hidden','true');", to: '', section: 'ui' },
   stripNeedsSameNonce: { kind: 'js', mod: 'shared/memorynote', from: 'const i = t.indexOf(close, pos);', to: "const i = ((x) => (x < 0 ? -1 : pos + x))(t.slice(pos).search(/\\n\\[End of memory note [0-9a-f]+\\]/));", section: 'strip' },
-  uiHtml: { kind: 'src', file: 'src/renderer/memory.js', from: 'pre.textContent=t;\n    d.appendChild', to: 'pre.innerHTML=t;\n    d.appendChild', section: 'ui' },
+  uiHtml: { kind: 'src', file: 'src/renderer/memory.js', from: 'pre.textContent=t;pre.tabIndex=0;', to: 'pre.innerHTML=t;pre.tabIndex=0;', section: 'ui' },
   uiHtmlSent: { kind: 'src', file: 'src/renderer/memory.js', from: 'pre.textContent=t;\n    body.appendChild', to: 'pre.innerHTML=t;\n    body.appendChild', section: 'ui' },
 };
 const mutantName = process.env.MEMNOTE_MUTANT || '';

@@ -55,6 +55,9 @@ const MUTANTS: Record<string, Mut> = {
   sameAnySession: { kind: 'js', mod: 'main/rulessource', from: '&& (a.sid === b.sid || a.sid === agentId)', to: '&& true', section: 'resolve' },
   sameNeverAsked: { kind: 'js', mod: 'main/firstmessage', from: 'previewed === now ||', to: 'previewed === now || false &&', section: 'resolve' },
   sameDigestIgnored: { kind: 'js', mod: 'main/rulessource', from: 'a.digest === b.digest &&', to: '', section: 'resolve' },
+  sameFolderIgnored: { kind: 'js', mod: 'main/rulessource', from: 'a.ws === b.ws &&', to: '', section: 'resolve' },
+  simRulesChangedWords: { kind: 'src', file: 'src/renderer/sim.ts', from: "const RULES_CHANGED = 'The rules changed.", to: "const RULES_CHANGED = 'The rules have changed.", section: 'resolve' },
+  simTakeIgnoresUsable: { kind: 'src', file: 'src/renderer/sim.ts', from: "b[0] !== 'memory' || simNote.usable()", to: 'true', section: 'resolve' },
   sameKeyUnwired: { kind: 'src', file: 'src/main/main.ts', from: 'keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,', to: 'keyOf: firstSentRecord.keyOf,', section: 'resolve' },
   // spec 114 T014 (FR-025)
   digestNotStored: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "Buffer.from(part.body).toString('hex').slice(0, 16)", section: 'record' },
@@ -159,6 +162,9 @@ const EXPECT: Record<string, string> = {
   sameAnySession: 'a session id that changed from one resume id to another is refused, nothing sent',
   sameNeverAsked: 'the first send goes with the rules, not refused with rulesChanged',
   sameDigestIgnored: 'sameKey: a different digest is a different key',
+  sameFolderIgnored: 'sameKey: a different folder is a different key',
+  simRulesChangedWords: 'the simulator has the rulesChanged sentence of main word for word',
+  simTakeIgnoresUsable: 'the simulator leaves a memory part out at send when the memory is off',
   sameKeyUnwired: 'main gives the rules sources the key check',
 };
 const mutantName = process.env.RULESSEND_MUTANT || '';
@@ -488,7 +494,7 @@ section('wiring', () => {
   // `memoryNote` is gone from the answer: `sentFirst` in main, the API, the simulator and the window
   for (const f of ['src/main/main.ts', 'src/main/ipc/types.ts', 'src/shared/api.ts', 'src/renderer/sim.ts', 'src/renderer/app.js', 'src/main/agentops.ts']) ok(!/memoryNote|sendWithMemoryNote/.test(source(f)), f + ' has no memoryNote (one rule in, one out)');
   ok(source('src/shared/api.ts').includes('sentFirst?: { parts: string[]; text: string }; rulesChanged?: true; refused?: \'rulesChanged\' | \'tooLong\' | \'inFlight\' }>;'), 'the API answer is sentFirst and rulesChanged');
-  ok(source('src/renderer/sim.ts').includes('sentFirst: note }') && source('src/renderer/sim.ts').includes('return { text: p.text, parts: p.parts };'), 'the simulator answers sentFirst with the parts and text it previewed');
+  ok(source('src/renderer/sim.ts').includes('sentFirst: note }') && source('src/renderer/sim.ts').includes("parts: kept.map((b) => b[0]) };"), 'the simulator answers sentFirst with the parts and text it previewed');
   ok(source('src/renderer/app.js').includes('r.sentFirst.text'), 'the window shows the line from sentFirst');
 });
 
@@ -830,13 +836,19 @@ section('resolve', async () => {
       ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'general', d1)) === true, 'sameKey: same digest, chat id to session id: the same key');
       ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'chatK', 'general', d2)) === false, 'sameKey: a different digest is a different key');
       ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'general', d2)) === false, 'sameKey: a different digest with a resolved session id is a different key');
-      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'floor', d1)) === false, 'sameKey: a different kind is a different key'); }
-    // the folder moved: refused too
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'floor', d1)) === false, 'sameKey: a different kind is a different key');
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws + '-other', 'thread-K', 'general', d1)) === false, 'sameKey: a different folder is a different key'); }
+    // a changed text
     const ids4: Record<string, string> = { c4: 'c4' }; const r4 = mk(ids4); const p4 = r4.first.preview('c4'); ids4.c4 = 'thread-4';
     st.general.text = 'Another text.';
     const d = await go(r4, 'c4', p4.id);
     ok(d.res && d.res.refused && d.res.refused.refused === 'rulesChanged', 'a changed text is still refused when the session id resolved too');
     st.general.text = 'Keep answers short.';
+    // the simulator's copies of main's words (spec 114 T015): the refusal sentence, the general frame and the memory usable check at take time
+    { const sim = source('src/renderer/sim.ts');
+      ok(sim.includes("const RULES_CHANGED = '" + fm.RULES_CHANGED_ERROR + "';"), 'the simulator has the rulesChanged sentence of main word for word');
+      ok(sim.includes(frames.generalOpen('NONCE').replace(/NONCE/g, '${nonce}')) && sim.includes(frames.rulesClose('general', 'NONCE').replace('NONCE', '${nonce}')), "the simulator's general rules frame is the real one (opening and closing line)");
+      ok(sim.includes("const kept = p.blocks.filter((b) => b[0] !== 'memory' || simNote.usable());"), 'the simulator leaves a memory part out at send when the memory is off, as main leaves a changed memory part out'); }
     ok(source('src/main/main.ts').includes('keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,'), 'main gives the rules sources the key check');
     ok(/const resumeIdFor = \(id: string\): string => router\.forAgent\(id\)\?\.resumeIdOf\?\.\(id\) \?\? id;/.test(source('src/main/main.ts')), 'main: resumeIdFor is the adapter\'s resume id, else the chat id');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }

@@ -7,7 +7,7 @@ import * as path from 'path';
 import * as vm from 'vm';
 
 const ROOT = path.join(__dirname, '..', '..');
-const FILES = { memory: 'src/renderer/memory.js', screens: 'src/renderer/screens.js', app: 'src/renderer/app.js', css: 'src/renderer/screens.css', dialog: 'src/renderer/dialog.js' } as const;
+const FILES = { memory: 'src/renderer/memory.js', screens: 'src/renderer/screens.js', app: 'src/renderer/app.js', css: 'src/renderer/screens.css', dialog: 'src/renderer/dialog.js', styles: 'src/renderer/styles.css' } as const;
 type Which = keyof typeof FILES;
 // [file, anchor (must be found exactly once), replacement]
 const MUTANTS: Record<string, [Which, string, string]> = {
@@ -57,18 +57,21 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   noteFocusLost: ['memory', 'if(hadFocus){const sm=d.querySelector?d.querySelector(\'summary\'):d.children&&d.children[0];if(sm&&typeof sm.focus===\'function\')sm.focus({preventScroll:true});}', ''],
   noteFocusStolen: ['memory', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(doc0&&doc0.activeElement);'],
   timerNotClearedBeforeSet: ['app', 'if(M.paintNotePreview(host,r,said)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(', 'if(M.paintNotePreview(host,r,said)){memNoteFor=my;memNoteTimer=setTimeout('],
-  noteHtml: ['memory', "pre.textContent=t;\n    d.appendChild(s);", "pre.innerHTML=t;\n    d.appendChild(s);"],
+  noteHtml: ['memory', 'pre.textContent=t;pre.tabIndex=0;', 'pre.innerHTML=t;pre.tabIndex=0;'],
   partsNotInOrder: ['memory', 'const have=PART_ORDER.filter(k=>parts.includes(k)),names=[];', 'const have=parts.filter(k=>PART_ORDER.includes(k)),names=[];'],
   emptyPartsShown: ['memory', "&&p.text!==''&&partsLine(p.parts)!==''", "&&p.text!==''"],
   saidNotShown: ['memory', "q.textContent=sd;host.appendChild(q);", "q.textContent=sd;"],
   saidAsHtml: ['memory', "q.textContent=sd;", "q.innerHTML=sd;"],
   lineStaysAfterSend: ['app', 'if(noteId&&!(r&&r.refused))refreshMemNote(a);', ''],
   refusalNoSaid: ['app', "refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;}", 'refreshMemNote(a);return;}'],
+  sentLabelAlways: ['memory', "l===''||l==='memory note'?NOTE_WORDS.sent:'Sent first: '+l", 'NOTE_WORDS.sent'],
+  sentLinePartsDropped: ['app', 'sentLine(document,r.sentFirst.text,r.sentFirst.parts)', 'sentLine(document,r.sentFirst.text)'],
+  noteTextUncapped: ['styles', 'max-height:min(28vh,220px);overflow:auto', ''],
   retroSwitch: ['css', '.swt:not(.on){border-color:var(--line-ctl)}', ''],
 };
 const mutant = process.env.MEMORY_UI_MUTANT || '';
 const SRC = {} as Record<Which, string>;
-for (const k of Object.keys(FILES) as Which[]) SRC[k] = fs.readFileSync(path.join(ROOT, FILES[k]), 'utf8');
+for (const k of Object.keys(FILES) as Which[]) SRC[k] = fs.readFileSync(path.join(ROOT, FILES[k]), 'utf8').replace(/\r\n/g, '\n'); // a CRLF checkout must not break a multi-line anchor
 if (mutant) {
   assert.ok(MUTANTS[mutant], `unknown mutant ${mutant}`);
   const [f, from, to] = MUTANTS[mutant];
@@ -384,6 +387,12 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     const sw = SRC.app.slice(SRC.app.indexOf('async function sendLive('), SRC.app.indexOf('async function sendLive(') + 9000);
     ok(sw.includes("refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;"), 'a refusal refreshes the line with the error text of main (rulesChanged: "The rules changed. Check what is sent and press Send again.")');
     ok(sw.includes('if(noteId&&!(r&&r.refused))refreshMemNote(a);'), 'a typed send that went refreshes the line, which then hides (nothing left)');
+    // spec 114 T015 (R4): the words above the first bubble follow what went
+    eq(M.sentLabel(['memory']), 'Memory note sent', 'the memory note alone keeps its words'); eq(M.sentLabel(undefined), 'Memory note sent', 'no parts named: the memory note words');
+    eq(M.sentLabel(['general', 'memory']), 'Sent first: rules, memory note', 'rules and the memory note went'); eq(M.sentLabel(['floor']), 'Sent first: rules', 'rules alone: never "Memory note sent"');
+    ok(SRC.app.includes('sentLine(document,r.sentFirst.text,r.sentFirst.parts)'), 'the window gives the sent line the parts that went');
+    // spec 114 T015 (R3): the open text is capped and scrolls inside itself, so the message box stays in the window
+    ok(/\.mem-note-text\{[^}]*max-height:min\(28vh,220px\);overflow:auto/.test(SRC.styles), 'the open text is capped in height and scrolls');
     // PART_ORDER here is the one of src/shared/rulesframe.ts
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const frame = require(path.join(ROOT, 'dist', 'shared', 'rulesframe.js')) as { PART_ORDER: readonly string[] };

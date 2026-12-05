@@ -42,6 +42,17 @@ module.exports = async (ctx) => {
     const shotNow = (state) => H.shot(name(state), { prep: 'mouse', blur: false, delay: 0 }); // the chat sticks to the bottom while the simulator's reply streams
     const open = async (query) => { await H.load({ w, h, query: { ...base, ...query }, ...opts(world) }); await openAgent(world); assert.ok(await until(`document.body.classList.contains('panel-open')&&!!document.getElementById('msgInput')`), 'the chat is open'); };
     const summary = `document.querySelector('#memNote summary').textContent`;
+    const saveRules = async (text, chatOpen = true) => {
+      await H.click('#settingsBtn');
+      assert.ok(await until(`!!document.querySelector('#rulesBox #rlEdit')`), 'Settings shows the General rules section');
+      await js(`document.getElementById('rlEdit').click();true`);
+      assert.ok(await until(`!!document.getElementById('rlText')`), 'the editor is open');
+      await js(`(()=>{const t=document.getElementById('rlText');t.value=${jsLiteral(text)};t.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
+      await js(`[...document.querySelectorAll('#modeDlg button')].find(b=>b.textContent==='Save').click();true`);
+      assert.ok(await until(`!document.querySelector('#modeDlg')&&document.getElementById('rlView').textContent.length>0`), 'the rules were saved');
+      await H.key('Escape');
+      assert.ok(await until(chatOpen ? `!document.querySelector('#rulesBox')&&!!document.getElementById('msgInput')` : `!document.querySelector('#rulesBox')`), 'Settings is closed');
+    };
 
     // neither: no line
     await open({});
@@ -68,6 +79,7 @@ module.exports = async (ctx) => {
     await type('Please read the notes and tell me what you find');
     assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), `${w}: the sent line appears`);
     await js(`document.querySelector('#chat .mem-note-sent button').click();true`);
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent button span:last-child').textContent`), 'Sent first: rules, memory note', 'the line above the bubble says what went');
     assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent pre').textContent`), text, 'what the simulator received is the text the preview held, byte for byte');
     assert.ok(await until(`document.getElementById('memNote').hidden===true&&document.getElementById('memNote').children.length===0`), 'the line is gone once the chain was sent');
     await shotNow('sent');
@@ -80,15 +92,7 @@ module.exports = async (ctx) => {
     assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), `${w}: the line is back on a new chat`);
     const old = await js(`document.querySelector('#memNote pre').textContent`);
     // the person saves other rules in Settings (the real editor, rules in RAM) while the chat's preview is on screen
-    await H.click('#settingsBtn');
-    assert.ok(await until(`!!document.querySelector('#rulesBox #rlEdit')`), 'Settings shows the General rules section');
-    await js(`document.getElementById('rlEdit').click();true`);
-    assert.ok(await until(`!!document.getElementById('rlText')`), 'the editor is open');
-    await js(`(()=>{const t=document.getElementById('rlText');t.value='Answer in plain words, one idea per line.';t.dispatchEvent(new Event('input',{bubbles:true}));return true})()`);
-    await js(`[...document.querySelectorAll('#modeDlg button')].find(b=>b.textContent==='Save').click();true`);
-    assert.ok(await until(`!document.querySelector('#modeDlg')&&document.getElementById('rlView').textContent.includes('plain words')`), 'the rules were saved after the preview');
-    await H.key('Escape');
-    assert.ok(await until(`!document.querySelector('#rulesBox')&&!!document.getElementById('msgInput')`), 'Settings is closed and the chat is still open');
+    await saveRules('Answer in plain words, one idea per line.');
     await type('Show me the registry');
     assert.ok(await until(`!!document.querySelector('#memNote .mem-note-said')`), `${w}: the line says why nothing was sent`);
     assert.strictEqual(await js(`document.querySelector('#memNote .mem-note-said').textContent`), SENTENCE);
@@ -103,6 +107,21 @@ module.exports = async (ctx) => {
     await js(`document.querySelector('#chat .mem-note-sent button').click();true`);
     assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent pre').textContent`), fresh, 'and what went is the refreshed preview');
     assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the line is gone');
+
+    // full-size rules (80 lines, under 4,000 characters), disclosure open: the text scrolls inside itself and the message box stays in the window
+    await H.load({ w, h, query: { ...base, simrules: 'on', simmemory: 'on' }, ...opts(world) });
+    const longRules = Array.from({ length: 80 }, (_, i) => `Rule ${i + 1}: keep the answer short and name the file you changed.`.slice(0, 49)).join('\n');
+    await saveRules(longRules, false);
+    await openAgent(world);
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')&&document.querySelector('#memNote pre').textContent.includes('Rule 80:')`), `${w}: the long rules are in the preview`);
+    const docBefore = await js(`document.documentElement.scrollHeight`);
+    await js(`document.querySelector('#memNote summary').click();true`);
+    assert.ok(await until(`document.querySelector('#memNote details').open`), 'the long preview opens');
+    await H.settle();
+    const geo = await js(`(()=>{const i=document.getElementById('msgInput').getBoundingClientRect(),p=document.querySelector('#memNote pre');return {bottom:i.bottom,top:i.top,h:innerHeight,doc:document.documentElement.scrollHeight,preH:p.getBoundingClientRect().height,scroll:p.scrollHeight>p.clientHeight,tab:p.tabIndex}})()`);
+    assert.ok(geo.bottom <= geo.h && geo.top >= 0 && geo.doc <= Math.max(docBefore, geo.h) + 1, `${world} ${w}: with long rules open the message box stays in the window (${JSON.stringify({ ...geo, docBefore })})`);
+    assert.ok(geo.scroll && geo.tab === 0, 'the long text scrolls inside itself and the keyboard reaches it');
+    await shot('long-open');
   }
   console.log('[114] send PASS ' + worlds.map((x) => x[0]).join(','));
 };
