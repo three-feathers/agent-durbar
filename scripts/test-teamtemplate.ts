@@ -452,7 +452,7 @@ const sectionChecks = n;
 const dir = path.join(__dirname, '..', 'src', 'shared');
 // spec 114 T002: the moved functions are called through `instructiontext_1`; the mutants are written with the bare names, so the compiled text is normalised and the names are bound again at the top of the mutated file
 const compiled = fs.readFileSync(path.join(dir, 'teamtemplate.js'), 'utf8').replace(/\(0, instructiontext_1\.(frameCheck|frameError|hiddenError|tooLong)\)/g, '$1');
-const SHIM = 'const { frameCheck, frameError, hiddenError, tooLong } = require("./instructiontext.mutant");\n';
+const SHIM = 'const { frameCheck, frameError, hiddenError, tooLong } = require("./instructiontext.mutant-" + process.pid);\n';
 const KEYS_ALL = '({ name: 1, role: 1, brief: 1, profile: 1, app: 1, model: 1, effort: 1, permMode: 1, cap: 1, character: 1, sendBrief: 1, memberId: 1, briefFrom: 1 })';
 const mutants: { name: string; from: string; to: string; breaks: string }[] = [
   { name: 'plain indexing for field reads', from: 'new Map(Object.entries(v))', to: 'Object.assign(new Map(Object.entries(v)), { get: (k) => v[k] })', breaks: 'keys' },
@@ -527,8 +527,8 @@ for (const m of mutants) {
   const inInstr = !compiled.includes(m.from);
   assert.ok(compiled.includes(m.from) || instr.includes(m.from), 'mutant anchor not found: ' + m.name);
   const file = path.join(dir, 'teamtemplate.mutant.js');
-  const fileInstr = path.join(dir, 'instructiontext.mutant.js');
-  fs.writeFileSync(file, SHIM + (inInstr ? compiled : compiled.split(m.from).join(m.to)).split('require("./instructiontext")').join('require("./instructiontext.mutant")'));
+  const fileInstr = path.join(dir, `instructiontext.mutant-${process.pid}.js`);
+  fs.writeFileSync(file, SHIM + (inInstr ? compiled : compiled.split(m.from).join(m.to)).split('require("./instructiontext")').join(`require("./instructiontext.mutant-${process.pid}")`));
   fs.writeFileSync(fileInstr, inInstr ? instr.split(m.from).join(m.to) : instr);
   try {
     delete require.cache[file]; delete require.cache[fileInstr];

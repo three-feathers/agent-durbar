@@ -336,12 +336,12 @@ for (const m of mutants) {
   let st = storeJs, ru = rulesJs;
   for (const [from, to] of m.store ?? []) { assert.ok(st.includes(from), 'mutant anchor not found: ' + m.name + ' / ' + from); st = st.split(from).join(to); }
   for (const [from, to] of m.rules ?? []) { assert.ok(ru.includes(from), 'mutant anchor not found: ' + m.name + ' / ' + from); ru = ru.split(from).join(to); }
-  const fs1 = path.join(mainDir, 'rulesstore.mutant.js'), fr = path.join(sharedDir, 'rules.mutant.js'), ff = path.join(mainDir, 'folders.mutant.js');
+  const fs1 = path.join(mainDir, `rulesstore.mutant-${process.pid}.js`), fr = path.join(sharedDir, `rules.mutant-${process.pid}.js`), ff = path.join(mainDir, `folders.mutant-${process.pid}.js`);
   let fo = foldersJs;
   for (const [from, to] of m.folders ?? []) { assert.ok(fo.includes(from), 'mutant anchor not found: ' + m.name); fo = fo.split(from).join(to); }
   fs.writeFileSync(ff, fo);
   fs.writeFileSync(fr, ru);
-  fs.writeFileSync(fs1, st.split('require("../shared/rules")').join('require("../shared/rules.mutant")'));
+  fs.writeFileSync(fs1, st.split('require("../shared/rules")').join(`require("../shared/rules.mutant-${process.pid}")`));
   try {
     delete require.cache[fs1]; delete require.cache[fr];
     delete require.cache[ff];
