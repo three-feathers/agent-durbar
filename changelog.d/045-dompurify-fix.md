@@ -1,0 +1,2 @@
+- **The chat's Markdown sanitiser is updated** (spec 045): DOMPurify, which cleans agent replies before they are shown, moves from 3.4.17 to 3.5.0, a fixed version for two published advisories (one high, one medium). The new version only tightens what the chat lets through; links, tables and code blocks look as before. Checked with the Markdown tests and a static read of the change.
+  Security: yes
