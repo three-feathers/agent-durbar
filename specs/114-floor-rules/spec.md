@@ -387,7 +387,7 @@ Groundwork only: `SEND_RULES` is still `false`, so nothing the person sees chang
 
 ### 2026-12-05: T015 review round 2 (PR #2331, Vikram R1 to R9; decided by the coordinator under Ruben's delegation; Ruben may overrule)
 
-- **Owner decision** (FR-023): Ruben decided (P4, 2026-12-05) that the daily release sends the rules without the per-chat switch; T019 adds the switch afterwards. `[KNOWN GAP]` until T019; the coordinator confirms the decision's channel.
+- **Owner decision** (FR-023): Ruben decided (2026-12-05, in his own session with his coordinator, answering "Aplica tus recomendaciones" to the recommendation to send the rules in the daily release without the per-chat switch; recorded in PR #2331's description) that the daily release sends the rules without the per-chat switch; T019 adds the switch afterwards. `[KNOWN GAP]` until T019.
 - **R3** the open disclosure is capped (`.mem-note-text`: `max-height: min(28vh, 220px); overflow: auto`, focusable) so two full rules texts do not push the message box out of the window; `shots-114-send` checks `#msgInput` stays inside the window at both sizes with 80 lines of rules.
 - **R4** the line above the first bubble is labelled from `sentFirst.parts` (`sentLabel`, `src/renderer/memory.js`): the memory note alone keeps "Memory note sent"; anything with rules reads "Sent first: rules, memory note" (FR-050's wording). T017 makes it the one line for every case.
 - **R5, R6, R7** `sameKey`'s folder clause has its own check and mutant (`sameFolderIgnored`); the simulator's copies of the rulesChanged sentence and the general frame are compared with main's (`test:rulessend` section `resolve`); the simulator leaves a memory part out at send when the memory was turned off after the preview, as main does.

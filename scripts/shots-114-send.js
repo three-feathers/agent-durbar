@@ -110,7 +110,7 @@ module.exports = async (ctx) => {
 
     // full-size rules (80 lines, under 4,000 characters), disclosure open: the text scrolls inside itself and the message box stays in the window
     await H.load({ w, h, query: { ...base, simrules: 'on', simmemory: 'on' }, ...opts(world) });
-    const longRules = Array.from({ length: 80 }, (_, i) => `Rule ${i + 1}: keep the answer short and name the file you changed.`.slice(0, 49)).join('\n');
+    const longRules = Array.from({ length: 80 }, (_, i) => `Rule ${i + 1}: answer briefly and name each file.`).join('\n');
     await saveRules(longRules, false);
     await openAgent(world);
     assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')&&document.querySelector('#memNote pre').textContent.includes('Rule 80:')`), `${w}: the long rules are in the preview`);
