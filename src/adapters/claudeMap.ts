@@ -129,8 +129,10 @@ export function claudeMcpServerErrors(list: unknown, listed: readonly string[]):
   return out;
 }
 
-/** A stream message's `type` for a debug line: one short word, or `other` (spec 120 FR-445). */
-const wireType = (t: unknown): string => (typeof t === 'string' && /^[a-z_]{1,40}$/.test(t) ? t : 'other');
+/** The stream message and content block types the mapper reads; any other `type` is written as `other` in a debug line (spec 120 FR-445). */
+const WIRE_TYPES: ReadonlySet<string> = new Set(['system', 'stream_event', 'assistant', 'user', 'result', 'rate_limit_event', 'text', 'thinking', 'redacted_thinking', 'tool_use', 'tool_result', 'image']);
+/** A message's or block's `type` for a debug line: a type the mapper knows, else `other` (the agent app's text never). */
+const wireType = (t: unknown): string => (typeof t === 'string' && WIRE_TYPES.has(t) ? t : 'other');
 
 /** A later `mcp_status` list does not name the servers skipped at launch: keep them, unless the CLI now lists that name. */
 export function withSkipped(list: McpServerStatus[], skipped: readonly McpServerStatus[]): McpServerStatus[] {

@@ -7,10 +7,12 @@
  *  1. Claude's exit handler: the child writes the marker to stderr and exits 1; the debug line is exactly the code, signal, stderr length;
  *  2. Codex's exit handler: the same on a Codex app-server child (the stderr line count);
  *  3. Copilot's send and MCP lines: a prompt, an attached file's name and an MCP server's name carrying the marker; lengths and counts;
- *  4. an MCP elicitation Durbar declines or trims (the field names are the MCP server's text): a fixed reason code and counts;
- *  5. a scan of `src/adapters`, one debug (or mapper `onDropped`) call at a time across lines: no message, stack, `String(e)`, `${e}`,
+ *  4. the Claude mapper's dropped lines (a message or block whose `type` is text and whose reading throws an error carrying the marker):
+ *     a fixed word for the type and the error's class;
+ *  5. an MCP elicitation Durbar declines or trims (the field names are the MCP server's text): a fixed reason code and counts;
+ *  6. a scan of `src/adapters`, one debug (or mapper `onDropped`) call at a time across lines: no message, stack, `String(e)`, `${e}`,
  *     stderr tail, `.text`, `JSON.stringify` or prompt, and no alias of the sink; its mutants are the lines `main` had before stage 1;
- *  6. one mutant per sink on a copy of its compiled file: each writes the marker (or a piece) back into its debug line and must fail at
+ *  7. one mutant per sink on a copy of its compiled file: each writes the marker (or a piece) back into its debug line and must fail at
  *     that sink's own assert text (a kill by a compile error, a missing file or another assert is not a kill).
  *
  * Not reached here: Copilot's `runtime:` line (its path exists only in a packaged build), read in the source.
@@ -32,6 +34,7 @@ type ClaudeMod = typeof import('../src/adapters/claude');
 type CodexMod = typeof import('../src/adapters/codex');
 type ElicitMod = typeof import('../src/adapters/elicitation');
 type CopilotMod = typeof import('../src/adapters/copilot');
+type MapMod = typeof import('../src/adapters/claudeMap');
 
 /** Lower-case letters only, so an 8-letter piece cannot turn up by chance in a number or an id of a debug line. */
 const MARKER = 'mk' + [...randomBytes(24)].map((b) => String.fromCharCode(97 + (b % 26))).join('');
@@ -123,6 +126,20 @@ async function elicitSink(mod: ElicitMod): Promise<void> {
   assert.deepStrictEqual(debug, ['elicitation declined: unsupported-field', 'elicitation declined: bad-url', 'elicitation: 1 optional field not shown'], 'elicitation debug: a fixed reason code and counts only');
 }
 
+const SAYS_MAP = 'claude mapper: no planted marker in a dropped line';
+async function claudeMapSink(mod: MapMod): Promise<void> {
+  const dropped: string[] = [];
+  const mapper = new mod.ClaudeMapper(() => undefined, { quiet: true, onDropped: (why) => dropped.push(why) });
+  // a message whose type is the agent app's text and whose every other field throws an error carrying the marker
+  mapper.map(new Proxy({}, { get: (_t, k) => { if (k === 'type') return MARKER; throw new Error(`cannot read ${String(k)} ${MARKER}`); } }) as never);
+  // an assistant block of an unknown text type whose text throws
+  const block = { type: MARKER, get text(): string { throw new TypeError(`bad block ${MARKER}`); } };
+  mapper.map({ type: 'assistant', message: { id: 'm1', role: 'assistant', content: [block] } } as never);
+  const hit = leakIn(dropped);
+  assert.ok(!hit, `${SAYS_MAP} (got ${JSON.stringify(hit?.slice(0, 160))})`);
+  assert.deepStrictEqual(dropped, ['message other: Error', 'assistant block other: TypeError'], 'claude mapper: a fixed word for the type and the error class only');
+}
+
 const SAYS_COPILOT = 'copilot debug: no planted marker in a debug line';
 async function copilotSink(mod: CopilotMod, ws: string): Promise<void> {
   const client = new FakeClient();
@@ -153,8 +170,8 @@ async function copilotSink(mod: CopilotMod, ws: string): Promise<void> {
  * call is read whole, from its name to its closing parenthesis, across lines (strings, template literals and comments skipped while
  * counting). Limit: a value built into a variable on an earlier line and then logged is not seen (a reviewer still reads the code).
  */
-const CALL_START = /\b(?:debug|onDropped)\s*(?:\?\.)?\s*\(/g;
-const CALL_TEXT = /\.message\b|\.stack\b|\[['"](?:message|stack)['"]\]|\bstderrTail\b(?!\.length)|\btail\b(?!\.length)|\bprompt=|\.reason\b|dropped\.join|String\((?:e|err|error)\)|\$\{(?:e|err|error)\}|\.text\b(?!\.length)|JSON\.stringify\(/;
+const CALL_START = /(?:\b(?:debug|onDropped)|\[['"]debug['"]\])\s*(?:\?\.)?\s*\(/g;
+const CALL_TEXT = /\.message\b|\.stack\b|\[['"](?:message|stack)['"]\]|\bstderrTail\b(?!\.length)|\btail\b(?!\.length)|\bprompt=|\.reason\b|dropped\.join|String\(\s*(?:e|ex|err|error)\s*\)|\$\{\s*(?:e|ex|err|error)\s*\}|\+\s*(?:e|ex|err|error)\b|\.toString\(\)|\.cause\b|\binspect\(|\.text\b(?!\.length)|JSON\.stringify\(/;
 const ALIAS = /\b(?:const|let|var)\s+\w+\s*=\s*(?:this\.)?(?:debug|opts\.onDropped)\b(?!\s*(?:\?\.)?\s*\()/;
 const SAYS_SCAN = 'adapter debug scan: a debug line carries text';
 /** The index of the parenthesis that closes the call opened at `open`, or -1. */
@@ -243,6 +260,14 @@ const PLANTED: Array<[string, string]> = [
   ['bracket message', "debug(`m ${err['message']}`);"],
   ['tail item', 'this.debug?.(`t ${tail[0]}`);'],
   ['alias', 'const d = this.debug;\nd?.(`x`);'],
+  ['spaced ${ e }', 'debug(`y: ${ e }`);'],
+  ['String(ex)', 'this.debug?.(`x: ${String(ex)}`);'],
+  ['${ex}', 'debug(`y: ${ex}`);'],
+  ['string plus e', "debug('x ' + e);"],
+  ['toString()', 'this.debug?.(`x ${err.toString()}`);'],
+  ['cause', 'this.debug?.(`x ${errorFacts(e)} ${e.cause}`);'],
+  ['util.inspect', 'debug(`x ${util.inspect(e)}`);'],
+  ["this['debug']", "this['debug']?.(`x ${e.message}`);"],
 ];
 
 async function main(): Promise<void> {
@@ -252,9 +277,10 @@ async function main(): Promise<void> {
     await codexSink(require('../src/adapters/codex') as CodexMod, ws);
     await copilotSink(require('../src/adapters/copilot') as CopilotMod, ws);
     await elicitSink(require('../src/adapters/elicitation') as ElicitMod);
+    await claudeMapSink(require('../src/adapters/claudeMap') as MapMod);
     const calls = scan(adapterSources());
     assert.ok(calls >= 30, `adapter debug scan: it read ${calls} debug calls in src/adapters (at least 30 expected)`);
-    let n = 6;
+    let n = 7;
     const mutants: Mutant[] = [
       { name: 'claude logs its stderr tail again', file: 'adapters/claude.js', edits: [[/this\.debug\?\.\(`claude exited \(code [^`]*`\)/, 'this.debug?.(`claude stderr (exit ${String(info.code)}): ${info.stderrTail}`)']], run: (x) => claudeSink(x as ClaudeMod, ws), says: SAYS_CLAUDE },
       { name: 'HM2: the claude exit line adds the first 40 stderr characters', file: 'adapters/claude.js', edits: [[/stderr \$\{info\.stderrTail\.length\}/, 'stderr ${info.stderrTail.slice(0, 40)} ${info.stderrTail.length}']], run: (x) => claudeSink(x as ClaudeMod, ws), says: SAYS_CLAUDE },
@@ -262,6 +288,8 @@ async function main(): Promise<void> {
       { name: 'HM3: the codex exit line adds 30 characters of the first stderr line', file: 'adapters/codex.js', edits: [[/stderr \$\{tail\.length\}/, 'stderr ${String(tail[0]).slice(0, 30)} ${tail.length}']], run: (x) => codexSink(x as CodexMod, ws), says: SAYS_CODEX },
       { name: 'HM5: the copilot send line logs the prompt', file: 'adapters/copilot.js', edits: [[/\$\{message\.text\.length\} chars/, '${message.text} chars']], run: (x) => copilotSink(x as CopilotMod, ws), says: SAYS_COPILOT },
       { name: 'HM6: the copilot MCP line names the servers', file: 'adapters/copilot.js', edits: [[/\$\{mcpN\} server/, "${Object.keys(options.mcpServers ?? {}).join(',')} server"]], run: (x) => copilotSink(x as CopilotMod, ws), says: SAYS_COPILOT },
+      { name: 'HM14: wireType keeps any type', file: 'adapters/claudeMap.js', edits: [[/const wireType = \(t\) => [^;]+;/, 'const wireType = (t) => String(t);']], run: (x) => claudeMapSink(x as MapMod), says: SAYS_MAP },
+      { name: 'the mapper line as main had it (String(m.type))', file: 'adapters/claudeMap.js', edits: [[/message \$\{wireType\(m\.type\)\}/, 'message ${String(m.type)}']], run: (x) => claudeMapSink(x as MapMod), says: SAYS_MAP },
       { name: 'an elicitation logs the field names again', file: 'adapters/elicitation.js', edits: [[/debug\?\.\(`elicitation: \$\{parsed\.dropped\.length\}[^`]*`\)/, 'debug?.(`elicitation: optional fields not shown: ${parsed.dropped.join(",")}`)']], run: (x) => elicitSink(x as ElicitMod), says: SAYS_ELICIT },
       { name: 'an elicitation logs the decline reason again', file: 'adapters/elicitation.js', edits: [[/debug\?\.\(`elicitation declined: \$\{[^`]*`\)/, 'debug?.(`elicitation declined: ${parsed.reason}`)']], run: (x) => elicitSink(x as ElicitMod), says: SAYS_ELICIT },
     ];

@@ -170,17 +170,17 @@ export function elicitHttpsUrl(u: unknown): { url: string; host: string } | unde
 }
 
 /** A vendor's request (message, schema or URL) to what the card shows, or why it must be declined. */
-export function parseElicitRequest(input: { message?: unknown; schema?: unknown; mode?: unknown; url?: unknown; source?: unknown }): { ok: true; request: ElicitRequest; dropped: string[] } | { ok: false; reason: string } {
+export function parseElicitRequest(input: { message?: unknown; schema?: unknown; mode?: unknown; url?: unknown; source?: unknown }): { ok: true; request: ElicitRequest; dropped: string[] } | { ok: false; reason: string; code: 'bad-url' | 'unsupported-field' } {
   const message = elicitText(input.message, MAX_ELICIT_MESSAGE, true) ?? 'An MCP server asks for input.'; // spec 052 FR-160: the card shows it all
   const source = elicitText(input.source, 80);
   const base = { message, ...(source ? { source } : {}) };
   if (input.mode === 'url' || (input.url !== undefined && input.schema === undefined)) {
     const u = elicitHttpsUrl(input.url);
-    if (!u) return { ok: false, reason: 'Agent Durbar opens only https addresses for MCP sign-in or input pages.' };
+    if (!u) return { ok: false, reason: 'Agent Durbar opens only https addresses for MCP sign-in or input pages.', code: 'bad-url' };
     return { ok: true, request: { ...base, url: u.url, host: u.host }, dropped: [] };
   }
   const { fields, dropped, unsupportedRequired } = parseElicitSchema(input.schema);
-  if (unsupportedRequired.length) return { ok: false, reason: `Agent Durbar cannot show the required field${unsupportedRequired.length > 1 ? 's' : ''} ${unsupportedRequired.join(', ')} (only text, number, yes/no and one-choice fields).` };
+  if (unsupportedRequired.length) return { ok: false, reason: `Agent Durbar cannot show the required field${unsupportedRequired.length > 1 ? 's' : ''} ${unsupportedRequired.join(', ')} (only text, number, yes/no and one-choice fields).`, code: 'unsupported-field' }; // `code`: the debug line's fixed word (spec 120 FR-445)
   return { ok: true, request: { ...base, fields }, dropped };
 }
 

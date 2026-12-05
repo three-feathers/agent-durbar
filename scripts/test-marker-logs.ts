@@ -147,12 +147,22 @@ function durbarLogSink(api: DLog): void {
   assert.strictEqual(file.length, KINDS.length + 1, 'DURBAR_LOG sink: one line per event and debug line');
   const hit = leak(text);
   assert.ok(!hit, `${SAYS_DLOG} (first hit near ${JSON.stringify(hit ? text.slice(Math.max(0, text.indexOf(hit) - 80), text.indexOf(hit) + 40) : '')})`);
+  const row = (e: Record<string, unknown>): Record<string, unknown> => { const f: string[] = []; api.createDurbarLog('x', {}, (_x, d) => f.push(d), () => 7).event(e); return (JSON.parse(f[0]) as { event: Record<string, unknown> }).event; };
+  // every kind of the shape gate's list is kept (before the whole rows, so a lost kind fails here)
+  for (const t of (require('../src/adapters/eventguard') as typeof import('../src/adapters/eventguard')).EVENT_TYPES) assert.strictEqual(row({ type: t }).type, t, `DURBAR_LOG sink: every event kind of the shape gate is kept (${t})`);
   const rows = file.map((l) => JSON.parse(l) as { t: number; event?: Record<string, unknown>; debug?: string });
   events.forEach((e, i) => assert.deepStrictEqual(rows[i], { t: 7, event: expectedRow(e) }, `DURBAR_LOG sink: the row of a ${String(e.type)} event is its kinds, ids, phase, numbers and sizes`));
   assert.deepStrictEqual(rows[KINDS.length], { t: 7, debug: 'claude: relaunching s-1 for mode ask' }, 'DURBAR_LOG sink: a debug line of fixed words and ids is kept');
-  // a word is kept only when it is one of that field's known values (review Q2): known values pass, others become their length
-  const known = JSON.parse((() => { const f: string[] = []; api.createDurbarLog('x', {}, (_x, d) => f.push(d), () => 7).event({ type: 'plan', sessionId: 's', timestamp: 1, phase: 'resolved', action: 'approve', trigger: 'manual', cause: 'user', origin: 'model', tier: 'long', autoTier: 'balance', errorKind: 'auth', status: 'idle', elicitAction: 'decline', creditsStatus: 'partial', costBasis: 'estimate' }); return f[0]; })()) as { event: Record<string, unknown> };
-  assert.deepStrictEqual(known.event, { type: 'plan', sessionId: 's', timestamp: 1, phase: 'resolved', action: 'approve', trigger: 'manual', cause: 'user', origin: 'model', tier: 'long', autoTier: 'balance', errorKind: 'auth', status: 'idle', elicitAction: 'decline', creditsStatus: 'partial', costBasis: 'estimate' }, 'DURBAR_LOG sink: the known words of each kind field are kept');
+  // a word is kept only when it is one of that field's known values (review Q2); closed codes are kept as codes (FR-445, review N3)
+  const knownWords = { type: 'plan', sessionId: 's', timestamp: 1, phase: 'resolved', action: 'approve', trigger: 'manual', cause: 'user', origin: 'model', tier: 'long', autoTier: 'balance', errorKind: 'auth', status: 'idle', elicitAction: 'decline', creditsStatus: 'partial', costBasis: 'estimate' };
+  assert.deepStrictEqual(row(knownWords), knownWords, 'DURBAR_LOG sink: the known words of each kind field are kept');
+  const codes: Array<Record<string, unknown>> = [
+    { type: 'status', reason: 'usage-limit' }, { type: 'autoTierFailed', reason: 'policy-rejected', requested: 'intelligence', effective: 'balance' },
+    { type: 'retry', reason: 'overloaded' }, { type: 'question', reason: 'reconnect' }, { type: 'assisted', reason: 'policy' }, { type: 'autopilot', reason: 'no-progress' },
+    { type: 'usageLimit', scope: 'quota' }, { type: 'toolCall', mcpCall: 'policy' },
+  ];
+  for (const c of codes) assert.deepStrictEqual(row(c), c, `DURBAR_LOG sink: a closed code is kept as a code (${JSON.stringify(c)})`);
+  assert.deepStrictEqual(row({ type: 'limit', action: 'add' }), { type: 'limit', action: { chars: 3 } }, "DURBAR_LOG sink: LimitEvent.action (the SDK's free string) stays a length");
 }
 
 const SAYS_CRASH = 'crash marker: no planted marker in the running file';
@@ -222,6 +232,8 @@ function main(): void {
       { name: 'DURBAR_LOG writes the whole event', file: 'main/debuglog.js', edits: [[/event: eventFacts\(e\)/, 'event: e']], run: (x) => durbarLogSink(x as DLog), says: SAYS_DLOG },
       { name: 'HM1: eventFacts adds 10 characters of every other string', file: 'main/debuglog.js', edits: [[/: \{ chars: v\.length \}/, ': { chars: v.length, head: v.slice(0, 10) }']], run: (x) => durbarLogSink(x as DLog), says: SAYS_DLOG },
       { name: 'eventFacts keeps any one-word value of a kind field', file: 'main/debuglog.js', edits: [[/WORDS\[k\]\?\.has\(v\)/, '/^[A-Za-z][\\w.-]{0,39}$/.test(v)']], run: (x) => durbarLogSink(x as DLog), says: SAYS_DLOG },
+      { name: 'a closed reason code is written as its length', file: 'main/debuglog.js', edits: [[/\n\s*reason: words\([^\n]*\),/, '']], run: (x) => durbarLogSink(x as DLog), says: 'DURBAR_LOG sink: a closed code is kept as a code' },
+      { name: 'WORDS.type no longer reads the shape gate\'s list', file: 'main/debuglog.js', edits: [[/\.\.\.eventguard_1\.EVENT_TYPES, /, '']], run: (x) => durbarLogSink(x as DLog), says: 'DURBAR_LOG sink: every event kind of the shape gate is kept' },
       { name: 'the crash marker keeps what it is given', file: 'main/crashmarker.js', edits: [[/this\.busy = cleanBusy\(list\);/, 'this.busy = list;'], [/busy: cleanBusy\(m\.busy\) \}\)/, 'busy: m.busy })']], run: (x) => { const d = path.join(root, 'crash-mutant'); fs.mkdirSync(d); crashSink(x as Crash, d); }, says: SAYS_CRASH },
     ];
     for (const m of mutants) { killed(m); n++; }

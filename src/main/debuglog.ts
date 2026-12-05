@@ -5,6 +5,10 @@
  * URL, a title, an error). The adapters' debug lines are fixed words, ids and codes (`test:marker-adapters`). No Electron here, so a
  * unit test can feed it events (`test:marker-logs`).
  */
+import { AUTOPILOT_ENDS } from '../adapters/autopilot';
+import { EVENT_TYPES, RETRY_REASONS, STATUSES } from '../adapters/eventguard';
+import type { AutoTierFailedEvent, QuestionSkipReason } from '../adapters/types';
+import { AUTO_TIERS } from '../shared/modelswitch';
 import { createDebugSink } from '../shared/redact';
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -14,25 +18,35 @@ const ID_KEYS = new Set(['sessionId', 'agentId', 'requestId', 'callId', 'subagen
 const ID_RE = /^[\w.:@-]{1,128}$/;
 /**
  * Top-level fields whose value is one of a fixed set of words in `adapters/types.ts` (the unions of the event interfaces): kept only when
- * it is one of that field's known values, so a word is kept by where it comes from, not by its shape. Anything else (a new value, the
- * SDK's free `LimitEvent.action`, an unknown `kind`) is written as its length. A new event kind or value is logged as a length until it
- * is added here.
+ * it is one of that field's known values, so a word or code is kept by where it comes from, not by its shape. The lists that exist are
+ * reused (`EVENT_TYPES`, `STATUSES`, `RETRY_REASONS` of the shape gate, `AUTOPILOT_ENDS`, `AUTO_TIERS`). Anything else is written as its
+ * length: a new value, an unknown `kind`, `RemoteEvent.reason` (a line of text) and `LimitEvent.action` (`add`, `set`, `unset`, `cancel`
+ * by Durbar's own limit dialog, but a free string from the SDK's wire, `map.ts`; review Q2 on #2333). A new value of a closed field is
+ * logged as a length until it is added here.
  */
-const words = (...w: string[]): ReadonlySet<string> => new Set(w);
+const words = (...w: readonly string[]): ReadonlySet<string> => new Set(w);
+const SKIP_REASONS: readonly QuestionSkipReason[] = ['user', 'stop', 'interrupt', 'reconnect', 'exit', 'unreadable'];
+const TIER_FAILS: ReadonlyArray<AutoTierFailedEvent['reason']> = ['policy-rejected', 'request-failed', 'setup-failed', 'unsupported', 'unknown'];
 const WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
-  type: words('agentProfile', 'agentSchedule', 'assisted', 'autopilot', 'autoTierFailed', 'compaction', 'context', 'grants', 'limit', 'mcp', 'model', 'output', 'permission', 'plan', 'question', 'remote', 'retry', 'sandbox', 'status', 'subagent', 'thinking', 'title', 'toolCall', 'usage', 'usageLimit', 'user'),
+  type: words(...EVENT_TYPES, 'autoTierFailed'), // the shape gate's list has no autoTierFailed (main's own event, spec 007 FR-019)
   phase: words('start', 'update', 'complete', 'failed', 'started', 'completed', 'exhausted', 'changed', 'resolved', 'retrying', 'gave-up', 'asked', 'answered', 'cancelled', 'created', 'rearmed', 'proposed', 'continued', 'ended'),
-  status: words('idle', 'working', 'needs-permission', 'error', 'stopped'),
+  status: words(...STATUSES),
   errorKind: words('auth'),
   cause: words('user', 'runtime', 'rate-limit', 'fallback', 'resume'),
   tier: words('default', 'long'),
-  autoTier: words('efficiency', 'balance', 'intelligence'),
+  autoTier: words(...AUTO_TIERS),
+  requested: words(...AUTO_TIERS),
+  effective: words(...AUTO_TIERS),
   trigger: words('auto', 'manual', 'model-switch', 'overflow', 'truncation', 'unknown'),
   action: words('approve', 'reject', 'revise'),
   origin: words('user', 'model'),
   elicitAction: words('accept', 'decline', 'cancel'),
   creditsStatus: words('complete', 'partial', 'unavailable'),
   costBasis: words('estimate'),
+  // closed codes (FR-445 "codes"): status `usage-limit`, AutoTier failures, retries, question skips, assisted `policy`, Autopilot ends
+  reason: words('usage-limit', ...TIER_FAILS, ...RETRY_REASONS, ...SKIP_REASONS, 'policy', ...AUTOPILOT_ENDS),
+  scope: words('plan', 'quota', 'rate'),
+  mcpCall: words('policy'),
 };
 
 /**
