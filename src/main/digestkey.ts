@@ -21,20 +21,33 @@ export interface DigestKeyDeps { fs?: typeof fs; rand?: () => Buffer; write?: (f
  */
 export function loadDigestKey(file: string, deps: DigestKeyDeps = {}): Buffer {
   const f = deps.fs ?? fs;
-  let mayWrite = false;
-  try {
-    const r = readCapped(f, memoryGitFlags(f.constants), file, 256);
-    if (r.ok) {
-      const text = r.buf.toString('utf8');
-      if (KEY_FILE_RE.test(text)) return Buffer.from(text.trim(), 'hex');
-      mayWrite = true; // malformed
-    } else mayWrite = r.code === 'missing' || r.code === 'link' || r.code === 'links' || r.code === 'too-big' || r.code === 'not-file';
-  } catch { mayWrite = false; }
+  const first = readKey(f, file);
+  if (first.key) return first.key;
   const key = (deps.rand ?? ((): Buffer => randomBytes(32)))();
-  if (!mayWrite) return key;
+  if (!first.mayWrite) return key;
   try {
     f.mkdirSync(path.dirname(file), { recursive: true });
     (deps.write ?? ((p: string, t: string): void => atomicWriteSync(p, t, undefined, { mode: 0o600 })))(file, key.toString('hex'));
-  } catch { /* kept in memory for this run */ }
-  return key;
+  } catch { return key; /* kept in memory for this run: a directory in the way makes the rename fail */ }
+  // two processes may each have written: the key on disk now is the install's (an unreadable read-back keeps this run's key)
+  const back = readKey(f, file).key;
+  return back ?? key;
+}
+
+/**
+ * One read of the key file: the key when it is there and well formed, else whether a new file may be written. A link is found with `lstat` before the read on every OS (the read
+ * refuses a link by `O_NOFOLLOW` only where the platform has it; Windows would follow it): it is replaced, the rename swaps the link entry and never writes through it.
+ */
+function readKey(f: typeof fs, file: string): { key?: Buffer; mayWrite: boolean } {
+  try {
+    let linked = false;
+    try { linked = f.lstatSync(file).isSymbolicLink(); } catch { /* none, or not readable: the read says */ }
+    if (linked) return { mayWrite: true };
+    const r = readCapped(f, memoryGitFlags(f.constants), file, 256);
+    if (r.ok) {
+      const text = r.buf.toString('utf8');
+      return KEY_FILE_RE.test(text) ? { key: Buffer.from(text.trim(), 'hex'), mayWrite: false } : { mayWrite: true }; // malformed: replaced
+    }
+    return { mayWrite: r.code === 'missing' || r.code === 'link' || r.code === 'links' || r.code === 'too-big' || r.code === 'not-file' };
+  } catch { return { mayWrite: false }; }
 }
