@@ -133,7 +133,7 @@ Before, only the `teams:*` handlers (spec 111 T007, `guard()` in `src/main/ipc/t
 - `test:` `npm ls tar --all` shows only 7.5.24 (both parents deduped); `npm ci --ignore-scripts` and `npm ci` are clean; `npm audit --omit=dev` finds 0 before and after (dev scope); full `npm audit` still lists `tar <= 8.0.1` for the 15 alerts that need 8.x; the full checks pass.
 - `[KNOWN GAP]` **No packaged build on this PR**: the first `electron-builder` run on 7.5.24 is `packaged-check` on the push to `main` (our targets do not call `tar`, 2026-12-02 entry). The 15 alerts that need `tar` 8 stay with T688's owner question.
 
-### 2026-12-05: `tar` pinned to 8.0.2 for the 15 alerts that need 8.x, dev Node floor 22 (Dependabot alerts 19-27 and 30-35, T704)
+### 2026-12-05: `tar` pinned to 8.0.2 for the 15 alerts that need 8.x, dev Node floor 22 (Dependabot alerts 19-27 and 30-35, T705)
 
 - **Decision**: the owners picked option (b) then (a) on #2287 (Paco 2026-12-02, Ruben 2026-12-05, comments on #2287; no dismissal): wait for `node-gyp` and `app-builder-lib` releases that depend on `tar` 8; if they have not moved by 2026-12-05, pin the newest 8.0.x past the 7-day cooldown. At 2026-12-05 10:46 UTC `electron-builder` 26.18.0 (`app-builder-lib`, `@electron/rebuild` 4.2.1, `node-gyp` 12.4.0) still asks for `tar` 7.x, so the pin is made.
 - **Version**: `npm view tar time` at 2026-12-05 10:46 UTC: 8.0.2 (published 2026-11-28 06:01 UTC) passed the wait at 2026-12-05 06:01 UTC; 8.0.3 (2026-11-30 06:33), 8.0.4 (2026-11-30 17:41) and 8.0.5 (2026-12-02 00:05) are under it. 8.0.2 is the first release that fixes all 15 alerts. Its engine is `>=22`, it has no dependencies, and the lockfile `integrity` equals the registry's `dist.integrity`.
