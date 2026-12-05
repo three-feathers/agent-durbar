@@ -133,7 +133,7 @@ import { loopActivity, loopPrompt, loopPush, loopStillWanted, loopWaitOf, routeL
 import { UsageTotalsStore } from './usagetotalsstore';
 import { ActivityStore } from './activitystore';
 import { maskActivityAction } from './activitymask';
-import { decisionOf } from '../shared/activity';
+import { permissionActivity } from '../shared/activity';
 import type { ActivityDecision } from '../shared/activity';
 import { folderKeyOf, folderNameOf } from '../shared/usagedoc';
 import { agentLabel } from '../shared/toolusage';
@@ -418,8 +418,8 @@ const logActivity = (a: AgentInfo, decision: ActivityDecision, action: string, m
 router.onEvent((e) => {
   if (e.type !== 'permission') return;
   const a = agents.get(e.sessionId);
-  const decision = decisionOf(e.permission);
-  if (a && decision) logActivity(a, decision, e.permission.summary, undefined, e.permission.kind);
+  const row = permissionActivity(e.permission);
+  if (a && row) logActivity(a, row.decision, row.action, undefined, e.permission.kind);
 });
 // The runtime confirms the cap now in force (also after a change made by another client): keep AgentInfo and the folder's saved cap in step.
 router.onEvent((e) => {

@@ -1,0 +1,222 @@
+/**
+ * Spec 120 FR-450 (T550), FR-443 (T552), D4: the planted-marker test of the activity log (`activity.json`), every row kind. A value
+ * invented at run time (random letters, no committed shape, so no mask can be what hides it) is fed in as agent output to each
+ * producer of a row: a permission answer of every decision and request kind (`permissionActivity`, what main's permission handler
+ * calls), the loop rows (`loopActivity`, through a real `Scheduler` whose pace lines carry it), and every other decision with the
+ * value in fields a row does not keep. Each row goes into an `ActivityStore` on a temp folder and the file is read back. An old
+ * file whose rows hold the value loses it on the first read. `npm run test:marker-activity`. No credits.
+ */
+import * as assert from 'assert';
+import * as crypto from 'crypto';
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { ActivityStore } from '../src/main/activitystore';
+import { ACTIVITY_DECISIONS, permissionActivity } from '../src/shared/activity';
+import type { ActivityDecision } from '../src/shared/activity';
+import { loopActivity } from '../src/main/loopwiring';
+import { Scheduler, loopSupport } from '../src/main/schedules';
+import type { LoopNote, Schedule } from '../src/main/schedules';
+
+const LETTERS = 'abcdefghijklmnopqrstuvwxyz';
+/** D2: a fresh marker per call, random letters only. */
+const marker = (): string => 'mrk' + Array.from(crypto.randomBytes(20), (b) => LETTERS[b % 26]).join('');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-marker-activity-'));
+const noTimer = { setTimer: () => 1, clearTimer: () => undefined };
+const who = { agent: 'Ana', folder: '/home/u/work/web-shop', path: '/home/u/work/web-shop', app: 'GitHub Copilot', mode: 'ask' };
+let fileNo = 0;
+/** A fresh store on its own file. */
+const store = (): { st: ActivityStore; file: string } => {
+  const file = path.join(dir, `activity-${++fileNo}.json`);
+  return { st: new ActivityStore(file, { ...noTimer, env: {} }), file };
+};
+const covered = new Set<ActivityDecision>();
+
+const MIN = 60_000;
+
+async function main(): Promise<void> {
+  // ---- permission rows: every decision, every request kind (FR-443, Q42 option 1) ----
+  {
+    const answers = [
+      { state: 'approved', via: 'user' },
+      { state: 'approved', via: 'user', remembered: true },
+      { state: 'denied', via: 'user' },
+      { state: 'approved', via: 'policy' },
+      { state: 'approved', via: 'session' },
+      { state: 'approved', via: 'app-review' },
+    ];
+    for (const ans of answers) {
+      const m = marker();
+      const requests: Array<{ kind: string; summary: string; word: string }> = [
+        { kind: 'shell', summary: `run git push https://x:${m}@example.com/r.git`, word: 'Command' },
+        { kind: 'url', summary: `fetch https://example.com/?q=${m}`, word: 'Web address' },
+        { kind: 'write', summary: `write /home/u/work/${m}.ts`, word: 'File write' },
+        { kind: 'read', summary: `read /home/u/${m}/notes.txt`, word: 'File read' },
+        { kind: 'mcp', summary: `mcp github › search {"q":"${m}"}`, word: 'MCP tool' },
+        { kind: 'custom-tool', summary: `custom-tool deploy --token ${m}`, word: 'Custom tool' },
+        { kind: 'memory', summary: `remember ${m}`, word: 'Request' },
+        { kind: `${m}`, summary: m, word: 'Request' },
+      ];
+      const { st, file } = store();
+      const kept: string[] = [];
+      for (const req of requests) {
+        const row = permissionActivity({ ...ans, kind: req.kind, summary: req.summary });
+        assert.ok(row, `a final answer is logged (${JSON.stringify(ans)})`);
+        covered.add(row!.decision);
+        const r = st.record({ ...who, ...row!, prompt: m, reply: m, output: m });
+        assert.ok(r, 'the row is kept');
+        kept.push(r!.action);
+      }
+      st.flush();
+      const text = fs.readFileSync(file, 'utf8');
+      assert.ok(!text.includes(m), `activity.json permission row (${JSON.stringify(ans)}): no command, URL, path or argument text is written: ${text.slice(0, 600)}`);
+      requests.forEach((req, i) => {
+        assert.ok(kept[i].startsWith(req.word), `FR-443: the row names the kind of request (${req.kind}): ${kept[i]}`);
+        assert.ok(kept[i].endsWith(` · ${[...req.summary].length} characters`), `FR-443: the row keeps the request's length (${req.kind}): ${kept[i]}`);
+      });
+    }
+    // FR-443: an MCP or custom tool's name is the one name a permission row keeps; arguments never
+    {
+      const { st, file } = store();
+      const r1 = st.record({ ...who, ...permissionActivity({ state: 'approved', via: 'user', kind: 'mcp', summary: 'mcp github › create_issue' })! });
+      const r2 = st.record({ ...who, ...permissionActivity({ state: 'approved', via: 'user', kind: 'custom-tool', summary: 'custom-tool deploy_site' })! });
+      const r3 = st.record({ ...who, ...permissionActivity({ state: 'denied', via: 'user', kind: 'mcp', summary: 'mcp create_issue' })! });
+      assert.deepStrictEqual([r1!.action, r2!.action, r3!.action], ['MCP tool github › create_issue · 25 characters', 'Custom tool deploy_site · 23 characters', 'MCP tool create_issue · 16 characters'], 'FR-443: the tool name and the length');
+      st.flush();
+      assert.ok(fs.readFileSync(file, 'utf8').includes('github › create_issue'), 'the tool name is written');
+    }
+    assert.strictEqual(permissionActivity({ state: 'pending', kind: 'shell', summary: 'run x' }), undefined, 'a pending request is not a row');
+  }
+
+  // ---- loop rows: loopActivity and a real Scheduler whose pace lines carry the marker (FR-443, E5) ----
+  {
+    const m = marker();
+    const L = { minDelay: 5, maxDelay: 60, defaultDelay: 30, maxPasses: 12, endAt: 1 };
+    const notes: LoopNote[] = [
+      { kind: 'start' },
+      { kind: 'pass', pass: 1, next: 1, minutes: 25, reason: `waiting for ${m}`, source: 'agent' },
+      { kind: 'pass', pass: 2, next: 1, minutes: 5, reason: `soon ${m}`, source: 'clamped', asked: 2 },
+      { kind: 'pass', pass: 3, failed: true, next: 1, minutes: 30, reason: m, source: 'default' },
+      { kind: 'skip', why: 'busy' },
+      { kind: 'hold', why: 'person' },
+      { kind: 'end', reason: 'agent', text: `Stopped by the agent: ${m}` },
+    ];
+    const { st, file } = store();
+    for (const n of notes) {
+      const r = loopActivity(n, { loop: L, cap: { amount: 50, unit: 'aiu' } });
+      if (r) {
+        covered.add(r.decision);
+        st.record({ ...who, ...r });
+      }
+    }
+    st.flush();
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(!text.includes(m), `activity.json loop row: never the agent's pace reason: ${text}`);
+    const actions = st.all().map((r) => r.action);
+    assert.ok(actions.includes('Loop pass 1 of 12 · next in 25 min'), `FR-443: an agent-paced pass is fixed words and numbers: ${actions.join(' | ')}`);
+    assert.ok(actions.includes('Loop pass 2 of 12 · next in 5 min: asked 2 min (minimum)'), 'a clamped ask keeps its numbers');
+    assert.ok(actions.includes('Loop: Stopped by the agent'), 'FR-453: the fixed end words');
+  }
+  {
+    // the real producer: the scheduler reads the pace lines, main's loopNote wiring words the rows
+    loopSupport.enabled = true;
+    const m1 = marker(), m2 = marker();
+    let now = 1_000_000_000_000;
+    const timers: { at: number; fn: () => void }[] = [];
+    const { st, file } = store();
+    const sch = new Scheduler({ pausedAll: false, schedules: [] }, {
+      now: () => now,
+      isBusy: () => false,
+      hasSession: () => true,
+      capUnitOf: () => 'aiu',
+      mono: () => now,
+      send: async (_f, _p, s) => { if (s.loop) sch.passLive(s.id, s.loop.passes, s.loop.startedAt); return 's1'; },
+      setTimer: (ms, fn) => { const t = { at: now + ms, fn }; timers.push(t); return t; },
+      clearTimer: (t) => { const i = timers.indexOf(t as never); if (i >= 0) timers.splice(i, 1); },
+      save: () => undefined,
+      loopNote: (s: Schedule, n: LoopNote) => { const r = loopActivity(n, s); if (r) { covered.add(r.decision); st.record({ ...who, ...r }); } },
+    });
+    const advance = async (ms: number): Promise<void> => {
+      now += ms;
+      for (;;) {
+        const due = timers.filter((t) => t.at <= now).sort((a, b) => a.at - b.at)[0];
+        if (!due) return;
+        timers.splice(timers.indexOf(due), 1);
+        due.fn();
+        await new Promise((r) => setImmediate(r));
+      }
+    };
+    sch.start();
+    const r = sch.save({ folder: '/w', prompt: 'check CI', target: { session: 's1', agent: 'copilot' }, cap: { amount: 50, unit: 'aiu' }, loop: { minDelay: 5, maxDelay: 60, defaultDelay: 30, maxPasses: 12, endAt: now + 8 * 60 * MIN } }, () => true);
+    assert.ok(r.ok, JSON.stringify(r));
+    await advance(0);
+    sch.turnEnded('s1', { finalText: `done\nLOOP: next 25 min - waiting for ${m1}` });
+    await advance(25 * MIN);
+    sch.turnEnded('s1', { finalText: `done\nLOOP: stop - ${m2}` });
+    await advance(0);
+    st.flush();
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(text.includes('loop-pass') && text.includes('loop-end'), `the scheduler's rows are written: ${text}`);
+    assert.ok(!text.includes(m1) && !text.includes(m2), `activity.json loop row (scheduler): never the agent's pace reason: ${text}`);
+    sch.stop();
+    loopSupport.enabled = false;
+  }
+
+  // ---- every other row kind: Durbar's fixed words; agent text offered in other fields is never kept ----
+  {
+    const m = marker();
+    const { st, file } = store();
+    const fixed: Partial<Record<ActivityDecision, string>> = {
+      'mode-change': 'Read-only to Ask first',
+      'limit-change': 'Spending limit set to 120 AI credits',
+      'remote-on': 'Remote control from GitHub turned on',
+      'remote-off': 'Remote control from GitHub turned off',
+      'session-deleted': 'Session deleted · GitHub Copilot · 1a2b3c4d · last used 2026-12-01',
+      'mcp-restart': 'MCP server github restarted',
+      'autopilot-on': 'Autopilot on: up to 5 more turns, no spend cap',
+      'autopilot-end': 'Autopilot ended: done, after 3 more turns',
+      'autopilot-off': 'Autopilot off',
+    };
+    for (const [decision, action] of Object.entries(fixed) as Array<[ActivityDecision, string]>) {
+      const r = st.record({ ...who, decision, action, title: m, summary: m, reason: m, prompt: m, reply: m, output: m, stderr: m });
+      assert.strictEqual(r?.action, action, `${decision}: the fixed words are kept as today`);
+      covered.add(decision);
+    }
+    st.flush();
+    assert.ok(!fs.readFileSync(file, 'utf8').includes(m), 'activity.json other rows: no field outside the row is written');
+  }
+  assert.deepStrictEqual(ACTIVITY_DECISIONS.filter((d) => !covered.has(d)), [], 'every row kind of ACTIVITY_DECISIONS is fed the marker here');
+
+  // ---- D4: an older file's rows lose their stored action text on the first read ----
+  {
+    const m = marker();
+    const file = path.join(dir, 'old.json');
+    const t = '2026-11-20T10:00:00.000Z';
+    const old = [
+      { t, ...who, action: `run echo ${m}`, decision: 'allowed-once' },
+      { t, ...who, action: `fetch https://example.com/${m}`, decision: 'denied' },
+      { t, ...who, action: `mcp github › search ${m}`, decision: 'auto-allow-all' },
+      { t, ...who, action: `${m} anything`, decision: 'auto-session-grant' },
+      { t, ...who, action: `Loop pass 2 of 12 · next in 25 min: waiting for ${m}`, decision: 'loop-pass' },
+      { t, ...who, action: `Loop: Stopped by the agent: ${m}`, decision: 'loop-end' },
+      { t, ...who, action: 'Read-only to Ask first', decision: 'mode-change' },
+    ];
+    fs.writeFileSync(file, JSON.stringify({ version: 1, rows: old }));
+    const st = new ActivityStore(file, { ...noTimer, env: {} });
+    st.load();
+    assert.ok(!JSON.stringify(st.all()).includes(m), `D4: no old action text is served after the first read: ${JSON.stringify(st.all())}`);
+    st.flush();
+    const text = fs.readFileSync(file, 'utf8');
+    assert.ok(!text.includes(m), `activity.json old rows (D4): rewritten on the first read: ${text}`);
+    assert.deepStrictEqual(st.all().map((r) => r.action), ['Command', 'Web address', 'MCP tool github › search', 'Request', 'Loop pass 2 of 12 · next in 25 min', 'Loop: Stopped by the agent', 'Read-only to Ask first'], 'D4: the kind, the tool name, the fixed words; no length for an old row (it was not kept)');
+  }
+}
+
+main()
+  .then(() => console.log('marker-activity: ok'))
+  .catch((e) => {
+    console.error(e);
+    process.exitCode = 1;
+  })
+  .finally(() => fs.rmSync(dir, { recursive: true, force: true }));

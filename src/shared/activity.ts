@@ -106,6 +106,12 @@ export function activityJson(rows: readonly ActivityRow[]): string {
   return JSON.stringify(rows.map((r) => Object.fromEntries(ACTIVITY_FIELDS.map((k) => [k, r[k]]))), null, 2) + '\n';
 }
 
+/** The activity row of a final permission answer: its decision and action, or undefined when it is not logged. */
+export function permissionActivity(p: { kind?: unknown; summary?: unknown; state?: unknown; via?: unknown; remembered?: unknown }): { decision: ActivityDecision; action: string } | undefined {
+  const decision = decisionOf(p);
+  return decision ? { decision, action: typeof p.summary === 'string' ? p.summary : '' } : undefined;
+}
+
 /** Which decision a final permission answer is, or undefined when it is not logged (still pending, the session stopped, a plain read). */
 export function decisionOf(p: { state?: unknown; via?: unknown; remembered?: unknown }): ActivityDecision | undefined {
   if (!p || p.state === 'pending') return undefined;
