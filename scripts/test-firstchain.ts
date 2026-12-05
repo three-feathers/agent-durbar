@@ -73,8 +73,9 @@ const MUTANTS: Record<string, Mut> = {
   nonceLogged: { kind: 'src', file: 'src/main/firstmessage.ts', from: 'const nonce = chain.nonces[n];', to: 'const nonce = chain.nonces[n]; console.log(nonce);', section: 'firstleak' },
   releasedTwice: { kind: 'js', mod: 'main/firstmessage', from: 'held.splice(0).forEach((k) => k.s.release(k.key))', to: 'held.slice().forEach((k) => k.s.release(k.key))', section: 'first' },
   capOffByOne: { kind: 'js', mod: 'main/firstmessage', from: 'this.pending.size >= exports.MAX_PENDING', to: 'this.pending.size > exports.MAX_PENDING', section: 'firstrules' },
-  keysNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'k.block === p.blocks[i] && k.key === p.keys[i]', to: 'k.block === p.blocks[i]', section: 'firstrules' },
-  gateRemoved: { kind: 'src', file: 'src/main/main.ts', from: '...(SEND_RULES && rulesStore ? rulesSources({', to: '...(rulesStore ? rulesSources({', section: 'wiring' },
+  keysNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'k.block === p.blocks[i] && keyKept(k.s, agentId, p.keys[i], k.key)', to: 'k.block === p.blocks[i]', section: 'firstrules' },
+  rulesDropped: { kind: 'src', file: 'src/main/main.ts', from: '...(rulesStore ? rulesSources({', to: '...(false ? rulesSources({', section: 'wiring' },
+  rulesSwitchBack: { kind: 'src', file: 'src/main/main.ts', from: '...(rulesStore ? rulesSources({', to: '...(SEND_RULES && rulesStore ? rulesSources({', section: 'wiring' },
   refreshTooLate: { kind: 'src', file: 'src/renderer/app.js', from: 'const MEM_NOTE_REFRESH_MS=5*60*1000;', to: 'const MEM_NOTE_REFRESH_MS=15*60*1000;', section: 'wiring' },
   keyFromSecondLookup: { kind: 'js', mod: 'main/memorynote', from: 'key: (_agentId, part) => made.get(part),', to: 'key: (agentId, part) => locate(agentId)?.key,', section: 'firstkeyfolder' },
   updatedClearsPending: { kind: 'js', mod: 'main/firstmessage', from: 'this.drop(slot); // only its own kind', to: 'this.drop(agentId); // only its own kind', section: 'firstupdated' },
@@ -121,7 +122,8 @@ const EXPECT: Record<string, string> = {
   releasedTwice: 'a claim is given back once: a second release() gives back nothing',
   capOffByOne: 'the 64-entry cap is exact: 70 previews keep 64, so the 6th is gone',
   keysNotCompared: 'a key that changed after the preview is refused even when the text is the same',
-  gateRemoved: 'main: every rulesSources( call sits behind SEND_RULES, and SEND_RULES is the literal false',
+  rulesDropped: 'main: the rules sources are in the chain (the one rulesSources( call sits behind the store only)',
+  rulesSwitchBack: 'main: the rules sources are in the chain (the one rulesSources( call sits behind the store only)',
   refreshTooLate: 'the composer refreshes the preview before the 10 minutes of main run out',
   keyFromSecondLookup: 'the record key of the memory note comes from the same folder lookup as the note itself',
   updatedClearsPending: 'a preview for the Updated rules frame leaves the pending first-message preview as it was',
@@ -745,13 +747,13 @@ section('firstrules', () => {
 });
 
 section('wiring', () => {
-  // wiring honesty: the rules sources are built and tested, but main does not put them in the chain until T012 and T014
+  // wiring honesty (spec 114 T015): the rules are sent now. The switch that kept them out (`SEND_RULES`, false until the composer line existed) is gone; what is pinned
+  // is its replacement: one `rulesSources(` call, behind the store only, in the chain `getFirstMessage` builds ahead of the memory source.
   const main = source('src/main/main.ts');
-  const callsAll = main.split('rulesSources(').length - 1;
-  ok(callsAll >= 1 && callsAll === main.split('SEND_RULES && rulesStore ? rulesSources(').length - 1 && main.split('const SEND_RULES = false;').length === 2 && !/SEND_RULES\s*=\s*(?!false;)/.test(main.replace('const SEND_RULES = false;', '')), 'main: every rulesSources( call sits behind SEND_RULES, and SEND_RULES is the literal false');
+  ok(main.split('rulesSources(').length - 1 === 1 && main.includes('...(rulesStore ? rulesSources({') && !main.includes('SEND_RULES'), 'main: the rules sources are in the chain (the one rulesSources( call sits behind the store only)');
+  { const w = main.slice(main.indexOf('const getFirstMessage'), main.indexOf('registerMemoryIpc({')); ok(w.indexOf('rulesSources(') > 0 && w.indexOf('rulesSources(') < w.indexOf('memorySource('), 'main: the rules sources come before the memory source in the chain'); }
   { const m = /const MEM_NOTE_REFRESH_MS=(\d+)\*60\*1000;/.exec(source('src/renderer/app.js'));
     ok(m && Number(m[1]) * 60_000 < fm.PREVIEW_MS, 'the composer refreshes the preview before the 10 minutes of main run out'); }
-  ok(main.includes('const SEND_RULES = false;'), 'main: the rules sources stay out of the chain until the send path (T012) and the record (T014) land');
   const wire = main.slice(main.indexOf('const getFirstMessage'), main.indexOf('registerMemoryIpc({'));
   ok(!/SIMULATOR[^?]*getMemoryOps/.test(wire.split('\n')[0]), 'main: the chain does not depend on the memory being on');
   ok(source('src/main/ipc/memory.ts').includes("'firstmessage:preview'") && !source('src/main/ipc/memory.ts').includes('notePreview'), 'one channel in, one out: firstmessage:preview replaces memory:notePreview');

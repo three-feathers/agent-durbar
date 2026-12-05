@@ -2,7 +2,7 @@
  * Spec 114 T012 (FR-021, FR-024): the send path of the first-message chain, with test sources and fakes (no Electron, no adapter process, no credits).
  * `FirstMessage.take` compares the rebuild part by part and answers `{ refused: 'rulesChanged' }` or `{ refused: 'tooLong' }`; `sendWithFirstMessage`
  * (`src/main/agentops.ts`) asks `take` only after the slash is expanded and only for a line that carries the chain, and records every part after `ad.send`
- * resolved. `SEND_RULES` stays false in main: nothing of this reaches a real session yet. `npm run test:rulessend`.
+ * resolved. The rules sources are in main's chain since T015 (no switch). `npm run test:rulessend`.
  *
  * Mutants: `RULESSEND_MUTANT=<name>` rewrites one anchor (exactly once, else exit 99) in a COMPILED module (a copy next to it, removed at exit) or in a
  * source text read in memory, and the file runs again: it must fail in the section named in MUTANTS with the message named in EXPECT.
@@ -27,7 +27,7 @@ const COMPILED = path.join(__dirname, '..', 'src');
 type Mut = { needsSymlink?: true } & ({ kind: 'js'; mod: string; from: string; to: string; section: string } | { kind: 'src'; file: string; from: string; to: string; section: string });
 const MUTANTS: Record<string, Mut> = {
   // only the memory part changed in the eyes of the person, but a rules part differs too: the rules must not go
-  rulesGoWhenMemoryDiffers: { kind: 'js', mod: 'main/firstmessage', from: 'if (k && k.block === p.blocks[i] && k.key === p.keys[i])', to: "if (k && (k.block === p.blocks[i] && k.key === p.keys[i] || (b.kept.find((x) => x.kind === 'memory')?.block !== p.blocks[p.kinds.indexOf('memory')] && kind !== 'memory')))", section: 'parts' },
+  rulesGoWhenMemoryDiffers: { kind: 'js', mod: 'main/firstmessage', from: 'if (k && k.block === p.blocks[i] && keyKept(k.s, agentId, p.keys[i], k.key))', to: "if (k && (k.block === p.blocks[i] && keyKept(k.s, agentId, p.keys[i], k.key) || (b.kept.find((x) => x.kind === 'memory')?.block !== p.blocks[p.kinds.indexOf('memory')] && kind !== 'memory')))", section: 'parts' },
   staleRulesAccepted: { kind: 'js', mod: 'main/firstmessage', from: 'rulesChanged = true;', to: 'rulesChanged = false;', section: 'stale' },
   limitRemoved: { kind: 'js', mod: 'main/firstmessage', from: '> exports.MAX_FIRST_CHARS)', to: '> Infinity)', section: 'limit' },
   prefixBeforeExpansion: { kind: 'js', mod: 'main/agentops', from: 'ad.expandSlashCommand(id, text)', to: "ad.expandSlashCommand(id, (typeof prefix === 'function' ? (prefix(text.length) ?? '') : (prefix ?? '')) + '\\n\\n' + text)", section: 'send' },
@@ -46,12 +46,19 @@ const MUTANTS: Record<string, Mut> = {
   inFlightMarksReady: { kind: 'src', file: 'src/renderer/app.js', from: ",'Not sent',atts,r.refused==='inFlight');", to: ",'Not sent',atts,false);", section: 'window' },
   refusalNotAnnounced: { kind: 'src', file: 'src/renderer/app.js', from: "noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),", to: "void (addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.'))),void (", section: 'window' },
   refusalShownAsFailed: { kind: 'src', file: 'src/renderer/app.js', from: "if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){", to: "if(false){", section: 'window' },
-  refusalSkipsPreview: { kind: 'src', file: 'src/renderer/app.js', from: "(r.error&&safeMask(r.error))||'Not sent.'); refreshMemNote(a);return;}", to: "(r.error&&safeMask(r.error))||'Not sent.');return;}", section: 'window' },
+  refusalSkipsPreview: { kind: 'src', file: 'src/renderer/app.js', from: "refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;}", to: "return;}", section: 'window' },
   inFlightMarksIdle: { kind: 'src', file: 'src/main/ipc/agents.ts', from: "if (r.refused === 'inFlight') { /* the first message is still being sent: its state stands */ } else if (r.refused)", to: 'if (r.refused)', section: 'wiring' },
   refusalMarkedFailed: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'if (r.refused) agentState.noteNotSent(id); else', to: 'if (false) agentState.noteNotSent(id); else', section: 'wiring' },
   mainRefusalUnmarked: { kind: 'src', file: 'src/main/main.ts', from: 'error: refused.error, refused: refused.refused, ', to: 'error: refused.error, ', section: 'wiring' },
   mainChainWithoutTyped: { kind: 'src', file: 'src/main/main.ts', from: 'first ? (n) => getFirstMessage()?.take(id, first.noteId, n) : undefined', to: '(n) => getFirstMessage()?.take(id, first?.noteId, n)', section: 'wiring' },
   ipcNoteIdWithoutTyped: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'typed ? { noteId:', to: 'true ? { noteId:', section: 'wiring' },
+  sameAnySession: { kind: 'js', mod: 'main/rulessource', from: '&& (a.sid === b.sid || a.sid === agentId)', to: '&& true', section: 'resolve' },
+  sameNeverAsked: { kind: 'js', mod: 'main/firstmessage', from: 'previewed === now ||', to: 'previewed === now || false &&', section: 'resolve' },
+  sameDigestIgnored: { kind: 'js', mod: 'main/rulessource', from: 'a.digest === b.digest &&', to: '', section: 'resolve' },
+  sameFolderIgnored: { kind: 'js', mod: 'main/rulessource', from: 'a.ws === b.ws &&', to: '', section: 'resolve' },
+  simRulesChangedWords: { kind: 'src', file: 'src/renderer/sim.ts', from: "const RULES_CHANGED = 'The rules changed.", to: "const RULES_CHANGED = 'The rules have changed.", section: 'resolve' },
+  simTakeIgnoresUsable: { kind: 'src', file: 'src/renderer/sim.ts', from: "b[0] !== 'memory' || simNote.usable()", to: 'true', section: 'resolve' },
+  sameKeyUnwired: { kind: 'src', file: 'src/main/main.ts', from: 'keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,', to: 'keyOf: firstSentRecord.keyOf,', section: 'resolve' },
   // spec 114 T014 (FR-025)
   digestNotStored: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "Buffer.from(part.body).toString('hex').slice(0, 16)", section: 'record' },
   recordBeforeSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.flying.add(p.id);', to: 'this.flying.add(p.id); held.forEach((k) => k.s.commit(k.key));', section: 'record' },
@@ -152,6 +159,13 @@ const EXPECT: Record<string, string> = {
   mainRefusalUnmarked: 'sendOp names the refusal so the handler can tell it from a failed send',
   mainChainWithoutTyped: 'main asks for the chain only when `first` is set (a typed send with a preview id)',
   ipcNoteIdWithoutTyped: 'the preview id is passed only for a typed send',
+  sameAnySession: 'a session id that changed from one resume id to another is refused, nothing sent',
+  sameNeverAsked: 'the first send goes with the rules, not refused with rulesChanged',
+  sameDigestIgnored: 'sameKey: a different digest is a different key',
+  sameFolderIgnored: 'sameKey: a different folder is a different key',
+  simRulesChangedWords: 'the simulator has the rulesChanged sentence of main word for word',
+  simTakeIgnoresUsable: 'the simulator leaves a memory part out at send when the memory is off',
+  sameKeyUnwired: 'main gives the rules sources the key check',
 };
 const mutantName = process.env.RULESSEND_MUTANT || '';
 const M = mutantName ? MUTANTS[mutantName] : undefined;
@@ -308,7 +322,7 @@ section('limit', async () => {
   ok(room > 200_000, 'the chain is small next to the limit (' + p.text.length + ')');
   const over = r.first.take('a1', p.id, room + 1);
   eq(over && over.refused, 'tooLong', 'chain plus message one character over the limit is refused (tooLong)');
-  ok(/rules/.test(over.error) && /Send rules/.test(over.error) && /262,144/.test(over.error), 'the answer names the rules, the Send rules switch and the limit');
+  ok(/rules/.test(over.error) && /Shorten the message or the rules/.test(over.error) && !/switch|turn off|Send rules/i.test(over.error) && /262,144/.test(over.error), 'the answer names the rules and the limit and asks to shorten the message or the rules, with no switch (T019 adds it)');
   eq(CLAIMS(r.log), [], 'a refusal claims nothing');
   const fit = r.first.take('a1', p.id, room);
   ok(fit && fit.text === p.text, 'exactly at the limit goes (the preview was kept by the refusal)'); fit.release();
@@ -474,13 +488,13 @@ section('wiring', () => {
   ok(ipcAgents.includes('if (r.refused) agentState.noteNotSent(id); else agentState.noteSendFailed(id);'), 'a refusal sent nothing: the chat is ready again, not in Error');
   ok(ipcAgents.includes("if (r.refused === 'inFlight') { /* the first message is still being sent: its state stands */ } else if (r.refused) agentState.noteNotSent(id); else agentState.noteSendFailed(id);"), 'an inFlight refusal leaves main\'s agent state as the running send left it');
   ok(sendOpBody.includes('error: refused.error, refused: refused.refused, '), 'sendOp names the refusal so the handler can tell it from a failed send');
-  ok(/const SEND_RULES = false;/.test(main), 'SEND_RULES stays false: the rules do not reach a session in this build');
+  ok(!main.includes('SEND_RULES') && main.includes('...(rulesStore ? rulesSources({'), 'the rules reach a session: the one rulesSources( call is in the chain, behind the store only (T015)');
   ok(sendOpBody.includes('if (refused) return { ok: false, error: refused.error, refused: refused.refused, ...(refused.refused === \'rulesChanged\' ? { rulesChanged: true as const } : {}) }'), 'a refusal answers ok false, with rulesChanged for a changed rules part, before the attachments are used up');
   ok(sendOpBody.indexOf('if (refused)') < sendOpBody.indexOf('pickedFiles.delete'), 'a refused send leaves the files picked');
   // `memoryNote` is gone from the answer: `sentFirst` in main, the API, the simulator and the window
   for (const f of ['src/main/main.ts', 'src/main/ipc/types.ts', 'src/shared/api.ts', 'src/renderer/sim.ts', 'src/renderer/app.js', 'src/main/agentops.ts']) ok(!/memoryNote|sendWithMemoryNote/.test(source(f)), f + ' has no memoryNote (one rule in, one out)');
   ok(source('src/shared/api.ts').includes('sentFirst?: { parts: string[]; text: string }; rulesChanged?: true; refused?: \'rulesChanged\' | \'tooLong\' | \'inFlight\' }>;'), 'the API answer is sentFirst and rulesChanged');
-  ok(source('src/renderer/sim.ts').includes("sentFirst: { parts: ['memory'], text: note }"), 'the simulator answers sentFirst');
+  ok(source('src/renderer/sim.ts').includes('sentFirst: note }') && source('src/renderer/sim.ts').includes("parts: kept.map((b) => b[0]) };"), 'the simulator answers sentFirst with the parts and text it previewed');
   ok(source('src/renderer/app.js').includes('r.sentFirst.text'), 'the window shows the line from sentFirst');
 });
 
@@ -493,7 +507,7 @@ section('window', () => {
   const branch = app.slice(i, app.indexOf('\n', i));
   ok(branch.includes("mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,") && !/Send failed|'error'|,true\)/.test(branch.replace(/\/\*[\s\S]*?\*\//, '')), 'the refusal puts the text back, sets Ready (idle) and has no Error state');
   ok(branch.includes('addNote(chat,esc((r.error&&safeMask(r.error))'), 'the refusal text is main\'s error, masked and escaped, as a plain note');
-  ok(branch.includes('refreshMemNote(a);return;'), 'the window refreshes the preview after a refusal');
+  ok(branch.includes("refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;"), 'the window refreshes the preview after a refusal, and the line says main\'s words (T015)');
   ok(branch.includes("'Not sent',atts,r.refused==='inFlight');"), 'an inFlight refusal leaves the turn of the message being sent as it is: no Ready');
   ok(nfx.includes('if(!keepState)closeTurn(a)') && nfx.includes("if(!keepState)setState(a,'idle'"), 'keepState skips closeTurn and setState');
   ok(nfx.includes('&&atts&&atts.length&&!attached.length){attached=atts.slice();renderAttached();}'), 'the refusal puts the files back in the composer when it is empty and on the same agent (also the MCP not-sent path)');
@@ -769,13 +783,83 @@ section('candidate', () => {
   eq(fm.partDigestOf(part), fm.partDigest([part.open(real), body, part.close(real)].join('\n'), real), 'a body holding the first stand-in nonces gives the digest the gate computes for the built part');
 });
 
+// ---------- a chat previewed before its session started: the resume id becomes known at ensureLive (spec 114 T015, T014 hand-over) ----------
+section('resolve', async () => {
+  const os = await import('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-resolve-'));
+  try {
+    const ws = path.join(dir, 'proj');
+    const st = { general: { text: 'Keep answers short.', from: 'own', send: true, chars: 1, lines: 1 }, floors: [] as unknown[] };
+    /** `ids` is what `resumeIdFor` answers now: a chat that has not started has no resume id yet (the chat id), `ensureLive` sets the adapter's (Codex: the thread id) */
+    const mk = (ids: Record<string, string>) => {
+      const store = new fstore.FolderStore(path.join(dir, 'f.json')); store.load(); if (!store.get(ws)) store.upsert({ workspace: ws, permMode: 'read-only' });
+      const target = rsrc.sessionTarget({ agent: (id: string) => (id in ids ? { w: ws } : undefined), wsKey: (a: { w: string }) => a.w, resumeIdFor: (id: string) => ids[id] ?? id });
+      const rec = rsrc.folderFirstSent({ store: () => store, target });
+      const first = new fm.FirstMessage(rsrc.rulesSources({ state: () => st, floorOf: () => undefined, keyOf: rec.keyOf, sent: rec.sent, sameKey: rec.sameKey }));
+      return { store, first };
+    };
+    const go = async (r: ReturnType<typeof mk>, id: string, previewId: string) => { const sent: Sent[] = []; const res = await ops.sendWithFirstMessage({ send: async (_i: string, m: Sent): Promise<void> => { sent.push(m); } }, id, { text: 'hello' }, (n: number) => r.first.take(id, previewId, n)); return { res, sent }; };
+    // a new Codex chat: previewed with the chat id, ensureLive then knows the thread id
+    const ids: Record<string, string> = { chat1: 'chat1' };
+    const r = mk(ids);
+    const p = r.first.preview('chat1');
+    ok(p && p.parts.join() === 'general', 'the not-started chat gets a preview');
+    ids.chat1 = 'thread-1'; // ensureLive
+    const a = await go(r, 'chat1', p.id);
+    ok(a.res && !a.res.refused && a.res.sentFirst.parts.join() === 'general' && a.sent.length === 1 && a.sent[0].text?.includes('Keep answers short.'), 'the first send goes with the rules, not refused with rulesChanged');
+    ok(r.store.firstSentOf(ws, 'thread-1')?.parts.length === 1 && r.store.firstSentOf(ws, 'chat1') === undefined, 'and the record is under the resume id the session will be resumed with');
+    ok(r.first.preview('chat1') === undefined, 'nothing is offered again');
+    // Copilot and Claude Code: the chat id is the session id from the start, so nothing changes at ensureLive
+    const same: Record<string, string> = { c2: 'c2' };
+    const r2 = mk(same); const p2 = r2.first.preview('c2'); const b = await go(r2, 'c2', p2.id);
+    ok(b.res && !b.res.refused && r2.store.firstSentOf(ws, 'c2')?.parts.length === 1, 'an adapter whose session id is the chat id from the start sends and records under it');
+    // a restored chat whose session id was known at preview and then changed to another one is a changed key: refused
+    const rs: Record<string, string> = { c3: 'S-old' };
+    const r3 = mk(rs); const p3 = r3.first.preview('c3'); rs.c3 = 'S-new';
+    const c = await go(r3, 'c3', p3.id);
+    ok(c.res && c.res.refused && c.res.refused.refused === 'rulesChanged' && c.sent.length === 0, 'a session id that changed from one resume id to another is refused, nothing sent');
+    // Q2 (T014 review, moved here): a Codex chat restored from Previous chats: its chat id is new, its session is the stored thread; the composer previews it before ensureLive
+    const rst: Record<string, string> = { chatR: 'chatR' };
+    const r5 = mk(rst); const p5 = r5.first.preview('chatR'); rst.chatR = 'thread-R'; // ensureLive resumes thread-R
+    const e = await go(r5, 'chatR', p5.id);
+    ok(e.res && !e.res.refused && e.res.sentFirst.parts.join() === 'general' && e.sent.length === 1, 'a chat restored from Previous chats: no spurious rulesChanged, the rules part goes');
+    eq(r5.store.firstSentOf(ws, 'thread-R')?.parts.map((x: { kind: string }) => x.kind), ['general'], 'and the part is kept under the stored thread id');
+    // the stored thread already got the rules (an earlier Durbar run): the preview made before ensureLive is refused, which is right, and the next preview offers nothing
+    const r6 = mk({ chatS: 'thread-S' }); r6.store.recordFirstSent(ws, 'thread-S', 'general', '0123456789abcdef');
+    const rs2: Record<string, string> = { chatS: 'chatS' }; const r7 = mk(rs2); const p7 = r7.first.preview('chatS'); rs2.chatS = 'thread-S';
+    const g = await go(r7, 'chatS', p7.id);
+    ok(g.res && g.res.refused && g.res.refused.refused === 'rulesChanged' && g.sent.length === 0 && r7.first.preview('chatS') === undefined, 'a restored chat whose thread already has the rules: nothing is sent twice');
+    // sameKey itself: only the session id may differ (chat id -> resume id); a different digest, kind or folder is a different key
+    { const rec = rsrc.folderFirstSent({ store: () => undefined, target: () => undefined });
+      const k = (w: string, sid: string, kind: string, dg: string): string => JSON.stringify([w, sid, kind, dg]);
+      const d1 = 'aaaaaaaaaaaaaaaa'; const d2 = 'bbbbbbbbbbbbbbbb';
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'general', d1)) === true, 'sameKey: same digest, chat id to session id: the same key');
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'chatK', 'general', d2)) === false, 'sameKey: a different digest is a different key');
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'general', d2)) === false, 'sameKey: a different digest with a resolved session id is a different key');
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'floor', d1)) === false, 'sameKey: a different kind is a different key');
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws + '-other', 'thread-K', 'general', d1)) === false, 'sameKey: a different folder is a different key'); }
+    // a changed text
+    const ids4: Record<string, string> = { c4: 'c4' }; const r4 = mk(ids4); const p4 = r4.first.preview('c4'); ids4.c4 = 'thread-4';
+    st.general.text = 'Another text.';
+    const d = await go(r4, 'c4', p4.id);
+    ok(d.res && d.res.refused && d.res.refused.refused === 'rulesChanged', 'a changed text is still refused when the session id resolved too');
+    st.general.text = 'Keep answers short.';
+    // the simulator's copies of main's words (spec 114 T015): the refusal sentence, the general frame and the memory usable check at take time
+    { const sim = source('src/renderer/sim.ts');
+      ok(sim.includes("const RULES_CHANGED = '" + fm.RULES_CHANGED_ERROR + "';"), 'the simulator has the rulesChanged sentence of main word for word');
+      ok(sim.includes(frames.generalOpen('NONCE').replace(/NONCE/g, '${nonce}')) && sim.includes(frames.rulesClose('general', 'NONCE').replace('NONCE', '${nonce}')), "the simulator's general rules frame is the real one (opening and closing line)");
+      ok(sim.includes("const kept = p.blocks.filter((b) => b[0] !== 'memory' || simNote.usable());"), 'the simulator leaves a memory part out at send when the memory is off, as main leaves a changed memory part out'); }
+    ok(source('src/main/main.ts').includes('keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,'), 'main gives the rules sources the key check');
+    ok(/const resumeIdFor = \(id: string\): string => router\.forAgent\(id\)\?\.resumeIdOf\?\.\(id\) \?\? id;/.test(source('src/main/main.ts')), 'main: resumeIdFor is the adapter\'s resume id, else the chat id');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
 section('recordwiring', () => {
   const m = source('src/main/main.ts');
   ok(m.includes('const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;'), 'main reads the history gate from the firstSent record');
   ok(m.includes('target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) })'), 'main takes the record target from sessionTarget with resumeIdFor');
   ok(m.includes("setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(path.join(app.getPath('userData'), 'durbar-digest.key'))))"), 'main wires the digest key source to the per-install key file');
   ok(m.includes('sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,'), 'main gives the rules sources the firstSent record');
-  ok(m.includes('const SEND_RULES = false;'), 'the rules still stay out of the chain until T015');
 });
 
 (async () => {

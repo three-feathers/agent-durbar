@@ -130,6 +130,7 @@ const DRIVERS = [
   { name: 'shots-007-autotier' }, // spec 007 FR-013..FR-018 (#607): the Auto routing tier in the model menu, confirm, Undo, the organization lock
   { name: 'shots-111-templates' }, // spec 111 T008 (FR-020, FR-021, FR-131): Settings > Team templates: starter and own rows, keyboard only, Delete asks, Export disabled, blocked/changed/failed seeds
   { name: 'shots-116-note' }, // spec 116 T009 (FR-022): the memory note preview and the Memory note sent line, once per session, a long chat (Flat and Real; DRIVER_WORLD=retro for the arcade)
+  { name: 'shots-114-send' }, // spec 114 T015 (FR-024): the composer line for the first-message chain, the sent line, the refusal after changed rules, a long rules text (Open office and Real office; DRIVER_WORLD=retro for the arcade)
   { name: 'shots-116-settings' }, // spec 116 T007 (FR-002, FR-003, FR-054, FR-070): Settings > Office memory: every element, seeded on/notfound/refused states, the confirmation with Cancel focused, keyboard only (Flat and Real; DRIVER_WORLD=retro for the arcade)
   { name: 'shots-114-rules' }, // spec 114 T007 (FR-010, FR-012, FR-013): Settings > General rules and the editor: keyboard only, Esc and focus, errors on the field, the masked-text hold, Remove rules, the preview, three worlds (Flat and Real; DRIVER_WORLD=retro for the arcade)
   { name: 'shots-114-rules', label: 'shots-114-rules retro', env: { DRIVER_WORLD: 'retro' } }, // spec 114 T007: the same in the Retro arcade
