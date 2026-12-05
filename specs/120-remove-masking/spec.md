@@ -4,7 +4,7 @@
 group: 046
 title: Remove masking as app functionality (proposal 2026-11-24, accepted 2026-12-01): the screen shows what the agent sent; Durbar keeps agent text out of its own logs, saved state and anything that leaves the machine by structure, not by masking; options A, B, C, inventory, the principle III clarification and a staged deletion plan
 status: building
-note: accepted; all questions settled 2026-12-05 (see Changes); stage 0 merged; stage 1 building (slice B: the log sinks)
+note: accepted; all questions settled 2026-12-05 (see Changes); stage 0 merged; stage 1 building (slice A merged: activity.json, schedules.json; slice B: the log sinks; next T569, T570)
 -->
 
 **Feature Branch**: `120-remove-masking` (spec, plan and tasks only).
