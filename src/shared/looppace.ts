@@ -14,7 +14,27 @@ export const LOOP_MAX_HOURS = 24;
 export const PACE_LINE_MAX = 200;
 export const REASON_MAX = 120;
 
-export type PaceRequest = { kind: 'next'; minutes: number; reason?: string } | { kind: 'stop'; reason?: string };
+/**
+ * Spec 120 FR-453: Durbar's fixed end words of a loop, by why it ended. The saved loop (`schedules.json`) and its activity row keep
+ * only these, never the agent's own reason (the window gets this run's reason from memory, in the `loop:pass` push).
+ */
+export const LOOP_END_WORDS = {
+  user: 'Stopped by you',
+  agent: 'Stopped by the agent',
+  session: 'Stopped: the session has ended',
+  limit: 'Stopped: reached its limit',
+  passes: 'Stopped: reached its last pass',
+  time: 'Stopped: reached its end time',
+  'no-pace': 'Stopped: the agent did not pace the loop',
+  errors: 'Stopped after two failed passes',
+  'app-closed': 'Ended when Durbar closed',
+} as const;
+/** Spec 120 FR-453: Durbar's own words for a pass that used the default wait; the only `lastAsk.reason` a saved loop keeps. */
+export const LOOP_DEFAULT_WHY = ['the pass failed', 'the agent did not say'] as const;
+export type LoopDefaultWhy = (typeof LOOP_DEFAULT_WHY)[number];
+export const isLoopDefaultWhy = (v: unknown): v is LoopDefaultWhy => (LOOP_DEFAULT_WHY as readonly unknown[]).includes(v);
+
+export type PaceRequest ={ kind: 'next'; minutes: number; reason?: string } | { kind: 'stop'; reason?: string };
 export interface DelayLimits {
   minDelay: number;
   maxDelay: number;

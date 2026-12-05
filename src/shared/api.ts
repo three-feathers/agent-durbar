@@ -406,7 +406,8 @@ export interface LoopInfo {
   startedAt?: number;
   passes?: number;
   inPass?: boolean;
-  lastAsk?: { minutes: number; reason: string; source: 'agent' | 'default' | 'clamped'; asked?: number };
+  /** Spec 120 FR-453: `reason` only for Durbar's own words of a default wait; never the agent's reason. */
+  lastAsk?: { minutes: number; source: 'agent' | 'default' | 'clamped'; asked?: number; reason?: 'the pass failed' | 'the agent did not say' };
   noPaceStreak?: number;
   errorStreak?: number;
   hold?: 'pause-all' | 'person' | 'break';

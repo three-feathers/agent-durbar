@@ -133,7 +133,7 @@ import { loopActivity, loopPrompt, loopPush, loopStillWanted, loopWaitOf, routeL
 import { UsageTotalsStore } from './usagetotalsstore';
 import { ActivityStore } from './activitystore';
 import { maskActivityAction } from './activitymask';
-import { permissionActivity } from '../shared/activity';
+import { isPermissionDecision, permissionActivity } from '../shared/activity';
 import type { ActivityDecision } from '../shared/activity';
 import { folderKeyOf, folderNameOf } from '../shared/usagedoc';
 import { agentLabel } from '../shared/toolusage';
@@ -409,9 +409,9 @@ router.onEvent((e) => {
   if (a) usageTotalsStore?.record(folderKeyOf(a), folderNameOf(a), e);
 });
 /** One activity row for agent `a` (spec 052 FR-071): names, the folder's base name, the adapter's display name and a short summary. */
-const logActivity = (a: AgentInfo, decision: ActivityDecision, action: string, mode: string = a.permMode, kind?: string): void => {
-  // the action is masked as the chat masks a permission request (spec 012 FR-175, issue #1295): the command mask, tool names, escape-split tokens
-  activityStore?.record({ agent: a.alias || a.label || a.name, folder: folderNameOf(a), path: a.workspaceFile || a.cwd, app: registry.get(a.adapterId)?.displayName ?? a.adapterId, mode, action: maskActivityAction(action, kind), decision });
+const logActivity = (a: AgentInfo, decision: ActivityDecision, action: string): void => {
+  // spec 120 FR-443: a permission row's action is built from fields (`permissionActivity`), so it is not masked; the other rows' words still go through the row mask (spec 012 FR-175) until stage 3
+  activityStore?.record({ agent: a.alias || a.label || a.name, folder: folderNameOf(a), path: a.workspaceFile || a.cwd, app: registry.get(a.adapterId)?.displayName ?? a.adapterId, mode: a.permMode, action: isPermissionDecision(decision) ? action : maskActivityAction(action), decision });
 };
 // The answer to a permission request, or an automatic approval (Allow all, a session permission), arrives as a `permission` event;
 // it is logged here, in main, so the window cannot add or change rows. Pending requests, plain reads and stopped sessions are not logged.
@@ -419,7 +419,7 @@ router.onEvent((e) => {
   if (e.type !== 'permission') return;
   const a = agents.get(e.sessionId);
   const row = permissionActivity(e.permission);
-  if (a && row) logActivity(a, row.decision, row.action, undefined, e.permission.kind);
+  if (a && row) logActivity(a, row.decision, row.action); // spec 120 FR-443: the kind, a tool name and the length; the chat card still shows the request
 });
 // The runtime confirms the cap now in force (also after a change made by another client): keep AgentInfo and the folder's saved cap in step.
 router.onEvent((e) => {

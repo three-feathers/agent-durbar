@@ -197,6 +197,7 @@ async function main(): Promise<void> {
       { t, ...who, action: `run echo ${m}`, decision: 'allowed-once' },
       { t, ...who, action: `fetch https://example.com/${m}`, decision: 'denied' },
       { t, ...who, action: `mcp github › search ${m}`, decision: 'auto-allow-all' },
+      { t, ...who, action: 'mcp github › search', decision: 'auto-allow-all' },
       { t, ...who, action: `${m} anything`, decision: 'auto-session-grant' },
       { t, ...who, action: `Loop pass 2 of 12 · next in 25 min: waiting for ${m}`, decision: 'loop-pass' },
       { t, ...who, action: `Loop: Stopped by the agent: ${m}`, decision: 'loop-end' },
@@ -209,7 +210,7 @@ async function main(): Promise<void> {
     st.flush();
     const text = fs.readFileSync(file, 'utf8');
     assert.ok(!text.includes(m), `activity.json old rows (D4): rewritten on the first read: ${text}`);
-    assert.deepStrictEqual(st.all().map((r) => r.action), ['Command', 'Web address', 'MCP tool github › search', 'Request', 'Loop pass 2 of 12 · next in 25 min', 'Loop: Stopped by the agent', 'Read-only to Ask first'], 'D4: the kind, the tool name, the fixed words; no length for an old row (it was not kept)');
+    assert.deepStrictEqual(st.all().map((r) => r.action), ['Command', 'Web address', 'MCP tool', 'MCP tool github › search', 'Request', 'Loop pass 2 of 12 · next in 25 min', 'Loop: Stopped by the agent', 'Read-only to Ask first'], 'D4: the kind, the tool name, the fixed words; no length for an old row (it was not kept)');
   }
 }
 

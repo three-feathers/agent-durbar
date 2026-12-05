@@ -25,7 +25,7 @@ const T = require(path.join(__dirname, '..', '..', 'src', 'renderer', 'activityt
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-activity-'));
 const file = path.join(dir, 'activity.json');
 const noTimer = { setTimer: () => 1, clearTimer: () => undefined };
-const base = { agent: 'Ana', folder: '/home/u/work/web-shop', path: '/home/u/work/web-shop', app: 'GitHub Copilot', mode: 'ask', action: 'Edit src/a.ts', decision: 'allowed-once' as const };
+const base = { agent: 'Ana', folder: '/home/u/work/web-shop', path: '/home/u/work/web-shop', app: 'GitHub Copilot', mode: 'ask', action: 'Edit src/a.ts', decision: 'mode-change' as const }; // spec 120 FR-443: a row whose words are kept as given (a permission row's action is built from fields: test:marker-activity)
 
 try {
   // only the listed fields are stored; the folder is a base name; extra keys (prompt, output, ...) are dropped
@@ -73,11 +73,13 @@ try {
     st.flush();
     const disk = fs.readFileSync(file, 'utf8');
     for (const bad of ['secret prompt', 'model reply', 'tool output', 'file body']) assert.ok(!disk.includes(bad), `not on disk: ${bad}`);
-    assert.deepStrictEqual(JSON.parse(disk).rows[0], { t: r!.t, agent: 'Ana', folder: 'web-shop', path: '/home/u/work/web-shop', app: 'GitHub Copilot', mode: 'ask', action: 'Edit src/a.ts', decision: 'allowed-once' }, 'owner decision 2026-11-23 (#2060 item 11): the stored row is exactly this, the full path included (it was "not on disk: /home/u")');
+    assert.deepStrictEqual(JSON.parse(disk).rows[0], { t: r!.t, agent: 'Ana', folder: 'web-shop', path: '/home/u/work/web-shop', app: 'GitHub Copilot', mode: 'ask', action: 'Edit src/a.ts', decision: 'mode-change' }, 'owner decision 2026-11-23 (#2060 item 11): the stored row is exactly this, the full path included (it was "not on disk: /home/u")');
     const back = new ActivityStore(file, { ...noTimer, env: {} });
     back.load();
     assert.strictEqual(back.list().length, 1, 'reloaded');
     assert.strictEqual(back.list()[0].action, 'Edit src/a.ts');
+    // spec 120 FR-443: a permission row never keeps the text it is given: its kind word, a tool name and a length only (test:marker-activity plants a marker in every kind)
+    assert.strictEqual(sanitizeActivityRow({ ...base, t: new Date().toISOString(), decision: 'allowed-once' })!.action, 'Request', 'FR-443: a permission row given text keeps no text');
     // unknown decisions and bad times are refused
     assert.strictEqual(st.record({ ...base, decision: 'hacked' as never }), undefined);
     assert.strictEqual(sanitizeActivityRow({ ...base, t: 'not a date' }), undefined);
@@ -231,11 +233,12 @@ try {
         assert.strictEqual(maskActivityAction('mcp srv › ' + tok, 'mcp', distMain), 'mcp srv › tool', '#1295: the built tree shows a token-shaped tool name as `tool`');
       } else console.log('activity: no dist build here, the built-tree mask not checked');
     }
-    // main's wiring: logActivity masks through maskActivityAction and the permission handler hands it the request's kind
+    // main's wiring: the permission handler logs `permissionActivity` (spec 120 FR-443: kind, tool name, length); the other rows' words still go through maskActivityAction until stage 3
     {
       const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
-      assert.match(main, /const logActivity = [^\n]*kind\?: string[^\n]*\n(?:[^\n]*\n){0,3}?[^\n]*action: maskActivityAction\(action, kind\)/, '#1295: logActivity masks the action with maskActivityAction');
-      assert.match(main, /logActivity\(a, decision, e\.permission\.summary, undefined, e\.permission\.kind\)/, '#1295: the permission handler passes the kind');
+      assert.match(main, /const logActivity = [^\n]*\n(?:[^\n]*\n){0,3}?[^\n]*action: isPermissionDecision\(decision\) \? action : maskActivityAction\(action\)/, '#1295: logActivity masks the words of a row that is not a permission answer');
+      assert.match(main, /const row = permissionActivity\(e\.permission\);\n\s*if \(a && row\) logActivity\(a, row\.decision, row\.action\)/, 'spec 120 FR-443: the permission handler logs the structured row');
+      assert.ok(!/e\.permission\.summary/.test(main.slice(main.indexOf('const logActivity'), main.indexOf('const logActivity') + 2000)), 'spec 120 FR-443: no summary text reaches logActivity');
     }
   }
 
@@ -290,7 +293,7 @@ try {
       assert.ok(got.every((r) => r.mode === 'read-only'), 'the session\'s own mode');
       const text = JSON.stringify(got);
       assert.ok(!text.includes('BBBBBBBB') && !text.includes('the loop prompt'), 'redacted, and no prompt');
-      assert.ok(got.some((r) => r.decision === 'loop-pass' && r.action.startsWith('Loop pass 1 of 12 · next in 25 min: waiting for CI')));
+      assert.ok(got.some((r) => r.decision === 'loop-pass' && r.action === 'Loop pass 1 of 12 · next in 25 min'), 'spec 120 FR-443: never the agent\'s pace reason');
       assert.ok(T.tableHtml(got, esc).includes('Loop pass skipped'), 'the table words the loop decisions');
     }
 
