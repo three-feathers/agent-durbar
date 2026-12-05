@@ -217,6 +217,7 @@ test:memoryops
 test:memory-note
 test:firstchain
 test:rulessend
+test:rulesnever
 test:memory-ui
 test:memoryroots
 test:railorder

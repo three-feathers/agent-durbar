@@ -1,1 +1,0 @@
-- **Test-only:** the agent rail's folder tooltip check now asks for the window's focus before its keyboard steps, so a neighbour window on the Windows runner no longer fails it on the first try (spec 005, issue #2167).

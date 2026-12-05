@@ -1,1 +1,0 @@
-- **A whiter, tighter Open office look** (spec 070): the Open office now has a white page, thin neutral lines and smaller 24 px buttons and fields by default. The Real office, the Photo office, the Retro arcade and the cave look as before. Settings > Modern look turns it off if you prefer the earlier cream look. Checked in the simulator (Linux), no AI credits.
