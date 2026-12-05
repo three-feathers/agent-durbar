@@ -26,7 +26,7 @@ import * as assert from 'assert';
 import { randomInt } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { BARE_ARG, CALL_TEXT, WRAPPED_ERR, callArgs, callEnd } from './marker-scan';
+import { BARE_ARG, CALL_TEXT, WRAPPED_ERR, callArgs, callEnd, regexEnd } from './marker-scan';
 import { tmpDir } from './test-tmp';
 
 type IpcErr = typeof import('../src/main/ipcerror');
@@ -233,6 +233,8 @@ function withoutComments(src: string): string {
     if (mode === 'block') { if (c === '*' && n === '/') { out[i] = out[i + 1] = ' '; i++; mode = 'code'; } else if (c !== '\n') out[i] = ' '; continue; }
     if (mode === "'" || mode === '"') { if (c === '\\') i++; else if (c === mode) mode = 'code'; continue; }
     if (mode === '`') { if (c === '\\') i++; else if (c === '`') mode = 'code'; else if (c === '$' && n === '{') { tpl.push(0); mode = 'code'; i++; } continue; }
+    if (c === '\\') { i++; continue; } // an escaped character in code (never the start of a comment)
+    if (c === '/' && n !== '/' && n !== '*') { const r = regexEnd(src, i); if (r > 0) { i = r; continue; } } // a regex literal: its `//`, quotes and backticks are not code
     if (c === '/' && n === '/') { out[i] = out[i + 1] = ' '; i++; mode = 'line'; }
     else if (c === '/' && n === '*') { out[i] = out[i + 1] = ' '; i++; mode = 'block'; }
     else if (c === "'" || c === '"' || c === '`') mode = c;
@@ -283,6 +285,10 @@ const CONSOLE_MUTANTS: Array<{ name: string; file: string; from: string; to: str
   { name: "an injected warn sink builds the line from the message", file: "main/sandboxpolicy.ts", from: "warn(`[policy] your organization's policy could not be read (${m.problem}): the OS sandbox is required until it is fixed`);", to: "warn(`[policy] your organization's policy could not be read (${(m as unknown as Error).message})`);" },
   { name: "Autopilot's warn sink adds the event", file: "main/autopilotops.ts", from: "d.warn?.(`[autopilot] dropped a bad event: ${problemLine(problems)}`);", to: "d.warn?.(`[autopilot] dropped a bad event: ${problemLine(problems)} ${e}`);" },
   { name: "the characters store's warn sink adds the error", file: "main/charstore.ts", from: "this.warn('characters: a bad character folder was skipped');", to: "this.warn(`characters: a bad character folder was skipped: ${String(e)}`);" },
+  { name: "a regex literal with // before the call (T1)", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { if (/^https?:\\/\\//.test('x')) console.warn('x', err); }" },
+  { name: "a regex literal with a quote before the call (T1)", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { if (/['\"]/.test('x')) console.warn('x', err); }" },
+  { name: "a regex literal with a backtick before the call (T1)", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { if (/`/.test('x')) console.warn('x', err); }" },
+  { name: "a regex literal with a slash in a class before the call (T1)", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { if (/[/]x/.test('x')) console.warn('x', err); }" },
   { name: 'worlds start repair logs the error', file: 'main/ipc/worlds.ts', from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { console.warn('[worlds] the start repair failed', err); }" },
   { name: 'the Copilot quota catch logs the error', file: 'adapters/copilot.ts', from: 'this.debug?.(`quota reset not read: ${errorFacts(e)}`);', to: "console.warn('quota reset not read', e);" },
   { name: 'logFailed prints the error in a template', file: 'main/ipcerror.ts', from: 'console.warn(redact(`${line}: ${errorFacts(err)}`));', to: 'console.warn(redact(`${line}: ${err}`));' },

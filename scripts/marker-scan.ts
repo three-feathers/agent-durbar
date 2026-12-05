@@ -12,13 +12,38 @@ export const BARE_ARG = /^(?:\.\.\.\s*)?(?:e|ex|err|error)$|^\.\.\.\s*\w+$/;
 /** A caught error handed whole to a function other than `errorFacts` (`redact(err)`, `String(e)`), inside any argument. */
 export const WRAPPED_ERR = /(?<!errorFacts)\(\s*(?:e|ex|err|error)\s*[,)]/;
 
+/**
+ * When a `/` at `i` (in code, not `//` or `/*`) starts a regular expression literal, the index of its closing `/`; else -1. A `/` starts
+ * one when the code before it cannot end a value (an operator, an opening bracket, a comma, the start, or `return`/`typeof`-like words);
+ * after a name, a number, `)` or `]` it is a division. Inside, `\` escapes the next character and `[...]` may hold a `/`.
+ */
+export function regexEnd(src: string, i: number): number {
+  let k = i - 1;
+  while (k >= 0 && /\s/.test(src[k])) k--;
+  const prev = k < 0 ? '' : src[k];
+  const word = /(?:^|[^\w$])(return|typeof|case|in|of|void|delete|throw|new|else|do|yield|await)$/.test(src.slice(Math.max(0, k - 10), k + 1));
+  if (prev && !'([{,;:=!&|?+-*%<>~^'.includes(prev) && !word) return -1;
+  let cls = false;
+  for (let j = i + 1; j < src.length; j++) {
+    const d = src[j];
+    if (d === '\\') { j++; continue; }
+    if (d === '\n') return -1;
+    if (cls) { if (d === ']') cls = false; }
+    else if (d === '[') cls = true;
+    else if (d === '/') return j;
+  }
+  return -1;
+}
+
 /** The index of the parenthesis that closes the call opened at `open`, or -1. */
 export function callEnd(src: string, open: number): number {
   const st: Array<{ m: 'code' | 'tpl' | "'" | '"'; p: number; b: number }> = [{ m: 'code', p: 1, b: 0 }];
   for (let i = open + 1; i < src.length; i++) {
     const c = src[i], top = st[st.length - 1];
     if (top.m === 'code') {
-      if (c === '/' && src[i + 1] === '/') { const nl = src.indexOf('\n', i); if (nl < 0) return -1; i = nl; }
+      if (c === '\\') i++;
+      else if (c === '/' && src[i + 1] !== '/' && src[i + 1] !== '*' && regexEnd(src, i) > 0) i = regexEnd(src, i);
+      else if (c === '/' && src[i + 1] === '/') { const nl = src.indexOf('\n', i); if (nl < 0) return -1; i = nl; }
       else if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); if (e < 0) return -1; i = e + 1; }
       else if (c === "'" || c === '"') st.push({ m: c, p: 0, b: 0 });
       else if (c === '`') st.push({ m: 'tpl', p: 0, b: 0 });
