@@ -2,7 +2,7 @@
 
 **Branch**: `120-remove-masking` | **Date**: 2026-11-24 | **Spec**: [spec.md](spec.md)
 
-**Accepted.** The three owners chose option C in writing (spec `## Changes`, 2026-12-01; Q43 and Q45 option 1 by all three, Q42 and Q44 by Vikram and Paco, Ruben's pending). Nothing is built yet: stage 0 (the owners' rule line, T546, and the constitution amendment PR, T548) comes first.
+**Accepted.** The three owners chose option C in writing (spec `## Changes`, 2026-12-01; Q43 and Q45 option 1 by all three, Q42 and Q44 by all three, Ruben's on 2026-12-05; the nine questions settled then). Nothing is built yet: stage 0 (the owners' rule line, T546, and the constitution amendment PR, T548) comes first.
 
 ## Summary
 
@@ -22,7 +22,7 @@ First make the five places that keep or send agent text carry none (stage 1: the
 |---|---|
 | I Spec Kit | This PR is spec, plan and tasks only, accepted 2026-12-01; no code. Each stage PR ticks its tasks; specs 012, 041, 052, 084, 105 get dated deltas in stage 5. |
 | II Adapters | Adapters only lose mask calls and their debug lines lose text; no Copilot types move. |
-| **III Safe by default, no secrets** | **Option C changes how principle III is met and needs the amendment of spec section 4 (principle III's heading and third bullet; version bump per owner decision, MINOR 1.3.0 or MAJOR 2.0.0, open) before stage 1 starts.** Two sentences of principle III are already untrue today (saved state holds more than paths and choices; Durbar keeps MCP secret values encrypted and its own connection key); the amendment rewords them to what Durbar does. "No telemetry" stays; the amendment adds that the window shows agent output as sent and that Durbar puts no agent output into logs, saved state or anything that leaves the machine except by an explicit user action. Stage 1 makes that true in code and the planted-marker test keeps it true. Without the amendment, C would contradict how the principle has been read since spec 012, so no stage may start before it. |
+| **III Safe by default, no secrets** | **Option C changes how principle III is met and needs the amendment of spec section 4 (principle III's heading and third bullet; version bump MAJOR 2.0.0, approved by the three owners 2026-12-05) before stage 1 starts.** Two sentences of principle III are already untrue today (saved state holds more than paths and choices; Durbar keeps MCP secret values encrypted and its own connection key); the amendment rewords them to what Durbar does. "No telemetry" stays; the amendment adds that the window shows agent output as sent and that Durbar puts no agent output into logs, saved state or anything that leaves the machine except by an explicit user action. Stage 1 makes that true in code and the planted-marker test keeps it true. Without the amendment, C would contradict how the principle has been read since spec 012, so no stage may start before it. |
 | IV No AI credits | Simulator and unit tests only. |
 | V Calm UI | Nothing new on screen; fewer `[redacted]` words. |
 | VI Parity | No path or shell change; the marker test runs in `npm test` on all three OSes. |
