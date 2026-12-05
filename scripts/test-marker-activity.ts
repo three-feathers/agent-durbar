@@ -268,6 +268,63 @@ async function simulator(): Promise<void> {
   }
 }
 
+/**
+ * Review of #2332 (Ruben, after 750370934): the simulator's LIVE rows. The simulator is run from its source the way test:simevents runs it;
+ * the one line that picks the file an edit request names is pointed at a file whose name is the planted value (a harness substitution of
+ * the input only), and three requests go through the live path: one Allow all (automatic), one approved and one denied by the person.
+ */
+async function simulatorLive(): Promise<void> {
+  const m = marker();
+  const hook = ": s.files[0]; // \"the other file\"";
+  const src0 = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'sim.ts'), 'utf8');
+  assert.strictEqual(src0.split(hook).length, 2, 'the harness line (the file an edit request names) is in sim.ts once');
+  const src = src0.replace(hook, `: ${JSON.stringify(`src/${m}.ts`)}; // planted`);
+  const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText;
+  const win: Record<string, unknown> = { setTimeout: (f: () => void, ms: number) => setTimeout(f, Math.min(ms, 3)), clearTimeout: (t: NodeJS.Timeout) => clearTimeout(t), setInterval: () => 0, clearInterval: () => undefined, location: { search: '' } };
+  new Function('window', js)(win);
+  type Ev = { type: string; sessionId: string; permission?: { requestId: string; state: string; summary: string } };
+  const api = (win.__durbarSim as { create(o: Record<string, unknown>): {
+    listAgents(): Promise<Array<{ id: string; permMode: string }>>;
+    onEvent(cb: (e: Ev) => void): void;
+    send(id: string, text: string, atts: unknown[]): Promise<unknown>;
+    resolvePermission(id: string, req: string, approve: boolean, remember?: boolean): Promise<unknown>;
+    setPermMode(id: string, mode: string, o: Record<string, unknown>): Promise<unknown>;
+    activityList(o?: unknown): Promise<{ rows: Array<{ decision: string; action: string }> }>;
+  } }).create({ n: 3, freeze: true });
+  const pending: Ev[] = [];
+  api.onEvent((e) => { if (e.permission?.state === 'pending') pending.push(e); }); // a request waits as a needs-permission status that carries it
+  const agents = await api.listAgents();
+  const ask = agents.find((a) => a.permMode === 'ask')!, allow = agents.find((a) => a !== ask)!;
+  await api.setPermMode(allow.id, 'allow', {}); // the simulator's own mode change (one mode-change row)
+  const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
+  const pendingFor = async (id: string): Promise<Ev> => {
+    for (let i = 0; i < 200; i++) { const e = pending.find((x) => x.sessionId === id && x.permission!.summary.includes(m)); if (e) { pending.splice(pending.indexOf(e), 1); return e; } await sleep(5); }
+    throw new Error(`no pending request with the planted file for ${id}`);
+  };
+  await api.send(allow.id, 'please edit the file', []);
+  await sleep(30);
+  await api.send(ask.id, 'please edit the file', []);
+  const p1 = await pendingFor(ask.id);
+  await api.resolvePermission(ask.id, p1.permission!.requestId, true, false);
+  await sleep(30);
+  await api.send(ask.id, 'please edit the file again', []);
+  const p2 = await pendingFor(ask.id);
+  await api.resolvePermission(ask.id, p2.permission!.requestId, false);
+  await sleep(30);
+  const { rows } = await api.activityList();
+  const names = new Set(agents.map((a) => (a as { name?: string }).name));
+  const live = (rows as Array<{ decision: string; action: string; agent?: string }>).filter((r) => names.has(r.agent) && ['auto-allow-all', 'allowed-once', 'denied'].includes(r.decision)); // the canned rows are Ana's and Ben's
+  assert.deepStrictEqual(live.map((r) => r.decision).sort(), ['allowed-once', 'auto-allow-all', 'denied'], `the three live requests made rows: ${live.map((r) => r.decision).join(', ')}`);
+  const text = JSON.stringify(rows);
+  const auto = live.filter((r) => r.decision === 'auto-allow-all');
+  assert.ok(!auto.some((r) => has(r.action, m)), `simulator Activity (Allow all, automatic): no planted text: ${JSON.stringify(auto)}`);
+  const answered = live.filter((r) => r.decision === 'allowed-once' || r.decision === 'denied');
+  assert.ok(!answered.some((r) => has(r.action, m)), `simulator Activity (approved or denied by the person): no planted text: ${JSON.stringify(answered)}`);
+  const want = `File write · ${[...`write src/${m}.ts`].length} characters`;
+  assert.deepStrictEqual(live.map((r) => r.action), [want, want, want], 'the live rows are in main\'s form');
+  assert.ok(!has(text, m), 'simulator Activity: no planted text anywhere');
+}
+
 async function unreadable(): Promise<void> {
   // review of #2332 (R9): an old log that does not parse, or is over the 8 MB read limit, loads as empty and is written over at once (its text does not wait for the next row)
   for (const how of ['corrupt', 'oversize'] as const) {
@@ -285,6 +342,7 @@ async function unreadable(): Promise<void> {
 
 main()
   .then(simulator)
+  .then(simulatorLive)
   .then(unreadable)
   .then(() => console.log('marker-activity: ok'))
   .catch((e) => {
