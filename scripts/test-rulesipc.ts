@@ -137,7 +137,7 @@ for (const m of mutants) {
   let a = ipcJs, b = storeJs;
   for (const [from, to] of m.ipc ?? []) { assert.ok(a.includes(from), 'mutant anchor not found: ' + m.name); a = a.split(from).join(to); }
   for (const [from, to] of m.store ?? []) { assert.ok(b.includes(from), 'mutant anchor not found: ' + m.name); b = b.split(from).join(to); }
-  const fi = path.join(mainDir, 'rulesipc.mutant.js'), fb = path.join(mainDir, 'rulesstore.mutant.js');
+  const fi = path.join(mainDir, `rulesipc.mutant-${process.pid}.js`), fb = path.join(mainDir, `rulesstore.mutant-${process.pid}.js`);
   fs.writeFileSync(fi, a); fs.writeFileSync(fb, b);
   try {
     delete require.cache[fi]; delete require.cache[fb];
