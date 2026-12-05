@@ -734,6 +734,17 @@ section('resolve', async () => {
     const r3 = mk(rs); const p3 = r3.first.preview('c3'); rs.c3 = 'S-new';
     const c = await go(r3, 'c3', p3.id);
     ok(c.res && c.res.refused && c.res.refused.refused === 'rulesChanged' && c.sent.length === 0, 'a session id that changed from one resume id to another is refused, nothing sent');
+    // Q2 (T014 review, moved here): a Codex chat restored from Previous chats: its chat id is new, its session is the stored thread; the composer previews it before ensureLive
+    const rst: Record<string, string> = { chatR: 'chatR' };
+    const r5 = mk(rst); const p5 = r5.first.preview('chatR'); rst.chatR = 'thread-R'; // ensureLive resumes thread-R
+    const e = await go(r5, 'chatR', p5.id);
+    ok(e.res && !e.res.refused && e.res.sentFirst.parts.join() === 'general' && e.sent.length === 1, 'a chat restored from Previous chats: no spurious rulesChanged, the rules part goes');
+    eq(r5.store.firstSentOf(ws, 'thread-R')?.parts.map((x: { kind: string }) => x.kind), ['general'], 'and the part is kept under the stored thread id');
+    // the stored thread already got the rules (an earlier Durbar run): the preview made before ensureLive is refused, which is right, and the next preview offers nothing
+    const r6 = mk({ chatS: 'thread-S' }); r6.store.recordFirstSent(ws, 'thread-S', 'general', '0123456789abcdef');
+    const rs2: Record<string, string> = { chatS: 'chatS' }; const r7 = mk(rs2); const p7 = r7.first.preview('chatS'); rs2.chatS = 'thread-S';
+    const g = await go(r7, 'chatS', p7.id);
+    ok(g.res && g.res.refused && g.res.refused.refused === 'rulesChanged' && g.sent.length === 0 && r7.first.preview('chatS') === undefined, 'a restored chat whose thread already has the rules: nothing is sent twice');
     // the folder moved: refused too
     const ids4: Record<string, string> = { c4: 'c4' }; const r4 = mk(ids4); const p4 = r4.first.preview('c4'); ids4.c4 = 'thread-4';
     st.general.text = 'Another text.';
