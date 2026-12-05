@@ -54,6 +54,7 @@ const MUTANTS: Record<string, Mut> = {
   ipcNoteIdWithoutTyped: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'typed ? { noteId:', to: 'true ? { noteId:', section: 'wiring' },
   sameAnySession: { kind: 'js', mod: 'main/rulessource', from: '&& (a.sid === b.sid || a.sid === agentId)', to: '&& true', section: 'resolve' },
   sameNeverAsked: { kind: 'js', mod: 'main/firstmessage', from: 'previewed === now ||', to: 'previewed === now || false &&', section: 'resolve' },
+  sameDigestIgnored: { kind: 'js', mod: 'main/rulessource', from: 'a.digest === b.digest &&', to: '', section: 'resolve' },
   sameKeyUnwired: { kind: 'src', file: 'src/main/main.ts', from: 'keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,', to: 'keyOf: firstSentRecord.keyOf,', section: 'resolve' },
   // spec 114 T014 (FR-025)
   digestNotStored: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "Buffer.from(part.body).toString('hex').slice(0, 16)", section: 'record' },
@@ -157,6 +158,7 @@ const EXPECT: Record<string, string> = {
   ipcNoteIdWithoutTyped: 'the preview id is passed only for a typed send',
   sameAnySession: 'a session id that changed from one resume id to another is refused, nothing sent',
   sameNeverAsked: 'the first send goes with the rules, not refused with rulesChanged',
+  sameDigestIgnored: 'sameKey: a different digest is a different key',
   sameKeyUnwired: 'main gives the rules sources the key check',
 };
 const mutantName = process.env.RULESSEND_MUTANT || '';
@@ -821,6 +823,14 @@ section('resolve', async () => {
     const rs2: Record<string, string> = { chatS: 'chatS' }; const r7 = mk(rs2); const p7 = r7.first.preview('chatS'); rs2.chatS = 'thread-S';
     const g = await go(r7, 'chatS', p7.id);
     ok(g.res && g.res.refused && g.res.refused.refused === 'rulesChanged' && g.sent.length === 0 && r7.first.preview('chatS') === undefined, 'a restored chat whose thread already has the rules: nothing is sent twice');
+    // sameKey itself: only the session id may differ (chat id -> resume id); a different digest, kind or folder is a different key
+    { const rec = rsrc.folderFirstSent({ store: () => undefined, target: () => undefined });
+      const k = (w: string, sid: string, kind: string, dg: string): string => JSON.stringify([w, sid, kind, dg]);
+      const d1 = 'aaaaaaaaaaaaaaaa'; const d2 = 'bbbbbbbbbbbbbbbb';
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'general', d1)) === true, 'sameKey: same digest, chat id to session id: the same key');
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'chatK', 'general', d2)) === false, 'sameKey: a different digest is a different key');
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'general', d2)) === false, 'sameKey: a different digest with a resolved session id is a different key');
+      ok(rec.sameKey('chatK', k(ws, 'chatK', 'general', d1), k(ws, 'thread-K', 'floor', d1)) === false, 'sameKey: a different kind is a different key'); }
     // the folder moved: refused too
     const ids4: Record<string, string> = { c4: 'c4' }; const r4 = mk(ids4); const p4 = r4.first.preview('c4'); ids4.c4 = 'thread-4';
     st.general.text = 'Another text.';
