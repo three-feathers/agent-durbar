@@ -19,6 +19,7 @@ import * as os from 'os';
 import * as path from 'path';
 import { normDir } from './history';
 import { isObj } from '../shared/guards';
+import { redact } from '../shared/redact';
 
 export const VSCODE_CHAT_FORMAT_NOTE =
   'VS Code keeps chat history in an internal, undocumented format (known: version 3, VS Code 1.109+ append log and older flat JSON). It can change in any VS Code update; unknown parts are skipped.';
@@ -282,7 +283,8 @@ export interface VsChatTranscript {
 
 const textOfMsg = (m: unknown): string => (typeof m === 'string' ? m : isObj(m) && typeof m.value === 'string' ? m.value : '');
 const baseName = (s: string): string => {
-  const t = s.replace(/[?#].*$/, '').replace(/\/+$/, '');
+  // masked first, then split (FR-199: a credential in `file://user:password@host/` sits in the last part)
+  const t = redact(s).replace(/[?#].*$/, '').replace(/\/+$/, '');
   const b = t.slice(t.lastIndexOf('/') + 1);
   try {
     return decodeURIComponent(b);

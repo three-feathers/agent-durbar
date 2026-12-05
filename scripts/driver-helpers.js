@@ -523,7 +523,11 @@ async function shotWithView(win, view, file) {
   const base = Buffer.from(page.toBitmap());
   if (view) {
     const b = view.getBounds();
-    const vi = await view.webContents.capturePage();
+    /* on macOS the first capture of a view that just changed can fail once (UnknownVizError, issue 1239): repaint, wait and take it again */
+    let vi;
+    for (let i = 0; ; i++) {
+      try { vi = await view.webContents.capturePage(); break; } catch (e) { if (i >= 3) throw e; view.webContents.invalidate(); await new Promise((r) => setTimeout(r, 400)); }
+    }
     const vs = vi.getSize();
     const vb = vi.toBitmap();
     for (let y = 0; y < Math.min(vs.height, size.height - b.y); y++) {

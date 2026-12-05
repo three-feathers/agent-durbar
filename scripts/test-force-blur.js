@@ -69,6 +69,14 @@ function scan(name, src) { /* the forceBlur call is its own statement (never ret
   assert.ok(/H\.needFocus\(/.test(L[i + 1]) || /H\.needFocus\(/.test(L[i + 2]), `${name}: the focus is still asked for by state after the forced blur`);
 }
 
+/* T707 (issue 2167): shots-092-lift repeats its Tab after a blur that came after the ask; the line after the "asking again" log must ask for the focus by state again */
+function scanRetry(name, src) {
+  const L = src.split(/\r?\n/);
+  const i = L.findIndex((l) => /asking again \(try/.test(l));
+  assert.ok(i >= 0, `${name}: logs the retry after a blur that came after the ask`);
+  assert.ok(/H\.needFocus\(/.test(L[i + 1]), `${name}: a retry after a blur asks for the focus by state again`);
+}
+
 (async () => {
   const real = fs.readFileSync(HELPERS, 'utf8');
   await battery(load(real));
@@ -88,6 +96,13 @@ function scan(name, src) { /* the forceBlur call is its own statement (never ret
     scan(f + ' (CRLF)', src.replace(/\r?\n/g, '\r\n'));
     const mut = mutate('early return on a refused blur: ' + f, src, /if \((BLUR|BLUR_RING|BLUR_TIP)\) await H\.forceBlur\(([^\r\n]*?)\); \/\*/, 'if ($1) { if (!(await H.forceBlur($2))) return; } /*');
     assert.throws(() => scan(f + ' mutant', mut), /does not end the step early/, `mutant: an early return on a refused blur dies in ${f}`);
+  }
+  { /* the retry's focus ask: present in the driver, and a driver that never re-asks after a blur dies at the named assert */
+    const src = fs.readFileSync(path.join(__dirname, 'shots-092-lift.js'), 'utf8');
+    scanRetry('shots-092-lift.js', src);
+    scanRetry('shots-092-lift.js (CRLF)', src.replace(/\r?\n/g, '\r\n'));
+    const mut = mutate('no focus ask in the retry', src, /\n[^\n]*again before the room-head tip step[^\n]*/, '\n      /* removed */');
+    assert.throws(() => scanRetry('shots-092-lift.js mutant', mut), /a retry after a blur asks for the focus by state again/, 'mutant: a retry with no focus ask dies at its named assert');
   }
   console.log('test-force-blur: ok');
 })().catch((e) => { console.error(e); process.exit(1); });

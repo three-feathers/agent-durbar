@@ -336,4 +336,5 @@ test:prready
 test:pencilpark
 test:arcade-wall-signs
 test:force-blur
+test:unc-credentials
 test:gitretry

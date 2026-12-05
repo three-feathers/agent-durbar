@@ -5,9 +5,9 @@
 ## Stage 0: decision (owners)
 
 - [x] T545 The three owners' written decision (A, B or C) recorded under `## Changes` with the date and where each said it; on A or B this spec is marked `superseded`. [section 7] Done 2026-12-01: option C, spec `## Changes`.
-- [ ] T546 Owners' rule line: no new masking work, no daily masking batch, spec 119 paused (a one-line `AGENTS.md` change by the owners, naming the rule it replaces, FR-063). [section 5 stage 0]
+- [x] T546 Owners' rule line: no new masking work, no daily masking batch, spec 119 paused (a one-line `AGENTS.md` change by the owners, naming the rule it replaces, FR-063). [section 5 stage 0]
 - [ ] T547 Each stage PR (1 to 5) keeps the two advisory fixes untouched (#1383: `claudeMdPrompt`, `claudeMdNodeIo`, `notPath`; #1416: `agents:selectProfile`, `readAgentFile`, `hashAgentFile`, `shownSha`, `AgentTrustStore`, `claudeAgentOfBytes`, `listClaudeAgents`, `claudeAgentDirs`, `linkedInProject`, `linkedBelow` and the confirmation paths) and runs `test-agentconfirm.ts`, `test-adapter-contract.ts`, `test-claude-adapter.ts` and `test-agentprofiles.ts` green; a stage that edits `test-claude-adapter.ts` changes only its masking asserts. [FR-452]
-- [ ] T548 Constitution amendment PR with `/speckit.constitution` (principle III's heading and third bullet; version MAJOR 2.0.0, approved by the three owners 2026-12-05; Sync Impact Report), text of spec section 4. [section 4]
+- [x] T548 Constitution amendment PR with `/speckit.constitution` (principle III's heading and third bullet; version MAJOR 2.0.0, approved by the three owners 2026-12-05; Sync Impact Report), text of spec section 4. [section 4]
 - [x] T549 Paco's and Ruben's written agreement on the decision and on Vikram's answers to Q42 to Q45 (all option 1, 2026-11-24), recorded in the spec. [section 6] 2026-12-01: Paco on all (2026-11-25, 2026-12-01); Ruben on the decision, Q43 and Q45 (2026-11-27, 2026-11-28); Ruben's Q42 and Q44 option 1 on 2026-12-05 (#2121 comment 7436643959, #2274 comment 7436638233); links in spec `## Changes`.
 
 ## Stage 1: no agent text in logs, saved state or outbound sinks (depends on stage 0)

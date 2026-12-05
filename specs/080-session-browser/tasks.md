@@ -549,3 +549,4 @@ Owner request (Vikram, 2026-11-13): see the browser big, make it small before go
 
 ## 2026-12-01: issue #1982 closed, the stale-sheet signal recorded (no hold)
 - [x] T670 (delta 2026-12-01, issue #1982) spec 080: owner answer "keep native dialogs, accept the stall" (option 1 of #1982's question) recorded (native dialogs kept, stall accepted, no hold or note built), the `sheet-begin`/`sheet-end` signal and its measurements, what is not measured; no code change [FR-025d]
+- [x] T712 Issue none (2026-12-05 *Changes*, no FR, drivers only): `shotWithView` retries the native view's capture (first capture fails once on a Retina Mac), `check-052-zoom-dialogs` and `check-mcp-row-width` expect the display scale times the zoom, `check-102-arcade-labels` scales its rim-row limit; the six drivers fail before and pass after on macOS.
