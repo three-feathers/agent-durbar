@@ -218,7 +218,7 @@ export function createCliTransport(o: CliTransportOptions): ClaudeTransport {
   };
   child.on('exit', (code, signal) => finish(code, signal));
   child.on('error', (e) => {
-    stderrLines.push(`spawn error: ${e.message}`.slice(0, 500)); // FR-066: read, not shown (the stderr tail feeds the debug log and a classification)
+    stderrLines.push(`spawn error: ${e.message}`.slice(0, 500)); // FR-066: read, not shown (the stderr tail is only measured for the debug line and read to classify a sign-in failure; spec 120 FR-445)
     finish(null, null);
   });
 

@@ -12,7 +12,11 @@
  *     compared whole: kinds, ids, phases, numbers and text lengths, and a word only when it is one of that field's known values (FR-445);
  *  5. the crash marker (`durbar-running.<pid>.json`): a busy entry carrying the marker in extra fields (title, prompt, folder, reply);
  *     the file holds ids only (as today; ids are the agent app's session ids and Durbar's adapter ids, not agent text);
- *  6. one mutant per sink, on a copy of its compiled file: each writes the marker (or a piece of it) into that sink and must fail at that
+ *  6. a scan of every console and `process.stderr.write` call in `src/main`, `src/adapters` and `src/shared` (review of #2333 on Ruben's
+ *     side): no caught error as its own argument (Node prints its message and stack), no spread of unknown values, no error handed whole
+ *     to a function other than `errorFacts`, and none of the shapes of the debug scan; exempt by name only (`CONSOLE_EXEMPT`); its
+ *     mutants are real lines of those folders changed back to logging the error;
+ *  7. one mutant per sink, on a copy of its compiled file: each writes the marker (or a piece of it) into that sink and must fail at that
  *     sink's own assert text (a kill by a compile error, a missing file or another assert is not a kill).
  *
  * Named exception (FR-444): a test driver's own failure (`DRIVER FAILED`, `DURBAR_DRIVER`) prints its stack; it is inline in main.ts
@@ -22,6 +26,7 @@ import * as assert from 'assert';
 import { randomInt } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { BARE_ARG, CALL_TEXT, WRAPPED_ERR, callArgs, callEnd } from './marker-scan';
 import { tmpDir } from './test-tmp';
 
 type IpcErr = typeof import('../src/main/ipcerror');
@@ -187,6 +192,56 @@ function crashSink(api: Crash, dir: string): void {
   m.clear();
 }
 
+/** Calls the console scan lets through by name, each with its reason (no comment marker exempts a line). */
+const CONSOLE_EXEMPT: Array<{ file: string; holds: string; why: string }> = [
+  { file: 'main/main.ts', holds: "'DRIVER FAILED'", why: "spec 120 FR-444's named exception: a test driver's own failure stack (DURBAR_DRIVER, simulated agents only)" },
+];
+const CONSOLE_START = /\bconsole\s*\.\s*(?:error|warn|log|info|debug|trace)\s*\(|\bprocess\s*\.\s*stderr\s*\.\s*write\s*\(/g;
+const SAYS_CONSOLE = 'stderr scan: a console or stderr call carries an error or agent text';
+function sourceFiles(): Map<string, string> {
+  const root = path.join(__dirname, '..', '..', 'src');
+  const out = new Map<string, string>();
+  const walk = (rel: string): void => {
+    for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+      const r = rel ? `${rel}/${d.name}` : d.name;
+      if (d.isDirectory()) walk(r);
+      else if (d.name.endsWith('.ts')) out.set(r, fs.readFileSync(path.join(root, r), 'utf8'));
+    }
+  };
+  for (const top of ['main', 'adapters', 'shared']) walk(top);
+  return out;
+}
+/** Returns how many calls it read; throws at the first one that carries an error or agent text. */
+function consoleScan(files: Map<string, string>): number {
+  let calls = 0;
+  for (const [name, text] of files) {
+    const lineOf = (i: number): number => text.slice(0, i).split('\n').length;
+    for (const m of text.matchAll(CONSOLE_START)) {
+      const before = text.slice(text.lastIndexOf('\n', m.index) + 1, m.index);
+      if (/^\s*(\*|\/\/|\/\*)/.test(before)) continue; // a comment line
+      const open = m.index + m[0].length - 1;
+      const end = callEnd(text, open);
+      assert.ok(end > 0, `${SAYS_CONSOLE}: ${name}:${lineOf(m.index)} a call the scan cannot read to its end`);
+      const call = text.slice(open, end + 1);
+      calls++;
+      if (CONSOLE_EXEMPT.some((x) => x.file === name && call.includes(x.holds))) continue;
+      const bad = callArgs(text, open, end).find((a) => BARE_ARG.test(a)) ?? (CALL_TEXT.test(call) || WRAPPED_ERR.test(call) ? call : undefined);
+      assert.ok(bad === undefined, `${SAYS_CONSOLE}: ${name}:${lineOf(m.index)}: ${call.slice(0, 120)}`);
+    }
+  }
+  return calls;
+}
+/** The console scan's mutants: a real line of src/ changed back to logging the error; the scan must fail at its own assert. */
+const CONSOLE_MUTANTS: Array<{ name: string; file: string; from: string; to: string }> = [
+  { name: 'worlds start repair logs the error', file: 'main/ipc/worlds.ts', from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { console.warn('[worlds] the start repair failed', err); }" },
+  { name: 'the Copilot quota catch logs the error', file: 'adapters/copilot.ts', from: 'this.debug?.(`quota reset not read: ${errorFacts(e)}`);', to: "console.warn('quota reset not read', e);" },
+  { name: 'logFailed prints the error in a template', file: 'main/ipcerror.ts', from: 'console.warn(redact(`${line}: ${errorFacts(err)}`));', to: 'console.warn(redact(`${line}: ${err}`));' },
+  { name: 'logFailed prints the masked error', file: 'main/ipcerror.ts', from: 'console.warn(redact(`${line}: ${errorFacts(err)}`));', to: 'console.warn(`${line}:`, redact(err));' },
+  { name: 'a line marked FR-066 logs the message', file: 'main/main.ts', from: 'const eventShape = eventGate((line) => console.warn(redact(line)));', to: 'const eventShape = eventGate((line, err?: Error) => console.warn(redact(line), redact(err?.message))); // FR-066: read, not shown' },
+  { name: 'a spread of values', file: 'main/sandboxpolicy.ts', from: '(l) => console.warn(redact(l))', to: '(...l: string[]) => console.warn(...l)' },
+  { name: 'stderr written directly', file: 'shared/errorfacts.ts', from: "    return 'a thrown value that cannot be read';", to: "    process.stderr.write(String(err));\n    return 'a thrown value that cannot be read';" },
+];
+
 /** A mutant: a copy of a compiled module with its sink changed to write the marker; `run` must fail with `says`. */
 interface Mutant { name: string; file: string; edits: Array<[RegExp, string]>; run: (mod: unknown) => void; says: string }
 function killed(m: Mutant): void {
@@ -216,9 +271,19 @@ function main(): void {
     heldSink(require('../src/main/doormigrate') as Door);
     autopilotSink(require('../src/main/autopilotops') as Auto);
     durbarLogSink(require('../src/main/debuglog') as DLog);
+    const files = sourceFiles();
+    const consoleCalls = consoleScan(files);
+    assert.ok(consoleCalls >= 15, `stderr scan: it read ${consoleCalls} console and stderr calls in src (at least 15 expected)`);
+    for (const m of CONSOLE_MUTANTS) {
+      const real = files.get(m.file);
+      assert.ok(real !== undefined && real.includes(m.from), `console scan mutant does not apply: ${m.name}`);
+      let msg = '';
+      try { consoleScan(new Map([...files, [m.file, real!.replace(m.from, m.to)]])); } catch (e) { msg = (e as Error).message; }
+      assert.ok(msg.includes(SAYS_CONSOLE), `console scan mutant NOT killed: ${m.name} (got: ${msg || 'no failure'})`);
+    }
     fs.mkdirSync(path.join(root, 'crash'));
     crashSink(require('../src/main/crashmarker') as Crash, path.join(root, 'crash'));
-    let n = 6;
+    let n = 7 + CONSOLE_MUTANTS.length;
     // an `errorFacts` mutant is reached through a copy of ipcerror.js that requires the mutant copy (killed() writes errorfacts.mutant.js)
     const viaFacts: Mutant['run'] = () => {
       const isrc = path.join(__dirname, '..', 'src', 'main', 'ipcerror.js');

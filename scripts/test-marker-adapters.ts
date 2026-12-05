@@ -28,6 +28,7 @@ import { FakeClaudeChild, fakeSpawn, SANDBOX_HOST_OK } from './fakes/claude-cli'
 import { FakeCodexServer } from './fakes/codex-app-server';
 import { FakeClient, LOOKALIKE_DIR } from './fakes/copilot-sdk';
 import { loadCardCheck } from '../src/adapters/copilotAssisted';
+import { CALL_TEXT, callEnd } from './marker-scan';
 import { tmpDir } from './test-tmp';
 
 type ClaudeMod = typeof import('../src/adapters/claude');
@@ -171,32 +172,8 @@ async function copilotSink(mod: CopilotMod, ws: string): Promise<void> {
  * counting). Limit: a value built into a variable on an earlier line and then logged is not seen (a reviewer still reads the code).
  */
 const CALL_START = /(?:\b(?:debug|onDropped)|\[['"]debug['"]\])\s*(?:\?\.)?\s*\(/g;
-const CALL_TEXT = /\.message\b|\.stack\b|\[['"](?:message|stack)['"]\]|\bstderrTail\b(?!\.length)|\btail\b(?!\.length)|\bprompt=|\.reason\b|dropped\.join|String\(\s*(?:e|ex|err|error)\s*\)|\$\{\s*(?:e|ex|err|error)\s*\}|\+\s*(?:e|ex|err|error)\b|\.toString\(\)|\.cause\b|\binspect\(|\.text\b(?!\.length)|JSON\.stringify\(/;
 const ALIAS = /\b(?:const|let|var)\s+\w+\s*=\s*(?:this\.)?(?:debug|opts\.onDropped)\b(?!\s*(?:\?\.)?\s*\()/;
 const SAYS_SCAN = 'adapter debug scan: a debug line carries text';
-/** The index of the parenthesis that closes the call opened at `open`, or -1. */
-function callEnd(src: string, open: number): number {
-  const st: Array<{ m: 'code' | 'tpl' | "'" | '"'; p: number; b: number }> = [{ m: 'code', p: 1, b: 0 }];
-  for (let i = open + 1; i < src.length; i++) {
-    const c = src[i], top = st[st.length - 1];
-    if (top.m === 'code') {
-      if (c === '/' && src[i + 1] === '/') { const nl = src.indexOf('\n', i); if (nl < 0) return -1; i = nl; }
-      else if (c === '/' && src[i + 1] === '*') { const e = src.indexOf('*/', i + 2); if (e < 0) return -1; i = e + 1; }
-      else if (c === "'" || c === '"') st.push({ m: c, p: 0, b: 0 });
-      else if (c === '`') st.push({ m: 'tpl', p: 0, b: 0 });
-      else if (c === '(') top.p++;
-      else if (c === ')') { top.p--; if (top.p === 0 && st.length === 1) return i; }
-      else if (c === '{') top.b++;
-      else if (c === '}') { if (top.b === 0 && st.length > 1) st.pop(); else top.b--; }
-    } else if (top.m === 'tpl') {
-      if (c === '\\') i++;
-      else if (c === '`') st.pop();
-      else if (c === '$' && src[i + 1] === '{') { st.push({ m: 'code', p: 0, b: 0 }); i++; }
-    } else if (c === '\\') i++;
-    else if (c === top.m) st.pop();
-  }
-  return -1;
-}
 function scan(files: Array<[string, string]>): number {
   let calls = 0;
   for (const [name, text] of files) {
