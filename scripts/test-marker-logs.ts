@@ -19,7 +19,7 @@
  * and is not tested here. Slice A (activity.json, schedules.json) has its own test file.
  */
 import * as assert from 'assert';
-import { randomBytes } from 'crypto';
+import { randomInt } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { tmpDir } from './test-tmp';
@@ -36,7 +36,7 @@ type Shown = typeof import('../src/shared/shownerror');
  * The planted value: a random body made now, so no shape is committed and no secret format is named (FR-450, D2). Lower-case letters
  * only, so an 8-letter piece cannot turn up by chance in a number, an id or a timestamp of the sink.
  */
-const MARKER = 'mk' + [...randomBytes(24)].map((b) => String.fromCharCode(97 + (b % 26))).join('');
+const MARKER = 'mk' + Array.from({ length: 24 }, () => String.fromCharCode(97 + randomInt(26))).join(''); // unbiased (CodeQL js/biased-cryptographic-random)
 const PIECES = Array.from({ length: MARKER.length - 9 }, (_, i) => MARKER.slice(i + 2, i + 10));
 /** The marker, or an 8-character piece of its body, in `text` (a cut copy is a leak too). */
 const leak = (text: string): string | undefined => (text.includes(MARKER) ? MARKER : PIECES.find((p) => text.includes(p)));
@@ -150,6 +150,13 @@ function durbarLogSink(api: DLog): void {
   const row = (e: Record<string, unknown>): Record<string, unknown> => { const f: string[] = []; api.createDurbarLog('x', {}, (_x, d) => f.push(d), () => 7).event(e); return (JSON.parse(f[0]) as { event: Record<string, unknown> }).event; };
   // every kind of the shape gate's list is kept (before the whole rows, so a lost kind fails here)
   for (const t of (require('../src/adapters/eventguard') as typeof import('../src/adapters/eventguard')).EVENT_TYPES) assert.strictEqual(row({ type: t }).type, t, `DURBAR_LOG sink: every event kind of the shape gate is kept (${t})`);
+  // a marker planted in each known-word field (the list is the log's own, so a field added there is planted here too) is a length
+  for (const f of api.WORD_FIELDS) {
+    const r = row({ type: 'status', sessionId: 's', timestamp: 1, [f]: MARKER });
+    assert.ok(!leak(JSON.stringify(r)), `${SAYS_DLOG} (field ${f})`);
+    assert.deepStrictEqual(r[f], { chars: MARKER.length }, `DURBAR_LOG sink: an unknown value of ${f} is written as its length`);
+  }
+  assert.ok(api.WORD_FIELDS.length >= 16, `DURBAR_LOG sink: the known-word fields are listed (${api.WORD_FIELDS.join(', ')})`);
   const rows = file.map((l) => JSON.parse(l) as { t: number; event?: Record<string, unknown>; debug?: string });
   events.forEach((e, i) => assert.deepStrictEqual(rows[i], { t: 7, event: expectedRow(e) }, `DURBAR_LOG sink: the row of a ${String(e.type)} event is its kinds, ids, phase, numbers and sizes`));
   assert.deepStrictEqual(rows[KINDS.length], { t: 7, debug: 'claude: relaunching s-1 for mode ask' }, 'DURBAR_LOG sink: a debug line of fixed words and ids is kept');
@@ -234,6 +241,7 @@ function main(): void {
       { name: 'eventFacts keeps any one-word value of a kind field', file: 'main/debuglog.js', edits: [[/WORDS\[k\]\?\.has\(v\)/, '/^[A-Za-z][\\w.-]{0,39}$/.test(v)']], run: (x) => durbarLogSink(x as DLog), says: SAYS_DLOG },
       { name: 'a closed reason code is written as its length', file: 'main/debuglog.js', edits: [[/\n\s*reason: words\([^\n]*\),/, '']], run: (x) => durbarLogSink(x as DLog), says: 'DURBAR_LOG sink: a closed code is kept as a code' },
       { name: 'WORDS.type no longer reads the shape gate\'s list', file: 'main/debuglog.js', edits: [[/\.\.\.eventguard_1\.EVENT_TYPES, /, '']], run: (x) => durbarLogSink(x as DLog), says: 'DURBAR_LOG sink: every event kind of the shape gate is kept' },
+      ...['scope', 'reason', 'type', 'errorKind', 'elicitAction'].map((f): Mutant => ({ name: `HM20: WORDS.${f} accepts any value`, file: 'main/debuglog.js', edits: [[new RegExp(`\\n(\\s*)${f}: words\\([^\\n]*\\),`), `\n$1${f}: { has: () => true },`]], run: (x) => durbarLogSink(x as DLog), says: SAYS_DLOG })),
       { name: 'the crash marker keeps what it is given', file: 'main/crashmarker.js', edits: [[/this\.busy = cleanBusy\(list\);/, 'this.busy = list;'], [/busy: cleanBusy\(m\.busy\) \}\)/, 'busy: m.busy })']], run: (x) => { const d = path.join(root, 'crash-mutant'); fs.mkdirSync(d); crashSink(x as Crash, d); }, says: SAYS_CRASH },
     ];
     for (const m of mutants) { killed(m); n++; }

@@ -18,7 +18,7 @@
  * Not reached here: Copilot's `runtime:` line (its path exists only in a packaged build), read in the source.
  */
 import * as assert from 'assert';
-import { randomBytes } from 'crypto';
+import { randomInt } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { claudeArgs } from '../src/adapters/claude';
@@ -37,7 +37,7 @@ type CopilotMod = typeof import('../src/adapters/copilot');
 type MapMod = typeof import('../src/adapters/claudeMap');
 
 /** Lower-case letters only, so an 8-letter piece cannot turn up by chance in a number or an id of a debug line. */
-const MARKER = 'mk' + [...randomBytes(24)].map((b) => String.fromCharCode(97 + (b % 26))).join('');
+const MARKER = 'mk' + Array.from({ length: 24 }, () => String.fromCharCode(97 + randomInt(26))).join(''); // unbiased (CodeQL js/biased-cryptographic-random)
 const PIECES = Array.from({ length: MARKER.length - 9 }, (_, i) => MARKER.slice(i + 2, i + 10));
 /** The first debug line holding the marker or an 8-character piece of its body (a cut copy is a leak too). */
 const leakIn = (lines: string[]): string | undefined => lines.find((l) => l.includes(MARKER) || PIECES.some((p) => l.includes(p)));

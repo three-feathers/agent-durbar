@@ -48,6 +48,8 @@ const WORDS: Readonly<Record<string, ReadonlySet<string>>> = {
   scope: words('plan', 'quota', 'rate'),
   mcpCall: words('policy'),
 };
+/** The fields kept as words when the value is one of their known values; exported for the marker test, which plants into each. */
+export const WORD_FIELDS: readonly string[] = Object.keys(WORDS);
 
 /**
  * One event as the log keeps it: numbers, booleans and null as they are; an id kept when it is one token, a word field when it is one of
