@@ -238,6 +238,17 @@ The decision is made (option C, Q42 to Q45 option 1; `## Changes`, 2026-12-01 an
 
 ## Changes
 
+### 2026-12-05: stage 1 slice A built (T552, T557, D4; T550 for `activity.json` and `schedules.json`)
+
+What the code does, where FR-443 and FR-453 left a detail open (no new FR, task or question number):
+
+- **Permission rows** (FR-443) also cover `auto-app-review` (spec 003 FR-124, a permission decision of `decisionOf` that FR-443's list left out). The action is `<kind word>[ <tool name>] · <N> characters`: the kind words are fixed (`Command`, `Web address`, `File write`, `File read`, `MCP tool`, `Custom tool`, any other kind `Request`); the tool name is kept only when the whole summary is `mcp [<server> › ]<tool>` or `custom-tool <tool>` with name characters (letters, digits, `_`, `.`, `-`, at most 64), so a summary with arguments keeps no name. N counts the summary's characters (code points). Built by `permissionActivity` (`src/shared/activity.ts`, the one call main's permission handler makes) and rebuilt by `sanitizeActivityRow` on every write and read, so a wrong caller cannot store text either.
+- **Older rows (D4)**: a permission row keeps its kind (from the summary's first word: `run`, `fetch`, `write`, `read`, `mcp`, `custom-tool`) and a tool name of that shape, **without a length** (the old row did not keep the request's length, only its first 160 characters); a `loop-pass` row keeps its numbers and only Durbar's words (`the pass failed`, `the agent did not say`, `asked N min (maximum|minimum)`); a `loop-end` row becomes its fixed end words. `ActivityStore.load` marks the log changed, so the file is rewritten within the store's write delay (2 s) or at quit.
+- **Loop pace** (FR-453): `lastAsk` keeps `minutes`, `source`, `asked` and, for a default wait only, Durbar's own words (`the pass failed`, `the agent did not say`); `ended.text` is always the fixed words of `LOOP_END_WORDS` (`src/shared/looppace.ts`, by end reason), also for an older file on load. The agent's reason stays in the scheduler's memory for the current run and reaches the window only in the `loop:pass` push (`reason`, also on the end push).
+- The other rows (mode, limit, remote, Autopilot, session, MCP restart, loop start, skip, hold) keep their words as today, still through the row mask until stage 3.
+
+Tests: `test:marker-activity` and `test:marker-schedules` (FR-450's first two sinks), each with mutants named in the PR. Not checked: a real session; the window's display of the new row text (the Activity table shows the action as given, read at `src/renderer/activitytable.js`).
+
 ### 2026-12-05: #2120 (spec 012 FR-199) lands now; its screen-only parts go in stage 2
 
 Ruben, in the terminal on 2026-12-05: #2120 (PR 2323) is a confirmed leak and lands before the freeze. The row in 2.4 keeps its meaning for the screen. What stays until stages 1 and 4: the `redact()` rule (debug log, `maskOutgoing`), the `activity.ts` and `readtools.ts` base names. What stage 2 deletes with the window masks: `profileeditor.js` (`maskPath`, `folderOption`, `headTitle`), the base name in `vscodeChat.ts` and `permissions.ts` (stage 3 for the shown-text calls). The list is in spec 012 FR-199. No FR, task or `src/` change here.
