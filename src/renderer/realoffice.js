@@ -65,17 +65,31 @@
      keeps its name and Tab place); it fades in at its own spot when the ease ends. Under reduced motion nothing eases, so nothing hides. A pencil that
      has the focus is not hidden (its focus ring stays; it may be drawn displaced for the ease, a known gap). */
   const REN_IN = 120;
-  function hideWhile(e, ease) {
-    if (e._hide) e._hide.cancel();
+  const HOLD_MAX = 3200; /* ms: the longest a hold lasts (an ease is at most 520 ms; a few of them in a row) */
+  const HOLD_ROUNDS = 6; /* issue #2174 (nightly 45996240743): a hold looks again at its plate at most this many times after the eases it started with end (each ease is at most 520 ms): a pencil is shown within about 3 s at the latest, never hidden for good */
+  /* held until EVERY running ease of the plate has ended (their `finished`; a cancelled one rejects, `allSettled` absorbs it), then once more for an ease that began meanwhile; a pencil made while two eases
+     overlap was held through the first only and showed while the second still moved (measured: 120 to 220 ms) */
+  function hideWhile(e, eases, plate) {
+    /* issue #1627 (release run 46789242153, macOS, log read, not reproduced): a hold that is still the pencil's current one is kept, not cancelled and made again by every draw of the ease (a draw runs every ~50 ms on a slow runner); the plate's later eases are found by the hold's own look at the plate when its eases end */
+    if (e._hide && e._hold === e._hide && e._hide.playState === 'running') return;
+    const prev = e._hide;
     if (!e._hf) { e._hf = true; e.addEventListener('focus', () => { if (e._hide) { e._hide.cancel(); e._hide = null; } }); } /* focused while hidden: shown at once, and no fade from 0 when the ease ends (`show` stops at its guard) */
-    /* held until the plate's own ease ends (its `finished`), not for a time of its own: a plate's ease can start a frame after the pencil's hold
+    /* held until the plate's own eases end (their `finished`), not for a time of its own: a plate's ease can start a frame after the pencil's hold
        (measured in the cave, 17 ms), and a timed hold then ended while the plate still moved (review of PR 1555) */
-    const h = e._hide = e.animate([{ opacity: 0 }, { opacity: 0 }], { duration: Infinity });
-    const show = () => { if (e._hide !== h) return; h.cancel(); e._hide = e.animate([{ opacity: 0 }], { duration: REN_IN, easing: 'linear' }); }; /* one keyframe: it ends on the CSS opacity (hover, focus, ren-show) */
-    ease.finished.then(show, show);
+    const h = e._hide = e._hold = e.animate([{ opacity: 0 }, { opacity: 0 }], { duration: Infinity, fill: 'both' }); /* `fill` (issue #1627, run 46839042043): the frame where a new animation gets its start time had it before its start, where a fill-less animation has NO effect: the pencil read 1 for that one frame (log frames, hold r0 then r17) */
+    if (prev) prev.cancel(); /* the new hold first, then the old animation goes: no frame in between at the element's own opacity (read from the frames, not proven) */
+    const show = () => { if (e._hide !== h) return; const f = e.animate([{ opacity: 0 }, {}], { duration: REN_IN, easing: 'linear', fill: 'backwards' }); h.cancel(); e._hide = f; }; /* from 0 up to the CSS opacity (hover, focus, ren-show): the empty end keyframe is the element's own value; a lone `{ opacity: 0 }` is the END keyframe (offset 1), so it faded from the CSS value DOWN to 0 and popped back (issue #2193) */
+    const wait = (list, round) => Promise.allSettled([...new Set(list)].map((a) => a.finished)).then(() => {
+      if (e._hide !== h) return;
+      const more = round < HOLD_ROUNDS && plate ? easesOf(plate) : [];
+      if (more.length) wait(more, round + 1); else show();
+    });
+    wait(eases, 0);
+    setTimeout(show, HOLD_MAX); /* the latest: an ease that never ends cannot keep a pencil hidden (`show` stops at its guard when the hold has ended or been replaced) */
   }
-  /* the plate's ease still under way (a move on translate or scale), for a pencil made while it runs */
-  const easeOf = (el) => el.getAnimations ? el.getAnimations().find((n) => !n.animationName && n.playState === 'running' && n.effect && n.effect.getKeyframes().some((f) => f.translate || f.scale)) || null : null;
+  /* the plate's eases still under way (moves on translate or scale), for a pencil made while they run: all of them, the oldest first */
+  const easesOf = (el) => el.getAnimations ? el.getAnimations().filter((n) => !n.animationName && n.playState === 'running' && n.effect && Number.isFinite(n.effect.getComputedTiming().endTime) && n.effect.getKeyframes().some((f) => f.translate || f.scale)) : [];
+  const easeOf = (el) => easesOf(el)[0] || null;
   const initials = (name) => String(name || '?').trim().split(/\s+/).slice(0, 2).map((w) => Array.from(w)[0] || '').join('').toUpperCase() || '?';
 
   /* the keyed layers: one Map per layer, elements reused by key; unseen keys are removed at the end of a render */
@@ -349,12 +363,12 @@
 
   /* The numbers one scene is drawn with: the world's furniture numbers with the set's people numbers. Spec 102 FR-323: `pixelArt` is the WORLD's (grid snap, screen box,
      smoothing of the room), whatever the set; the set's own `pixelArt` only says how its people are drawn (`pixelPeople`, spec 097 T247: a crew's hi-res people in a pixel world are scaled to its people). */
-  /* spec 102 FR-399 (issue 2055): `hd` is the HD person set's off-by-default switch (DURBAR_HD_PEOPLE=1, never in Settings); off, the layout never sees the set's `hd` block */
-  function metaOf(worldMeta, setMeta, hd) {
+  /* spec 102 FR-399, T472 (issue 2055): a set's HD block reaches the layout as `hdPeople` (the flip: no switch) */
+  function metaOf(worldMeta, setMeta) {
     const meta = Object.assign({}, worldMeta, setMeta);
     meta.pixelArt = !!(worldMeta && worldMeta.pixelArt);
     meta.pixelPeople = !!(setMeta && setMeta.pixelArt);
-    delete meta.hd; if (hd && setMeta && setMeta.hd) meta.hdPeople = setMeta.hd;
+    delete meta.hd; if (setMeta && setMeta.hd) meta.hdPeople = setMeta.hd;
     return meta;
   }
   /**
@@ -378,13 +392,13 @@
     WD = 'realoffice/worlds/' + world + '/'; SD = 'realoffice/sets/' + set + '/';
     if (SET_SHOWN !== set) { SET_SHOWN = set; PEOPLE = null; SEEN.clear(); } /* the people belong to a set: switching sets draws its own, kept apart */
     WPX = root.DurbarRealOfficeWorlds[world].px || {}; SPX = root.DurbarRealOfficeSets[set].px || {};
-    const meta = metaOf(root.DurbarRealOfficeWorlds[world], root.DurbarRealOfficeSets[set], !!opts.hd);
+    const meta = metaOf(root.DurbarRealOfficeWorlds[world], root.DurbarRealOfficeSets[set]);
     onArt = opts.onArt || null;
     PIXEL = !!meta.pixelArt;
     meta.dpr = root.devicePixelRatio || 1; FRAC = PIXEL && Math.abs(meta.dpr - Math.round(meta.dpr)) > 1e-9; /* spec 102 FR-255 (T204): the lobby's pictures sit on whole device pixels at any ratio */
-    const ids = Object.keys(meta.seat).sort();
+    const ids = Object.keys(L.seatsOf(meta)).sort();
     const who = people(model, ids, opts.rand, !!opts.remember);
-    const seatOk = (p) => !!p && !['typeA', 'think', 'waveA', 'rest'].some((f) => BAD.has(SD + p + '-' + f + '.webp'));
+    const seatOk = (p) => !!p && !['typeA', 'think', 'waveA', 'rest'].some((f) => BAD.has(SD + L.seatFile(meta, p, f))); /* spec 102 T472: the set's HD busts when it has them */
     const tagW = model.folders.some((f) => f.floor) ? tagMeasure(stage) : null; /* review of #1741: the storey tags are sized from the text as this machine draws it */
     const engine = {
       keepRooms: !!model.keepRooms, /* spec 097 FR-353: a saved room order is kept in the rows */
@@ -580,7 +594,7 @@
           if (!rb.firstChild && model.renIcon) rb.innerHTML = model.renIcon; /* the app's own icon markup (trusted, as alertIcon) */
           const fresh = !rb._ren; rb._ren = true;
           const mv = plEase || (fresh ? easeOf(pl) : null); /* FR-365: a pencil made (or come back) while its plate eases waits for the rest of it */
-          if (mv && rb !== document.activeElement) hideWhile(rb, mv); /* FR-365 */
+          if (mv && rb !== document.activeElement) hideWhile(rb, [mv, ...easesOf(pl)], pl); /* FR-365: held through every running ease of the plate */
         }
         /* spec 097 FR-306..FR-309 (issue #1139): the helpers' head figures under the plate, right after it and its pencil in the Tab order; a lounge seat and the fallback (no room: the plate keeps +N; the arcade at 1280x800) have no strip box, so no strip */
         if (d.strip && a.subs && a.subs.length) helperStrip(chrome, d, a, k, who, ids, meta);
@@ -764,7 +778,6 @@
     if (!bx._b) bx._b = new Map();
     const shown = open ? subs : subs.slice(0, st.shown), hidden = open ? [] : subs.slice(st.shown);
     const want = [];
-    const seat = meta.seat || {};
     for (const h of shown) {
       let b = bx._b.get(h.id);
       if (!b) {
@@ -1197,8 +1210,9 @@
     ro.addEventListener('pointermove', (e) => {
       PT = e.clientX + ',' + e.clientY;
       if (ZOOM && ZOOM.held && ZOOM.held !== PT) { ZOOM.held = false; if (ZOOM.hover && hid(e.target) !== ZOOM.id) leaveZoom('hover'); } /* the browser repeats a move at the same place after the room changed: not the person moving (as QUIET_AT below) */
+      else if (ZOOM && ZOOM.hover && !ZOOM.held && hid(e.target) !== ZOOM.id) leaveZoom('hover'); /* #2244: a card the pointer no longer lies on (the layout moved the agent away, a reload kept the pointer where it was) closes on the next move; pointerout never fires from bare floor */
     }, true);
-    ro.addEventListener('pointerleave', () => { if (ZOOM && ZOOM.held) { ZOOM.held = false; if (ZOOM.hover) leaveZoom('hover'); } });
+    ro.addEventListener('pointerleave', () => { if (ZOOM) { ZOOM.held = false; if (ZOOM.hover) leaveZoom('hover'); } }); /* #2244: leaving the office closes a hover card, held or not */
     ro.addEventListener('pointermove', (e) => {
       if (!QUIET_POINTER) return;
       const at = e.clientX + ',' + e.clientY;
@@ -1432,6 +1446,19 @@
      place); when two would touch, the chip takes the nearest free spot (up to 64 px left or right, up to three levels up, inside the
      band), and shows initials only when no spot is free for the name; measured once per render, left to right, so no two chips ever
      overlap */
+  /* a text's width in the font of `el` (a canvas measure, no layout): null when it cannot be had. The font, its letter spacing and its case are read from the element's computed style (a style read, not a layout), so a chip of another weight (`.ro-chip.wait` is 600) is measured in its own font; one measure per distinct font in `cache` */
+  let MEASURE_CTX = null;
+  function textMeasure(el, cache) {
+    if (!el || typeof document === 'undefined') return null;
+    MEASURE_CTX = MEASURE_CTX || document.createElement('canvas').getContext('2d');
+    if (!MEASURE_CTX) return null;
+    const cs = getComputedStyle(el), ls = parseFloat(cs.letterSpacing) || 0, up = cs.textTransform === 'uppercase';
+    const font = cs.fontStyle + ' ' + cs.fontWeight + ' ' + cs.fontSize + ' ' + cs.fontFamily, key = font + '|' + ls + '|' + up;
+    if (cache && cache.has(key)) return cache.get(key);
+    const fn = (str) => { const t = up ? String(str).toUpperCase() : String(str); MEASURE_CTX.font = font; return MEASURE_CTX.measureText(t).width + ls * Array.from(t).length; };
+    if (cache) cache.set(key, fn);
+    return fn;
+  }
   function stagger(chrome, W) {
     const GAPC = 1; /* px between two chips, or a chip and a plate */
     const chips = [...chrome.querySelectorAll(':scope > .ro-chip')].sort((a, b) => parseFloat(a.dataset.x || a.style.left) - parseFloat(b.dataset.x || b.style.left));
@@ -1441,17 +1468,29 @@
     for (const q of signRects(chrome)) placed.push([q.x0, q.x1, q.y0, q.y1]); /* a wall sign is fixed too: a chip never stands on one (issue 2009) */
     const plates = placed.slice(), chipsPlaced = []; /* plates stay fixed; a placed chip may move left to make room (pushLeft) */
     const band = W || chrome.clientWidth || 1e9;
+    /* issue 2236-family perf (40 agents, 10x): a write then a read for every chip forced a layout each time (6 of the 8.4 s of a render in a 20 s profile).
+       All chips are set to their own spot first, then every chip is measured once; the loop below reads a chip again only after it changed that chip's text */
+    for (const c of chips) {
+      c.style.left = px(parseFloat(c.dataset.x || c.style.left) || 0); c.style.top = px(parseFloat(c.dataset.y || c.style.top) || 0);
+      if (c.dataset.full) { text(c.querySelector('.ro-cn'), c.dataset.full); delete c.dataset.full; }
+    }
+    const fonts = new Map(), measureOf = new Map(); /* a chip's own measure: its font, not another chip's (a waiting chip is bolder) */
+    for (const c of chips) { let m = null; try { m = textMeasure(c.querySelector('.ro-cn'), fonts); } catch (e) { m = null; } measureOf.set(c, m); }
+    const size0 = new Map(chips.map((c) => { const r = c.getBoundingClientRect(); return [c, { w: r.width, h: r.height || 17 }]; }));
     for (const c of chips) {
       const base = parseFloat(c.dataset.y || c.style.top) || 0, x0 = parseFloat(c.dataset.x || c.style.left) || 0;
-      c.style.left = px(x0); c.style.top = px(base); if (c.dataset.full) { text(c.querySelector('.ro-cn'), c.dataset.full); delete c.dataset.full; }
-      const h = c.getBoundingClientRect().height || 17;
+      const full0 = size0.get(c).w; let w0 = full0; /* w0: the chip's width for the text it shows now */
+      /* a shorter form of the name (its first letters and an ellipsis) is measured with the canvas (the chip's width less the whole name's text, plus the short form's), not by drawing it and reading the box: a forced layout for each of up to five forms of each crowded chip was 4.4 s of a 20 s profile (40 agents, 10x); resolve() below still corrects a chip whose drawn box differs */
+      const wOf = () => w0;
+      const measure = measureOf.get(c), widthFor = (str) => (measure ? full0 - measure(c.dataset.name || '') + measure(str) : null);
+      const h = size0.get(c).h;
       const hitList = (L0, R0, t) => placed.filter(([a, b, y0, y1]) => a < R0 + GAPC && L0 < b + GAPC && y0 < t + h && t < y1);
       const hits = (L0, R0, t) => hitList(L0, R0, t).length > 0;
       /* Paco's review of #921: names while there is room. Every spot within 64 px left or right on up to three levels is tried, the
          least move first (a level costs 12 px); only when none is free do the initials try the same, then (a crowd with no room) the
          initials move right until they touch nobody */
       const best = (reach = 64) => {
-        const w = c.getBoundingClientRect().width, l = x0 - w / 2; let pick = null;
+        const w = wOf(), l = x0 - w / 2; let pick = null;
         for (let k = 0; k < 3; k++) {
           const t = base - 18 * k; if (t < 0 && k > 0) break;
           for (let d = 0; d <= reach; d += 2) for (const dx of d ? [d, -d] : [0]) {
@@ -1475,7 +1514,7 @@
         return moves;
       };
       const withPush = (reach = 64) => {
-        const w = c.getBoundingClientRect().width, l = x0 - w / 2; let found = null;
+        const w = wOf(), l = x0 - w / 2; let found = null;
         for (let k = 0; k < 3; k++) {
           const t = base - 18 * k; if (t < 0 && k > 0) break;
           for (let d = 0; d <= reach; d += 2) for (const dx of d ? [d, -d] : [0]) {
@@ -1498,9 +1537,9 @@
       const nm = c.dataset.name || '', n = c.querySelector('.ro-cn'), g = Array.from(nm);
       for (const k of [6, 5, 4, 3, 2]) {
         if (pick || k > g.length - 2) continue;
-        c.dataset.full = nm; text(n, g.slice(0, k).join('') + '\u2026'); pick = best() || withPush();
+        const sh = g.slice(0, k).join('') + '\u2026'; c.dataset.full = nm; text(n, sh); const mw = widthFor(sh); if (mw !== null) w0 = mw; else { w0 = c.getBoundingClientRect().width; } pick = best() || withPush();
       }
-      if (!pick) { if (c.dataset.full) { text(n, c.dataset.full); delete c.dataset.full; } /* spec 097 FR-023 (issue 2012): no spot even for a short form: the whole name, slid right, not "Ro…" for "Rosa" */ const w = c.getBoundingClientRect().width, l = x0 - w / 2; let dx = 0; for (let i = 0; i < 40; i++) { const hl = hitList(l + dx, l + dx + w, base); if (!hl.length) break; dx = Math.max(...hl.map(([, b]) => b)) + 2 - l; } pick = { t: base, dx, l, w }; }
+      if (!pick) { if (c.dataset.full) { text(n, c.dataset.full); delete c.dataset.full; w0 = full0; } /* spec 097 FR-023 (issue 2012): no spot even for a short form: the whole name, slid right, not "Ro…" for "Rosa" */ const w = wOf(), l = x0 - w / 2; let dx = 0; for (let i = 0; i < 40; i++) { const hl = hitList(l + dx, l + dx + w, base); if (!hl.length) break; dx = Math.max(...hl.map(([, b]) => b)) + 2 - l; } pick = { t: base, dx, l, w }; }
       const ent = [pick.l + pick.dx, pick.l + pick.dx + pick.w, pick.t, pick.t + h];
       placed.push(ent); chipsPlaced.push({ c, l: pick.l + pick.dx, w: pick.w, t: pick.t, h, x0, ent });
       c.style.top = px(pick.t); c.style.left = px(x0 + pick.dx); c._w = pick.w;

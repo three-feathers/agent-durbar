@@ -4,6 +4,7 @@ import type { AgentInfo, FloorsResult, FloorsState } from '../../shared/api';
 import { GROUND } from '../../shared/floors';
 import type { FloorOp } from '../../shared/floors';
 import type { FolderStore } from '../folders';
+import type { RulesStore } from '../rulesstore';
 import { emptyOrder } from '../../shared/roomorder';
 
 export interface FloorsIpcDeps {
@@ -11,6 +12,8 @@ export interface FloorsIpcDeps {
   /** Created when the app is ready: read when a handler runs. */
   getFolderStore(): FolderStore | undefined;
   wsKey(a: AgentInfo): string;
+  /** spec 114 T005: a deleted floor takes its rules with it */
+  getRulesStore?(): RulesStore | undefined;
 }
 
 export function register(deps: FloorsIpcDeps): void {
@@ -36,7 +39,11 @@ export function register(deps: FloorsIpcDeps): void {
   ipcHandle('floors:create', (_e, name: unknown) => floorsResult(folderStore()?.createFloor(name)));
   ipcHandle('floors:rename', (_e, id: unknown, name: unknown) => floorsResult(folderStore()?.renameFloor(id, name)));
   ipcHandle('floors:reorder', (_e, ids: unknown) => floorsResult(folderStore()?.reorderFloors(ids)));
-  ipcHandle('floors:delete', (_e, id: unknown) => floorsResult(folderStore()?.deleteFloor(id)));
+  ipcHandle('floors:delete', (_e, id: unknown) => {
+    const r = folderStore()?.deleteFloor(id);
+    if (r?.ok && typeof id === 'string') deps.getRulesStore?.()?.dropFloor(id); // spec 114 FR-002: only after the floor is really gone; a failed write leaves an orphan the next load drops
+    return floorsResult(r);
+  });
   ipcHandle('floors:setOn', (_e, id: unknown, on: unknown) => floorsResult(folderStore()?.setFloorOn(id, on === true)));
   ipcHandle('floors:only', (_e, id: unknown) => floorsResult(folderStore()?.onlyFloor(id)));
   ipcHandle('floors:moveFolder', (_e, agentId: unknown, floorId: unknown): FloorsResult => {

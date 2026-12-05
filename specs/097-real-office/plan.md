@@ -240,3 +240,7 @@ Existing capability reused (FR-031): the arcade's short sign (FR-256, `ZoneBox.s
 | A9 | Terminology | "the call light" in FR-368 is no longer drawn (FR-236); its point `call` still exists. | The right span ends at `call.x - 6` as written. |
 
 No CRITICAL finding; the constitution's principles hold (no new dependency, no credits, pure layout, no Copilot types in the renderer).
+
+## Plan 2026-11-29: the floor display and the building preview (issue #1892; FR-483..FR-485; T634..T639)
+
+Thin slices on `main`'s lift: (1) pure words in `floornav.js` (`dispText`, `previewRows`), tested with mutants; (2) the display where no ride plays (`goToFloor` -> `showFloorDisp`, `.floor-disp` in the look of `.rr-disp`); (3) the preview on All (`showLiftPreview`, `.lift-preview`, All's name); (4) driver steps in `shots-092-lift` (Flat) and `shots-097-moments` (Photo, cave, arcade); (5) registry, docs, fragment. Text and CSS only: no art, no image run, no new dependency, no IPC. The drawn building waits for the owner's written yes.

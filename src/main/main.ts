@@ -7,7 +7,7 @@ import type { FolderSetupStart } from '../shared/foldersetup';
 import type { McpServerSpec } from '../shared/mcp';
 import { copilotDir, copilotServerNames } from './mcpfiles'; // spec 061 FR-015: the explainer switches Copilot's own servers off
 import { parseEffort } from '../shared/effort';
-import { app, BrowserWindow, dialog, Menu, powerMonitor, protocol, screen, shell } from 'electron';
+import { app, BrowserWindow, clipboard, dialog, Menu, powerMonitor, protocol, screen, shell } from 'electron';
 import { register as registerActivityIpc } from './ipc/activity';
 import { register as registerAdaptersIpc } from './ipc/adapters';
 import { register as registerAgentsIpc } from './ipc/agents';
@@ -30,6 +30,7 @@ import { register as registerModelIpc } from './ipc/model';
 import { onAutoTierFailed } from './ipc/model';
 import { register as registerPreviousIpc } from './ipc/previous';
 import { vsUserDirsOf } from './ipc/previous';
+import { restoredTitlesOp } from './restoredtitles';
 import { register as registerConvSearchIpc } from './ipc/convsearch';
 import { buildScope } from './convscope';
 import { createReadGate, rendererScript } from './convsearch';
@@ -41,9 +42,23 @@ import { register as registerSlashIpc } from './ipc/slash';
 import { nativeConfirm } from './nativeconfirm';
 import { register as registerNotesIpc } from './ipc/notes';
 import { register as registerTeamsIpc } from './ipc/teams';
+import { register as registerMemoryIpc } from './ipc/memory';
+import { defaultProfileEnv } from './profilefiles';
+import { memorySource, StartRoots } from './memorynote';
+import { FirstMessage } from './firstmessage';
+import { rulesSources } from './rulessource';
+import { gateFirstParts, noFirstSent } from './firstmessage';
+import type { FirstSentLookup } from './firstmessage';
+import { NoteSentStore, fingerprint } from './notesent';
+import { MemoryOps, OfficeMap, nodeMemoryCtx, collectOfficeFolders, cappedWorkspaceReader } from './memoryops';
+import { memoryGitRemote, memoryGitFlags } from './memorygit';
+import { pickFolder } from './pickfolder';
 import { TeamsIpcOps } from './teamsipc';
-import { TeamOps, resolveTargetFrom } from './teamops';
+import { TeamOps, pathExists, resolveTargetFrom } from './teamops';
+import type { LazyMemberSpec } from './teamops';
 import { TeamTemplateStore } from './teamstore';
+import { RulesStore, dropOrphansAfterLoad } from './rulesstore';
+import { register as registerRulesIpc } from './ipc/rules';
 import { NotesOps, notesConfirmText } from './notesops';
 import { NotesStore } from './notesstore';
 import { NotesFile } from './notesfile';
@@ -55,6 +70,8 @@ import { register as registerSchedulesIpc } from './ipc/schedules';
 import { register as registerSettingsIpc } from './ipc/settings';
 import { register as registerThemesIpc } from './ipc/themes';
 import { register as registerUsageIpc } from './ipc/usage';
+import { register as registerToolCopyIpc } from './ipc/toolcopy';
+import { createToolArgCopies } from './toolargcopy';
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -68,13 +85,14 @@ import { missingChecker } from './mcpcmdcheck';
 import { mergeLoginPath, nodeLoginPathDeps, readLoginShellPath } from './loginpath';
 import { renameOp, titleSyncOf } from './sessionnames';
 import { adapterForAdd, createRouter, previousSessionsOf } from '../adapters/router';
-import { endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithSlash, startGuardOp, stopTurnOp, validMode } from './agentops';
+import { assistedOnEvent, endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithFirstMessage, startGuardOp, stopTurnOp, validMode } from './agentops';
 import type { OpsDeps, StartGuardDeps } from './agentops';
 import { adapterOf } from './folders';
 import type { AgentAdapter, AgentEvent } from '../adapters/types';
 import type { AdapterInfo } from '../shared/adapters';
 import { startOptionsOf } from './startopts';
-import { resolveWorkspaceCwd } from '../adapters/workspace';
+import { resolveWorkspaceCwd, codeWorkspaceFoldersFromText } from '../adapters/workspace';
+import { copilotHomeDir } from '../adapters/slashcommands';
 import { findAdded } from './addkey';
 import { MAX_ATTACH_BYTES, MAX_ATTACH_FILES, fmtSize, kindOfFile, sweepStaleStageDirs, sweepStaleTempDirs } from '../shared/attachments';
 import { ACCOUNT_TEMP_PREFIXES } from '../shared/account';
@@ -98,6 +116,7 @@ import { registerMcpIpc, safeStorageCodec } from './mcpipc';
 import { MCP_SIGNIN_REFRESH_DEFAULT } from './mcpsigninrefresh';
 import { McpCostStore } from './mcpcosts';
 import { appServerUrls } from './mcpsignin';
+import { tokenEntryOfCodex } from './mcptoken';
 import { globalFiles } from './mcpglobal';
 import { GlobalLists, sessionGlobalFor } from './mcpglobalio';
 import { register as registerMcpGlobalIpc } from './ipc/mcpglobal';
@@ -117,7 +136,7 @@ import { decisionOf } from '../shared/activity';
 import type { ActivityDecision } from '../shared/activity';
 import { folderKeyOf, folderNameOf } from '../shared/usagedoc';
 import { agentLabel } from '../shared/toolusage';
-import { autopilotTestGate, devEnv, devWarning } from './devhooks';
+import { autopilotTestGate, devEnv, devWarning, simIgnoredWarning } from './devhooks';
 import { AUTOPILOT_WIRED } from '../adapters/autopilotHost';
 import { bothGuards, createAutopilotOps, windowAdapters } from './autopilotops';
 import { folderFingerprint } from './gitstatus';
@@ -126,6 +145,11 @@ import childProcess = require('child_process');
 import { initSimGuard, simRefusedChannels } from './ipcguard';
 import { OrgPolicyCache } from './orgpolicy';
 import { register as registerOrgPolicyIpc } from './ipc/orgpolicy';
+import { register as registerSelfUpdateIpc } from './ipc/selfupdate';
+import { SelfUpdater, realSelfUpdateTimer, wireSelfUpdateResume } from './selfupdate';
+import { loadUpdateSource } from './updatesource';
+import { updatePolicy } from './updatepolicy';
+import { updateFeedGet } from './netget';
 import { markSignedOut, withSignIn } from './authcheck';
 import type { SignInAnswer } from './authcheck';
 import { SettingsStore } from './settings';
@@ -154,6 +178,8 @@ if (aumid) app.setAppUserModelId(aumid);
 const dev = devEnv(process.env, app.isPackaged);
 const devNote = devWarning(process.env, app.isPackaged);
 if (devNote) console.error(redact(devNote));
+const simIgnored = simIgnoredWarning(process.env, app.isPackaged); // spec 010 FR-507: DURBAR_SIM set on a packaged build is a real run
+if (simIgnored) console.error(redact(simIgnored));
 configureDevClaudeBin(dev); // spec 012 FR-163: DURBAR_CLAUDE_BIN, dev/test only (`dev` is empty in a packaged build)
 // Spec 008 FR-103: a test run's window is never treated as hidden when another window covers it (the Windows CI desktop and a shared
 // X display run several drivers at once). Chromium then stops animation frames and throttles timers, so the page stopped drawing mid-check.
@@ -168,8 +194,12 @@ const DEFAULT_MODEL = 'auto';
 const asEffort = parseEffort; // spec 007 FR-008: the models' own effort names, `none` included
 let folderSetupStore: FolderSetupStore | undefined; // spec 061
 let folderStore: FolderStore | undefined;
+/** spec 114 T003: general and floor rules (`durbar-rules.json`), opened beside the folder store; never under the simulator (its page answers from `simRulesApi`) */
+let rulesStore: RulesStore | undefined;
 /** Global settings (default credit cap, spec 011), created when the app is ready. */
 let settingsStore: SettingsStore | undefined;
+/** Spec 118 T010: Durbar's own update check, created with the settings store. */
+let selfUpdater: SelfUpdater | undefined;
 /** Global MCP servers (spec 019), created when the app is ready (needs userData and safeStorage). */
 let mcpStore: McpStore | undefined;
 let mcpCostStore: McpCostStore | undefined;
@@ -214,7 +244,7 @@ router.setEventGuard(eventShape); // spec 010 FR-035: every event checked before
 const orgPolicies = new OrgPolicyCache({ ids: () => registry.list().map((d) => d.id), adapter: (id) => (registry.has(id) ? router.instance(id) : undefined) });
 /** Spec 076 FR-203: the start guard's deps; advice is shown once the session has started (a toast in the window). */
 const orgGuard: StartGuardDeps = { refusal: (id, ask) => orgPolicies.refusal(id, ask), advice: (id, ask) => orgPolicies.advice(id, ask), onNote: (text, id) => toRenderer('agents:orgNote', { id, text }) };
-const agents = new Map<string, AgentInfo>();
+const agents = new OfficeMap<string, AgentInfo>(() => getMemoryOps()?.recheck()); // spec 116 T008: the one hook for "an office folder was added or removed"
 /** Spec 069: the agent apps' own user-level MCP lists (read live; written only after the window's per-file confirmation). */
 const globalLists = new GlobalLists(() => globalFiles({ CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME, ...dev }, os.homedir()));
 const appIdOf = (id: string): string | undefined => router.adapterIdOf(id) ?? agents.get(id)?.adapterId;
@@ -230,6 +260,7 @@ const mcp = registerMcpIpc({
   log: (a, action) => logActivity(a, 'mcp-restart', action),
   openUrl: (url) => shell.openExternal(url), // spec 058 FR-065: the held sign-in page, only after the user's click
   globalNames: () => Object.fromEntries(globalLists.state(() => []).apps.map((x) => [x.app, x.servers.map((v) => v.name)])),
+  codexEntry: (name) => tokenEntryOfCodex(globalLists.entryValues('codex', name)), // spec 058 FR-489: the token fields of Codex's entry, values stay in main
   codexServers: () => appServerUrls(globalLists.state(() => []).apps, 'codex'), // spec 058 FR-185: the values-free view, addresses only (the "different site" line)
   orgMcp: (id, s) => orgPolicies.mcp(appIdOf(id), s), // spec 076 FR-202/FR-203
   orgMcpNow: (id, s) => orgPolicies.mcpNow(appIdOf(id), s),
@@ -314,7 +345,10 @@ const autopilotOps = createAutopilotOps({
 });
 router.setEventGuard(bothGuards(eventShape, autopilotOps.accepts)); // spec 099 FR-082, T095 with spec 010 FR-035: both checks, the shape first, before any listener, so nothing uses or forwards a bad one
 router.onEvent((e) => autopilotOps.onEvent(e));
-router.onEvent((e) => { if (!mcp.hidesEvent(e)) toRenderer('agent:event', toWindowEvent(e, outward)); }); // spec 087 (review rounds 7-8): the sandbox event cleaned too; spec 058 FR-215: an elicitation main declined is not shown
+/** Spec 005 FR-411: the raw text of the argument each chip shows, for Copy (main writes the clipboard; the window gets only `argsMasked`). */
+const toolArgCopies = createToolArgCopies({ write: (t) => clipboard.writeText(t) });
+router.onEvent((e) => { if (!mcp.hidesEvent(e)) toRenderer('agent:event', toolArgCopies.see(e, toWindowEvent(e, outward))); }); // spec 005 FR-411: `argsMasked` on the window's copy only (the debug log's is unchanged); spec 087 (review rounds 7-8): the sandbox event cleaned too; spec 058 FR-215: an elicitation main declined is not shown
+router.onEvent((e) => assistedOnEvent({ agents, log: (a, decision, action) => logActivity(a, decision, action) }, e)); // spec 003 FR-127, FR-129: main's reviewer state follows a fallback or the end of the session (tested in agentops)
 // Spec 087 FR-011: the OS sandbox state is kept on the agent's info (cleaned: own known fields, reason masked and cut), so a reloaded
 // window gets it from agents:list; never saved
 router.onEvent((e) => {
@@ -325,7 +359,9 @@ router.onEvent((e) => {
   if (st) a.sandbox = st;
   else delete a.sandbox;
 });
-const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(h, mcp.secretValuesFor(id)); // FR-067: resume replies skip outward()
+/** Spec 114 T014 replaces this with the store of `firstSent`; no record means a rules frame in a replayed message is the text it is. */
+const firstSentLookup: FirstSentLookup = noFirstSent;
+const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` says this session sent them; T014 wires the store, until then nothing matches and they stay visible // FR-067: resume replies skip outward()
 /** Open MCP elicitations (spec 012 FR-151): main checks each answer against the fields it was asked with. */
 const elicitTracker = createElicitTracker();
 router.onEvent((e) => elicitTracker.onEvent(e));
@@ -452,8 +488,14 @@ function folderSetupStart(key: string, dirs: readonly string[], appId: string, t
   return { mcpServers: ap.mcpServers, ...(any ? { folderSetup: { hooks: ap.hooks, rules: ap.rules } } : {}), ...(hasFolderRules(ap) ? { rules: true as const } : {}) };
 }
 
+/** spec 116 F1: the folders of a session that is not in `agents` yet (the start runs before `agents.set`), as `officeFolders` lists a live one. */
+const startingFolders = (a: AgentInfo): string[] => collectOfficeFolders([{ key: wsKey(a), folders: rootsOf(a), workspaceFile: a.workspaceFile }], [], cappedWorkspaceReader(fs, memoryGitFlags(fs.constants), codeWorkspaceFoldersFromText, (p) => fs.realpathSync.native(p)));
+
+/** Spec 116 T009: the memory folder(s) each session was STARTED with (its `readOnlyFolders`); the note names the live folder only while it is still this one. */
+const noteStartRoots = new StartRoots();
 const startOptionsFor = (a: AgentInfo, resumeSessionId?: string) => {
-  const base = { ...startOptionsOf(a, wsKey(a), DEFAULT_MODEL, asEffort(a.effort)), ...mcp.optionsFor(a.id, resumeSessionId ? { agent: a, sessionId: resumeSessionId } : undefined) }; // spec 058 FR-247: a resumed session starts with its saved switches
+  const base = { ...startOptionsOf(a, wsKey(a), DEFAULT_MODEL, asEffort(a.effort), getMemoryOps()?.readRoots(startingFolders(a)) ?? []), ...mcp.optionsFor(a.id, resumeSessionId ? { agent: a, sessionId: resumeSessionId } : undefined) }; // spec 058 FR-247: a resumed session starts with its saved switches
+  noteStartRoots.ask(a, base.readOnlyFolders); // spec 116 T009: the folders this start asks the adapter to read (the note names only this one)
   const appId = router.adapterIdOf(a.id) ?? a.adapterId ?? registry.defaultId;
   const fs61 = folderSetupStart(wsKey(a), a.folders ?? [a.cwd], appId, new Set(Object.keys(base.mcpServers)));
   // spec 087 FR-019 (the organization policy, read in main) and FR-007c (the stored choice); the adapter decides what they mean
@@ -482,6 +524,7 @@ async function addWorkspace(
   // spec 076 FR-203: the guard checks the mode and model of exactly these options and only then starts the adapter; a refusal throws
   // before the start (nothing started, nothing written), and advice is shown as a toast once the session has started (`agents:orgNote`)
   const { result: id } = await startGuardOp(orgGuard, ad, { ...startOptionsFor(draft, opts.resumeSessionId), resumeSessionId: opts.resumeSessionId });
+  noteStartRoots.begin(id, draft); // spec 116 T009: what `startOptionsFor` asked for this start
   router.bind(id, adapterId);
   const saved = folderStore?.get(wsKey(draft));
   const info: AgentInfo = { ...draft, id, hidden: saved?.hidden, label: saved?.label, defaultAgent: saved?.defaultAgent };
@@ -518,6 +561,7 @@ async function ensureLive(a: AgentInfo, opts: { quiet?: boolean } = {}): Promise
         continued.set(a.id, { resumed: resume, title: prev?.title });
       }
       await startGuardOp(orgGuard, ad, { ...startOptionsFor(a), ...(resume ? { resumeSessionId: a.id } : { sessionId: a.id }), quiet: opts.quiet ?? true }); // spec 076 FR-203
+      noteStartRoots.begin(a.id, a);
       a.lazy = false;
       a.resumeLast = undefined;
     })();
@@ -558,10 +602,31 @@ async function addMany(paths: string[], permMode: PermMode, opts: SessionOptions
   return { ok: errors.length === 0, agents: added, error: errors.join('; ') || undefined, ...(warnings.length ? { warnings } : {}), ...(existing.length ? { existing } : {}) };
 }
 
+/**
+ * A not-started agent, the one path of a restored session and of a team member (spec 111 T011, FR-034): `infoFor(..., { lazy: true })`.
+ * It builds the agent's data and NOTHING else: no adapter start (`ensureLive` does that at the first message), no message, no credit.
+ */
+function lazyInfo(workspace: string, mode: PermMode, id: string, model: string, effort: string | undefined, kind: string, extra: Partial<AgentInfo>): AgentInfo {
+  return infoFor(workspace, mode, id, model, effort, { lazy: true, floor: folderStore?.floorOfFolder(workspace), ...extra }, router.instance(kind));
+}
+
+/** spec 111 T011: one team member as a not-started agent in the room `spec.key`, with the room's label, default agent and Auto tier as a restored one has. Nothing is put in the office here. */
+function addLazyMember(spec: LazyMemberSpec): AgentInfo {
+  const saved = folderStore?.get(spec.key);
+  const info = lazyInfo(spec.key, spec.mode, randomUUID(), spec.model || DEFAULT_MODEL, spec.effort, spec.app, { hidden: saved?.hidden, maxAiCredits: spec.cap, alias: spec.name });
+  if (saved?.label) info.label = saved.label;
+  if (saved?.defaultAgent) info.defaultAgent = saved.defaultAgent;
+  if (saved?.autoTier) info.autoTier = saved.autoTier;
+  return info;
+}
+
 /** Folders remembered from earlier runs come back as "not started" agents: nothing runs until the first message. */
 function restoreFolders(): void {
   if (!folderStore) return;
-  for (const { folder: f, adapterId } of restorable(folderStore.load(), (i) => registry.has(i), (m) => console.warn(redact(m)))) {
+  const saved = folderStore.load();
+  dropOrphansAfterLoad(folderStore.lastLoad, rulesStore); // spec 114 T003: only when the floors were really read (a failed read knows the ground floor only)
+  const restored: string[] = [];
+  for (const { folder: f, adapterId } of restorable(saved, (i) => registry.has(i), (m) => console.warn(redact(m)))) {
     try {
       if (!fs.existsSync(f.workspace)) continue; // e.g. an unplugged drive: stays saved, just not shown
       // FR-021: the folder's last session comes back under its own id (resumed when first needed); a harness this build lacks starts fresh.
@@ -573,7 +638,7 @@ function restoreFolders(): void {
         // last mode wins over the folder's (several sessions of one folder may be in different modes), and the chat says which it was.
         const sm = modeForSession(f, [ls?.id], f.permMode);
         const rm = restoreMode(sm.mode);
-        const info = infoFor(f.workspace, rm.mode, ls?.id ?? randomUUID(), f.model || DEFAULT_MODEL, f.effort, { lazy: true, tier: f.contextTier, hidden: f.hidden, floor: folderStore.floorOfFolder(f.workspace), permRestored: rm.restored || undefined, permFrom: ls ? (sm.fromSession ? 'session' : 'folder') : undefined, maxAiCredits: router.instance(kind).capabilities?.capUnit === 'usd' ? undefined : f.maxAiCredits ?? settingsStore?.defaultMaxAiCredits }, router.instance(kind));
+        const info = lazyInfo(f.workspace, rm.mode, ls?.id ?? randomUUID(), f.model || DEFAULT_MODEL, f.effort, kind, { tier: f.contextTier, hidden: f.hidden, permRestored: rm.restored || undefined, permFrom: ls ? (sm.fromSession ? 'session' : 'folder') : undefined, maxAiCredits: router.instance(kind).capabilities?.capUnit === 'usd' ? undefined : f.maxAiCredits ?? settingsStore?.defaultMaxAiCredits });
         if (ls) info.resumeLast = true;
         if (f.label) info.label = f.label;
         if (f.defaultAgent) info.defaultAgent = f.defaultAgent;
@@ -581,12 +646,16 @@ function restoreFolders(): void {
         router.bind(info.id, kind);
         agents.set(info.id, info);
         applyStoredAlias(info); // spec 059 FR-014
+        if (ls) restored.push(info.id);
       }
     } catch {
       /* folder gone or not a folder any more */
     }
   }
+  titlesAfterLoad.push(...restored); // spec 059 FR-180: titled once the window has loaded (createWindow)
 }
+/** Spec 059 FR-180: restored desks whose title is read from the agent app's own listing after the first window load; nothing is saved. */
+const titlesAfterLoad: string[] = [];
 /** The VS Code chat files each agent's list last showed (ipc/previous.ts fills it; the handlers that remove an agent or a folder drop their entry). */
 const vsChatRefs = new Map<string, Map<string, ChatFileRef>>();
 
@@ -605,7 +674,7 @@ router.onEvent((e) => {
   if (s) toRenderer('agents:checkpoint', { id: e.sessionId, ...s });
 });
 
-async function sendOp(id: string, text: string, attachments: PickedFile[], ad: AgentAdapter, plan = false): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string }> {
+async function sendOp(id: string, text: string, attachments: PickedFile[], ad: AgentAdapter, plan = false, first?: { noteId: unknown }): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string; sentFirst?: { parts: string[]; text: string }; rulesChanged?: true; refused?: 'rulesChanged' | 'tooLong' | 'inFlight' }> {
   const safe = (Array.isArray(attachments) ? attachments : []).filter((a) => pickedFiles.has(a.path));
   // Caps are enforced here too, not only in the UI.
   if (safe.length > MAX_ATTACH_FILES) return { ok: false, error: `Up to ${MAX_ATTACH_FILES} attachments per message (got ${safe.length}).` };
@@ -619,14 +688,20 @@ async function sendOp(id: string, text: string, attachments: PickedFile[], ad: A
     checkpoints().beginTurn(id, rootsOf(agents.get(id) as AgentInfo)); // spec 065 FR-002: a send starts a turn (scheduled prompts too)
     // spec 073 FR-005: a leading `/name` of a folder or user entry is sent as that entry's text (the apps do not load them in Durbar's
     // sessions); built-ins and anything else go as typed. Scheduled prompts come through here too.
-    const { slash, slashNote } = await sendWithSlash(ad, id, {
+    // spec 116 T009, spec 114 T012: the first-message chain, only on the person's first typed message of this session id (`first`, set by `agents:send` for the window's own typed
+    // send) and only the parts the person was shown (`take`); added after the expansion, written as sent only after the send succeeded
+    const msg = {
       text: String(text),
       attachments: safe.map((a) => ({ path: a.path, kind: kindOfFile(a.path) })), // FR-009: checked again here, the renderer's kind is not trusted
       ...(plan ? { plan: true } : {}),
-    });
+    };
+    // spec 114 T012: asked only after the slash is expanded (the limit counts the expanded text) and only when the line carries the chain; a throw above leaves no claim held
+    const { slash, slashNote, sentFirst, refused } = await sendWithFirstMessage(ad, id, msg, first ? (n) => getFirstMessage()?.take(id, first.noteId, n) : undefined);
+    if (refused) return { ok: false, error: refused.error, refused: refused.refused, ...(refused.refused === 'rulesChanged' ? { rulesChanged: true as const } : {}) }; // nothing reached the adapter; the attachments stay picked
     for (const a of safe) pickedFiles.delete(a.path); // spec 004 FR-015: a sent file must be picked again to be sent again
     noteLastSession(agents.get(id));
-    return slash ? { ok: true, slash, ...(slashNote ? { slashNote } : {}) } : { ok: true };
+    const mem = sentFirst ? { sentFirst } : {};
+    return slash ? { ok: true, slash, ...(slashNote ? { slashNote } : {}), ...mem } : { ok: true, ...mem };
   } catch (err) {
     return { ok: false, error: failText(err, '"agents:send"') };
   }
@@ -694,7 +769,7 @@ const scheduleDeps = (file: string): SchedulerDeps => ({
 });
 
 // The handler bodies that refuse a setting a live session cannot take live in agentops.ts (spec 012 FR-054); `store` is read when a handler runs.
-const opsDeps: OpsDeps = { agents, router, get store() { return folderStore; }, wsKey, sessionKey: (a) => resumeIdFor(a.id), log: (a, decision, action) => logActivity(a, decision, action), orgRefusal: (a, mode) => orgPolicies.refusalNow(appIdOf(a.id), { mode }), endAutopilot: (a) => autopilotOps.endForMode(a), autopilotStopSeen: (id) => autopilotOps.stopSeen(id) };
+const opsDeps: OpsDeps = { agents, router, get store() { return folderStore; }, wsKey, sessionKey: (a) => resumeIdFor(a.id), log: (a, decision, action) => logActivity(a, decision, action), orgRefusal: (a, mode) => orgPolicies.refusalNow(appIdOf(a.id), { mode }), orgAssistedRefusal: (a) => orgPolicies.refusalNow(appIdOf(a.id), { assisted: true }), remoteOn: (id) => remoteOps.engaged(id), endAutopilot: (a) => autopilotOps.endForMode(a), autopilotStopSeen: (id) => autopilotOps.stopSeen(id) };
 
 /* DURBAR_THEME (spec 040 FR-008): a theme for this run only, never saved; a pick in Settings replaces it and is saved as usual. */
 let runTheme: string | undefined;
@@ -829,6 +904,7 @@ const renameSessionOpFor = (openIds: () => ReadonlySet<string>) => renameOp({
 // Stores created in whenReady, and state that changes, are passed as getters so a handler reads them when it runs.
 const remoteOps = registerRemoteIpc({ agents, router, toRenderer, getWin: () => win, logActivity, autopilotOn: (id) => autopilotOps.engaged(id) });
 registerHeldMigIpc({ held: () => heldBefore, router });
+registerToolCopyIpc({ copies: toolArgCopies }); // spec 005 FR-411
 registerAppIpc({
   getSinceAway: () => (sinceAway ? { ...sinceAway, briefing: summaryDays?.recent() } : null), // spec 085 FR-009: yesterday's and today's ended sessions, numbers only
   clearSinceAway: () => { sinceAway = null; },
@@ -846,9 +922,9 @@ const browser = registerBrowserIpc({ agents, getWin: () => win, toRenderer, simu
 const browserGone = (id: string): void => void browser.destroy(id).catch(() => undefined);
 /** Spec 043 FR-041: which profile file changes each session has seen (shared by ipc/agents.ts and ipc/profiles.ts). */
 const profileFreshness = createProfileFreshness();
-registerAgentsIpc({ browserGone, autopilot: autopilotOps, agents, router, agentState, opsDeps, remoteOps, mcpGate: (id) => mcp.signInRefresh.beforeSend(id), mcpStopWait: (id) => mcp.signInRefresh.stopWait(id), mcpBusy: (id) => chatBusy(id), mcpForget: (id) => mcp.signInRefresh.forget(id), mcpStopped: (id) => mcp.signInRefresh.noteStop(id), mcpSecrets: (id) => mcp.secretValuesFor(id), logMcp: (a, action) => logActivity(a, 'mcp-restart', action), getScheduler: () => scheduler, getCheckpointStore: () => checkpointStore, profileFreshness, vsChatRefs, continued, wsKey, asEffort, addMany, addWorkspace, sendOp, ensureLive, readyAdapterIds, forgetOpenSession, maskHistory, forgetSandboxNote: (id) => sandboxOps.forget(id), getSummaryDays: () => summaryDays }); // spec 087: sandboxOps is set below, before any IPC call
+registerAgentsIpc({ browserGone, autopilot: autopilotOps, agents, router, agentState, opsDeps, remoteOps, mcpGate: (id) => mcp.signInRefresh.beforeSend(id), mcpStopWait: (id) => mcp.signInRefresh.stopWait(id), mcpBusy: (id) => chatBusy(id), mcpForget: (id) => mcp.signInRefresh.forget(id), mcpStopped: (id) => mcp.signInRefresh.noteStop(id), mcpSecrets: (id) => mcp.secretValuesFor(id), logMcp: (a, action) => logActivity(a, 'mcp-restart', action), getScheduler: () => scheduler, getCheckpointStore: () => checkpointStore, profileFreshness, vsChatRefs, continued, wsKey, asEffort, addMany, addWorkspace, sendOp, ensureLive, readyAdapterIds, forgetOpenSession, maskHistory, forgetSandboxNote: (id) => sandboxOps.forget(id), forgetToolCopies: (id) => toolArgCopies.forget(id), getSummaryDays: () => summaryDays }); // spec 087: sandboxOps is set below, before any IPC call
 registerAttachmentsIpc({ dev, pickedFiles, getStageDir, sizeOf });
-registerPreviousIpc({ browserGone, sessionsChanged: () => convSearch.dropKept(), folderListed: (key) => convSearch.dropKept(key), renameSessionOpFor, dev, agents, router, registry, agentState, getFolderStore: () => folderStore, getScheduler: () => scheduler, wsKey, resumeIdFor, forgetOpenSession, logActivity, addWorkspace, vsChatRefs, maskHistory });
+registerPreviousIpc({ browserGone, sessionsChanged: () => convSearch.dropKept(), folderListed: (key) => convSearch.dropKept(key), renameSessionOpFor, dev, agents, router, registry, agentState, getFolderStore: () => folderStore, getScheduler: () => scheduler, wsKey, resumeIdFor, forgetOpenSession, logActivity, addWorkspace, vsChatRefs, maskHistory, forgetToolCopies: (id) => toolArgCopies.forget(id) }); // spec 005 FR-411: Resume with replace forgets the replaced session's values
 // spec 095 (T022): the conversation search. Scope from main's own agents and folder store; MCP values without a keychain prompt (as
 // NotesOps); one cross-scan gate for what starts a Codex process; the matcher is the window's own file, loaded when first needed
 const convGate = createReadGate<unknown>();
@@ -860,7 +936,7 @@ const convSearch = registerConvSearchIpc({
     agents, router, store: folderStore, wsKey, resumeIdFor, appName: (id) => registry.get(id)?.displayName ?? id, vsUserDirs: () => vsUserDirsOf(dev),
     rememberChat: (agentId, ref) => { const m = vsChatRefs.get(agentId) ?? new Map<string, ChatFileRef>(); m.set(ref.summary.key, ref); vsChatRefs.set(agentId, m); }, // FR-012: View opens it
     values: { knownSecretValues: (key) => mcpStore?.knownSecretValues(key) ?? [], noPrompt: () => !mcpStore || mcpStore.noPrompt(), secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id) },
-    gate: convGate, keptLists, listings: convListings, onListing, onSessions, // FR-026: the box session's Codex titles, memory only
+    firstSent: firstSentLookup, gate: convGate, keptLists, listings: convListings, onListing, onSessions, // FR-026: the box session's Codex titles, memory only
   }, stop),
   matcher: () => (convMatcher ??= { masker: createMasker({ unhide: (s) => rendererScript<{ unhide(s: string): string }>('safetext.js').unhide(s) }), search: rendererScript<SessionSearchApi>('sessionsearch.js') }),
 });
@@ -919,7 +995,7 @@ registerNotesIpc({ getOps: () => notesOps }); // spec 083
 let teamsOps: TeamsIpcOps | undefined;
 let teamStore: TeamTemplateStore | undefined;
 const getTeamStore = (): TeamTemplateStore => (teamStore ??= new TeamTemplateStore(path.join(app.getPath('userData'), 'team-templates.json')));
-// spec 111 T010: the create preview. The room key stays in main (never a path for the window); the team record that counts a room's members comes with T011 (0 until then)
+// spec 111 T010: the create preview. The room key stays in main (never a path for the window); the team record counts a room's members (T011)
 let teamOps: TeamOps | undefined;
 const modelIpc = registerModelIpc({ agents, router, registry, getFolderStore: () => folderStore, wsKey, orgModel: (adapterId, model) => orgPolicies.model(adapterId, model) });
 registerTeamsIpc({
@@ -930,8 +1006,19 @@ registerTeamsIpc({
     models: (id) => modelIpc.modelsOf(id),
     defaultCapAiu: () => settingsStore?.defaultMaxAiCredits,
     // the key is the add flows' key (`resolveWorkspaceCwd`, `findAdded`); the saved limit is the folder store's, as the normal add path reads it
+    // T011: the not-started members, the one write (record and names), then the office; a team member is never started here
+    create: {
+      room: (key) => { const f = folderStore?.get(key); return { count: f?.team?.members.length ?? 0, savedCap: f?.maxAiCredits, team: f?.team, known: f !== undefined, sessionNames: f?.sessionNames?.map((x) => ({ ...x })) }; },
+      exists: pathExists,
+      build: addLazyMember,
+      commit: (key, team, infos) => !!folderStore && folderStore.setTeamRecord(key, team, infos.map((i) => ({ src: i.adapterId ?? DEFAULT_ADAPTER, id: i.id, name: i.alias ?? '' }))),
+      place: (info) => { router.bind(info.id, info.adapterId ?? DEFAULT_ADAPTER); agents.set(info.id, info); },
+      announce: (info) => toRenderer('agent:added', info),
+      rollback: (key, previous, previousNames, removeRoom) => !!folderStore && folderStore.restoreTeamRecord(key, previous, previousNames, removeRoom),
+      unplace: (id) => { agents.delete(id); agentState.remove(id); router.unbind(id); },
+    },
     resolveTarget: (t) => resolveTargetFrom(t, {
-      agents: () => agents.values(), wsKey, resolveCwd: resolveWorkspaceCwd, savedCap: (key) => folderStore?.get(key)?.maxAiCredits,
+      agents: () => agents.values(), wsKey, resolveCwd: resolveWorkspaceCwd, savedCap: (key) => folderStore?.get(key)?.maxAiCredits, teamCount: (key) => folderStore?.get(key)?.team?.members.length ?? 0,
       pick: async () => {
         if (dev.DURBAR_PICK) { const first = dev.DURBAR_PICK.split(path.delimiter)[0]; return first || null; } // the dev hook of ipc/themes.ts: path.delimiter keeps C:\ paths whole
         const r = await dialog.showOpenDialog({ title: 'Choose the folder for the team', properties: ['openDirectory'] });
@@ -940,12 +1027,51 @@ registerTeamsIpc({
     }),
   }))),
 });
+// spec 116 T003: the office memory folder. The window never sends a path: main's own dialog, then `checkMemoryFolder` (`fs.realpathSync.native`), then a token.
+let memoryOps: MemoryOps | undefined;
+const getMemoryOps = (): MemoryOps | undefined => (SIMULATOR || !settingsStore ? undefined : (memoryOps ??= new MemoryOps({
+    store: () => settingsStore,
+    pick: () => pickFolder(dev, 'Choose your office memory folder'),
+    flavor: { path, platform: process.platform === 'win32' || process.platform === 'darwin' ? process.platform : 'linux' },
+    ctx: () => nodeMemoryCtx(fs, {
+      home: os.homedir(), userData: app.getPath('userData'),
+      env: { appData: process.env.APPDATA, localAppData: process.env.LOCALAPPDATA, xdgConfigHome: process.env.XDG_CONFIG_HOME, xdgDataHome: process.env.XDG_DATA_HOME, systemRoot: process.env.SystemRoot, programData: process.env.ProgramData, programFiles: process.env.ProgramFiles, programFilesX86: (({ 'ProgramFiles(x86)': v }) => v)(process.env) },
+      // the agent apps' own homes, read as the rest of Durbar reads them (`copilotHomeDir`, `defaultProfileEnv`, `CODEX_HOME`)
+      agentHomes: [copilotHomeDir(process.env, os.homedir()), defaultProfileEnv(process.env, os.homedir()).claudeConfigDir, process.env.CODEX_HOME || path.join(os.homedir(), '.codex')],
+    }),
+    // every workspace member, not only the first folder; an unreadable workspace file refuses the link
+    officeFolders: () => collectOfficeFolders([...agents.values()].map((a) => ({ key: wsKey(a), folders: rootsOf(a), workspaceFile: a.workspaceFile })), folderStore?.list().map((f) => f.workspace) ?? [], cappedWorkspaceReader(fs, memoryGitFlags(fs.constants), codeWorkspaceFoldersFromText, (p) => fs.realpathSync.native(p))),
+    remote: (real) => memoryGitRemote(fs, memoryGitFlags(fs.constants), path.join, real),
+    changed: () => toRenderer('memory:changed', memoryOps?.status()),
+  })));
+// spec 116 T009 (FR-022), spec 114 T011: what goes in front of a session's first typed message is one chain of sources (`src/main/firstmessage.ts`): the
+// rules parts and the memory note; the memory note's sent-state is in userData (`memory-note-sent.json`). The chain does not depend on the memory being on.
+/** spec 114 T011: the rules sources are built and tested but NOT in the chain until T012 (send path, `rulesChanged`, size limit) and T014 (`firstSent`) land: nothing of the rules is previewed or sent */
+const SEND_RULES = false;
+let firstMessage: FirstMessage | undefined;
+let noteSent: NoteSentStore | undefined;
+const getFirstMessage = (): FirstMessage | undefined => (SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([
+  ...(SEND_RULES && rulesStore ? rulesSources({
+    state: () => (rulesStore as RulesStore).state(),
+    floorOf: (id) => { const a = agents.get(id); const f = a ? folderStore?.floorOfFolder(wsKey(a)) : undefined; const n = f ? folderStore?.floors().floors.find((x) => x.id === f)?.name : undefined; return f && n !== undefined ? { id: f, name: n } : undefined; },
+  }) : []),
+  memorySource({
+    roots: (id) => getMemoryOps()?.readRoots(startingFolders(agents.get(id) as AgentInfo)) ?? [],
+    startRoots: (id) => noteStartRoots.of(id),
+    names: (dir) => fs.readdirSync(dir), // ONE readdir of the top level: names only, no file is opened (FR-050)
+    keyOf: (id, folder) => { const app = appIdOf(id); return app ? fingerprint(app, resumeIdFor(id), folder) : undefined; }, // the memory folder is part of the key
+    sent: (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json'))),
+  }),
+])));
+registerMemoryIpc({ getOps: getMemoryOps, firstMessagePreview: (id, opts) => (agents.has(id) ? getFirstMessage()?.preview(id, opts) : undefined) });
 registerOrgPolicyIpc({ view: () => orgPolicies.view() });
+registerSelfUpdateIpc({ getSelfUpdater: () => selfUpdater }); // spec 118 FR-024: version-only channels
 registerAdaptersIpc({ adaptersList });
 const sandboxOps = registerSandboxIpc({ agents, router, getSettingsStore: () => settingsStore, readyAdapterIds }); // spec 087
 router.onEvent((e) => sandboxOps.onEvent(e)); // spec 087 FR-007a: Continue only answers a note main forwarded
-registerFoldersIpc({ browserGone, agents, router, agentState, getFolderStore: () => folderStore, getScheduler: () => scheduler, vsChatRefs, wsKey, forgetSandboxNote: (id) => sandboxOps.forget(id), getNotesOps: () => notesOps });
-registerFloorsIpc({ agents, getFolderStore: () => folderStore, wsKey });
+registerFoldersIpc({ browserGone, agents, router, agentState, getFolderStore: () => folderStore, getScheduler: () => scheduler, vsChatRefs, wsKey, forgetSandboxNote: (id) => sandboxOps.forget(id), forgetToolCopies: (id) => toolArgCopies.forget(id), getNotesOps: () => notesOps });
+registerFloorsIpc({ agents, getFolderStore: () => folderStore, wsKey, getRulesStore: () => rulesStore });
+registerRulesIpc({ getStore: () => rulesStore }); // spec 114 T004
 /* Spec 061: a folder's own agent setup (scan, decide, explain), window-only (FR-013); the pure handler bodies are unit-tested. */
 registerFolderSetupIpc({
   store: () => folderSetupStore,
@@ -1066,7 +1192,6 @@ function createWindow(): void {
     if (simClock.query) query.simclock = simClock.query; // spec 001 FR-084: a pinned page clock for screenshots
   }
   if (dev.DURBAR_DOOR === '1') query.door = '1'; // spec 052 FR-191: Your door (the Needs you panel) is behind a flag until the owner's look
-  if (dev.DURBAR_HD_PEOPLE === '1') query.hdpeople = '1'; // spec 102 FR-399: the Retro arcade's HD person set, off by default until the owner approves the finished set
   if (dev.DURBAR_BRAIN === '1' || dev.DURBAR_BRAIN === '0') query.brain = dev.DURBAR_BRAIN; // spec 106 T426: a run override of Settings > Brain view (development runs only), never saved
   win.on('focus', () => win?.flashFrame(false)); // spec 052 FR-059: the taskbar flash stops when you come back
   {
@@ -1103,11 +1228,14 @@ function createWindow(): void {
     w.on('unmaximize', () => noteWindowZoom(Date.now()));
   }
   win.webContents.on('did-finish-load', () => agentState.clearPaused()); // a fresh page starts with nobody paused (Paused is window-only, spec 041 T014)
+  // spec 059 FR-180: the restored desks' titles from the agent app's own listing, after the office is shown (once: the list is emptied), one folder per task
+  win.webContents.once('did-finish-load', () => { const ids = titlesAfterLoad.splice(0); if (ids.length) void restoredTitlesOp({ agents, resumeIdFor, router, held: (id) => !!updateBlocks(id, false), push: (a) => toRenderer('agents:title', { id: a.id, title: a.title }) }, ids).catch(() => undefined); });
   // spec 081 FR-003, plan D6: the start check for agent-app updates runs once, after the office is shown and detection has finished (never on the simulator)
   // review on #721: a reload (or a crash) of the window drops any open-sessions dialog, so a lock waiting for its answer is released
   win.webContents.on('did-start-navigation', (d) => { if (d.isMainFrame && !d.isSameDocument) harnessIpc.releaseAsking(); });
   win.webContents.on('render-process-gone', () => harnessIpc.releaseAsking());
-  win.webContents.once('did-finish-load', () => { void adaptersList(false).then(() => harnessIpc.checker.scheduleStart()).catch(() => undefined); });
+  // spec 118 FR-462 (T014): Durbar's own daily check starts in the same chain, after the office is shown and detection has finished (a failed detection does not stop it)
+  win.webContents.once('did-finish-load', () => { void adaptersList(false).then(() => harnessIpc.checker.scheduleStart()).catch(() => undefined).then(() => selfUpdater?.start()); });
   void win.loadFile(INDEX_HTML, { query });
   // Dev: DURBAR_SHOT=/tmp/out.png [DURBAR_SHOT_SIZE=1280x800] [DURBAR_SHOT_CLICK=sim-1] saves a screenshot and quits.
   const shot = dev.DURBAR_SHOT;
@@ -1153,8 +1281,18 @@ app.whenReady().then(() => {
   });
   Menu.setApplicationMenu(menu ? Menu.buildFromTemplate(menu) : null);
   folderStore = new FolderStore(path.join(app.getPath('userData'), 'durbar-folders.json'));
+  if (!SIMULATOR) {
+    // a floor that is not in the folder store is an orphan: `dropOrphans` runs once `folderStore.load()` has read the floors (restoreFolders)
+    rulesStore = new RulesStore(path.join(app.getPath('userData'), 'durbar-rules.json'), { isFloor: (id) => folderStore?.floors().floors.some((f) => f.id === id) === true });
+    rulesStore.setOnChange(() => toRenderer('rules:changed', rulesStore?.state()));
+  }
+  folderStore.onListChange = () => getMemoryOps()?.recheck(); // spec 116 T008: a saved room added or removed re-checks the memory folder too
   settingsStore = new SettingsStore(path.join(app.getPath('userData'), 'durbar-settings.json'));
   settingsStore.load();
+  // spec 118 FR-004: packaged builds only, never the simulator; the request only through makeFeedGet on the update session (FR-007, T507: updateFeedGet), the policy read each time (FR-005).
+  // T014 (FR-462): started after the window's first load (below, after spec 081's start check); the window hears of each finished check; the release page only from main's feed.
+  selfUpdater = new SelfUpdater({ packaged: app.isPackaged, simulator: SIMULATOR, source: loadUpdateSource(), running: app.getVersion(), policy: updatePolicy, store: () => settingsStore, get: updateFeedGet(), now: Date.now, timer: realSelfUpdateTimer, confirm: (o) => nativeConfirm(win, o), changed: (v) => toRenderer('selfupdate:changed', v), openExternal: (url) => shell.openExternal(url) });
+  wireSelfUpdateResume(powerMonitor, () => selfUpdater); // spec 118 FR-462 (review of PR 2073): a wake from sleep looks again, so a clock jump past 24 h does not wait
   /* Dev/test theme seed (spec 036 FR-005): DURBAR_THEME=<id> makes the office open on that theme for the per-theme checks; invalid ids fall back in the renderer. */
   if (dev.DURBAR_THEME) runTheme = parseThemeId(dev.DURBAR_THEME);
   mcpStore = new McpStore(path.join(app.getPath('userData'), 'durbar-mcp.json'), safeStorageCodec);

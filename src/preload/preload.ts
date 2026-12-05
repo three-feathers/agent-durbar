@@ -97,6 +97,15 @@ const api: DurbarApi = {
   harnessRun: (kind, op, planIndex, gate) => ipcRenderer.invoke('harness:run', kind, op, planIndex, gate),
   harnessUpdates: (what, app) => ipcRenderer.invoke('harness:updates', what === 'check' ? 'check' : undefined, typeof app === 'string' ? app : undefined),
   onHarnessUpdates: (cb) => sub('harness:updatesChanged', cb),
+  // spec 118 T014 (FR-024): Durbar's own update check; a version string, one boolean or nothing (main validates every argument again)
+  selfUpdateGet: () => ipcRenderer.invoke('selfupdate:get'),
+  selfUpdateCheck: () => ipcRenderer.invoke('selfupdate:check'),
+  selfUpdateSetDaily: (on) => ipcRenderer.invoke('selfupdate:setDailyCheck', on === true),
+  selfUpdateSnooze: (version) => ipcRenderer.invoke('selfupdate:snooze', String(version)),
+  selfUpdateSkip: (version) => ipcRenderer.invoke('selfupdate:skip', String(version)),
+  selfUpdateNotes: () => ipcRenderer.invoke('selfupdate:notes'),
+  selfUpdateOpenPage: (version) => ipcRenderer.invoke('selfupdate:openReleasePage', String(version)),
+  onSelfUpdate: (cb) => sub('selfupdate:changed', cb),
   harnessVisible: (on) => ipcRenderer.invoke('harness:visible', on === true),
   setCheckUpdatesAtStart: (on) => ipcRenderer.invoke('settings:setCheckUpdatesAtStart', on),
   setDiagnostics: (on) => ipcRenderer.invoke('settings:setDiagnostics', on), // spec 058 FR-227
@@ -159,11 +168,21 @@ const api: DurbarApi = {
   notesSetFile: (id, on, opts) => ipcRenderer.invoke('notes:setFile', id, on, opts),
   notesExport: (id) => ipcRenderer.invoke('notes:export', id), // spec 083 T034b: main shows the save dialog
   onNotesChanged: (cb) => sub('notes:changed', cb),
+  memoryStatus: () => ipcRenderer.invoke('memory:status'), // spec 116 T003: office memory
+  memoryPick: () => ipcRenderer.invoke('memory:pick'),
+  memoryApply: (token) => ipcRenderer.invoke('memory:apply', token),
+  memorySetOn: (on) => ipcRenderer.invoke('memory:setOn', on),
+  memoryStop: () => ipcRenderer.invoke('memory:stop'),
+  firstMessagePreview: (agentId, opts) => ipcRenderer.invoke('firstmessage:preview', agentId, opts), // spec 116 T009, spec 114 T011
+  onMemoryChanged: (cb) => sub('memory:changed', cb),
   teamsList: () => ipcRenderer.invoke('teams:list'), // spec 111 T007: team templates
   teamsPut: (template) => ipcRenderer.invoke('teams:put', template),
   teamsDelete: (id) => ipcRenderer.invoke('teams:delete', id),
   teamsDuplicate: (id) => ipcRenderer.invoke('teams:duplicate', id),
   teamsMarkMine: (templateId, memberId) => ipcRenderer.invoke('teams:markMine', templateId, memberId),
+  rulesGet: () => ipcRenderer.invoke('rules:get'), // spec 114 T004: general and floor rules
+  rulesPut: (scope, text) => ipcRenderer.invoke('rules:put', scope, text),
+  onRulesChanged: (cb) => sub('rules:changed', cb),
   listProfileFiles: () => ipcRenderer.invoke('profiles:listFiles'),
   readProfileFile: (fileId) => ipcRenderer.invoke('profiles:read', fileId),
   saveProfileFile: (fileId, text, baseSha, overwrite) => ipcRenderer.invoke('profiles:save', fileId, text, baseSha, overwrite),
@@ -239,10 +258,12 @@ const api: DurbarApi = {
   openWithTargets: (id) => ipcRenderer.invoke('agents:openWithTargets', id),
   openWith: (id, target) => ipcRenderer.invoke('agents:openWith', id, target),
   gitStatus: (id) => ipcRenderer.invoke('agents:gitStatus', id),
+  copyToolArg: (sessionId, callId, confirmed) => ipcRenderer.invoke('agents:copyToolArg', sessionId, callId, confirmed === true), // spec 005 FR-411: main writes the clipboard; the answer is a result word, never the text
   sessionSummary: (id, final) => ipcRenderer.invoke('agents:sessionSummary', id, final === true),
   onEvent: (cb) => sub('agent:event', cb),
   onAgentAdded: (cb) => sub('agent:added', cb),
   onAgentRenamed: (cb) => sub('agents:renamed', cb),
+  onAgentTitle: (cb) => sub('agents:title', cb), // spec 059 FR-180
   // spec 052 FR-083, FR-085: the Mac app menu's Settings… item, full screen (the top bar's traffic-light room) and the platform
   onMenuSettings: (cb) => sub<null>('menu:settings', () => cb()),
   // spec 052 FR-164: File > Add Folder… / Add VS Code Workspace…; spec 093 FR-001a: File > New Folder… ('new'); only the known words pass

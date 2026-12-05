@@ -5,6 +5,8 @@
  */
 import { parseEffort } from '../shared/effort';
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
+import { isDeepStrictEqual } from 'util';
 import * as path from 'path';
 import { parseCap } from '../shared/credits';
 import { parseAutoTier, parseTier } from '../shared/modelswitch';
@@ -15,7 +17,9 @@ import { emptyOrder, parseOrder } from '../shared/roomorder';
 import type { OrderDoc } from '../shared/roomorder';
 import { cleanDisplayName, nameError, MAX_FOLDER_LABEL } from '../shared/names';
 import type { SessionNameEntry } from '../shared/sessionname';
-import { markIdOk, markSrcOk } from '../shared/sessionid';
+import { markIdOk, markSrcOk, sessionIdOk } from '../shared/sessionid';
+import { LIMITS as TEAM_LIMITS, MEMBER_ID_RE, checkMember } from '../shared/teamtemplate';
+import type { TeamCap } from '../shared/teamtemplate';
 import { ShownError } from '../shared/shownerror';
 
 export type SavedPermMode = 'read-only' | 'ask' | 'allow';
@@ -58,7 +62,18 @@ export interface SavedFolder {
   notesProject?: true | 'git';
   /** Spec 083 Changes 2026-11-01: identity (`dev:ino[:birth]`) of the `.durbar/notes/.gitignore` Durbar itself made (only that very file is ever deleted by Durbar). */
   notesIgnoreOwn?: string;
+  /** Spec 111 FR-040: the team members made from a template (at most 8), with their own settings. Written only when it exists. */
+  team?: TeamRecord;
 }
+
+/** Spec 111 FR-040: one member of the room's team record. `sessions` are the member's session ids (`briefSent` is T013's). */
+export interface TeamRecordMember {
+  memberId: string; name: string; role: string; brief?: string; briefFrom?: 'file'; sendBrief: boolean;
+  app: string; model?: string; effort?: string; mode: SavedPermMode; cap?: TeamCap; profile?: string;
+  sessions: Array<{ id: string; briefSent?: true }>;
+}
+/** `templates`: the names the members came from (display only) */
+export interface TeamRecord { templates: string[]; members: TeamRecordMember[] }
 
 export interface SessionMode {
   id: string;
@@ -272,6 +287,59 @@ export function parsePrevMarks(v: unknown): PrevMark[] | undefined {
 
 const MAX_FOLDERS = 200;
 
+/** Spec 111 FR-040: a team record read from the file (or checked before a write): what is malformed is dropped, at most 8 members, 8 template names. No member left = no record. */
+export function parseTeamRecord(v: unknown): TeamRecord | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  const members: TeamRecordMember[] = [];
+  const seen = new Set<string>();
+  if (Array.isArray(o.members)) {
+    for (const e of o.members.slice(0, 64)) {
+      const m = parseTeamMember(e);
+      if (!m || seen.has(m.memberId)) continue;
+      seen.add(m.memberId);
+      members.push(m);
+      if (members.length >= TEAM_LIMITS.members) break;
+    }
+  }
+  if (!members.length) return undefined;
+  const templates: string[] = [];
+  if (Array.isArray(o.templates)) {
+    for (const t of o.templates.slice(0, 64)) {
+      const n = cleanDisplayName(t, 60);
+      if (n && !templates.includes(n)) templates.push(n);
+      if (templates.length >= TEAM_LIMITS.members) break;
+    }
+  }
+  return { templates, members };
+}
+function parseTeamMember(v: unknown): TeamRecordMember | undefined {
+  if (!v || typeof v !== 'object' || Array.isArray(v)) return undefined;
+  const o = v as Record<string, unknown>;
+  if (typeof o.memberId !== 'string' || !MEMBER_ID_RE.test(o.memberId)) return undefined;
+  if (typeof o.sendBrief !== 'boolean') return undefined; // never read as `true` (fails open)
+  const sessions: TeamRecordMember['sessions'] = [];
+  if (Array.isArray(o.sessions)) {
+    for (const s of o.sessions.slice(0, 50)) {
+      const x = s && typeof s === 'object' ? (s as Record<string, unknown>) : undefined;
+      if (x && typeof x.id === 'string' && sessionIdOk(typeof o.app === 'string' ? o.app : undefined, x.id) && !sessions.some((y) => y.id === x.id)) sessions.push({ id: x.id, ...(x.briefSent === true ? { briefSent: true as const } : {}) });
+    }
+  }
+  // the same check the template store runs on every read of team-templates.json (FR-031, level `own`): hidden characters, lone surrogates, unmasked
+  // tokens, frame-guard text, lengths in code points, the fields' shapes. A member that fails is dropped, as the store drops a bad template. The record's
+  // `mode` is the member's `permMode`; an unknown mode reads as read-only.
+  const cand: Record<string, unknown> = { memberId: o.memberId, name: o.name, role: o.role, app: o.app, sendBrief: o.sendBrief, permMode: o.mode === 'ask' || o.mode === 'allow' ? o.mode : 'read-only' };
+  for (const k of ['brief', 'briefFrom', 'profile', 'model', 'effort', 'cap'] as const) if (o[k] !== undefined) cand[k] = o[k];
+  const r = checkMember(cand, 'own');
+  if (!r.ok) return undefined;
+  const m = r.member;
+  return {
+    memberId: o.memberId, name: m.name, role: m.role, ...(m.brief !== undefined ? { brief: m.brief } : {}), ...(m.briefFrom === 'file' ? { briefFrom: 'file' as const } : {}), sendBrief: m.sendBrief,
+    app: m.app, ...(m.model !== undefined ? { model: m.model } : {}), ...(m.effort !== undefined ? { effort: m.effort } : {}),
+    mode: m.permMode, ...(m.cap !== undefined ? { cap: m.cap } : {}), ...(m.profile !== undefined ? { profile: m.profile } : {}), sessions,
+  };
+}
+
 /** Spec 017 FR-034: does a saved folder still carry the old `closed` flag (a door plate)? It is ignored on read and dropped from the file. */
 export function hasLegacyClosed(text: string): boolean {
   try {
@@ -319,6 +387,7 @@ export function parseSavedFolders(text: string): SavedFolder[] {
       ...(parseSessionModes(o.sessionModes) ? { sessionModes: parseSessionModes(o.sessionModes) } : {}),
       ...(parseSessionMcpOff(o.sessionMcpOff) ? { sessionMcpOff: parseSessionMcpOff(o.sessionMcpOff) } : {}),
       ...(typeof o.notesIgnoreOwn === 'string' && /^[0-9]{1,24}:[0-9]{1,24}(?::[0-9]{1,24})?$/.test(o.notesIgnoreOwn) ? { notesIgnoreOwn: o.notesIgnoreOwn } : {}),
+      ...(parseTeamRecord(o.team) ? { team: parseTeamRecord(o.team) } : {}), // spec 111: only when set, so older files read back unchanged
       ...(o.notesProject === true || o.notesProject === 'git' ? { notesProject: o.notesProject } : {}), // spec 083 FR-050: only `true` or `'git'` turns it on; anything else is off (the old `notesFile` is dropped: Changes 2026-11-01)
     });
     if (out.length >= MAX_FOLDERS) break;
@@ -350,7 +419,12 @@ export class FolderStore {
   private folders: SavedFolder[] = [];
   private orderDoc: OrderDoc = emptyOrder();
   private floorsDoc: FloorsDoc = floorOps.defaultFloors();
+  /** Spec 116 T008: runs after the saved list gained or lost a folder (main: `memoryOps.recheck()`); never throws into the caller. */
+  onListChange: (() => void) | undefined;
+  /** How the last `load()` went (spec 114 review): `read` = the file was read and parsed; `missing` = no file (a fresh install); `failed` = a read or parse error, so the floors are the ground floor only and say nothing about the person's floors. */
+  lastLoad: 'read' | 'missing' | 'failed' | undefined;
   constructor(private readonly file: string) {}
+  private listChanged(): void { try { this.onListChange?.(); } catch { /* the change already happened */ } }
 
   load(): SavedFolder[] {
     let legacy = false;
@@ -360,7 +434,19 @@ export class FolderStore {
       this.floorsDoc = parseSavedFloors(text);
       legacy = hasLegacyClosed(text);
       this.orderDoc = parseSavedOrder(text);
-    } catch {
+      // the parsers above are tolerant (a damaged file, a newer version or a changed shape gives no folders and the ground floor): `read` only for a version 1 file whose
+      // `floors` list was kept in full (no entry dropped), so the floors are really the person's (spec 114 review); anything else is `failed` for `lastLoad`'s callers
+      let whole = false;
+      try {
+        const j = JSON.parse(text) as { version?: unknown; floors?: unknown } | null;
+        if (j && typeof j === 'object' && !Array.isArray(j) && j.version === 1 && Array.isArray(j.floors)) {
+          const hasGround = j.floors.some((f) => !!f && typeof f === 'object' && (f as { id?: unknown }).id === floorOps.GROUND);
+          whole = this.floorsDoc.floors.length === j.floors.length + (hasGround ? 0 : 1);
+        }
+      } catch { /* damaged */ }
+      this.lastLoad = whole ? 'read' : 'failed';
+    } catch (e) {
+      this.lastLoad = (e as { code?: unknown } | null)?.code === 'ENOENT' ? 'missing' : 'failed';
       this.folders = [];
       this.orderDoc = emptyOrder();
       this.floorsDoc = floorOps.defaultFloors();
@@ -368,6 +454,7 @@ export class FolderStore {
     // A folder pointing at a floor that is gone is on the ground floor (FR-014).
     for (const f of this.folders) if (f.floor && floorOps.floorOf(f.floor, this.floorsDoc) === floorOps.GROUND) f.floor = undefined;
     if (legacy) this.save(); // spec 017 FR-034: the old `closed` flags are dropped from the file now, not at some later save
+    this.listChanged();
     return this.list();
   }
 
@@ -458,6 +545,7 @@ export class FolderStore {
       if (entry.floor !== undefined) this.floorsDoc = { ...this.floorsDoc, lastFloor: floor };
     }
     this.save();
+    if (!cur) this.listChanged();
   }
 
   setHidden(workspace: string, hidden: boolean): boolean {
@@ -620,6 +708,59 @@ export class FolderStore {
     return false;
   }
 
+  /**
+   * Spec 111 FR-040 (the T011 delta): saves the room's team record and the members' session names in ONE write. A room that is not in the list is
+   * added (read-only, no model, no adapter id: the members carry their own). False (the in-memory state put back, nothing changed) for a record or name
+   * that does not parse whole, a folder that cannot be added, or a write that failed.
+   */
+  setTeamRecord(workspace: string, team: unknown, names: Array<{ src: string; id: string; name: string }> = []): boolean {
+    const rec = parseTeamRecord(team);
+    // a record that loses a member, or a FIELD of a member, in the parse is refused, never saved smaller (a brief cut to nothing would leave `sendBrief` true)
+    if (!rec || !isDeepStrictEqual(rec, JSON.parse(JSON.stringify(team)))) return false;
+    const entries: SessionNameEntry[] = [];
+    for (const n of names) {
+      const e = parseSessionNameEntry({ src: n.src, id: n.id, name: n.name });
+      if (!e) return false;
+      entries.push(e);
+    }
+    let cur = this.get(workspace);
+    const created = !cur;
+    if (!cur) {
+      if (typeof workspace !== 'string' || !workspace || workspace.length > 4096 || !path.isAbsolute(workspace) || this.folders.length >= MAX_FOLDERS) return false;
+      cur = { workspace, permMode: 'read-only', hidden: false };
+      this.folders.push(cur);
+    }
+    const before = { team: cur.team, sessionNames: cur.sessionNames };
+    cur.team = rec;
+    if (entries.length) {
+      const list = (cur.sessionNames ?? []).filter((x) => !entries.some((e) => e.src === x.src && e.id === x.id));
+      cur.sessionNames = [...list, ...entries].slice(-MAX_SESSION_NAMES);
+    }
+    if (this.save()) { if (created) this.listChanged(); return true; }
+    if (created) this.folders = this.folders.filter((f) => f !== cur);
+    else { cur.team = before.team; cur.sessionNames = before.sessionNames; }
+    return false;
+  }
+
+  /**
+   * Spec 111 (review of T011): puts back the room as it was before a failed batch, in one write: the team record (`previous`, undefined = none), the
+   * WHOLE list of session names (`previousNames`: the batch may have pushed out older names of other sessions, so it is put back, not filtered), and
+   * a room that `setTeamRecord` created removed (`removeRoom`). The in-memory state is put back when the write fails (false).
+   */
+  restoreTeamRecord(workspace: string, previous: unknown, previousNames: unknown, removeRoom: boolean): boolean {
+    const cur = this.get(workspace);
+    if (!cur) return true;
+    const prev = previous === undefined ? undefined : parseTeamRecord(previous);
+    if (previous !== undefined && !prev) return false;
+    const before = { team: cur.team, sessionNames: cur.sessionNames, folders: this.folders };
+    if (prev) cur.team = prev; else delete cur.team;
+    cur.sessionNames = parseSessionNames(previousNames);
+    if (removeRoom && !prev) this.folders = this.folders.filter((f) => f !== cur);
+    if (this.save()) { if (this.folders !== before.folders) this.listChanged(); return true; }
+    cur.team = before.team; cur.sessionNames = before.sessionNames; this.folders = before.folders;
+    return false;
+  }
+
   /** Removes the name of a session that Durbar deleted (spec 059 FR-005, spec 006 FR-029). */
   dropSessionName(workspace: string, src: string, id: string): void {
     this.setSessionName(workspace, src, id, undefined);
@@ -738,6 +879,7 @@ export class FolderStore {
     const desks = Object.fromEntries(Object.entries(this.orderDoc.desks).filter(([k]) => k !== workspace));
     this.orderDoc = { ...this.orderDoc, rooms, desks };
     this.save();
+    this.listChanged();
     return true;
   }
 
@@ -745,9 +887,7 @@ export class FolderStore {
   private save(): boolean {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, floors: this.floorsDoc.floors, lastFloor: this.floorsDoc.lastFloor, folders: this.folders, ...(this.orderDoc.rooms.length || this.orderDoc.places.length || Object.keys(this.orderDoc.desks).length ? { order: this.orderDoc } : {}) }, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, floors: this.floorsDoc.floors, lastFloor: this.floorsDoc.lastFloor, folders: this.folders, ...(this.orderDoc.rooms.length || this.orderDoc.places.length || Object.keys(this.orderDoc.desks).length ? { order: this.orderDoc } : {}) }, null, 2));
       return true;
     } catch {
       /* read-only profile, disk full, ...: keep working without persistence */

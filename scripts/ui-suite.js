@@ -6,7 +6,8 @@
  *   node scripts/ui-suite.js --only shots-017,shots-033
  *   node scripts/ui-suite.js --shard 2/3                  shard 2 of 3, balanced by recorded duration (UI_SUITE_SHARD=2/3 too; spec 008 FR-182, FR-183)
  *   UI_SUITE_OUT=<folder>                 where every screenshot goes (default: a new temp folder, printed at the end)
- *   UI_SUITE_XVFB=1                       Linux: run under xvfb-run even when a display is set (always so with UI_SUITE_DPR above 1: a desktop smaller than the window times the ratio clamps the window, FR-273)
+ *   UI_SUITE_XVFB=1                       Linux: run under xvfb-run (the default, also when a display is set; always so with UI_SUITE_DPR above 1: a desktop smaller than the window times the ratio clamps the window, FR-273)
+ *   UI_SUITE_DESKTOP=1                    Linux with a display: watch the drivers on your own desktop (FR-465); expect failures when it is smaller than 1920x1080 or has no pointer
  *   UI_SUITE_DPR=<1..4, or 1.25, 1.5>     force the device scale factor (2 = a Retina screen, 1.25 and 1.5 = a Windows laptop at 125 % and 150 %) for every driver
  *   UI_SUITE_XVFB_SCREEN=WxHxD            Linux/xvfb: replace the screen (default 1920x1100 times the density, depth 24; a malformed value is ignored; spec 008 FR-213)
  *   UI_SUITE_JOBS=<n>                     drivers at once (default 2; each has its own profile and, on Linux, its own xvfb display);
@@ -23,6 +24,7 @@
  */
 const path = require('path');
 const fs = require('fs');
+const { printable } = require('./safe-print');
 const os = require('os');
 const { spawn, spawnSync } = require('child_process');
 const { ensureElectron, buildProblem } = require('./ensure-electron');
@@ -46,7 +48,8 @@ const DRIVERS = [
   { name: 'shots-034-list' },
   { name: 'shots-015-compact' }, // spec 015 FR-014: Compacting on the desk, list, header, strip and ring (simcompact=1 in its own query)
   { name: 'check-015-bg-helper' }, // spec 015 FR-018 (issue #1141): a background helper stays Running after its call returns, until its own end or its session stops (simbghelper=1)
-  { name: 'shots-034-retry' }, // spec 034 FR-021: Retrying and Gave up (simretry=1 in its own query)
+  { name: 'check-005-subpin' }, // spec 005 FR-504 (issue #1143): the sub-agents panel pinned above the chat
+ { name: 'shots-034-retry' }, // spec 034 FR-021: Retrying and Gave up (simretry=1 in its own query)
   { name: 'check-serious-motion' }, // spec 052 FR-069 (issue #1182): Serious mode hides only the moods; Motion is its own switch; reduced motion still stops it; Flat and Real office, both sizes
   { name: 'check-settings-worlds' }, // spec 102 FR-301 (T266): Settings > World: picture cards in one radio group, a closed flag unlisted, keys, focus against choice, the zoom, reduced motion, forced colours
   { name: 'check-settings-nav' }, // spec 052 FR-226 (T219): the Settings section list: built from the headings, jump, aria-current follows the scroll, keys, every world, reduced motion, narrow row
@@ -69,6 +72,8 @@ const DRIVERS = [
   { name: 'check-001-room-heads', focus: true }, // spec 001 FR-270, FR-271 (issue #1905): 16 folders whose names start alike: a cut name keeps its end, the whole head (and the Real office sign) says its folder on hover and on keyboard focus, masked
   { name: 'check-001-room-heads', label: 'check-001-room-heads retro', env: { DRIVER_WORLD: 'retro' } }, // spec 001 FR-270..FR-272 (issue #1905): the same checks in the Retro arcade (its signs have more room: see the driver's note)
   { name: 'check-005-rail-sort' }, // spec 005 FR-341 (issue #1961): the rail's Sort menu: five choices, order inside folders, keyboard, remembered, heights unchanged, 180 px
+  { name: 'check-005-rail-fav' }, // spec 005 FR-178..FR-189, FR-505 (issue #880): favourites group, star button, Alt+Up/Down with the setting, status order with it off, persistence, 15 agents with 4 favourites at both sizes
+  { name: 'check-005-long-args' }, // spec 005 FR-438 (issue #2060 item 3): a long tool argument's chip says how many more characters (masked, cut after the mask), an over-limit one names its length; keyboard, both sizes
   { name: 'check-005-rail-folder' }, // spec 005 FR-340 (issue #1905): the rail's group heads and rows give their folder (masked) on hover and focus; equal names show their parent; 220 and 180 px
   { name: 'check-001-add-go' }, // spec 001 FR-272 (issue #1905): after an add the office goes to the new room and marks it for 3 s; Show; still under reduced motion; another floor; the Real office sign
   { name: 'check-001-add-go', label: 'check-001-add-go retro', env: { DRIVER_WORLD: 'retro' } }, // spec 001 FR-270..FR-272 (issue #1905): the same checks in the Retro arcade (its signs have more room: see the driver's note)
@@ -84,6 +89,7 @@ const DRIVERS = [
   // has PowerShell; winget,brew,npm there hid the PowerShell route and failed the check)
   { name: 'shots-051-setup', env: { DURBAR_SIM_MANAGERS: process.platform === 'win32' ? 'powershell,winget,npm' : 'winget,brew,npm' } },
   { name: 'shots-081-updates' }, // spec 081: agent-app update check and update, canned results, no network
+  { name: 'check-selfupdate-dialog' }, // spec 118 T015: Durbar's own update toast, More menu line, dialog (SC-004 hostile body, breaking tick gate, snooze, skip) and About block; canned feed, no network
   { name: 'shots-011-quota' }, // spec 011 FR-086..FR-092 (issue #690): account limits per app: fixtures, stale, failed, hostile, suggestion, the one timer
   { name: 'shots-051-account' }, // spec 051 FR-013: the signed-in account line, the picker tooltips and About agent apps (a fake identity)
   { name: 'shots-051-setup', label: 'shots-051-setup win32', env: { DURBAR_SIM_MANAGERS: 'powershell,winget,npm', DURBAR_SIM_PLATFORM: 'win32' } }, // spec 060 FR-011/FR-012: Windows' routes (PowerShell installer, winget, npm) and Run beside each command, on every OS
@@ -123,6 +129,12 @@ const DRIVERS = [
   { name: 'check-model-choice' }, // spec 030 FR-060..FR-066: model, effort and context chosen one after another stay together, each app, each order
   { name: 'shots-007-autotier' }, // spec 007 FR-013..FR-018 (#607): the Auto routing tier in the model menu, confirm, Undo, the organization lock
   { name: 'shots-111-templates' }, // spec 111 T008 (FR-020, FR-021, FR-131): Settings > Team templates: starter and own rows, keyboard only, Delete asks, Export disabled, blocked/changed/failed seeds
+  { name: 'shots-116-note' }, // spec 116 T009 (FR-022): the memory note preview and the Memory note sent line, once per session, a long chat (Flat and Real; DRIVER_WORLD=retro for the arcade)
+  { name: 'shots-116-settings' }, // spec 116 T007 (FR-002, FR-003, FR-054, FR-070): Settings > Office memory: every element, seeded on/notfound/refused states, the confirmation with Cancel focused, keyboard only (Flat and Real; DRIVER_WORLD=retro for the arcade)
+  { name: 'shots-114-rules' }, // spec 114 T007 (FR-010, FR-012, FR-013): Settings > General rules and the editor: keyboard only, Esc and focus, errors on the field, the masked-text hold, Remove rules, the preview, three worlds (Flat and Real; DRIVER_WORLD=retro for the arcade)
+  { name: 'shots-114-rules', label: 'shots-114-rules retro', env: { DRIVER_WORLD: 'retro' } }, // spec 114 T007: the same in the Retro arcade
+  { name: 'shots-114-floors' }, // spec 114 T005, T008 (FR-011): the Rules… control of a floor row fits the panel and Settings > Floors (DejaVu Sans, both sizes), the 12-character name uncut, the delete sentence, one floor (Flat and Real)
+  { name: 'shots-114-floors', label: 'shots-114-floors retro', env: { DRIVER_WORLD: 'retro' } }, // spec 114 T008: the same in the Retro arcade
   { name: 'shots-111-editor' }, // spec 111 T009 (FR-022, FR-023, FR-131, FR-132): the member editor: keyboard only, errors with aria-describedby, limit cleared with the app, the limit of 8, Mark as mine asks, three worlds at both sizes
   { name: 'shots-043-editor' }, // spec 043 FR-014: the profile file editor (modes, split widths, save round trip, unsaved guard)
   { name: 'shots-043-ai' }, // spec 043 FR-026..FR-039: Create with AI (canned generation, Extra tools, Stop waiting, Cancel and reopen)
@@ -159,7 +171,8 @@ const DRIVERS = [
   { name: 'shots-069-harmonize' }, // spec 069 part 2: copy servers between the agent apps' lists
   { name: 'shots-069-mcp-tools' }, // spec 069 part 3: tools on expand, Remove in the agent dialog (058's state words and Details stay)
   { name: 'shots-059-long-url' }, // spec 059 FR-019: a long unbroken name stays in its card, the inbox and the Schedules rows
-  { name: 'check-mcp-row-width' }, // spec 058 delta 2026-11-12 (#1622): a failed server's row keeps a readable text column; the buttons wrap below it
+  { name: 'check-mcp-row-width' }, // spec 058 delta 2026-11-12 (#1622): a failed server's row keeps a readable text column; the buttons wrap below it; FR-436: a row with a long Renewed state too, light and dark
+  { name: 'check-052-zoom-dialogs' }, // spec 052 delta 2026-11-25 (#2115): a wide dialog fits a 320 px page at 640x700 with 200% zoom
   { name: 'check-activity-table' }, // spec 052 FR-071 delta 2026-10-21 (#474): Tools > Activity renders its rows
   { name: 'check-codex-file-card' }, // spec 052 FR-172: a Codex write card names the files and shows the change
   { name: 'check-theme-art' }, // spec 040 FR-023: a picked theme's characters and gadgets on desks, walkers, places and chips
@@ -213,20 +226,23 @@ const DRIVERS = [
   { name: 'check-office-ops-real' }, // spec 097 FR-186: operation counts of Real office, never times (renders, layout reads, nodes, attribute writes, elements recalculated, animations, picture area)
   { name: 'shots-097-realoffice' }, // spec 097 P1: Real office mode (the switch, the scene, the lights, flat loads none of it)
   { name: 'check-097-crews' }, // spec 097 FR-335, FR-336 (issue #1154): Real office with each Characters value draws its set or the Office people, no crew picture, the true note
+  { name: 'check-097-stagger-layouts' }, // spec 097 (issue #2242, T663): 40 agents and a crowd of lobby name chips: the page's layouts are counted (not timed) and stay under 130: the chips are measured once, not after each write
   { name: 'check-097-lobby-facing' }, // spec 097 FR-191, FR-194 (#1743): every lobby visitor faces the fixture it stands at (the picture's drawn side, mirrored or not, against the fixture's side) in the Photo office, the arcade and the cave, both sizes
   { name: 'shots-readme-real' }, // spec 008 delta 2026-11-08 (issue #1256): the README's lead pictures, Real office and its Needs you inbox
   { name: 'shots-070-flat-look' }, // spec 070 A14: Flat's modern look behind html[data-flat-look] (24 px controls on, today's off; Retro and Real office equal with it on)
+  { name: 'check-070-flat-look-align' }, // spec 070 FR-075 (T694): Flat's look: every select as high as the control, every select-wrap chevron centred in its select (relative, mutants chevtop and selheight)
+  { name: 'check-070-flat-look-switch' }, // spec 070 FR-061 (T696): Settings > Modern look flips the look at once, the choice survives a reload, keyboard reachable (mutants nostore, noapply)
   { name: 'check-102-welcome' }, // spec 102 FR-352 (T206): the arcade's first-run card stands in the drawn hall: the picture loads, shows beside the card, the card is opaque and its text is 4.5:1, both sizes; four mutants (WELCOME_MUTANT)
   { name: 'shots-102-previews' }, // spec 102 T265a (FR-302): one preview per built-in world in simscene=preview, 640 px WebP under 48 KB, with its zoom origin
   { name: 'measure-102-dpr' }, // spec 102 T204: the arcade floor's art scale in device pixels at the ratio UI_SUITE_DPR gives
-  { name: 'shots-102-arcade' }, // spec 102 RA3: the Retro arcade behind its flag: only its files, cabinets, marquee, no overlap at 3, 4, 8 and 15 at both sizes
-  { name: 'shots-102-arcade', label: 'shots-102-arcade wide font', env: { ARCADE_FONT: 'wide', ARCADE_CASES: 'narrow' } }, // spec 102 FR-312 (round 5 of #1599, issue #1574): the narrow plate's cases alone (ARCADE_CASES=narrow) in a font wider than macOS's (Verdana, else DejaVu Sans; the run fails if neither is installed), so the geometry is not tuned to one font
-  { name: 'shots-102-arcade', label: 'shots-102-arcade hd', env: { DURBAR_HD_PEOPLE: '1', ARCADE_CASES: 'hd' } }, // spec 102 FR-406 (review of #2074): the HD person set behind its switch: no old person file fetched or shown in the arcade (size cases and the walk)
+  { name: 'shots-102-arcade', timeoutMs: 900_000 }, // spec 102 T647 (issue 2206): the word rooms (16 words, five scenes, both sizes) made the entry about 190 s on this Linux box and one loaded run was cut at 600 s: 900 s is a stated margin, as check-chat-visibility has it (a timeoutMs on the entry; not a split: the case shares the narrow scenes' page loads);  spec 102 RA3: the Retro arcade behind its flag: only its files, cabinets, marquee, no overlap at 3, 4, 8 and 15 at both sizes
+  { name: 'shots-102-arcade', label: 'shots-102-arcade wide font', env: { ARCADE_FONT: 'wide', ARCADE_CASES: 'narrow' }, timeoutMs: 900_000 }, // spec 102 T647: the same 900 s margin (about 125 s here);  spec 102 FR-312 (round 5 of #1599, issue #1574): the narrow plate's cases alone (ARCADE_CASES=narrow) in a font wider than macOS's (Verdana, else DejaVu Sans; the run fails if neither is installed), so the geometry is not tuned to one font
   { name: 'shots-097-moments' }, // spec 097 FR-118..FR-129: the nine world moments (first run, empty office, asleep at the desk, walk, inbox, limit, elicitation, coffee, jumps) in the Photo office and the cave
   { name: 'shots-097-moments', label: 'shots-097-moments cave', env: { MOMENTS_WORLDS: 'cave' } }, // the same nine moments in the Prehistoric cave (its flag is the simulator's page address)
   { name: 'shots-097-moments', label: 'shots-097-moments retro', env: { MOMENTS_WORLDS: 'retro' } }, // spec 102 FR-264: the same nine moments in the Retro arcade (its flag is the simulator's page address)
   { name: 'shots-097-chat' }, // spec 097 FR-106 (T120): the chat in the world: desk-side column, portrait, lamp words, surface and contrast, card tails
   { name: 'shots-097-chat', label: 'shots-097-chat retro', env: { MOMENTS_WORLDS: 'retro' } }, // spec 102 T221: the arcade's chat at three sizes: the name plain on the header (T305), the cards dark (4.5:1, deep), tab order as flat's
+  { name: 'check-097-chat-level' }, // spec 097 FR-487 (issue #1424, T641): rail, streaming end-follow and the MCP list and Settings in the Photo office, light, dark theme and compact density, both sizes (UI_SUITE_DPR=2 adds the Retina ratio)
   { name: 'check-097-chat-look' }, // spec 097 (#1140, T195): every chat, main or helper, has the same world look and follows the Office layout setting while open
   { name: 'check-097-chat-look', label: 'check-097-chat-look retro', env: { DRIVER_WORLD: 'retro' } }, // spec 102 T283 (issue #1399): the same driver in the arcade
   { name: 'check-097-chat-contrast' }, // spec 097 (#1146, T197): chat text, links, code chips and header text against the real pixels behind them, both sizes; header text inside the window
@@ -242,6 +258,7 @@ const DRIVERS = [
   { name: 'check-097-slip-plates' }, // spec 097 (bug 1434): no request slip covers a plate, sign, chair label, chip, cue or face; 15 agents, both sizes, three worlds
   { name: 'check-097-plate-pencil' }, // spec 059 FR-170 (#1155): the rename pencil beside a Real office plate's name, F2 on a plate, both sizes; spec 097 FR-367 (#1571): F2 on a folder sign's ⋯ renames in place
   { name: 'check-097-pencil-ease' }, // spec 097 FR-365 (bug 1513): no rename pencil painted over its plate's name or status while plates ease to the lounge (capturePage frames), Photo office and arcade, both sizes; PENCIL_EASE_MUTANT=nohide
+  { name: 'check-097-pencil-ease', label: 'check-097-pencil-ease cave and one-room arcade', env: { PENCIL_EASE_WORLDS: 'cave,arcade1' } }, // spec 097 FR-365 (issue #1627): the same driver in the Prehistoric cave and the arcade with one room (the default entry runs the Photo office and the arcade); a second entry so the sharder places it
   { name: 'check-097-ctx-frame' }, // spec 097 FR-322..FR-326 (Q8, owner 2026-11-07): the context line round each monitor frame in the Photo office, the cave and the arcade; bands, share, outside the glass, none for unknown, no node per update; CTX_MUTANT=colour|glass|node|unknown
   { name: 'check-097-desk-marks' }, // spec 097 FR-316 (#1149): the Draft tag above a Real office plate for an unsent draft, its words in the plate's name, shown by class, both sizes
   { name: 'check-097-desk-marks', label: 'check-097-desk-marks retro', env: { DRIVER_WORLD: 'retro' } }, // spec 102 T283 (issue #1399): the same driver in the arcade
@@ -251,7 +268,7 @@ const DRIVERS = [
   { name: 'check-097-kids', label: 'check-097-kids retro', focus: true, env: { KIDS_WORLD: 'retro', KIDS_COUNTS: '1,2,3' } }, // spec 102 T327 (#1643): the arcade's pixel kids: its aisles draw no kids on a desk top, then the rows fixture at 1 to 3 agents and 15, both sizes (at 4 the fixture's smaller retro desk has no kid place: a fixture limit, the arcade never draws rows)
   { name: 'check-097-helper-row' }, // spec 097 FR-338 (issue #1384), FR-356 (issue #1392: every folder sign whole, its + and menu inside it): a helper strip never wraps a head onto a second line; the last place is +K (6 and 7 helpers, the default scene and the lounge scene, Photo office, cave and arcade, both sizes)
   { name: 'check-097-hover-card', focus: true }, // spec 097 FR-327..FR-330 (#1151): the zoom opens over the person, desk and plate, for asleep agents, with the Changed line
-  { name: 'check-097-hover-card', label: 'check-097-hover-card retro', env: { DRIVER_WORLD: 'retro' } }, // spec 102 T283 (issue #1399): the same driver in the arcade
+  { name: 'check-097-hover-card', label: 'check-097-hover-card retro', focus: true, env: { DRIVER_WORLD: 'retro' } }, // spec 102 T283 (issue #1399): the same driver in the arcade
   { name: 'check-097-lounge' }, // spec 097 FR-246..FR-249 (#1220): finished, read agents sit in the lounge row in the Photo office and the arcade, unread keeps the desk, the ease back, reduced motion, both sizes
   { name: 'check-097-trouble-signs' }, // spec 097 FR-360..FR-362 (#1171): the sweat drop, horns and ring, and siren on the desks Open office marks, clear of face, plate and monitor, Serious mode, both sizes
   { name: 'check-097-textfit' }, // spec 001 FR-038, FR-039, FR-179 and spec 097 FR-023 (#2011..#2014): a cut name hides its path first, a lobby chip is whole and off the frame line, the Flat Postbox shows its name; four worlds, both sizes
@@ -261,6 +278,7 @@ const DRIVERS = [
   { name: 'check-102-arcade-postbox' }, // spec 102 T318 (issue #1399): the Postbox in the arcade: a lobby plate with the arcade's word, the missed runs, a click opens Settings > Schedules
   { name: 'check-102-arcade-limit-remove' }, // spec 102 T395 (issue #1954): the arcade's limit pill offers Remove limit (the Real and Photo office slip's button), one line, pressing it removes the limit
   { name: 'check-done-desk-mask' }, // spec 041 FR-065: no token of a done reply on the office floor
+  { name: 'check-005-chip-copy' }, // spec 005 FR-411 (issue #2060 item 4): Copy on a chip with a masked word asks first (Cancel, Escape, Copy anyway: the real multi-line text), a plain chip copies at once; both sizes, light and dark
   { name: 'check-toolchip-mask' }, // spec 005 FR-342 (issue #1974): a tool chip's argument masked (line, title, command, Copy), start and update, Flat and Real office; harmless corpus as on main
   // spec 052 FR-171: wrapping, sizes, box widths, field weight, dark contrast. Two drivers that run at once (issue #738: one took ~650 s
   // against the 600 s limit); the light part also has the built-in themes' contrast, the dark part the tones and the stylesheet check
@@ -289,6 +307,7 @@ const DRIVERS = [
   { name: 'check-mode-refusal' }, // spec 012 FR-087: Codex refusing Read-only / Ask first (simsendfail=sandbox) (~14 s)
   { name: 'check-autopilot', label: 'check-autopilot default' }, // spec 099: the default build: nothing offers Autopilot
   { name: 'check-autopilot', env: { DURBAR_AUTOPILOT_TEST: '1' } }, // spec 099 T037: the test-only gate: menu, form, chip, every end reason, hostile text, both sizes
+  { name: 'check-003-assisted' }, // spec 003 T054: Copilot's reviewer (assisted approvals) in the mode menu of Ask first, the chip, the fixed verdict lines, Read-only turning it off, the policy fallback and block, both sizes
   { name: 'check-plan-mode' }, // spec 066: Plan first (next message), the chip, the plan card with Approve / Revise / Reject (~18 s)
   { name: 'shots-006-continue' }, // spec 006 FR-021: a folder continues its last session after a restart (~12 s)
   { name: 'shots-006-remove' }, // spec 006 FR-022: removing a folder is easy to find, Cancel keeps it (~26 s)
@@ -314,6 +333,8 @@ const NOT_IN_SUITE = {
   'shots-024-custom': 'passes alone with DURBAR_SIM_PLACES=3 but takes about 89 s (custom places: seeding, Add / Edit dialog, Settings, rename, delete at both sizes); too long for the suite today. Run it by hand: DURBAR_SIM_PLACES=3 as its header says',
   'check-rename': 'npm run check:rename, about 140 s (spec 059, issue #372: rename a session, every kind and level, both sizes); check-rename-inline in DRIVERS covers the in-place rename on every surface',
   'check-office-overlap': 'run by `npm run check:office` and by check-parallel.js (the Office layout job and its Real office and arcade variants, OFFICE_VIEW/OFFICE_WORLD): it needs those environment variables and measures every layout, so it is not a one-driver suite entry (spec 102 issue #1632 added a tooltip assert)',
+  'check-118-update-session': 'not a window driver: a bare Electron main process (no app window, no simulator) with a recording proxy, Linux only, proving spec 118 T507 (the update session); run by hand through el.sh as its header says',
+  'check-116-real-settings': 'spec 116 T619: Linux under xvfb only, its own launcher (`npm run check:116-real`, `-- --mutants`): it seeds the temp userData the real app reads at startup, picks its own display and HOME and runs two dist-copy mutants, so it is not a one-driver suite entry (the app is the real one, no simulator)',
   'check-perf': 'npm run check:perf measures frame times and DOM growth under load; its limits depend on the machine, so it is a local check, not a gate on shared runners',
 };
 
@@ -380,7 +401,41 @@ function shard(list, spec, times = timings(), platform = process.platform) {
 function sharedDesktop(platform = process.platform, env = process.env) {
   /* FR-273 (issue 1914): a forced ratio above 1 needs a screen as big as the window times the ratio; a desktop smaller than that clamps the window (830x584 CSS px at 2x on a 1660x1216 display), so those runs use xvfb's own screen (FR-213) */
   const forced = dprOk(env.UI_SUITE_DPR) && Number(env.UI_SUITE_DPR) > 1;
-  return platform !== 'linux' || (!!env.DISPLAY && env.UI_SUITE_XVFB !== '1' && !forced);
+  /* FR-465 (issues 1930, 2118): on Linux the drivers run under xvfb unless UI_SUITE_DESKTOP=1 asks for the desktop (a display set is not a request: an xrdp desktop of 1920x867 clamps the 1920x1080 window and has no pointer, so hover:none shows every pencil); UI_SUITE_XVFB=1 still wins */
+  if (platform === 'linux') return !!env.DISPLAY && env.UI_SUITE_DESKTOP === '1' && env.UI_SUITE_XVFB !== '1' && !forced;
+  return true;
+}
+
+/** FR-465: the one warning line when drivers run on a Linux desktop (UI_SUITE_DESKTOP=1): its size against the biggest driver window (1920x1080), or that the size is unknown; '' when it is big enough or the run is not on a Linux desktop. `size` is `{w, h}` or null (read by `desktopSize`). Pure. */
+const BIGGEST_WINDOW = { w: 1920, h: 1080 };
+function desktopNote(platform, shared, size) {
+  if (platform !== 'linux' || !shared) return '';
+  const tail = 'drivers that park the pointer need a pointer (this display may have none), so a failure there is not a product bug; leave UI_SUITE_DESKTOP unset to use xvfb';
+  if (!size) return `ui-suite: UI_SUITE_DESKTOP=1: the desktop size is unknown; the biggest driver window is ${BIGGEST_WINDOW.w}x${BIGGEST_WINDOW.h} and a smaller desktop clamps it; ${tail}`;
+  if (size.w < BIGGEST_WINDOW.w || size.h < BIGGEST_WINDOW.h) return `ui-suite: UI_SUITE_DESKTOP=1: the desktop is ${size.w}x${size.h}, smaller than the biggest driver window ${BIGGEST_WINDOW.w}x${BIGGEST_WINDOW.h}, which it clamps; ${tail}`;
+  return `ui-suite: UI_SUITE_DESKTOP=1: the desktop is ${size.w}x${size.h}; ${tail}`;
+}
+
+/** FR-465 (review of #2137): the one stop when xvfb is chosen on Linux and `xvfb-run` cannot be found (before, a display without it used the desktop; now every driver would fail with a bare ENOENT). '' when there is nothing to say (not Linux, a desktop run, or found). `lookup()` is injected: true when xvfb-run starts; the default is `xvfbRunFound`. */
+const XVFB_MISSING = 'xvfb-run was not found: install xvfb, or set UI_SUITE_DESKTOP=1';
+function xvfbProblem(platform, shared, lookup = xvfbRunFound) {
+  if (platform !== 'linux' || shared) return '';
+  return lookup() ? '' : XVFB_MISSING;
+}
+
+/** FR-465: whether `xvfb-run` starts (a PATH lookup by spawn, no shell); only a missing binary (ENOENT) counts as not found. */
+function xvfbRunFound(env = process.env) {
+  const r = spawnSync('xvfb-run', ['--help'], { env, stdio: 'ignore', timeout: 10000, windowsHide: true, shell: false });
+  return !(r.error && r.error.code === 'ENOENT');
+}
+
+/** FR-465: the size of the X display from `xdpyinfo` (no shell), or null when it cannot be told. */
+function desktopSize(env = process.env) {
+  try {
+    const r = spawnSync('xdpyinfo', [], { env, encoding: 'utf8', timeout: 5000, windowsHide: true, shell: false });
+    const m = String(r.stdout || '').match(/dimensions:\s+(\d+)x(\d+) pixels/);
+    return m ? { w: Number(m[1]), h: Number(m[2]) } : null;
+  } catch { return null; }
 }
 
 /** Spec 008 FR-112: syntax errors in the given files, from `node --check` (no shell, nothing run). [] when all parse. */
@@ -490,8 +545,32 @@ function runOne(d, outDir, { launch, build = launch ? () => '' : buildProblem } 
   });
 }
 
+/* Spec 008 delta 2026-11-26 (issue #1623, T603): what a PASSING driver shows. A passing run printed one `ok` line, so CI could not show what a driver measured (the `motion:` line of
+   check-097-pencil-ease: did the Windows runner report prefers-reduced-motion?). (A) lines a driver marks `[evidence]` are printed after its `ok` line, at most EVIDENCE_MAX per driver, each cut to
+   EVIDENCE_WIDTH characters after `printable` (scripts/safe-print.js: a control character or a `::` workflow command in a driver line can never reach the CI log); (C) every driver's collected log
+   is written, failing drivers included, to <out>/logs/<label>.log (each line printable and cut to LOG_LINE_MAX, the file to its last LOG_FILE_MAX characters): the folder is inside `ui-shots`, which
+   ui-platforms.yml uploads with `if: always()` (14 days). The lines are the driver's own output, as a failing driver's last 25 lines already are in the CI log. */
+const EVIDENCE = '[evidence]', EVIDENCE_MAX = 8, EVIDENCE_WIDTH = 240, LOG_LINE_MAX = 2000, LOG_FILE_MAX = 200_000;
+function evidenceLines(log, prefix = EVIDENCE, max = EVIDENCE_MAX, width = EVIDENCE_WIDTH) {
+  return String(log || '').split(/\r?\n/).filter((l) => l.startsWith(prefix)).slice(0, max).map((l) => printable(l).slice(0, width));
+}
+function driverLogText(log) {
+  const text = String(log || '').split(/\r?\n/).map((l) => printable(l).slice(0, LOG_LINE_MAX)).join('\n');
+  return text.length > LOG_FILE_MAX ? `[ui-suite] log cut: the last ${LOG_FILE_MAX} characters of ${text.length}\n${text.slice(-LOG_FILE_MAX)}` : text;
+}
+/** Best effort: a log that cannot be written never fails a run. Returns the file's path, or null. */
+function writeDriverLog(outDir, label, log) {
+  try {
+    const dir = path.join(outDir, 'logs');
+    fs.mkdirSync(dir, { recursive: true });
+    const file = path.join(dir, String(label).replace(/[^A-Za-z0-9._-]+/g, '_').slice(0, 120) + '.log');
+    fs.writeFileSync(file, driverLogText(log));
+    return file;
+  } catch { return null; }
+}
+
 /** `ensure`, `run` and `argv` are for tests (scripts/test-ui-suite.ts); the defaults install Electron and start the real drivers. */
-async function main({ ensure = ensureElectron, run = runOne, argv, shared = sharedDesktop(), build = buildProblem } = {}) {
+async function main({ ensure = ensureElectron, run = runOne, argv, shared = sharedDesktop(), build = buildProblem, xvfbFound = xvfbRunFound } = {}) {
   const a = args(argv);
   // a bare `--shard` (no value) is refused, never "every driver"; only an empty UI_SUITE_SHARD env value means the whole list (FR-182, review on #1257)
   if (a.shardGiven && !a.shard) throw new Error('ui-suite: --shard wants a value i/n (1 <= i <= n), got none');
@@ -513,10 +592,14 @@ async function main({ ensure = ensureElectron, run = runOne, argv, shared = shar
   // FR-211: a missing build fails in seconds with its path, before Electron is fetched or started
   const noBuild = build();
   if (noBuild) throw new Error(`${noBuild}; no driver was started`);
+  // FR-465: xvfb is the default on Linux; without xvfb-run stop here, with the way out, before any driver starts
+  const noXvfb = xvfbProblem(process.platform, shared, xvfbFound);
+  if (noXvfb) throw new Error(noXvfb);
   // FR-114: install Electron once before the drivers start in parallel (two first runs racing on the same binary fail, PR #546)
   if (!ensure()) throw new Error('the Electron binary is not installed and could not be fetched (see above); no driver was started');
   const outDir = process.env.UI_SUITE_OUT ? path.resolve(process.env.UI_SUITE_OUT) : fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-ui-shots-'));
   fs.mkdirSync(outDir, { recursive: true });
+  { const note = desktopNote(process.platform, shared, process.platform === 'linux' && shared ? desktopSize() : null); if (note) console.log(note); }
   console.log(`ui-suite: ${todo.length} drivers on ${process.platform}${sh ? ` (shard ${sh})` : ''}, screenshots in ${outDir}`);
   // fast checks (owner rule): in parallel, never fewer checks; each driver has its own profile and window (own xvfb display on Linux)
   const jobs = Math.max(1, Math.min(6, Number(process.env.UI_SUITE_JOBS || 2) || 2));
@@ -537,7 +620,9 @@ async function main({ ensure = ensureElectron, run = runOne, argv, shared = shar
       const r = await run(d, outDir);
       console.log(`  ${r.ok ? 'ok  ' : 'FAIL'} ${(d.label || d.name).padEnd(26)} ${String(r.secs).padStart(4)} s${r.ok ? '' : '  ' + r.why.trim().slice(0, 300)}`);
       /* spec 008 FR-190: a wait that timed out (`[waits] ...` from driver-helpers) shows even when the driver passed: a wait that is always spent costs its whole limit every run */
-      if (r.ok) for (const l of [...new Set(String(r.log || '').split(/\r?\n/).filter((x) => x.startsWith('[waits]')).map((x) => x.slice(0, 200)))].slice(0, 4)) console.log('      ' + l);
+      if (r.ok) for (const l of [...new Set(String(r.log || '').split(/\r?\n/).filter((x) => x.startsWith('[waits]')).map((x) => printable(x).slice(0, 200)))].slice(0, 4)) console.log('      ' + l);
+      if (r.ok) for (const l of evidenceLines(r.log)) console.log('      ' + l); /* issue #1623: the lines a passing driver marked as evidence */
+      writeDriverLog(outDir, d.label || d.name, r.log);
       if (!r.ok) {
         failed.push(d.label || d.name);
         console.log(r.log.split(/\r?\n/).filter((l) => l.trim()).slice(-25).map((l) => '      | ' + l.slice(0, 240)).join('\n'));
@@ -555,6 +640,7 @@ async function main({ ensure = ensureElectron, run = runOne, argv, shared = shar
       startLine(d, 'start retry');
       const r = await run(d, outDir);
       console.log(`  ${r.ok ? 'FLAKY (passed on retry)' : 'FAIL again'} ${label}${r.ok ? '' : '  ' + r.why.trim().slice(0, 300)}`);
+      writeDriverLog(outDir, label + ' retry', r.log);
       if (r.ok) { failed.splice(failed.indexOf(label), 1); flaky.push(label); }
     }
   }
@@ -564,5 +650,5 @@ async function main({ ensure = ensureElectron, run = runOne, argv, shared = shar
   if (failed.length) process.exitCode = 1;
 }
 
-module.exports = { dprOk, xvfbScreenArgs, launchCommand, sharedDesktop, syntaxErrors, main, runOne, killTree, guardTree, shard, SHARD1_HEAD_START_SECS, unknownOnly, DRIVERS, NOT_IN_SUITE }; // runOne: also spec 001 FR-082 (scripts/shots-docs.js)
+module.exports = { dprOk, xvfbScreenArgs, launchCommand, sharedDesktop, desktopNote, desktopSize, xvfbProblem, XVFB_MISSING, syntaxErrors, main, runOne, killTree, guardTree, shard, SHARD1_HEAD_START_SECS, unknownOnly, DRIVERS, NOT_IN_SUITE, evidenceLines, driverLogText, writeDriverLog, EVIDENCE_MAX, EVIDENCE_WIDTH, LOG_LINE_MAX, LOG_FILE_MAX }; // runOne: also spec 001 FR-082 (scripts/shots-docs.js)
 if (require.main === module) main().catch((e) => { console.error('ui-suite:', e.message); process.exitCode = 1; });

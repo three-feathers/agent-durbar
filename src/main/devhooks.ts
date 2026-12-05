@@ -28,6 +28,15 @@ export function devWarning(env: NodeJS.ProcessEnv, isPackaged: boolean): string 
 }
 
 /**
+ * Spec 010 FR-507 (issue #2280): a packaged build without the opt-in ignores `DURBAR_SIM`, so the run is a real one with the installed apps'
+ * accounts. Say so once (stderr) when `DURBAR_SIM` is set there, so nobody takes a "simulator" picture of real account data.
+ */
+export function simIgnoredWarning(env: NodeJS.ProcessEnv, isPackaged: boolean): string | undefined {
+  if (hooksEnabled(env, isPackaged) || (env.DURBAR_SIM ?? '').trim() === '') return undefined;
+  return 'Agent Durbar: DURBAR_SIM is ignored in a packaged build without DURBAR_DEV=1. This is a REAL run with your real agent apps and accounts: take no simulator pictures from it.';
+}
+
+/**
  * Spec 099 (*Changes*, Phase 3 gate): the test-only switch for Autopilot while `AUTOPILOT_WIRED` is false: a simulator or driver run from source. Deliberately not `hooksEnabled`:
  * `DURBAR_DEV=1` does not open it, and no other variable does, because `isPackaged` alone decides. A plain `npm start` does not open it either.
  */

@@ -11,6 +11,8 @@
  * FR-030 (review on #514): a driver's `ctx.addMany(..., { adapterId: 'claude' })`, which reaches detection without IPC, starts no
  * child process (no `claude --version` / `auth status`), and main tried none since startup (`ctx.childProcessAttempts()`).
  * FR-032 (review on #514): a plain simulator start refuses no channel (`ctx.simRefused()`) and logs no unhandled rejection in the page.
+ * FR-506 (issue #2280): Settings > Agent apps shows only the simulator's own account facts, account limits and runtime line, and opening
+ * it asks main for nothing; the account, account-limit, Copilot sign-in and update-check channels are refused through the real preload API.
  */
 const assert = require('assert');
 const { helpers, jsLiteral } = require('./driver-helpers'); /* shared plumbing; jsLiteral: values spliced into page code */
@@ -31,7 +33,19 @@ const CALLS = {
   'folders:createPickParent': 'window.agentDurbar.createPickParent()',
   'folders:createCheck': "window.agentDurbar.createCheck({kind:'empty',name:'x'})",
   'folders:create': "window.agentDurbar.createFolder({kind:'empty',token:'x',name:'x'},'read-only',{})",
+  // spec 010 FR-506 (issue #2280): the account line, the account limits, the Copilot sign-in and the update check of the installed apps
+  'harness:accounts': "window.agentDurbar.harnessAccounts('check')",
+  'harness:quota': "window.agentDurbar.harnessQuota('check')",
+  'harness:copilotAuth': 'window.agentDurbar.copilotAuth()',
+  'harness:updates': "window.agentDurbar.harnessUpdates('check')",
 };
+
+/* FR-506: what Settings > Agent apps shows for Copilot under the simulator: sim.ts's fixtures (harnessAccounts, simQuotaFixture's default,
+   simUpdView), never an installed app's account. */
+const SIM_FACTS = [['Plan:', 'Copilot Individual'], ['Account:', 'o•••'], ['Provider:', 'GitHub'], ['Signed in via:', 'GitHub CLI']];
+const SIM_LIMIT_ROWS = ['Premium requests', 'Chat requests'];
+const SIM_LIMITS = [['Used:', '506 requests'], ['Limit:', '1,500 requests'], ['Left:', '66.3%'], ['Used:', '0 requests'], ['Limit:', 'Unlimited']];
+const SIM_RUNTIME = 'Copilot runtime 1.0.22, bundled with Durbar (updates with Durbar).';
 
 module.exports = async (ctx) => {
   const H = helpers(ctx);
@@ -51,6 +65,22 @@ module.exports = async (ctx) => {
   console.log(`[sim-guard] plain start: 0 channels refused, no unhandled rejection (${logged.length} console lines read)`);
   assert.ok(await H.js('!!window.agentDurbar'), 'the real preload API is in the page');
   assert.ok(await H.js("document.querySelectorAll('#stage .desk').length >= 15"), 'the simulator still runs (15 desks)');
+  /* FR-506 (issue #2280): Settings > Agent apps shows only the simulator's own account data. The card's facts, its account limits and the
+     runtime line are exactly sim.ts's fixtures, and opening it asks main for nothing (no channel refused, no child process). */
+  await H.js("document.getElementById('settingsBtn').click()");
+  assert.ok(await H.until("(()=>{const c=document.querySelector('.hs-card[data-kind=\"copilot\"]');return !!c&&!!c.querySelector('dl.hs-facts')&&c.querySelectorAll('.hs-q-fact').length>0&&!!c.querySelector('.hs-rt')})()"), 'Settings > Agent apps: the Copilot card has its account facts, its account limits and its runtime line');
+  const card = await H.js(`(()=>{const c=document.querySelector('.hs-card[data-kind="copilot"]');const pairs=s=>[...c.querySelectorAll(s)].map(f=>[f.querySelector('dt').textContent,f.querySelector('dd').textContent]);
+    return {facts:pairs('dl.hs-facts .hs-fact'),limits:pairs('.hs-q-fact').filter(p=>p[0]!=='Resets:'),rows:[...c.querySelectorAll('.hs-q-label > span:first-child')].map(s=>s.textContent),rt:c.querySelector('.hs-rt').textContent,clear:document.body.innerHTML.includes('octo-sim')}})()`);
+  assert.deepStrictEqual(card.facts, SIM_FACTS, `FR-506: the Copilot card's account facts are the simulator's fake identity (${JSON.stringify(card.facts)})`);
+  assert.deepStrictEqual(card.rows, SIM_LIMIT_ROWS, `FR-506: the account limits are the simulator's buckets (${JSON.stringify(card.rows)})`);
+  assert.deepStrictEqual(card.limits, SIM_LIMITS, `FR-506: the account limits are the simulator's numbers (${JSON.stringify(card.limits)})`);
+  assert.strictEqual(card.rt, SIM_RUNTIME, `FR-506: the runtime line is the simulator's (${card.rt})`);
+  assert.strictEqual(card.clear, false, 'FR-506: the fake name stays masked until the eye button is pressed');
+  const afterSettings = ctx.simRefused();
+  assert.deepStrictEqual(afterSettings, [], `FR-506: opening Settings > Agent apps asks main for nothing (refused: ${JSON.stringify(afterSettings)})`);
+  assert.deepStrictEqual(ctx.childProcessAttempts(), [], 'FR-506: opening Settings > Agent apps starts no child process');
+  console.log('[sim-guard] Settings > Agent apps: only the simulator\'s account facts, limits and runtime line; nothing asked of main');
+  await H.js("window.DurbarScreens.close()");
   for (const [channel, call] of Object.entries(CALLS)) {
     const r = await H.js(`(async()=>{try{const v=await ${call};return {ok:true,v:JSON.stringify(v)}}catch(e){return {ok:false,m:String(e&&e.message||e)}}})()`);
     assert.ok(!r.ok, `${channel}: refused under DURBAR_SIM (it answered ${r.v})`);

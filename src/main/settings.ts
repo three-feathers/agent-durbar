@@ -1,9 +1,10 @@
 /**
  * App settings kept as one small JSON file in userData (spec 011 FR-012): the global default AI-credit cap and the app's own choices.
- * No tokens, no content. One path: spec 093 FR-006's `newFolderParent` (where the last new folder was created; a path, never a
+ * No tokens, no content. Two paths: spec 116 FR-001's `memoryFolder` (the office memory folder, checked in main), and spec 093 FR-006's `newFolderParent` (where the last new folder was created; a path, never a
  * token). Tolerant read, atomic write, failures swallowed (like FolderStore).
  */
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { randomInt } from 'crypto';
 import { parseNewFolderParent } from '../shared/newfolder';
@@ -17,7 +18,7 @@ import type { CustomPlace, PlaceError, PlaceMap } from '../shared/places';
 import { migrateLegacyTheme, parseCharacters } from '../shared/characters';
 import { migrateRemovedTheme } from '../shared/themes';
 import type { CharacterChoice } from '../shared/characters';
-import { MAX_CHARACTER_PINS } from '../shared/charrules';
+import { CHARACTER_ID_RE, isFolderKey, MAX_CHARACTER_PINS } from '../shared/charrules';
 import { parseUpdatesPatch, parseUpdatesSettings } from '../shared/selfupdate';
 import type { SelfUpdateSettings } from '../shared/selfupdate';
 
@@ -103,6 +104,46 @@ export class SettingsStore {
     return true;
   }
 
+  /** Spec 116 FR-001: the office memory folder (a real path main checked), or none. A bad stored value reads as none. */
+  get memoryFolder(): string | undefined {
+    return parseNewFolderParent(this.s.memoryFolder);
+  }
+  /** Off unless the file says exactly `true` and a folder is stored. */
+  get memoryOn(): boolean {
+    return this.s.memoryOn === true && this.memoryFolder !== undefined;
+  }
+  get memoryKeepInGit(): boolean {
+    return this.s.memoryKeepInGit === true;
+  }
+  /** Links a folder (already checked by `checkMemoryFolder`) and turns the memory on, in one write; `undefined` clears both (Stop using). Clearing is the safe direction: in force for this run even when it cannot be saved. Returns whether it reached disk. */
+  setMemory(folder: string | undefined): boolean {
+    const next: AppSettings = { ...this.s };
+    delete next.memoryFolder;
+    delete next.memoryOn;
+    if (folder !== undefined) {
+      const f = parseNewFolderParent(folder);
+      if (!f) return false;
+      next.memoryFolder = f;
+      next.memoryOn = true;
+    }
+    return this.commit(next, folder === undefined ? 'memoryOn' : undefined);
+  }
+  /** Only a boolean changes it; on needs a stored folder. Off is the safe direction (kept for this run when it cannot be saved). */
+  setMemoryOn(v: unknown): boolean {
+    if (typeof v !== 'boolean' || (v && this.memoryFolder === undefined)) return false;
+    const next: AppSettings = { ...this.s };
+    if (v) next.memoryOn = true;
+    else delete next.memoryOn;
+    return this.commit(next, v ? undefined : 'memoryOn');
+  }
+  setMemoryKeepInGit(v: unknown): boolean {
+    if (typeof v !== 'boolean') return false;
+    const next: AppSettings = { ...this.s };
+    if (v) next.memoryKeepInGit = true;
+    else delete next.memoryKeepInGit;
+    return this.commit(next);
+  }
+
   /** Spec 080 FR-031: where a chat link opens on a plain click; the session browser unless the user chose the system browser. */
   get chatLinksIn(): 'session' | 'system' {
     return this.s.chatLinksIn === 'system' ? 'system' : 'session';
@@ -119,14 +160,14 @@ export class SettingsStore {
 
   /** Spec 100 FR-020: the MCP warning levels. */
   get mcpWarnLevels(): McpWarnLevels {
-    return this.s.mcpWarnLevels ?? mcpWarnDefaults();
+    return { ...(this.s.mcpWarnLevels ?? mcpWarnDefaults()) }; // a copy, never the stored object (issue #2066, item 1)
   }
 
   /** Whole percents from 5 to 90, warn below strong. Refused or not written: `ok` false and the value stays as it was. Returns what is in force. */
   setMcpWarnLevels(v: unknown): { ok: boolean; levels: McpWarnLevels } {
     const levels = parseWarnLevels(v);
     if (!levels) return { ok: false, levels: this.mcpWarnLevels };
-    if (this.commit({ ...this.s, mcpWarnLevels: levels })) return { ok: true, levels };
+    if (this.commit({ ...this.s, mcpWarnLevels: levels })) return { ok: true, levels: this.mcpWarnLevels };
     return { ok: false, levels: this.mcpWarnLevels };
   }
 
@@ -264,10 +305,10 @@ export class SettingsStore {
     return this.s.autopilotLimit;
   }
 
-  setAutopilotLimit(v: number): void {
-    if (!Number.isInteger(v) || v < 1 || v > 1000) return;
-    this.s = { ...this.s, autopilotLimit: v };
-    this.save();
+  /** A value outside 1..1000 writes nothing. A write that fails puts memory back to what it was (issue #2066, item 2; `commit`); true when it reached the file. */
+  setAutopilotLimit(v: number): boolean {
+    if (!Number.isInteger(v) || v < 1 || v > 1000) return false;
+    return this.commit({ ...this.s, autopilotLimit: v });
   }
 
   /** OS notifications when an agent needs you (spec 052 FR-059): on by default; only `false` is written. */
@@ -416,8 +457,9 @@ export class SettingsStore {
     return Object.fromEntries(Object.entries(this.s.characterPins ?? {}).filter(([, id]) => ids.includes(id)));
   }
 
-  /** Spec 096 FR-033: set or (with `null`) clear one pin, at most 500. The caller checked the key and the id. False when it could not be kept. */
+  /** Spec 096 FR-033: set or (with `null`) clear one pin, at most 500. The key and the id are checked here too, before anything is merged (issue #2066, item 3: `parseCharacterPins` would drop a bad one on the next read, so it must never be written). False when refused or when it could not be kept. */
   setCharacterPin(key: string, id: string | null): boolean {
+    if (!isFolderKey(key) || (id !== null && !(typeof id === 'string' && CHARACTER_ID_RE.test(id)))) return false;
     const pins: Record<string, string> = Object.fromEntries(Object.entries(this.s.characterPins ?? {}));
     if (id === null) delete pins[key];
     else {
@@ -540,19 +582,13 @@ export class SettingsStore {
   }
 
   private save(): boolean {
-    let tmp: string | undefined;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, ...this.s }, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
-      tmp = undefined; // renamed: nothing left to remove
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, ...this.s }, null, 2)); // a partial write or a failed rename leaves no temp file (issue #1047)
       return true;
     } catch {
       /* read-only profile, disk full, ...: keep working without persistence */
       return false;
-    } finally {
-      if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { /* best effort (issue #1047) */ } } // a partial write or a failed rename leaves no .tmp
     }
   }
 }

@@ -6,7 +6,7 @@ import { historyOf } from '../../adapters/router';
 import type { AddResult, AgentInfo, PickedFile, ResumeResult, SessionOptions } from '../../shared/api';
 import { parseAmount, parseCapIn } from '../../shared/credits';
 import { revokeCallFor, revokeGrantFor } from '../../adapters/permissions';
-import { endSessionOp, sessionOptsOf, setCapOp, setModeOp, stopTurnOp, validMode } from '../agentops';
+import { endSessionOp, sessionOptsOf, setCapOp, setModeAssistedOp, stopTurnOp, validMode } from '../agentops';
 import type { OpsDeps } from '../agentops';
 import { folderGitStatus } from '../gitstatus';
 import type { GitStatus } from '../gitstatus';
@@ -57,6 +57,8 @@ export interface AgentsIpcDeps {
   mcpSecrets(id: string): string[];
   /** Spec 087 FR-007a: an ended or removed session's open sandbox note is forgotten (main's one-shot Continue). */
   forgetSandboxNote?(id: string): void;
+  /** Spec 005 FR-411: drop main's kept tool-call values of a removed session. */
+  forgetToolCopies?(id: string): void;
   /** Spec 099: main's Autopilot; its gate is inside (`enabled`). */
   autopilot: Pick<AutopilotOps, 'setAutopilot' | 'forget' | 'stopSeen'>;
   /** Spec 052 activity log row for Restart session (spec 058 FR-022). */
@@ -111,8 +113,10 @@ export function register(deps: AgentsIpcDeps): void {
       agentState.noteNotSent(id);
       return { ok: false, notSent: true, error: 'Not sent: you stopped it while MCP sign-ins were reconnecting.' };
     }
-    const r = await sendOp(id, text, attachments, ad, plan);
-    if (!r.ok) agentState.noteSendFailed(id); // and Error when the send fails (app.js sendLive)
+    // spec 116 T009: the memory note rides only on a message the person typed in Durbar's own window (`typed`), with the id of the preview they saw
+    const typed = fromApp(e) && !!opts && typeof opts === 'object' && (opts as { typed?: unknown }).typed === true;
+    const r = await sendOp(id, text, attachments, ad, plan, typed ? { noteId: (opts as { noteId?: unknown }).noteId } : undefined);
+    if (!r.ok) { if (r.refused === 'inFlight') { /* the first message is still being sent: its state stands */ } else if (r.refused) agentState.noteNotSent(id); else agentState.noteSendFailed(id); } // Error when the send fails (app.js sendLive); a refusal (spec 114 T012) sent nothing: ready again, no Error
     return r;
   });
   // Stop only interrupts the running turn (the agent returns to Ready); End session frees the runtime session.
@@ -205,7 +209,7 @@ export function register(deps: AgentsIpcDeps): void {
     if (!fromApp(e)) return { ok: false, error: 'invalid request' };
     // spec 054 FR-011: Allow all and remote control never together (anyone steering on GitHub could run commands unasked)
     if (mode === 'allow' && typeof id === 'string' && remoteOps.has(id)) return { ok: false, error: 'Stop remote control first: Allow all and remote control from GitHub are never on together.' };
-    return setModeOp(opsDeps, id, mode, opts);
+    return setModeAssistedOp(opsDeps, id, mode, opts); // spec 003 FR-122: `opts.assisted` (the app's reviewer) in the same call; from the app window only (above)
   });
   // One-way from the window: the pause button (spec 041 T014). Unknown ids and non-boolean values are ignored.
   ipcOn('agents:setPaused', (_e, id: unknown, paused: unknown) => {
@@ -232,6 +236,7 @@ export function register(deps: AgentsIpcDeps): void {
     finals.drop(a.id);
     deps.profileFreshness?.forget(a.id); // spec 043 FR-041
     deps.forgetSandboxNote?.(a.id); // spec 087
+    deps.forgetToolCopies?.(a.id); // spec 005 FR-411
     deps.browserGone?.(a.id); // spec 080 FR-023
     agents.delete(a.id);
     agentState.remove(a.id);

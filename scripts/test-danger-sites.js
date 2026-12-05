@@ -9,7 +9,7 @@ const base = findSites(real);
 assert.strictEqual(base.length, 23, `the real renderer has 23 destructive dialog call sites, found ${base.length}`);
 assert.ok(base.some((s) => s.file === 'charmaker.js' && s.label === 'Delete'), "the character maker's Delete confirm (spec 096) is a read site");
 assert.ok(base.some((s) => s.file === 'teams.js' && s.label === 'Delete'), 'the Teams Delete confirm (spec 111 T008) is a read site');
-assert.ok(base.some((s) => s.file === 'teameditor.js' && s.label === 'Discard'), "the member editor's Discard confirm (spec 111 T009) is a read site");
+assert.ok(base.some((s) => s.file === 'dialog.js' && s.label === 'Discard'), "the shared Discard confirm of the editors (spec 111 T009, spec 114 askDiscard in dialog.js) is a read site");
 assert.ok(base.some((s) => s.file === 'screens.js') && base.some((s) => s.file === 'profileeditor.js') && base.some((s) => s.file === 'app.js'), 'sites from three files');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'danger-sites-'));
 const mk = (files) => { for (const f of fs.readdirSync(tmp)) fs.unlinkSync(path.join(tmp, f)); for (const [n, s] of Object.entries(files)) fs.writeFileSync(path.join(tmp, n), s); return findSites(tmp); };

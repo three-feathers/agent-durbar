@@ -6,6 +6,7 @@
  * file path is injected.
  */
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { ACTIVITY_MAX_ROWS, appendCapped, sanitizeActivityRow } from '../shared/activity';
 import type { ActivityRow } from '../shared/activity';
@@ -94,9 +95,7 @@ export class ActivityStore {
     if (!this.dirty) return;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, rows: this.rows }), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, rows: this.rows })); // spec 060 FR-482
       this.dirty = false;
       this.lastError = undefined;
     } catch (err) {

@@ -7,7 +7,7 @@
  *     DURBAR_DRIVER=$PWD/scripts/shots-070-flat-look.js npx electron .      (xvfb-run -a ... --no-sandbox on Linux)
  *
  * Fails when:
- *   - the flag is off (the default) and anything differs from today: `data-flat-look` set, --h-ctl not 32, a control not 32 px, Clean Office's old page colour gone;
+ *   - with no flag in the address the look is not on (the default, T695), or flatlook=0 and anything differs from the old look: `data-flat-look` set, --h-ctl not 32, a control not 32 px, Clean Office's old page colour gone;
  *   - the flag is on in Flat and a visible `.btn`, `.ib`, `.fl-ib` or `.ptab` outside #stage and the note cards is not 24 px (approvals stay 28), or the page is not white;
  *   - the flag is on and another pack (Retro) or a world (Photo office) changes: the computed colours, radii and control heights of a probe set must equal the flag-off ones (FR-066);
  *   - the top bar leaves its one row, text is under 10.5 px, or 15 agents do not fit.
@@ -34,8 +34,14 @@ module.exports = async (ctx) => {
   const close = () => js(`(()=>{document.querySelectorAll('.dlg-ov .close,.dlg .close').forEach(b=>b.click());document.querySelectorAll('#toasts .toast').forEach(t=>t.remove());const m=document.getElementById('topMoreMenu');if(m&&!m.hidden)document.getElementById('topMoreBtn').click();if(document.body.classList.contains('screen-open')&&window.DurbarScreens&&DurbarScreens.close)DurbarScreens.close();if(document.body.classList.contains('panel-open')){const b=document.getElementById('panelBack')||document.querySelector('#panel .back');if(b)b.click()}})()`);
   for (const [w, h] of SIZES) {
     const probes = {};
+    // T695: with no flag in the address the look is on (the default), and flatlook=0 / flatlook=1 win over it
+    await H.load({ w, h });
+    const dflt = await js(PROBE);
+    assert.strictEqual(dflt.flag, true, `default: data-flat-look is set (${w}x${h})`);
+    assert.strictEqual(dflt.hctl, '24px', 'default: --h-ctl is 24px');
+    assert.strictEqual(dflt.bodyBg, 'rgb(255, 255, 255)', 'default: the page is white');
     for (const flag of ['off', 'on']) {
-      const query = flag === 'on' ? { flatlook: '1' } : {};
+      const query = { flatlook: flag === 'on' ? '1' : '0' }; /* both explicit: the default is on since T695 */
       await H.load({ w, h, query });
       const p = await js(PROBE);
       probes[flag] = p;
@@ -45,9 +51,9 @@ module.exports = async (ctx) => {
       assert.ok(fit.minFont >= 10.5, `top bar text at least 10.5 px (${flag}): ${fit.minFont}`);
       assert.ok(p.barH <= 52.5, `the top bar keeps its one row (${flag}): ${p.barH}`);
       if (flag === 'off') {
-        assert.strictEqual(p.flag, false, 'off by default: no data-flat-look');
-        assert.strictEqual(p.hctl, '32px', 'off: --h-ctl is 32px');
-        assert.strictEqual(p.bodyBg, 'rgb(247, 246, 243)', 'off: Clean Office page colour is today\'s');
+        assert.strictEqual(p.flag, false, 'flatlook=0: no data-flat-look');
+        assert.strictEqual(p.hctl, '32px', 'flatlook=0: --h-ctl is 32px');
+        assert.strictEqual(p.bodyBg, 'rgb(247, 246, 243)', 'flatlook=0: Clean Office page colour is the old one');
       } else {
         assert.strictEqual(p.flag, true, 'on: data-flat-look set');
         assert.strictEqual(p.hctl, '24px', 'on: --h-ctl is 24px');
@@ -85,7 +91,7 @@ module.exports = async (ctx) => {
     // FR-066: another pack and a world look exactly as without the flag
     const other = {};
     for (const flag of ['off', 'on']) {
-      const query = flag === 'on' ? { flatlook: '1' } : {};
+      const query = { flatlook: flag === 'on' ? '1' : '0' }; /* both explicit: the default is on since T695 */
       await H.load({ w, h, query });
       await js(`(()=>{const st=document.createElement('style');st.textContent='*{transition:none!important}';document.head.appendChild(st);window.THEME.setTheme('retro')})()`);
       // the bar fits one frame after the switch (fitTopbar, from its ResizeObserver): read it once it is one row and has kept its height over two frames (#1786; a fixed sleep read the unfitted two-row bar, 79 px, on a slow runner)

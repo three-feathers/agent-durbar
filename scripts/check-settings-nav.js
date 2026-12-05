@@ -5,6 +5,8 @@
  *   OUT=<folder>  (optional) saves 052-settings-nav-{1440x900,1280x800}.png (and one per world, -<world>-)
  *   DRIVER_WORLD=retro (ui-suite entry `check-settings-nav retro`, spec 102 T321): only the Real office row, drawn as the arcade (the other rows are not the arcade)
  *   NAV_MUTANT=entry   (arcade row) the list loses its last button: must fail at "one entry per heading on the page"
+ *   NAV_MUTANT=nofocus issue #2167: the narrow rebuild step blurs the window (the Windows shards' neighbour window) and does not ask for the focus: must fail at
+ *                      "narrow: the focus stays on the same entry when the list is rebuilt" (the page's `button:focus` matches nothing in a window without the OS focus). NAV_BLUR=0 turns the forced blur off.
  *
  * At 1440x900 and 1280x800, in the Flat office (Clean Office), Retro, and Real office in its worlds, the cave among them (one screen serves every world):
  *   - the list is a <nav aria-label="Settings sections"> with one button per heading that is on the page (the same labels, in page order);
@@ -21,6 +23,7 @@ const assert = require('assert');
 const path = require('path');
 const { helpers, jsLiteral } = require('./driver-helpers');
 const OUT = process.env.OUT || require('os').tmpdir();
+const MUTANT = process.env.NAV_MUTANT || '';
 
 const SIZES = [[1440, 900], [1280, 800]];
 /* [name, theme, officeview, Real office world set by hand]: the flat office, Retro, and Real office in its three worlds (photo, the cave, the loft) */
@@ -79,6 +82,8 @@ module.exports = async (ctx) => {
       assert.strictEqual(built.tag, 'NAV', `${tag}: a nav landmark`);
       assert.strictEqual(built.label, 'Settings sections', `${tag}: the landmark is named`);
       assert.deepStrictEqual(built.bs, built.hs.map((t) => (t.length > 40 ? t.slice(0, 39) + '…' : t)), `${tag}: one entry per heading on the page, in page order`);
+      // spec 114 T007 (FR-010): General rules is a heading and so an entry, just above Floors (the simulator has the floors section)
+      assert.ok(built.bs.indexOf('General rules') >= 0 && built.bs.indexOf('General rules') === built.bs.indexOf('Floors') - 1, `${tag}: the list names General rules just above Floors: ${JSON.stringify(built.bs)}`);
       assert.ok(built.bs.length >= 10, `${tag}: the page has many sections (${built.bs.length})`);
       assert.ok(Math.min(...built.sizes) >= 10.5, `${tag}: text at least 10.5px: ${Math.min(...built.sizes)}`);
 
@@ -203,6 +208,10 @@ module.exports = async (ctx) => {
   await H.key('Down'); await ok(`document.activeElement.dataset.i==='4'`, 'narrow: ArrowDown still steps in the row');
   await H.key('Home'); await H.key('Left'); await ok(`document.activeElement.dataset.i==='0'`, 'narrow: no wrap before the first entry');
   // the list is rebuilt under the focus (a section goes): the focus stays on the same entry, never falls to the body
+  /* issue #2167: the page finds the focused entry with `button:focus`, which matches only in a window that has the OS focus; on the Windows shards a neighbour's window took it and the first try failed.
+     The window is blurred first (the condition, forced on every machine), then the real focus is asked for by state, as check-102-arcade-labels does; the mutant does not ask. */
+  if (process.env.NAV_BLUR !== '0') await H.forceBlur('check-settings-nav', 'narrow', 'list rebuilt under the focus');
+  if (MUTANT !== 'nofocus') await H.needFocus('narrow: before the list is rebuilt under the focus');
   await js(`document.querySelector('#scrNav button[data-i="5"]').focus()`);
   const before = await js(`document.activeElement.textContent`);
   await js(`document.querySelector('.scr-body>.scr-sec').remove()`); // the first section: every entry shifts by one
