@@ -2500,7 +2500,7 @@ const LIVE_HEADS: readonly string[] = [
   String.raw`\bcurl\b`,
   String.raw`\b(?:mysql|mariadb)`, // `-p` after the client name: a 200-character window (FR-170 item 1)
   String.raw`:\/\/`,
-  String.raw`\\{2}|\\\/|\/\\|(?<!:)\/\/`, // a network path's credential (FR-199): the lead of `\\user:password@host`, two separators of either kind (`\\`, `\/`, `/\`, `//` not after a colon)
+  String.raw`(?:\\{2}|\\\/|\/\\|(?<!:)\/\/)(?:[?.][\\/]{1,8}unc[\\/]{1,8})?[^\s\\/:@"']*:`, // a network path's credential (FR-199): the lead of `\\user:password@host` (two separators of either kind, `//` not after a colon), the long or device form, the user and the colon; narrow on purpose, so a path or a `//` comment next to a hidden character stays on the fast path (review of PR 2323)
 ];
 const LIVE_HEAD = new RegExp(LIVE_HEADS.join('|'), 'i');
 /** The alternatives of `LIVE_HEAD`, one regex each (`scripts/test-livehead.ts` checks each against its own sample). */

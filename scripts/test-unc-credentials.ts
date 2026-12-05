@@ -6,10 +6,11 @@
 import * as assert from 'assert';
 import * as nodePath from 'path';
 import { plainLinks } from '../src/adapters/vscodeChat';
+import { maskWork } from '../src/main/convmask';
 import { sanitizeActivityRow } from '../src/shared/activity';
 import { createReadToolHandlers } from '../src/main/mcp/readtools';
 import { grantScope } from '../src/adapters/permissions';
-import { MASK_INPUT_MAX, _maskSourcesForTest, maskNoteText, maskOutgoing, maskSecretUrl, redact, createDebugSink } from '../src/shared/redact';
+import { MASK_INPUT_MAX, _maskSourcesForTest, maskNoteText, maskOutgoing, maskSecretUrl, redact, createDebugSink, hiddenCanHide, _liveHeadsForTest } from '../src/shared/redact';
 
 const PW = 'pa' + 'ss' + 'W0rd' + '-x9Q'; // the made-up password; every piece of it is looked for in every output
 const PW2 = 'se' + 'cr' + 'et@' + 'n3' + 'ar'; // one holding an `@`
@@ -168,6 +169,29 @@ const pending: Array<Promise<void>> = [];
   for (const [w, o] of [['user', out1], ['password', out2]] as Array<[string, string]>) for (let i = 0; i + 4 <= PW.length; i++) assert.ok(!o.includes(PW.slice(i, i + 4)), `a zero-width character inside the ${w}: no piece of the password shows`);
   // a hidden-character head costs linear time (loose limit; the lead is bounded to eight separators)
   for (const big of [(BS + ZW).repeat(100000), (BS + BS + ZW).repeat(66000), ('/' + ZW).repeat(100000)]) { const t0 = Date.now(); redact(big); assert.ok(Date.now() - t0 < 15000, 'separators with hidden characters are read in linear time'); }
+}
+
+// the live head of the rule (review of PR 2323): it fires where a credential can be, not on every path, so a path next to a hidden character stays on the fast path
+{
+  const ZWJ = '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}';
+  const fires = [`${BS}${BS}bob:pw@host`, `${BS}/bob:pw@h`, `//:pw@h`, `${BS}${BS}?${BS}UNC${BS}bob:pw@h`, `${BS}${BS}.${BS}UNC${BS}bob:pw@h`, `${BS}${BS}${BS}${BS}?${BS}${BS}UNC${BS}${BS}bob:pw@h`, `${BS}${BS}?${BS}unc${BS}bob:pw@h`, `${BS}${BS}.${BS}uNc${BS}bob:pw@h`, `${BS}${BS}bo\u200db:pw@h`];
+  const quiet = [`C:${BS}${BS}Users${BS}${BS}x${BS}${BS}a.ts`, `${BS}${BS}srv${BS}share`, '// TODO', 'https://example.invalid/a', `see ${BS}${BS}srv${BS}share ${BS}${BS}other${BS}dir`];
+  const headCheck = (re: RegExp, label: string): void => {
+    for (const t of fires) assert.ok(re.test(t), `${label}: the live head fires on ${JSON.stringify(t)}`);
+    for (const t of quiet) assert.ok(!re.test(t), `${label}: the live head stays off a path with no credential: ${JSON.stringify(t)}`);
+  };
+  const head = _liveHeadsForTest().find((a) => a.source.includes('[?.]'));
+  assert.ok(head, 'the network path live head is listed');
+  headCheck(head as RegExp, 'shipped');
+  for (const t of quiet.filter((q) => !q.includes('://'))) assert.strictEqual(hiddenCanHide(`${ZWJ} ${t}`, [], {}), false, `a hidden character next to ${JSON.stringify(t)} stays on the fast path`);
+  for (const t of fires) assert.strictEqual(hiddenCanHide(`${ZWJ} ${t}`, [], {}), true, `a hidden character next to ${JSON.stringify(t)} takes the slow path`);
+  // the 4,000-character message with one escaped path and one joined emoji: work units stay what they were on main (the old wide head cost more, and the 25k budget is close)
+  const msg = (`ok `.repeat(500) + ` C:${BS}${BS}Users${BS}${BS}x${BS}${BS}a.ts ${ZWJ} ` + 'fine '.repeat(400)).slice(0, 4000);
+  assert.ok(maskWork(msg, hiddenCanHide(msg, [], {})) < 9000, 'the 4,000-character message with an escaped path and an emoji stays under its work');
+  // mutant: the old wide head (every pair of separators) fails the quiet check
+  let died = '';
+  try { headCheck(/\\{2}|\\\/|\/\\|(?<!:)\/\//i, 'mutant wide head'); } catch (e) { died = (e as Error).message; }
+  assert.ok(/stays off a path with no credential/.test(died), 'mutant (the old wide live head) dies at the quiet-path assert');
 }
 
 // an existing rule is untouched: the scheme form still hides user and password
