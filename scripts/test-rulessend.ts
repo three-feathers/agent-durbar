@@ -78,9 +78,18 @@ const MUTANTS: Record<string, Mut> = {
   shortKeyOk: { kind: 'js', mod: 'main/digestkey', from: 'const KEY_FILE_RE = /^[0-9a-f]{64}\\s*$/;', to: 'const KEY_FILE_RE = /^[0-9a-f]{2,64}\\s*$/;', section: 'digestkey' },
   constFallback: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(processKey ??= Buffer.alloc(32))', section: 'digestkey' },
   fallbackUncached: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(0, crypto_1.randomBytes)(32)', section: 'digestkey' },
-  writeAfterReadError: { kind: 'js', mod: 'main/digestkey', from: "mayWrite = r.code === 'missing' || r.code === 'link' || r.code === 'links' || r.code === 'too-big' || r.code === 'not-file';", to: 'mayWrite = true;', section: 'digestkey' },
+  writeAfterReadError: { kind: 'js', mod: 'main/digestkey', from: "return { mayWrite: r.code === 'missing' || r.code === 'link' || r.code === 'links' || r.code === 'too-big' || r.code === 'not-file' };", to: 'return { mayWrite: true };', section: 'digestkey' },
   refusedIdSent: { kind: 'js', mod: 'main/rulessource', from: '|| !folders_1.SESSION_ID.test(sid)', to: '', section: 'record' },
   tooBigKept: { kind: 'js', mod: 'main/digestkey', from: " || r.code === 'too-big'", to: '', section: 'digestkey' },
+  keySourceDeleted: { kind: 'src', file: 'src/main/main.ts', from: 'setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(', to: 'void (() => (digestKeyValue ??= loadDigestKey(', section: 'recordwiring' },
+  linkNotReplaced: { kind: 'js', mod: 'main/digestkey', from: " || r.code === 'link'", to: '', section: 'digestkey' },
+  noLstat: { kind: 'js', mod: 'main/digestkey', from: '(0, samefileread_1.readSameFile)(file, 256, f)', to: "require('../shared/cappedread').readCapped(f, require('./memorygit').memoryGitFlags(f.constants), file, 256)", section: 'digestkey' },
+  notFileKept: { kind: 'js', mod: 'main/digestkey', from: " || r.code === 'not-file'", to: '', section: 'digestkey' },
+  noIdentityCheck: { kind: 'js', mod: 'main/samefileread', from: "id.ino !== st.ino || id.dev !== st.dev ? 'replaced' : undefined", to: 'undefined', section: 'digestkey' },
+  linkWrittenThrough: { kind: 'js', mod: 'main/digestkey', from: '(0, atomicwrite_1.atomicWriteSync)(p, t, undefined, { mode: 0o600 })', to: '(0, atomicwrite_1.atomicWriteSync)(require(\'fs\').existsSync(p) ? require(\'fs\').realpathSync(p) : p, t, undefined, { mode: 0o600 })', section: 'digestkey' },
+  writeFailThrows: { kind: 'js', mod: 'main/digestkey', from: 'catch {\n        return key; /* kept in memory', to: 'catch (e) {\n        throw e; /* kept in memory', section: 'digestkey' },
+  emptyKeyAccepted: { kind: 'js', mod: 'main/firstmessage', from: 'k.length >= 16', to: 'k.length >= 0', section: 'digestkey' },
+  noReadBack: { kind: 'js', mod: 'main/digestkey', from: 'return back ?? key;', to: 'return key;', section: 'digestkey' },
   gateLookupNone: { kind: 'src', file: 'src/main/main.ts', from: 'const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;', to: 'const firstSentLookup: FirstSentLookup = noFirstSent;', section: 'recordwiring' },
   rulesSourceNoRecord: { kind: 'src', file: 'src/main/main.ts', from: 'sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,', to: '', section: 'recordwiring' },
 };
@@ -110,6 +119,15 @@ const EXPECT: Record<string, string> = {
   writeAfterReadError: 'a read error writes nothing: the good key file is untouched',
   refusedIdSent: 'a session id the store would refuse counts as recorded: no rules part',
   tooBigKept: 'an oversized key file is replaced by a valid 64-hex key',
+  keySourceDeleted: 'main wires the digest key source to the per-install key file',
+  linkNotReplaced: 'a symlink at the key path is replaced by a regular file and the target is untouched',
+  linkWrittenThrough: 'a symlink at the key path is replaced by a regular file and the target is untouched',
+  writeFailThrows: 'a directory at the key path does not throw: a key for this run, the directory untouched',
+  emptyKeyAccepted: 'a key source that gives a too short key falls back to the process key',
+  noReadBack: 'the key on disk after the write is the one adopted',
+  noLstat: 'a link reported by lstat is replaced, never read, where the platform has no O_NOFOLLOW',
+  notFileKept: 'a non-regular file at the key path is rewritten',
+  noIdentityCheck: 'a file swapped between the lstat and the open is never adopted and nothing is written',
   gateLookupNone: 'main reads the history gate from the firstSent record',
   rulesSourceNoRecord: 'main gives the rules sources the firstSent record',
   rulesGoWhenMemoryDiffers: 'the memory part changed and a rules part differs too: refused, the rules do not go',
@@ -178,6 +196,7 @@ const fstore = load('main/folders');
 const note = load('shared/memorynote');
 const fm = load('main/firstmessage');
 const dkey = load('main/digestkey');
+const sfr = load('main/samefileread');
 const TEST_KEY = Buffer.alloc(32, 9);
 fm.setDigestKeySource(() => TEST_KEY); // spec 114 FR-025 (review round 2): keyed digests
 (globalThis as { __dkey?: Buffer }).__dkey = TEST_KEY; // only the keyInRecord mutant reads it
@@ -668,12 +687,53 @@ section('digestkey', async () => {
     ok(k3.length === 32 && !k3.equals(k1), 'a damaged key file draws a new key');
     fs.rmSync(kfile);
     ok(dkey.loadDigestKey(kfile).length === 32 && fs.existsSync(kfile), 'a missing key file draws a new key');
+    // a symlink at the key path: replaced by a regular file, never written through (lstat before the read, on every OS)
+    const target = path.join(dir, 'target.txt'); fs.writeFileSync(target, 'precious');
+    fs.rmSync(kfile);
+    let linked = true;
+    try { fs.symlinkSync(target, kfile); } catch { linked = false; } // no symlink right (Windows without developer mode): skipped
+    if (linked) {
+      const kl = dkey.loadDigestKey(kfile);
+      ok(kl.length === 32 && !fs.lstatSync(kfile).isSymbolicLink() && fs.readFileSync(kfile, 'utf8') === kl.toString('hex') && fs.readFileSync(target, 'utf8') === 'precious', 'a symlink at the key path is replaced by a regular file and the target is untouched');
+      if (process.platform !== 'win32') ok((fs.statSync(kfile).mode & 0o777) === 0o600, 'the replaced link is a 0600 file');
+    }
+    // a directory at the key path: no throw, a key for this run, the directory stays
+    const kdir = path.join(dir, 'keydir'); fs.mkdirSync(kdir); fs.writeFileSync(path.join(kdir, 'inner'), 'x');
+    let kd: Buffer | undefined; let threw = false;
+    try { kd = dkey.loadDigestKey(kdir); } catch { threw = true; }
+    ok(!threw && kd?.length === 32 && fs.statSync(kdir).isDirectory() && fs.readFileSync(path.join(kdir, 'inner'), 'utf8') === 'x' && fs.readdirSync(dir).every((n) => !n.endsWith('.tmp')), 'a directory at the key path does not throw: a key for this run, the directory untouched');
+    // two writers: the key on disk after the write is the install's
+    const kw = path.join(dir, 'race.key'); const other = Buffer.alloc(32, 5);
+    const raced = dkey.loadDigestKey(kw, { write: (p: string, t: string) => { fs.writeFileSync(p, t, { mode: 0o600 }); fs.writeFileSync(p, other.toString('hex')); } });
+    ok(raced.equals(other), 'the key on disk after the write is the one adopted');
+    const kv = path.join(dir, 'vanish.key');
+    const lost = dkey.loadDigestKey(kv, { write: (p: string, t: string) => { fs.writeFileSync(p, t); fs.rmSync(p); } });
+    ok(lost.length === 32 && !fs.existsSync(kv), 'a read-back that fails keeps the key of this run');
     // a transient read error never replaces a good key
     const good = dkey.loadDigestKey(kfile); const goodBytes = fs.readFileSync(kfile, 'utf8');
     let wrote = 0;
     const busyFs = { ...fs, openSync: (): number => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } };
     const kb = dkey.loadDigestKey(kfile, { fs: busyFs, write: () => { wrote++; } });
     ok(kb.length === 32 && !kb.equals(good) && wrote === 0 && fs.readFileSync(kfile, 'utf8') === goodBytes, 'a read error writes nothing: the good key file is untouched');
+    // no O_NOFOLLOW (Windows) and a link reported by lstat: replaced, never read (the fake open would follow it to a valid key)
+    const kt = path.join(dir, 'target.key'); const tkey = Buffer.alloc(32, 3); fs.writeFileSync(kt, tkey.toString('hex'));
+    const { O_NOFOLLOW: _nf, ...constantsNoFollow } = fs.constants; void _nf;
+    const winFs = { ...fs, constants: constantsNoFollow as typeof fs.constants, lstatSync: ((p: string, o?: unknown) => (p === kt ? { isFile: () => false, isSymbolicLink: () => true, size: 0n, ino: 1n, dev: 1n } : fs.lstatSync(p, o as never))) as typeof fs.lstatSync };
+    let wroteLink = 0;
+    const kwin = dkey.loadDigestKey(kt, { fs: winFs, write: () => { wroteLink++; } });
+    ok(wroteLink === 1 && !kwin.equals(tkey), 'a link reported by lstat is replaced, never read, where the platform has no O_NOFOLLOW');
+    // a file that is neither a regular file nor a link (a FIFO, a device): rewritten
+    let wroteOdd = 0;
+    const oddFs = { ...fs, lstatSync: ((p: string, o?: unknown) => (p === kt ? { isFile: () => false, isSymbolicLink: () => false, size: 0n, ino: 1n, dev: 1n } : fs.lstatSync(p, o as never))) as typeof fs.lstatSync };
+    dkey.loadDigestKey(kt, { fs: oddFs, write: () => { wroteOdd++; } });
+    ok(wroteOdd === 1, 'a non-regular file at the key path is rewritten');
+    // a file swapped between the lstat and the open (the inode differs): never adopted, nothing written
+    let wroteSwap = 0;
+    const swapFs = { ...fs, fstatSync: ((fd: number, o?: unknown) => { const r = fs.fstatSync(fd, o as never) as unknown as { ino: bigint }; return typeof r.ino === 'bigint' ? { ...r, ino: r.ino + 1n } : r; }) as typeof fs.fstatSync };
+    const kswap = dkey.loadDigestKey(kt, { fs: swapFs, write: () => { wroteSwap++; } });
+    const swapped = sfr.readSameFile(kt, 256, swapFs);
+    ok(!swapped.ok && swapped.code === 'vetoed', 'a file swapped between the lstat and the open is never adopted and nothing is written');
+    ok(wroteSwap === 0 && !kswap.equals(tkey) && kswap.length === 32, 'a file swapped between the lstat and the open is never adopted and nothing is written');
     ok(dkey.loadDigestKey(path.join(dir, 'x', 'y.key'), { write: () => { throw new Error('read only'); } }).length === 32, 'a key that cannot be written still serves this run');
     fm.setDigestKeySource(() => k3);
     const g = fm.gateFirstParts('c1', { items: [{ type: 'user', text: 'x', first: undefined }] }, { has: () => false });
@@ -684,6 +744,11 @@ section('digestkey', async () => {
     fm.setDigestKeySource(() => Buffer.alloc(32)); const zero = fm.partDigestOf(part);
     fm.setDigestKeySource(() => { throw new Error('no key'); });
     ok(fb1 !== zero, 'the fallback key is not the all-zero key');
+    fm.setDigestKeySource(() => Buffer.alloc(0));
+    ok(fm.partDigestOf(part) === fb1 && fm.partDigestOf(part) !== fm.partDigest('x', 'f000000000000000', Buffer.alloc(0)), 'a key source that gives a too short key falls back to the process key');
+    fm.setDigestKeySource(() => Buffer.alloc(15, 1));
+    ok(fm.partDigestOf(part) === fb1, 'a 15-byte key is too short too');
+    fm.setDigestKeySource(() => { throw new Error('no key'); });
     ok(/^[0-9a-f]{16}$/.test(fm.partDigestOf(part)) && fm.partDigestOf(part) !== d1, 'a key source that throws falls back to a key of this process: nothing from before matches');
     fm.setDigestKeySource(() => TEST_KEY);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
@@ -760,6 +825,7 @@ section('recordwiring', () => {
   const m = source('src/main/main.ts');
   ok(m.includes('const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;'), 'main reads the history gate from the firstSent record');
   ok(m.includes('target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) })'), 'main takes the record target from sessionTarget with resumeIdFor');
+  ok(m.includes("setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(path.join(app.getPath('userData'), 'durbar-digest.key'))))"), 'main wires the digest key source to the per-install key file');
   ok(m.includes('sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,'), 'main gives the rules sources the firstSent record');
 });
 
