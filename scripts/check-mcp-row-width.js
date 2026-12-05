@@ -153,7 +153,7 @@ module.exports = async (ctx) => {
       await js(`(()=>{const N=${jsLiteral(LONG_NAME)},set=()=>{const li=document.querySelector('#agMcp li.srv[data-n="team-wiki"]'),e=li&&li.querySelector('.srv-name');if(e&&e.textContent!==N)e.textContent=N;
           const act=li&&li.querySelector('.srv-act');if(act&&!act.querySelector('[data-mrm],[data-probe]')){const b=document.createElement('button');b.className='btn sm';b.type='button';b.dataset.probe='1';b.textContent='Remove\u2026';act.insertBefore(b,act.querySelector('.swt'))}};set();
         window.__mcpLongName=new MutationObserver(set);window.__mcpLongName.observe(document.getElementById('scrDlg'),{childList:true,subtree:true,characterData:true});return 0})()`);
-      if (z !== 1) { ctx.win.webContents.setZoomFactor(z); assert.ok(await until(`Math.abs(window.devicePixelRatio-${jsLiteral(z)})<0.01`), `${tag}: the page is zoomed`); }
+      if (z !== 1) { ctx.win.webContents.setZoomFactor(z); assert.ok(await until(`Math.abs(window.devicePixelRatio-${jsLiteral(z * require('electron').screen.getDisplayMatching(ctx.win.getBounds()).scaleFactor)})<0.01`), `${tag}: the page is zoomed`); }
       await js(`document.querySelector('#agMcp li.srv[data-n="team-wiki"]').scrollIntoView({block:'center'})`);
       await raf2();
       const m = await allRows();

@@ -63,7 +63,8 @@ module.exports = async (ctx) => {
     /* a row that is lit across much of the wall is the rim or the floor line (a tube along the whole room), not a sign: it is skipped */
     const line = new Set();
     for (let y = Math.floor(lobby.y0 * sy); y < Math.ceil(lobby.y1 * sy); y++) { let n = 0; const x0 = Math.floor(lobby.x0 * sx), x1 = Math.ceil(lobby.x1 * sx); for (let x = x0; x < x1; x++) if (lit(x, y)) n++; if (n > 0.3 * (x1 - x0)) line.add(y); }
-    assert.ok(line.size >= 1 && line.size <= 12, `the wall's rim lines are found (${line.size} rows)`);
+    /* the limit is in screen rows: a Retina capture has twice as many pixel rows per line */
+    assert.ok(line.size >= 1 && line.size <= Math.round(12 * Math.max(sx, sy, 1)), `the wall's rim lines are found (${line.size} rows)`);
     return rects.map((r) => {
       let n = 0;
       for (let y = Math.floor(r.y0 * sy); y < Math.ceil(r.y1 * sy); y++) for (let x = Math.floor(r.x0 * sx); x < Math.ceil(r.x1 * sx); x++) {
