@@ -286,6 +286,8 @@ Adding or changing a world touches its pack folder and its own small test; the c
 
 **The macOS row, decided 2026-11-23**: stop the macOS jobs on pull requests. Vikram: stop (team chat 2026-11-23 16:09 UTC, on #1995: "macOS - 1 as Ruben proposed considering data on how many did it catch (0), go"); Ruben: stop (2026-11-23 13:23 UTC); Paco: keep (2026-11-22), "until macOS tests run in the merge queue or nightly"; that condition is met (macOS build and test runs nightly and on every `main` push, 008 FR-106). His answer to the new decision was asked on 2026-11-23.
 
+**Recorded again** (Vikram, direct message, 2026-12-05 13:01 UTC): yes, stop running macOS jobs on pull requests; they keep running on `main`, nightly and releases. Evidence added since 2026-11-23: GitHub's hosted macOS arm64 capacity cancels macOS jobs with no step run (issue #1858; five `main` runs on 2026-12-03, `[KNOWN GAP]` run ids not re-read by the agent that wrote this line, the coordinator's account of #1858 and those runs), so a PR waiting on a macOS runner can be cancelled for a reason no code change fixes.
+
 Paco's answer: *pending* (the coordinator records it here, with date and channel, before T479..T481 merge). No ruleset line changes: the path-filtered jobs were never required. Spec 008 delta 2026-11-23; built by T479..T481.
 
 Every change in this table is applied by an owner (repo settings) after the written yes (T021); an agent changes no ruleset.
