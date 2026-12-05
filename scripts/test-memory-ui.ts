@@ -379,7 +379,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     // a refused send: the line says main's words as text, under the disclosure
     const SAID = 'The rules changed. Check what is sent and press Send again.';
     eq(M.paintNotePreview(host, { id: 'x3', text: CHAIN, parts: ['general', 'memory'] }, SAID), 'x3', 'the refreshed preview is painted with the sentence');
-    ok(host.children.length === 2 && host.children[1].textContent === SAID && host.children[1].className === 'mem-note-said' && host.children[1].innerHTML === undefined, 'the line says: ' + SAID);
+    ok(host.children.length === 2 && host.children[1].textContent === SAID && /mem-note-said/.test(host.children[1].className) && host.children[1].innerHTML === undefined, 'the line says: ' + SAID);
     M.paintNotePreview(host, { id: 'x4', text: CHAIN, parts: ['general'] }, '<i>x</i>'); eq(host.children[1].textContent, '<i>x</i>', 'main\'s words are text, not HTML');
     M.paintNotePreview(host, { id: 'x5', text: CHAIN, parts: ['general'] }); ok(host.children.length === 1, 'the next repaint has no sentence');
     M.paintNotePreview(host, { ok: true, none: true }, SAID); ok(host.hidden === true && host.children.length === 0, 'nothing to send: the sentence alone does not show the line');

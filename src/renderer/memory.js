@@ -221,7 +221,7 @@
     if(wasOpen)d.open=true;
     host.appendChild(d);
     /* spec 114 T015 (FR-024): after a refusal of a send (`rulesChanged`, `tooLong`) the line says why, in main's own words, as text; the chat note already carries it for a screen reader */
-    if(typeof said==='string'&&said!==''){const sd=safeText(said);if(sd!==null){const q=host.ownerDocument.createElement('p');q.className='mem-note-said';q.textContent=sd;host.appendChild(q);}}
+    if(typeof said==='string'&&said!==''){const sd=safeText(said);if(sd!==null){const q=host.ownerDocument.createElement('p');q.className='nt-notice mem-note-said'; /* the box's own look: no new raw sizes (test:theme-tokens) */q.textContent=sd;host.appendChild(q);}}
     if(hadFocus){const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
     return p.id;
   }
