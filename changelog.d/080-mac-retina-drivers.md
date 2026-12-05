@@ -1,0 +1,1 @@
+- **Six UI drivers pass on a Retina Mac** (spec 080, T712): the native-view picture retries its first capture, the two zoom drivers expect the display scale times the zoom, and the arcade label driver scales its rim-row limit (found in a full macOS `check:ui`). Drivers only, no app change.

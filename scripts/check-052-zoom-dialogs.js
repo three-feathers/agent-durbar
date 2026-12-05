@@ -38,9 +38,11 @@ module.exports = async (ctx) => {
     return {vw:innerWidth,dlgIn:d.left>=0&&d.right<=innerWidth,dlgW:Math.round(d.width),bodyX:bd.scrollWidth-bd.clientWidth,out,
       footX:ft.scrollWidth-ft.clientWidth,btns:[...ft.querySelectorAll('button')].filter(x=>x.getClientRects().length).map(x=>({t:x.textContent,l:Math.round(R(x).left*10)/10,r:Math.round(R(x).right*10)/10})),
       footL:Math.round(f.left*10)/10,footR:Math.round(f.right*10)/10,dlgL:Math.round(d.left*10)/10,dlgR:Math.round(d.right*10)/10}})()`);
+  /* the display's own pixel ratio (2 on a Retina Mac): the page's devicePixelRatio is that times the zoom factor */
+  const scale = () => require('electron').screen.getDisplayMatching(ctx.win.getBounds()).scaleFactor;
   const zoomIn = async (tag) => {
     ctx.win.webContents.setZoomFactor(ZOOM);
-    assert.ok(await until(`Math.abs(window.devicePixelRatio-${jsLiteral(ZOOM)})<0.01`), `${tag}: the page is zoomed`);
+    assert.ok(await until(`Math.abs(window.devicePixelRatio-${jsLiteral(ZOOM * scale())})<0.01`), `${tag}: the page is zoomed`);
     await raf2();
   };
   const assertFits = (m, tag) => {
