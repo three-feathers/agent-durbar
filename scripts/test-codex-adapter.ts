@@ -576,13 +576,13 @@ async function main(): Promise<void> {
     await ad.send(other, { text: 'go' });
     await server.flush();
     assert.ok(events.some((e) => e.sessionId === other && e.type === 'status' && e.status === 'working'));
-    // stderr text is never an event; a log line, if any, is redacted
+    // stderr text is never an event, and the debug line names only the exit (spec 120 FR-445)
     const all = JSON.stringify(events) + debug.join('\n');
     assert.ok(!all.includes(SECRET_KEY) && !all.includes(SECRET_ENV), 'a planted secret in stderr reaches neither an event nor a debug line');
-    assert.ok(debug.some((l) => /^codex exited \(code 139\b.*stderr 1 lines\)$/.test(l)), 'the exit is logged by code and stderr line count, never its text (spec 120 FR-445)');
+    assert.ok(debug.some((l) => /^codex exited \(code 139, signal null, stderr 1 line\)$/.test(l)), 'the exit is logged by code and stderr line count, never its text (spec 120 FR-445)');
     assert.ok(!JSON.stringify(events).includes('fatal'), 'stderr text is never an event');
     await ad.dispose();
-    // a secret that exists only in process.env (e.g. a deny-listed variable the child never got) is still redacted by value
+    // a secret that exists only in process.env (e.g. a deny-listed variable the child never got) is absent from the debug output too
     {
       const NAME = 'DURBAR_TEST_ONLY_PARENT_SECRET';
       const VALUE = 'parent-only-secret-value-9f8e7d6c5b4a';

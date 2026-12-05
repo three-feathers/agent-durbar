@@ -449,7 +449,7 @@ router.onEvent((e) => {
 /** Spec 007 FR-019: a tier switch the runtime could not apply: the tier still in effect is shown and saved again, so a resume does not ask for the failed one. */
 router.onEvent((e) => onAutoTierFailed(e, agents, folderStore, wsKey));
 
-// Dev/test: DURBAR_LOG=/path/events.jsonl records every normalized event and what is sent to the SDK.
+// Dev/test: DURBAR_LOG=/path/events.jsonl records each normalized event's kinds, ids, phases, numbers and text lengths, and the adapters' debug lines (spec 120 FR-445: never agent text).
 if (dev.DURBAR_LOG) {
   const logFile = dev.DURBAR_LOG;
   const log = createDurbarLog(logFile, process.env, fs.appendFileSync);

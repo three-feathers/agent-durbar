@@ -1,17 +1,19 @@
 /**
  * Spec 120 T550 (slice B), T553, T554 (FR-444, FR-445, FR-450): planted-marker tests for the main-side log sinks that can carry agent
  * text. A marker with a random body, made at run time (no committed shape, no secret format), is fed in as agent output; each sink is
- * read back and must not hold it. `npm run test:marker-logs`. No Electron, no network, no credits.
+ * read back and must hold neither the marker nor any 8-character piece of it (a cut copy is a leak too). `npm run test:marker-logs`.
+ * No Electron, no network, no credits.
  *
- *  1. stderr, `failText` (E2): an error (message, stack, cause, own fields), a thrown string or object, a `ShownError`: main's log line
- *     names the place, the class name and a code, never the marker (FR-444);
+ *  1. stderr, `failText` (E2): an error (message, stack, cause, own fields, a name or code that is text), a thrown string or object, a
+ *     `ShownError`: main's log line is exactly the place, a class name and a code (FR-444); `errorFacts`'s kept forms are pinned;
  *  2. stderr, the save error of held prompts (`persistHeld`, E2): the same rule;
- *  3. the `DURBAR_LOG` sink (E3): one event of every kind with the marker in every text field; the log keeps kinds, ids, phases,
- *     lengths and codes, never the marker (FR-445);
- *  4. the crash marker (`durbar-running.<pid>.json`): a busy entry carrying the marker in extra fields (title, prompt, folder, reply);
+ *  3. stderr, Autopilot's drop line for a bad event (`autopilotops` `accepts`): field names and kinds of problem, never a value;
+ *  4. the `DURBAR_LOG` sink (E3): one event of every kind with the marker in every text field and in the free word fields; each row is
+ *     compared whole: kinds, ids, phases, numbers and text lengths, and a word only when it is one of that field's known values (FR-445);
+ *  5. the crash marker (`durbar-running.<pid>.json`): a busy entry carrying the marker in extra fields (title, prompt, folder, reply);
  *     the file holds ids only (as today; ids are the agent app's session ids and Durbar's adapter ids, not agent text);
- *  5. one mutant per sink, on a copy of its compiled file: each writes the marker into that sink and must fail at that sink's own
- *     assert text (a kill by a compile error, a missing file or another assert is not a kill).
+ *  6. one mutant per sink, on a copy of its compiled file: each writes the marker (or a piece of it) into that sink and must fail at that
+ *     sink's own assert text (a kill by a compile error, a missing file or another assert is not a kill).
  *
  * Named exception (FR-444): a test driver's own failure (`DRIVER FAILED`, `DURBAR_DRIVER`) prints its stack; it is inline in main.ts
  * and is not tested here. Slice A (activity.json, schedules.json) has its own test file.
@@ -26,10 +28,18 @@ type IpcErr = typeof import('../src/main/ipcerror');
 type Door = typeof import('../src/main/doormigrate');
 type DLog = typeof import('../src/main/debuglog');
 type Crash = typeof import('../src/main/crashmarker');
+type Facts = typeof import('../src/shared/errorfacts');
+type Auto = typeof import('../src/main/autopilotops');
 type Shown = typeof import('../src/shared/shownerror');
 
-/** The planted value: a random body made now, so no shape is committed and no secret format is named (FR-450, D2). */
-const MARKER = 'mk' + randomBytes(12).toString('hex');
+/**
+ * The planted value: a random body made now, so no shape is committed and no secret format is named (FR-450, D2). Lower-case letters
+ * only, so an 8-letter piece cannot turn up by chance in a number, an id or a timestamp of the sink.
+ */
+const MARKER = 'mk' + [...randomBytes(24)].map((b) => String.fromCharCode(97 + (b % 26))).join('');
+const PIECES = Array.from({ length: MARKER.length - 9 }, (_, i) => MARKER.slice(i + 2, i + 10));
+/** The marker, or an 8-character piece of its body, in `text` (a cut copy is a leak too). */
+const leak = (text: string): string | undefined => (text.includes(MARKER) ? MARKER : PIECES.find((p) => text.includes(p)));
 const { ShownError } = require('../src/shared/shownerror') as Shown;
 
 /** Runs `fn` with console.warn and console.error captured; returns the lines. */
@@ -48,23 +58,36 @@ function plantedThrows(): unknown[] {
   const withCause = new Error('wrapped', { cause: new Error(MARKER) });
   const withFields = Object.assign(new Error('rpc failed'), { code: 'ECONNRESET', data: { stderr: MARKER }, path: `/home/u/${MARKER}`, stderr: MARKER });
   const typeErr = new TypeError(`Cannot read ${MARKER}`);
-  const badName = Object.assign(new Error('x'), { name: `Error ${MARKER}` }); // a name that is text, not a class name
-  const badCode = Object.assign(new Error('x'), { code: `${MARKER} text` }); // a code that is text, not a code
+  const textName = Object.assign(new Error('x'), { name: `Error ${MARKER}` }); // a name that is text, not a class name
+  const wordName = Object.assign(new Error('x'), { name: MARKER }); // one lower-case word: not a class name either (R7)
+  const textCode = Object.assign(new Error('x'), { code: `${MARKER} text` }); // a code that is text
+  const wordCode = Object.assign(new Error('x'), { code: MARKER }); // one lower-case word: not a code
+  const mixedCode = Object.assign(new Error('x'), { code: 'E' + MARKER }); // mixed case: not a code
   const shown = new ShownError(`the agent app refused: ${MARKER}`);
-  return [withStack, withCause, withFields, typeErr, badName, badCode, shown, `thrown ${MARKER}`, { message: MARKER, stack: MARKER }, null, undefined, 42];
+  return [withStack, withCause, withFields, typeErr, textName, wordName, textCode, wordCode, mixedCode, shown, `thrown ${MARKER}`, { message: MARKER, stack: MARKER }, null, undefined, 42];
 }
 
 const SAYS_FAILTEXT = 'stderr failText: the main log line holds no planted marker';
+const FAIL_LINE = /^\[ipc\] "t:marker" failed: (?:[A-Z][A-Za-z0-9_]*|a thrown (?:object|string|null|undefined|number))(?: \((?:[A-Z][A-Z0-9_]*|-?\d+)\))?$/;
 function failTextSink(api: IpcErr): void {
   const throws = plantedThrows();
   const lines = captured(() => { for (const t of throws) api.failText(t, '"t:marker"'); });
   assert.strictEqual(lines.length, throws.length, 'stderr failText: one log line per caught value');
-  for (const l of lines) assert.ok(!l.includes(MARKER), `${SAYS_FAILTEXT} (got ${JSON.stringify(l.slice(0, 200))})`);
-  // what the line does say: the place, the class name, a code
-  assert.ok(lines.every((l) => l.includes('"t:marker"')), 'stderr failText: the line names the place');
-  assert.ok(lines[3].includes('TypeError'), 'stderr failText: the line names the class');
-  assert.ok(lines[2].includes('ECONNRESET'), 'stderr failText: the line names a code');
-  assert.ok(lines.every((l) => !l.includes('/home/u') && !l.includes(' at ')), 'stderr failText: no path, no stack frame');
+  for (const l of lines) assert.ok(!leak(l), `${SAYS_FAILTEXT} (got ${JSON.stringify(l.slice(0, 200))})`);
+  for (const l of lines) assert.ok(FAIL_LINE.test(l), `stderr failText: the line is the place, a class name and a code only (got ${JSON.stringify(l.slice(0, 200))})`);
+  assert.strictEqual(lines[3], '[ipc] "t:marker" failed: TypeError', 'stderr failText: the line names the class');
+  assert.strictEqual(lines[2], '[ipc] "t:marker" failed: Error (ECONNRESET)', 'stderr failText: the line names a code');
+}
+
+/** R7: the forms `errorFacts` keeps, pinned. */
+function errorFactsPins(api: Facts): void {
+  const f = api.errorFacts;
+  assert.strictEqual(f(Object.assign(new Error('x'), { code: 'ENOENT' })), 'Error (ENOENT)', 'errorFacts: an errno code is kept');
+  assert.strictEqual(f(Object.assign(new Error('x'), { name: 'CodexRpcError', code: -32600 })), 'CodexRpcError (-32600)', 'errorFacts: a class name and a whole-number code are kept');
+  assert.strictEqual(f('text'), 'a thrown string', 'errorFacts: a thrown string gives its kind');
+  assert.strictEqual(f(Object.assign(new Error('x'), { code: 1e300 })), 'Error', 'errorFacts: a code that is not a safe whole number is dropped');
+  assert.strictEqual(f(Object.assign(new Error('x'), { code: 'enoent' })), 'Error', 'errorFacts: a lower-case code is dropped');
+  assert.strictEqual(f(Object.assign(new Error('x'), { name: 'typeError' })), 'Error', 'errorFacts: a lower-case name is dropped');
 }
 
 const SAYS_HELD = 'stderr held save: the log line holds no planted marker';
@@ -73,12 +96,24 @@ function heldSink(api: Door): void {
     for (const t of plantedThrows()) api.persistHeld('/nowhere/durbar-doors.json', { held: Object.create(null), noticed: false }, () => { throw t; });
     api.persistHeld('/nowhere/durbar-doors.json', { held: Object.create(null), noticed: false }, () => { throw Object.assign(new Error(`EACCES: permission denied, open '/home/u/${MARKER}'`), { code: 'EACCES' }); });
   });
-  assert.ok(lines.length > 0 && lines.every((l) => l.startsWith('[held] could not save')), 'stderr held save: one fixed line per failed save');
-  for (const l of lines) assert.ok(!l.includes(MARKER), `${SAYS_HELD} (got ${JSON.stringify(l.slice(0, 200))})`);
-  assert.ok(lines[lines.length - 1].includes('EACCES'), 'stderr held save: the line names the code');
+  assert.ok(lines.length > 0 && lines.every((l) => l.startsWith('[held] could not save: ')), 'stderr held save: one fixed line per failed save');
+  for (const l of lines) assert.ok(!leak(l), `${SAYS_HELD} (got ${JSON.stringify(l.slice(0, 200))})`);
+  assert.strictEqual(lines[lines.length - 1], '[held] could not save: Error (EACCES)', 'stderr held save: the line names the code');
 }
 
-/** One event of every kind (adapters/types.ts `AgentEvent`), the marker in every text field the kinds have. */
+const SAYS_AUTO = 'stderr autopilot drop: the log line holds no planted marker';
+function autopilotSink(api: Auto): void {
+  const warned: string[] = [];
+  const ops = api.createAutopilotOps({ agents: new Map(), warn: (l: string) => warned.push(l) } as never);
+  // bad events Autopilot's check reads (a question it answered, an autopilot event), their values the agent app's
+  ops.accepts({ type: 'question', sessionId: 's1', timestamp: 1, requestId: 'r1', phase: `asked ${MARKER}`, autoAnswered: true } as never);
+  ops.accepts({ type: 'autopilot', sessionId: 's1', timestamp: 1, phase: MARKER, end: MARKER } as never);
+  assert.strictEqual(warned.length, 2, 'stderr autopilot drop: one line per dropped event');
+  for (const l of warned) assert.ok(!leak(l), `${SAYS_AUTO} (got ${JSON.stringify(l.slice(0, 200))})`);
+  assert.ok(warned.every((l) => /^\[autopilot\] dropped a bad event: [\w.[\]]+: [a-z ]+(?:; [\w.[\]]+: [a-z ]+)*$/.test(l)), `stderr autopilot drop: field names and kinds of problem only (got ${JSON.stringify(warned)})`);
+}
+
+/** One event of every kind (adapters/types.ts `AgentEvent`), the marker in every text field the kinds have and in the free word fields. */
 const KINDS = ['agentProfile', 'agentSchedule', 'assisted', 'autopilot', 'autoTierFailed', 'compaction', 'context', 'grants', 'limit', 'mcp', 'model', 'output', 'permission', 'plan', 'question', 'remote', 'retry', 'sandbox', 'status', 'subagent', 'thinking', 'title', 'toolCall', 'usage', 'usageLimit', 'user'];
 function plantedEvent(type: string, i: number): Record<string, unknown> {
   const M = MARKER;
@@ -90,30 +125,34 @@ function plantedEvent(type: string, i: number): Record<string, unknown> {
     servers: [{ name: M, error: M, status: 'failed' }], permission: { kind: 'shell', summary: M, command: M, url: M },
     messages: [M], note: M, notice: M, label: M, scopeLabel: M, header: M, where: M, source: M, model: M, mcpServer: M, mcpTool: M, tool: M,
     profile: { id: 'p1', name: M, description: M }, edit: { path: M, diff: M }, elicitation: { message: M, url: M }, cron: M,
+    action: M, kind: M, trigger: M, cause: M, transport: M, origin: M, // free or unknown words (LimitEvent.action is the SDK's string)
     durationMs: 12, inputTokens: 3, final: true,
   };
+}
+/** The fields of `plantedEvent` the log keeps as they are; every other field is written as its size. */
+const KEPT = new Set(['type', 'sessionId', 'timestamp', 'phase', 'status', 'callId', 'requestId', 'durationMs', 'inputTokens', 'final']);
+function expectedRow(e: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(e)) out[k] = KEPT.has(k) ? v : typeof v === 'string' ? { chars: v.length } : Array.isArray(v) ? { items: v.length } : { keys: Object.keys(v as object).length };
+  return out;
 }
 const SAYS_DLOG = 'DURBAR_LOG sink: no planted marker in the log file';
 function durbarLogSink(api: DLog): void {
   const file: string[] = [];
   const log = api.createDurbarLog('/nowhere/events.jsonl', {}, (_f, d) => file.push(d), () => 7);
-  KINDS.forEach((k, i) => log.event(plantedEvent(k, i)));
+  const events = KINDS.map((k, i) => plantedEvent(k, i));
+  for (const e of events) log.event(e);
   log.debug('claude: relaunching s-1 for mode ask');
   const text = file.join('');
   assert.strictEqual(file.length, KINDS.length + 1, 'DURBAR_LOG sink: one line per event and debug line');
-  assert.ok(!text.includes(MARKER), `${SAYS_DLOG} (first hit near ${JSON.stringify(text.slice(Math.max(0, text.indexOf(MARKER) - 80), text.indexOf(MARKER) + 40))})`);
-  // what it keeps: kinds, ids, phases, lengths, codes
+  const hit = leak(text);
+  assert.ok(!hit, `${SAYS_DLOG} (first hit near ${JSON.stringify(hit ? text.slice(Math.max(0, text.indexOf(hit) - 80), text.indexOf(hit) + 40) : '')})`);
   const rows = file.map((l) => JSON.parse(l) as { t: number; event?: Record<string, unknown>; debug?: string });
-  KINDS.forEach((k, i) => {
-    const e = rows[i].event!;
-    assert.strictEqual(e.type, k, `DURBAR_LOG sink: the kind is kept (${k})`);
-    assert.strictEqual(e.sessionId, `s-${i}`, 'DURBAR_LOG sink: the session id is kept');
-    assert.strictEqual(e.callId, `c-${i}`, 'DURBAR_LOG sink: a call id is kept');
-    assert.strictEqual(e.phase, 'start', 'DURBAR_LOG sink: the phase is kept');
-    assert.strictEqual(e.durationMs, 12, 'DURBAR_LOG sink: numbers are kept');
-    assert.deepStrictEqual(e.text, { chars: `reply ${MARKER}`.length }, 'DURBAR_LOG sink: a text field becomes its length');
-  });
-  assert.strictEqual(rows[KINDS.length].debug, 'claude: relaunching s-1 for mode ask', 'DURBAR_LOG sink: a debug line of fixed words and ids is kept');
+  events.forEach((e, i) => assert.deepStrictEqual(rows[i], { t: 7, event: expectedRow(e) }, `DURBAR_LOG sink: the row of a ${String(e.type)} event is its kinds, ids, phase, numbers and sizes`));
+  assert.deepStrictEqual(rows[KINDS.length], { t: 7, debug: 'claude: relaunching s-1 for mode ask' }, 'DURBAR_LOG sink: a debug line of fixed words and ids is kept');
+  // a word is kept only when it is one of that field's known values (review Q2): known values pass, others become their length
+  const known = JSON.parse((() => { const f: string[] = []; api.createDurbarLog('x', {}, (_x, d) => f.push(d), () => 7).event({ type: 'plan', sessionId: 's', timestamp: 1, phase: 'resolved', action: 'approve', trigger: 'manual', cause: 'user', origin: 'model', tier: 'long', autoTier: 'balance', errorKind: 'auth', status: 'idle', elicitAction: 'decline', creditsStatus: 'partial', costBasis: 'estimate' }); return f[0]; })()) as { event: Record<string, unknown> };
+  assert.deepStrictEqual(known.event, { type: 'plan', sessionId: 's', timestamp: 1, phase: 'resolved', action: 'approve', trigger: 'manual', cause: 'user', origin: 'model', tier: 'long', autoTier: 'balance', errorKind: 'auth', status: 'idle', elicitAction: 'decline', creditsStatus: 'partial', costBasis: 'estimate' }, 'DURBAR_LOG sink: the known words of each kind field are kept');
 }
 
 const SAYS_CRASH = 'crash marker: no planted marker in the running file';
@@ -126,8 +165,8 @@ function crashSink(api: Crash, dir: string): void {
   m.setBusy([{ id: okId, adapterId: 'claude', title: MARKER, prompt: MARKER, cwd: `/home/u/${MARKER}`, text: MARKER } as never]);
   m.flush();
   const text = fs.readFileSync(m.file, 'utf8');
-  assert.ok(!text.includes(MARKER), `${SAYS_CRASH} (got ${text.slice(0, 200)})`);
-  assert.ok(text.includes(okId), 'crash marker: the busy session id is kept');
+  assert.ok(!leak(text), `${SAYS_CRASH} (got ${text.slice(0, 200)})`);
+  assert.deepStrictEqual((JSON.parse(text) as { busy: unknown }).busy, [{ id: okId, adapterId: 'claude' }], 'crash marker: the busy entry is its ids only');
   m.clear();
 }
 
@@ -156,15 +195,33 @@ function main(): void {
   const root = tmpDir('durbar-markerlogs-');
   try {
     failTextSink(require('../src/main/ipcerror') as IpcErr);
+    errorFactsPins(require('../src/shared/errorfacts') as Facts);
     heldSink(require('../src/main/doormigrate') as Door);
+    autopilotSink(require('../src/main/autopilotops') as Auto);
     durbarLogSink(require('../src/main/debuglog') as DLog);
     fs.mkdirSync(path.join(root, 'crash'));
     crashSink(require('../src/main/crashmarker') as Crash, path.join(root, 'crash'));
-    let n = 4;
+    let n = 6;
+    // an `errorFacts` mutant is reached through a copy of ipcerror.js that requires the mutant copy (killed() writes errorfacts.mutant.js)
+    const viaFacts: Mutant['run'] = () => {
+      const isrc = path.join(__dirname, '..', 'src', 'main', 'ipcerror.js');
+      const im = isrc.replace(/\.js$/, '.factsmutant.js');
+      const itext = fs.readFileSync(isrc, 'utf8');
+      const patched = itext.replace(/require\("\.\.\/shared\/errorfacts"\)/, 'require("../shared/errorfacts.mutant")');
+      if (patched === itext) throw new Error('mutation did not apply: ipcerror.js requires errorfacts');
+      fs.writeFileSync(im, patched);
+      try { delete require.cache[im]; failTextSink(require(im) as IpcErr); } finally { fs.rmSync(im, { force: true }); delete require.cache[im]; }
+    };
     const mutants: Mutant[] = [
       { name: 'failText logs the stack again', file: 'main/ipcerror.js', edits: [[/\(0, errorfacts_1\.errorFacts\)\(err\)/, 'String(err instanceof Error ? err.stack : JSON.stringify(err))']], run: (x) => failTextSink(x as IpcErr), says: SAYS_FAILTEXT },
-      { name: 'the held save logs the message again', file: 'main/doormigrate.js', edits: [[/\(0, ipcerror_1\.logFailed\)\('\[held\] could not save', err\)/, "console.warn('[held] could not save', String(err instanceof Error ? err.message : err))"]], run: (x) => heldSink(x as Door), says: SAYS_HELD },
+      { name: 'HM4: logFailed adds the last 10 characters of the message', file: 'main/ipcerror.js', edits: [[/\$\{\(0, errorfacts_1\.errorFacts\)\(err\)\}/, '${(0, errorfacts_1.errorFacts)(err)}${err instanceof Error ? " " + err.message.slice(-10) : ""}']], run: (x) => failTextSink(x as IpcErr), says: SAYS_FAILTEXT },
+      { name: 'HM7: errorFacts keeps any one-token code', file: 'shared/errorfacts.js', edits: [[/const CODE_RE = [^;]+;/, 'const CODE_RE = /^[A-Za-z0-9_]{1,64}$/;']], run: viaFacts, says: SAYS_FAILTEXT },
+      { name: 'HM8: errorFacts keeps any one-token class name', file: 'shared/errorfacts.js', edits: [[/const CLASS_RE = [^;]+;/, 'const CLASS_RE = /^\\w{1,64}$/;']], run: viaFacts, says: SAYS_FAILTEXT },
+      { name: 'the held save logs the message again', file: 'main/doormigrate.js', edits: [[/\(0, ipcerror_1\.logFailed\)\('\[held\] could not save', err\)/, "console.warn('[held] could not save: ' + String(err instanceof Error ? err.message : err))"]], run: (x) => heldSink(x as Door), says: SAYS_HELD },
+      { name: 'the Autopilot drop line logs the raw problems again', file: 'main/autopilotops.js', edits: [[/\.map\(eventguard_1\.problemWords\)/, '']], run: (x) => autopilotSink(x as Auto), says: SAYS_AUTO },
       { name: 'DURBAR_LOG writes the whole event', file: 'main/debuglog.js', edits: [[/event: eventFacts\(e\)/, 'event: e']], run: (x) => durbarLogSink(x as DLog), says: SAYS_DLOG },
+      { name: 'HM1: eventFacts adds 10 characters of every other string', file: 'main/debuglog.js', edits: [[/: \{ chars: v\.length \}/, ': { chars: v.length, head: v.slice(0, 10) }']], run: (x) => durbarLogSink(x as DLog), says: SAYS_DLOG },
+      { name: 'eventFacts keeps any one-word value of a kind field', file: 'main/debuglog.js', edits: [[/WORDS\[k\]\?\.has\(v\)/, '/^[A-Za-z][\\w.-]{0,39}$/.test(v)']], run: (x) => durbarLogSink(x as DLog), says: SAYS_DLOG },
       { name: 'the crash marker keeps what it is given', file: 'main/crashmarker.js', edits: [[/this\.busy = cleanBusy\(list\);/, 'this.busy = list;'], [/busy: cleanBusy\(m\.busy\) \}\)/, 'busy: m.busy })']], run: (x) => { const d = path.join(root, 'crash-mutant'); fs.mkdirSync(d); crashSink(x as Crash, d); }, says: SAYS_CRASH },
     ];
     for (const m of mutants) { killed(m); n++; }

@@ -1771,7 +1771,7 @@ export class CodexAdapter implements AgentAdapter {
     if (registered) this.sessions.delete(live.sid);
     live.broker.stop();
     const tail = live.rpc?.stderrTail() ?? [];
-    this.debug?.(`codex exited (code ${String(code)}, signal ${String(signal)}, stderr ${tail.length} lines)`); // spec 120 FR-445: never the stderr text
+    this.debug?.(`codex exited (code ${String(code)}, signal ${String(signal)}, stderr ${tail.length} line${tail.length === 1 ? '' : 's'})`); // spec 120 FR-445: never the stderr text
     if (registered) {
       this.emit(live.sid, { type: 'status', status: 'error', intent: `Codex stopped unexpectedly (exit ${code ?? signal ?? 'unknown'})` });
     }

@@ -2067,7 +2067,7 @@ export class ClaudeAdapter implements AgentAdapter {
     if (s.stopping || !this.sessions.has(s.id)) return;
     // spec 099 FR-040, FR-054: a run ends with error; its halt finds the child gone, ends the session and says so
     if (s.auto?.running) return void s.auto.finish('error');
-    this.debug?.(`claude exited (code ${String(info.code)}, signal ${String(info.signal)}, stderr ${info.stderrTail.length} chars)`); // spec 120 FR-445: never the stderr text
+    this.debug?.(`claude exited (code ${String(info.code)}, signal ${String(info.signal)}, stderr ${info.stderrTail.length} char${info.stderrTail.length === 1 ? '' : 's'})`); // spec 120 FR-445: never the stderr text
     s.broker.denyPending();
     this.cancelQuestions(s, 'exit');
     // FR-157: Claude ended because its sign-in failed; the stderr text itself is never shown (only this sentence)

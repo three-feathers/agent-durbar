@@ -470,7 +470,7 @@ export class CopilotAdapter implements AgentAdapter {
   private sessions = new Map<string, Live>();
   /** Spec 011 FR-071: ids of Durbar-raised limit requests. */
   private capSeq = 0;
-  /** Optional debug sink (DURBAR_LOG): what was actually handed to the SDK. */
+  /** Optional debug sink (DURBAR_LOG): fixed words, ids, lengths and codes of what was handed to the SDK, never its text (spec 120 FR-445). */
   debug?: (message: string) => void;
   /** Spec 065 FR-001: assigned by the main process (router.setWriteGuard). */
   writeGuard?: WriteGuard;
@@ -1069,7 +1069,8 @@ export class CopilotAdapter implements AgentAdapter {
       // `oneShotConfig` or `renameResumeConfig` (no MCP there).
       mcpOAuthTokenStorage: 'persistent' as const,
     };
-    this.debug?.(`mcp: ${Object.keys(options.mcpServers ?? {}).length} servers, ${(options.disabledMcpServers ?? []).length} off`); // spec 120 FR-445: counts
+    const mcpN = Object.keys(options.mcpServers ?? {}).length;
+    this.debug?.(`mcp: ${mcpN} server${mcpN === 1 ? '' : 's'}, ${(options.disabledMcpServers ?? []).length} off`); // spec 120 FR-445: counts
     let session: CopilotSession;
     // The saved model, effort and tier go on create AND resume, so a model the user switched to survives an ended session or a restart.
     // `modelConfig` adds the `auto` routing preference only to a NEW session (on resume it would override the session's own).

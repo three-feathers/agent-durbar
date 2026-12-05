@@ -23,7 +23,7 @@ export interface ElicitInput {
 export async function runElicitation(emit: (b: EventBody) => void, pending: Map<string, ElicitWaiter>, requestId: string, input: ElicitInput, debug?: (m: string) => void): Promise<ElicitAnswer> {
   const parsed = parseElicitRequest(input);
   if (!parsed.ok) {
-    debug?.('elicitation declined: a required field or an address Durbar cannot show'); // spec 120 FR-445: fixed words and counts, not the MCP server's field names
+    debug?.(`elicitation declined: ${input.mode === 'url' || (input.url !== undefined && input.schema === undefined) ? 'bad-url' : 'unsupported-field'}`); // spec 120 FR-445: a fixed reason code, not the MCP server's field names or address
     emit({ type: 'status', status: 'working', intent: `Declined an MCP request: ${parsed.reason}` });
     return { action: 'decline' };
   }
