@@ -25,7 +25,7 @@ This file is rule text, part of [AGENTS.md](../../AGENTS.md) (FR-082): read it b
 
 ## Pace and load
 
-- **Land before building** (FR-039): open PRs follow machine capacity (CPU, RAM, disk, one Electron), in FR-081 order, to cut the backlog; PR limit: AGENTS.md *Delivery speed*. Capacity as read in spec 021 *Changes 2026-11-08*. Masking hardening: one batched PR a day; a confirmed leak lands alone at once. Vikram's side: Codex and spec 103 pre-reviews, findings fixed, before teammate review.
+- **Land before building** (FR-039): open PRs follow machine capacity (CPU, RAM, disk, one Electron), in FR-081 order, to cut the backlog; PR limit: AGENTS.md *Delivery speed*. Masking: frozen (AGENTS.md); a confirmed leak lands alone at once. Capacity as read in spec 021 *Changes 2026-11-08*. Vikram's side: Codex and spec 103 pre-reviews, findings fixed, before teammate review.
 - **PR size** (FR-383): ~100-300 lines (heavy profile too); spec delta as first commit; any security fix alone, at once.
 - **Sub-agents by size** (FR-038): `review-profile.js` light = implementer, diff read, CI record; heavy (masking, IPC, secrets, permissions, user-file writes, spending) = analyst, implementer, reviewer, mutants, fuzz. Two heavy agents per machine at most.
 - **Weekly retro** (FR-063): each side posts its retro, blind first, on the week's "Weekly retro" issue the same day; whoever finishes first merges them; owner decisions: one batched message.
