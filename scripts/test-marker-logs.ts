@@ -192,11 +192,22 @@ function crashSink(api: Crash, dir: string): void {
   m.clear();
 }
 
-/** Calls the console scan lets through by name, each with its reason (no comment marker exempts a line). */
-const CONSOLE_EXEMPT: Array<{ file: string; holds: string; why: string }> = [
-  { file: 'main/main.ts', holds: "'DRIVER FAILED'", why: "spec 120 FR-444's named exception: a test driver's own failure stack (DURBAR_DRIVER, simulated agents only)" },
+/**
+ * Calls the console scan lets through, each by its whole text and with its reason; each must match exactly one call (a second call of the
+ * same words is not exempt). No comment marker exempts a line.
+ */
+const CONSOLE_EXEMPT: Array<{ file: string; call: string; why: string }> = [
+  { file: 'main/main.ts', call: "('DRIVER FAILED', redact(err instanceof Error ? err.stack ?? err.message : err))", why: "spec 120 FR-444's named exception: a test driver's own failure stack (DURBAR_DRIVER, simulated agents only)" },
 ];
-const CONSOLE_START = /\bconsole\s*\.\s*(?:error|warn|log|info|debug|trace)\s*\(|\bprocess\s*\.\s*stderr\s*\.\s*write\s*\(/g;
+/**
+ * Where a log line is written or built: any console method (`console.x(`, `console['x'](`), `process.stdout.write`, `process.stderr.write`,
+ * `process.emitWarning`, and every `warn(` sink main injects (`warn(`, `this.warn(`, `d.warn?.(`), which is where those lines are built.
+ */
+const CONSOLE_START = /(?:\bconsole\s*(?:\.\s*\w+|\[\s*['"]\w+['"]\s*\])|\bprocess\s*\.\s*(?:std(?:out|err)\s*\.\s*write|emitWarning)|(?:\b\w+\s*\.\s*)?\bwarn)\s*(?:\?\.)?\s*\(/g;
+/** An alias of the console or of the process streams, which the scan could not follow. */
+const CONSOLE_ALIAS = /[=:]\s*(?:globalThis\s*\.\s*)?console\s*(?:\.\s*\w+)?\s*(?=[;,)}\n])|\}\s*=\s*(?:globalThis\s*\.\s*)?(?:console|process(?:\s*\.\s*std(?:out|err))?)\b|\.bind\(\s*console\s*\)|=\s*process\s*\.\s*std(?:out|err)\s*(?:\.\s*write)?\s*(?=[;,)}\n])/;
+/** An error wrapped in an object or array argument (Node prints its stack inside it), or cast and passed whole. */
+const WRAPPED_WHOLE = /[{[,]\s*(?:e|ex|err|error)\s*[}\],]|^(?:e|ex|err|error)\s+as\s+\w+$/;
 const SAYS_CONSOLE = 'stderr scan: a console or stderr call carries an error or agent text';
 function sourceFiles(): Map<string, string> {
   const root = path.join(__dirname, '..', '..', 'src');
@@ -211,28 +222,67 @@ function sourceFiles(): Map<string, string> {
   for (const top of ['main', 'adapters', 'shared']) walk(top);
   return out;
 }
-/** Returns how many calls it read; throws at the first one that carries an error or agent text. */
+/** The text with every comment blanked (line breaks kept, so line numbers stay): a comment can neither hide nor exempt a call. */
+function withoutComments(src: string): string {
+  const out = src.split('');
+  let mode: 'code' | 'line' | 'block' | "'" | '"' | '`' = 'code';
+  const tpl: number[] = []; // brace depth inside each ${ } of the template literals around the current position
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i], n = src[i + 1];
+    if (mode === 'line') { if (c === '\n') mode = 'code'; else out[i] = ' '; continue; }
+    if (mode === 'block') { if (c === '*' && n === '/') { out[i] = out[i + 1] = ' '; i++; mode = 'code'; } else if (c !== '\n') out[i] = ' '; continue; }
+    if (mode === "'" || mode === '"') { if (c === '\\') i++; else if (c === mode) mode = 'code'; continue; }
+    if (mode === '`') { if (c === '\\') i++; else if (c === '`') mode = 'code'; else if (c === '$' && n === '{') { tpl.push(0); mode = 'code'; i++; } continue; }
+    if (c === '/' && n === '/') { out[i] = out[i + 1] = ' '; i++; mode = 'line'; }
+    else if (c === '/' && n === '*') { out[i] = out[i + 1] = ' '; i++; mode = 'block'; }
+    else if (c === "'" || c === '"' || c === '`') mode = c;
+    else if (tpl.length && c === '{') tpl[tpl.length - 1]++;
+    else if (tpl.length && c === '}') { if (tpl[tpl.length - 1] === 0) { tpl.pop(); mode = '`'; } else tpl[tpl.length - 1]--; }
+  }
+  return out.join('');
+}
+/** Returns how many calls it read; throws at the first one that carries an error or agent text, an alias, or a reused exemption. */
 function consoleScan(files: Map<string, string>): number {
   let calls = 0;
-  for (const [name, text] of files) {
+  const used = new Map<(typeof CONSOLE_EXEMPT)[number], number>();
+  for (const [name, raw] of files) {
+    const text = withoutComments(raw);
     const lineOf = (i: number): number => text.slice(0, i).split('\n').length;
+    text.split('\n').forEach((l, i) => assert.ok(!CONSOLE_ALIAS.test(l), `${SAYS_CONSOLE}: ${name}:${i + 1} aliases the console or a process stream`));
     for (const m of text.matchAll(CONSOLE_START)) {
-      const before = text.slice(text.lastIndexOf('\n', m.index) + 1, m.index);
-      if (/^\s*(\*|\/\/|\/\*)/.test(before)) continue; // a comment line
       const open = m.index + m[0].length - 1;
       const end = callEnd(text, open);
       assert.ok(end > 0, `${SAYS_CONSOLE}: ${name}:${lineOf(m.index)} a call the scan cannot read to its end`);
       const call = text.slice(open, end + 1);
       calls++;
-      if (CONSOLE_EXEMPT.some((x) => x.file === name && call.includes(x.holds))) continue;
-      const bad = callArgs(text, open, end).find((a) => BARE_ARG.test(a)) ?? (CALL_TEXT.test(call) || WRAPPED_ERR.test(call) ? call : undefined);
+      const ex = CONSOLE_EXEMPT.find((x) => x.file === name && call === x.call);
+      if (ex) { used.set(ex, (used.get(ex) ?? 0) + 1); continue; }
+      const args = callArgs(text, open, end);
+      const bad = args.find((a) => BARE_ARG.test(a) || WRAPPED_WHOLE.test(a)) ?? (CALL_TEXT.test(call) || WRAPPED_ERR.test(call) || WRAPPED_WHOLE.test(call) ? call : undefined);
       assert.ok(bad === undefined, `${SAYS_CONSOLE}: ${name}:${lineOf(m.index)}: ${call.slice(0, 120)}`);
     }
   }
+  for (const x of CONSOLE_EXEMPT) if (files.has(x.file)) assert.strictEqual(used.get(x) ?? 0, 1, `${SAYS_CONSOLE}: the exemption in ${x.file} must match exactly one call (${x.why})`);
   return calls;
 }
 /** The console scan's mutants: a real line of src/ changed back to logging the error; the scan must fail at its own assert. */
 const CONSOLE_MUTANTS: Array<{ name: string; file: string; from: string; to: string }> = [
+  { name: "a comment before the call (X1)", file: "main/mcpstore.ts", from: "    console.warn(redact(`MCP store: an unreadable file was moved aside as ${path.basename(dest)}`));", to: "    /* moved */ console.warn('MCP store', err);" },
+  { name: "an empty block comment before the call (X1)", file: "main/mcpstore.ts", from: "    console.warn(redact(`MCP store: an unreadable file was moved aside as ${path.basename(dest)}`));", to: "    /**/console.warn('MCP store', err);" },
+  { name: "a second DRIVER FAILED line borrows the exemption (S3, X2)", file: "main/main.ts", from: "const eventShape = eventGate((line) => console.warn(redact(line)));", to: "try { void 0; } catch (err) { console.error('DRIVER FAILED', err); }\nconst eventShape = eventGate((line) => console.warn(redact(line)));" },
+  { name: "console.dir", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { console.dir(err); }" },
+  { name: "console.table", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { console.table(err); }" },
+  { name: "console['error']", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { console['error'](err); }" },
+  { name: "process.stdout.write", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { process.stdout.write(String(err)); }" },
+  { name: "process.emitWarning", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { process.emitWarning(err as Error); }" },
+  { name: "an alias of console.warn", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch { const log = console.warn; log('[worlds] the start repair failed'); }" },
+  { name: "a destructured process stream", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch { const { stderr } = process; stderr.write('x'); }" },
+  { name: "console bound as a function", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch { [1].forEach(console.log.bind(console)); }" },
+  { name: "an error inside an object", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { console.warn('[worlds] the start repair failed', { err }); }" },
+  { name: "an error inside an array", file: "main/ipc/worlds.ts", from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { console.warn('[worlds] the start repair failed', [err]); }" },
+  { name: "an injected warn sink builds the line from the message", file: "main/sandboxpolicy.ts", from: "warn(`[policy] your organization's policy could not be read (${m.problem}): the OS sandbox is required until it is fixed`);", to: "warn(`[policy] your organization's policy could not be read (${(m as unknown as Error).message})`);" },
+  { name: "Autopilot's warn sink adds the event", file: "main/autopilotops.ts", from: "d.warn?.(`[autopilot] dropped a bad event: ${problemLine(problems)}`);", to: "d.warn?.(`[autopilot] dropped a bad event: ${problemLine(problems)} ${e}`);" },
+  { name: "the characters store's warn sink adds the error", file: "main/charstore.ts", from: "this.warn('characters: a bad character folder was skipped');", to: "this.warn(`characters: a bad character folder was skipped: ${String(e)}`);" },
   { name: 'worlds start repair logs the error', file: 'main/ipc/worlds.ts', from: "catch { console.warn('[worlds] the start repair failed'); }", to: "catch (err) { console.warn('[worlds] the start repair failed', err); }" },
   { name: 'the Copilot quota catch logs the error', file: 'adapters/copilot.ts', from: 'this.debug?.(`quota reset not read: ${errorFacts(e)}`);', to: "console.warn('quota reset not read', e);" },
   { name: 'logFailed prints the error in a template', file: 'main/ipcerror.ts', from: 'console.warn(redact(`${line}: ${errorFacts(err)}`));', to: 'console.warn(redact(`${line}: ${err}`));' },
@@ -273,7 +323,7 @@ function main(): void {
     durbarLogSink(require('../src/main/debuglog') as DLog);
     const files = sourceFiles();
     const consoleCalls = consoleScan(files);
-    assert.ok(consoleCalls >= 15, `stderr scan: it read ${consoleCalls} console and stderr calls in src (at least 15 expected)`);
+    assert.ok(consoleCalls >= 22, `stderr scan: it read ${consoleCalls} console and stderr calls in src (at least 22 expected)`);
     for (const m of CONSOLE_MUTANTS) {
       const real = files.get(m.file);
       assert.ok(real !== undefined && real.includes(m.from), `console scan mutant does not apply: ${m.name}`);
