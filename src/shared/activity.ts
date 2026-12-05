@@ -70,7 +70,7 @@ export function sanitizeActivityRow(raw: unknown, env?: Record<string, string | 
   return {
     t,
     agent: oneLine(r.agent, NAME_MAX),
-    folder: maskedLine(baseName(r.folder), NAME_MAX, env), // the base name is masked too (a token-named folder; it was not before 2026-11-23)
+    folder: maskedLine(baseName(typeof r.folder === 'string' ? redact(r.folder, env) : r.folder), NAME_MAX, env), // the whole path is masked, then its base name taken (FR-199: a server-root path `\\\\user:password@host` has the credential in its last part), and the base name is masked again (a token-named folder; it was not before 2026-11-23)
     path: maskedLine(typeof r.path === 'string' ? r.path : '', ACTIVITY_PATH_MAX, env), // as written; mask, then cut (like the action)
     app: oneLine(r.app, NAME_MAX),
     mode: oneLine(r.mode, 16),
