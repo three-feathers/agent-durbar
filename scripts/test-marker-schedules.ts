@@ -88,6 +88,23 @@ async function main(): Promise<void> {
   assert.ok(!has(read(), m3), `schedules.json ended (agent stop): never the agent's reason: ${JSON.stringify(loopOf())}`);
   assert.deepStrictEqual([(loopOf().ended as { reason: string }).reason, (loopOf().ended as { text: string }).text], ['agent', 'Stopped by the agent'], 'FR-453: the fixed end words');
   assert.ok(pushes.some((p) => p.phase === 'end' && p.reason === m3 && p.ended === 'Stopped by the agent'), 'FR-453: the window gets the stop reason from memory');
+  // review of #2332 (Ruben, 4): a removed loop's reason leaves memory with it (remove and removeFolder); it never outlives its loop
+  {
+    const memory = (): Map<string, string> => (sch as unknown as { paceReason: Map<string, string> }).paceReason;
+    for (const how of ['remove', 'removeFolder'] as const) {
+      const mk = marker();
+      const r2 = sch.save({ folder: `/w-${how}`, prompt: 'check CI', target: { session: 's1', agent: 'copilot' }, cap: { amount: 50, unit: 'aiu' }, loop: { minDelay: 5, maxDelay: 60, defaultDelay: 30, maxPasses: 12, endAt: now + 8 * 60 * MIN } }, () => true);
+      assert.ok(r2.ok, JSON.stringify(r2));
+      const id = (r2 as { schedule: Schedule }).schedule.id;
+      await advance(0);
+      sch.turnEnded('s1', { finalText: `done\nLOOP: next 25 min - ${mk}` });
+      await advance(0);
+      assert.ok(memory().get(id)?.includes(mk), `${how}: the running loop's reason is in memory (for the push)`);
+      if (how === 'remove') assert.ok(sch.remove(id));
+      else sch.removeFolder(`/w-${how}`);
+      assert.ok(![...memory().values()].some((v) => has(v, mk)), `scheduler memory (${how}): a removed loop's pace reason is dropped`);
+    }
+  }
   sch.stop();
 
   // an older file: a stored reason and a stored end text go on the next load and save

@@ -1240,6 +1240,7 @@ export class Scheduler {
   }
 
   private dropRuns(ids: string[]): void {
+    for (const id of ids) this.paceReason.delete(id); // spec 120 FR-453 (review of #2332): a removed loop's reason leaves memory with it
     if (!this.doc.runs) return;
     for (const id of ids) delete this.doc.runs[id];
     if (!Object.keys(this.doc.runs).length) delete this.doc.runs;

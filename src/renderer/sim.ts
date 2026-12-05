@@ -39,6 +39,20 @@ type ModelSwitchRequest = import('../shared/modelswitch').ModelSwitchRequest;
 type ModelSwitchResult = import('../shared/modelswitch').ModelSwitchResult;
 type ContextTier = import('../shared/modelswitch').ContextTier;
 type ActivityRow = import('../shared/activity').ActivityRow;
+/**
+ * Spec 120 FR-443 (review of #2332): a permission row's action as main builds it (`permissionActivity`, `src/shared/activity.ts`): the
+ * kind word, a tool name only for `mcp [server ›] tool` or `custom-tool tool` in name characters, and the length. A copy, because this
+ * plain script cannot import; `test:marker-activity` runs it against main's on the same requests.
+ */
+function simPermAction(kind: string, summary: string): string {
+  const words: Record<string, string> = { shell: 'Command', url: 'Web address', write: 'File write', read: 'File read', mcp: 'MCP tool', 'custom-tool': 'Custom tool' };
+  const k = Object.prototype.hasOwnProperty.call(words, kind) ? kind : 'other';
+  const name = '[A-Za-z0-9_.-]{1,64}';
+  const mcp = k === 'mcp' ? new RegExp(`^mcp (?:(${name}) › )?(${name})$`).exec(summary) : null;
+  const tool = mcp ? (mcp[1] ? `${mcp[1]} › ${mcp[2]}` : mcp[2]) : k === 'custom-tool' ? new RegExp(`^custom-tool (${name})$`).exec(summary)?.[1] : undefined;
+  const n = Array.from(summary).length;
+  return `${words[k] ?? 'Request'}${tool ? ` ${tool}` : ''} · ${n} character${n === 1 ? '' : 's'}`;
+}
 type EditInfo = import('../shared/edits').EditInfo;
 type SandboxState = import('../shared/api').SandboxState;
 
@@ -2075,12 +2089,12 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
     const simActivity: ActivityRow[] = (() => {
       const t = (minAgo: number): string => new Date(Date.now() - minAgo * 60_000).toISOString();
       return [
-        { t: t(42), agent: 'Ana', folder: 'web-shop', path: '/home/ana/clients/acme/web-shop', app: 'GitHub Copilot', mode: 'ask', action: 'Edit src/cart.ts', decision: 'allowed-once' },
-        { t: t(37), agent: 'Ana', folder: 'web-shop', path: '/home/ana/clients/acme/web-shop', app: 'GitHub Copilot', mode: 'ask', action: 'Run npm test', decision: 'allowed-session' },
-        { t: t(31), agent: 'Ana', folder: 'web-shop', path: '/home/ana/clients/acme/web-shop', app: 'GitHub Copilot', mode: 'ask', action: 'Run npm test', decision: 'auto-session-grant' },
-        { t: t(25), agent: 'Ben', folder: 'api', path: 'D:\\clients\\acme\\services\\payments\\backend\\api', app: 'GitHub Copilot', mode: 'ask', action: 'Fetch https://example.invalid/docs', decision: 'denied' },
+        { t: t(42), agent: 'Ana', folder: 'web-shop', path: '/home/ana/clients/acme/web-shop', app: 'GitHub Copilot', mode: 'ask', action: simPermAction('write', 'write src/cart.ts'), decision: 'allowed-once' },
+        { t: t(37), agent: 'Ana', folder: 'web-shop', path: '/home/ana/clients/acme/web-shop', app: 'GitHub Copilot', mode: 'ask', action: simPermAction('shell', 'run npm test'), decision: 'allowed-session' },
+        { t: t(31), agent: 'Ana', folder: 'web-shop', path: '/home/ana/clients/acme/web-shop', app: 'GitHub Copilot', mode: 'ask', action: simPermAction('shell', 'run npm test'), decision: 'auto-session-grant' },
+        { t: t(25), agent: 'Ben', folder: 'api', path: 'D:\\clients\\acme\\services\\payments\\backend\\api', app: 'GitHub Copilot', mode: 'ask', action: simPermAction('url', 'fetch https://example.invalid/docs'), decision: 'denied' },
         { t: t(18), agent: 'Ben', folder: 'api', path: 'D:\\clients\\acme\\services\\payments\\backend\\api', app: 'GitHub Copilot', mode: 'allow', action: 'Ask first to Allow all', decision: 'mode-change' },
-        { t: t(12), agent: 'Ben', folder: 'api', path: 'D:\\clients\\acme\\services\\payments\\backend\\api', app: 'GitHub Copilot', mode: 'allow', action: 'Edit server/routes.ts', decision: 'auto-allow-all' },
+        { t: t(12), agent: 'Ben', folder: 'api', path: 'D:\\clients\\acme\\services\\payments\\backend\\api', app: 'GitHub Copilot', mode: 'allow', action: simPermAction('write', 'write server/routes.ts'), decision: 'auto-allow-all' },
         { t: t(6), agent: 'Ben', folder: 'api', path: 'D:\\clients\\acme\\services\\payments\\backend\\api', app: 'GitHub Copilot', mode: 'allow', action: 'Spending limit set to 300 AI credits', decision: 'limit-change' },
       ] as ActivityRow[];
     })();
@@ -2151,7 +2165,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
       const callId = sid(s) + '-edit' + s.tool; // the tool call this request is for (the real adapters use the tool call's id as the request id)
       if (!force && s.info.permMode === 'allow') { // Allow all: no question asked
         emit({ type: 'permission', sessionId: sid(s), timestamp: now(), permission: { requestId: callId, kind, summary, state: 'approved', via: 'policy', allowedBy: { kind: 'allow-all' } } });
-        simLog(s, 'auto-allow-all', summary);
+        simLog(s, 'auto-allow-all', simPermAction(kind, summary)); // spec 120 FR-443: main's row shape
         s.editCall = callId;
         return true;
       }
@@ -2166,7 +2180,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
       if (hitKey !== undefined) { // like the broker: every folder granted
         simCallKeys.set(sid(s) + '|' + requestId, (sc.folders ? sc.folders.map((x) => x.key) : [sc.key]));
         emit({ type: 'permission', sessionId: sid(s), timestamp: now(), permission: { ...base, state: 'approved', via: 'session', allowedBy: { kind: 'session-grant', key: hitKey, label: s.grants.get(hitKey) ?? '' } } });
-        simLog(s, 'auto-session-grant', summary);
+        simLog(s, 'auto-session-grant', simPermAction(kind, summary));
         return true;
       }
       // spec 003 FR-124, FR-133: with the reviewer on, the next fixed verdict; `approve` approves once (no card), the others give the card its closed word
@@ -2181,7 +2195,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
           s.asN = (s.asN ?? 0) + 1;
           if (v === 'approve') {
             emit({ type: 'permission', sessionId: sid(s), timestamp: now(), permission: { requestId: callId, kind, summary, state: 'approved', via: 'app-review', allowedBy: { kind: 'app', source: 'classifier' } } });
-            simLog(s, 'auto-app-review', summary);
+            simLog(s, 'auto-app-review', simPermAction(kind, summary));
             s.editCall = callId;
             return true;
           }
@@ -4319,7 +4333,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
         // like the broker (review on #470): a write in several folders grants each folder, one chip each
         if (keep) { for (const g of folders ?? [{ key: p.scopeKey, label: p.scopeLabel }]) s.grants.set(g.key, g.label); grantsEvent(s); }
         emit({ type: 'permission', sessionId: id, timestamp: now(), permission: { ...p, state: approve ? 'approved' : 'denied', via: 'user', remembered: keep || undefined } });
-        simLog(s, !approve ? 'denied' : keep ? 'allowed-session' : 'allowed-once', p.summary);
+        simLog(s, !approve ? 'denied' : keep ? 'allowed-session' : 'allowed-once', simPermAction(p.kind, p.summary));
         s.state = 'working';
         emit({ type: 'status', sessionId: id, timestamp: now(), status: 'working', intent: (approve ? 'Allowed: ' : 'Denied: ') + file });
         if (cont === 'edit') { editTool(s, file, approve); finishReply(s, approve, file); } else toolStep(s, true);

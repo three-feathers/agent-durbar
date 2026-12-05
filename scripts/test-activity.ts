@@ -234,12 +234,14 @@ try {
       } else console.log('activity: no dist build here, the built-tree mask not checked');
     }
     // main's wiring: the permission handler logs `permissionActivity` (spec 120 FR-443: kind, tool name, length); the other rows' words still go through maskActivityAction until stage 3
-    // review of #2332 (R1): a Windows checkout has CRLF; the source is read as LF, and the asserts run on both line ends
+    // review of #2332 (R1, then Ruben 3): a Windows checkout has CRLF. Each variant is matched as it is (no normalising back), so the
+    // patterns themselves must accept both line ends; the CRLF variant is checked to really hold CRLF
     const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
     for (const eol of ['\n', '\r\n']) {
-      const main = mainSrc.replace(/\r?\n/g, eol).replace(/\r\n/g, '\n');
-      assert.match(main, /const logActivity = [^\n]*\n(?:[^\n]*\n){0,3}?[^\n]*action: isPermissionDecision\(decision\) \? action : maskActivityAction\(action\)/, '#1295: logActivity masks the words of a row that is not a permission answer');
-      assert.match(main, /const row = permissionActivity\(e\.permission\);\n\s*if \(a && row\) logActivity\(a, row\.decision, row\.action\)/, 'spec 120 FR-443: the permission handler logs the structured row');
+      const main = mainSrc.replace(/\r?\n/g, eol);
+      assert.strictEqual(main.includes('\r\n'), eol === '\r\n', `the ${eol === '\n' ? 'LF' : 'CRLF'} variant has that line end`);
+      assert.match(main, /const logActivity = [^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}?[^\r\n]*action: isPermissionDecision\(decision\) \? action : maskActivityAction\(action\)/, `#1295: logActivity masks the words of a row that is not a permission answer (${eol === '\n' ? 'LF' : 'CRLF'})`);
+      assert.match(main, /const row = permissionActivity\(e\.permission\);\r?\n\s*if \(a && row\) logActivity\(a, row\.decision, row\.action\)/, `spec 120 FR-443: the permission handler logs the structured row (${eol === '\n' ? 'LF' : 'CRLF'})`);
       assert.ok(!/e\.permission\.summary/.test(main.slice(main.indexOf('const logActivity'), main.indexOf('const logActivity') + 2000)), 'spec 120 FR-443: no summary text reaches logActivity');
     }
   }

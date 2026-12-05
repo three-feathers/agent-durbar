@@ -12,7 +12,8 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ActivityStore } from '../src/main/activitystore';
-import { ACTIVITY_DECISIONS, permissionActivity } from '../src/shared/activity';
+import * as ts from 'typescript';
+import { ACTIVITY_DECISIONS, isPermissionDecision, permissionActivity, sanitizeActivityRow } from '../src/shared/activity';
 import type { ActivityDecision } from '../src/shared/activity';
 import { loopActivity } from '../src/main/loopwiring';
 import { Scheduler, loopSupport } from '../src/main/schedules';
@@ -238,6 +239,35 @@ async function main(): Promise<void> {
   }
 }
 
+/**
+ * Review of #2332 (Ruben, 1): the simulator's Activity follows main's row shape. `sim.ts` cannot import (a plain page script), so it
+ * keeps a copy, `simPermAction`; this runs that copy, from the source, against `permissionActivity` on the same requests (marker
+ * included), and reads the simulator's own Activity list back: no planted text, and every permission row is already in main's form.
+ */
+async function simulator(): Promise<void> {
+  const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'sim.ts'), 'utf8');
+  const js = ts.transpileModule(src, { compilerOptions: { target: ts.ScriptTarget.ES2020, module: ts.ModuleKind.None } }).outputText;
+  const win: Record<string, unknown> = { setTimeout: () => 0, clearTimeout: () => undefined, setInterval: () => 0, clearInterval: () => undefined, location: { search: '' } };
+  const simPermAction = new Function('window', `${js}\nreturn simPermAction;`)(win) as (kind: string, summary: string) => string;
+  const m = marker();
+  const cases: Array<[string, string]> = [
+    ['shell', `run echo ${m}`], ['url', `fetch https://example.com/${m}`], ['write', `write src/${m}.ts`], ['read', `read ${m}`],
+    ['mcp', 'mcp github › search'], ['mcp', `mcp github › search {"q":"${m}"}`], ['mcp', 'mcp create_issue'], ['custom-tool', 'custom-tool deploy_site'],
+    ['custom-tool', `custom-tool deploy ${m}`], ['memory', m], ['shell', 'x'], ['__proto__', 'y'],
+  ];
+  for (const [kind, summary] of cases) {
+    const want = permissionActivity({ state: 'approved', via: 'user', kind, summary })!.action;
+    assert.strictEqual(simPermAction(kind, summary), want, `the simulator's permission row equals main's (${kind}: ${summary.slice(0, 30)})`);
+  }
+  const api = (win.__durbarSim as { create(o: Record<string, unknown>): { activityList(o?: unknown): Promise<{ rows: Array<{ decision: string; action: string; t: string }> }> } }).create({ n: 1, freeze: true });
+  const { rows } = await api.activityList();
+  assert.ok(rows.length > 0, 'the simulator has canned rows');
+  for (const r of rows) {
+    if (!isPermissionDecision(r.decision)) continue;
+    assert.strictEqual(sanitizeActivityRow({ ...who, ...r })!.action, r.action, `the simulator's canned permission row is in main's form: ${r.action}`);
+  }
+}
+
 async function unreadable(): Promise<void> {
   // review of #2332 (R9): an old log that does not parse, or is over the 8 MB read limit, loads as empty and is written over at once (its text does not wait for the next row)
   for (const how of ['corrupt', 'oversize'] as const) {
@@ -254,6 +284,7 @@ async function unreadable(): Promise<void> {
 }
 
 main()
+  .then(simulator)
   .then(unreadable)
   .then(() => console.log('marker-activity: ok'))
   .catch((e) => {
