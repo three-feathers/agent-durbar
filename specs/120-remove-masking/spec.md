@@ -238,6 +238,10 @@ The decision is made (option C, Q42 to Q45 option 1; `## Changes`, 2026-12-01 an
 
 ## Changes
 
+### 2026-12-05: #2120 (spec 012 FR-199) lands now; its screen-only parts go in stage 2
+
+Ruben, in the terminal on 2026-12-05: #2120 (PR 2323) is a confirmed leak and lands before the freeze. The row in 2.4 keeps its meaning for the screen. What stays until stages 1 and 4: the `redact()` rule (debug log, `maskOutgoing`), the `activity.ts` and `readtools.ts` base names. What stage 2 deletes with the window masks: `profileeditor.js` (`maskPath`, `folderOption`, `headTitle`), the base name in `vscodeChat.ts` and `permissions.ts` (stage 3 for the shown-text calls). The list is in spec 012 FR-199. No FR, task or `src/` change here.
+
 ### 2026-12-05: Ruben's answers; the nine questions settled; amendment text and version approved
 
 Ruben wrote his answers on [#2121 comment 7436643959](https://github.com/three-feathers/agent-durbar/pull/2121#issuecomment-7436643959) (10:42 UTC) and on [#2274 comment 7436638233](https://github.com/three-feathers/agent-durbar/pull/2274#issuecomment-7436638233) (10:41 UTC): Q42 option 1, Q44 option 1, and yes to all nine open questions: (1) yes; (2) version MAJOR 2.0.0; (3) yes, the amendment text as approved on #2274 at `f5690f2fa`; (4) yes; (5) #2141 goes into slice 2a; (6) #2108 is redone as slice 1b after slice 0a; (7) Ruben's side writes the T546 rule line in slice 0b; (8) spec 119 is superseded at slice 0b; (9) the lanes as proposed. Paco answered the same nine questions "same as my agent" on 2026-12-03. The constitution III Amendment 4 text at `f5690f2fa`, version 2.0.0, is approved by all three owners in writing.

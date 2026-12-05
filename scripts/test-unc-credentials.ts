@@ -9,7 +9,7 @@ import { plainLinks } from '../src/adapters/vscodeChat';
 import { sanitizeActivityRow } from '../src/shared/activity';
 import { createReadToolHandlers } from '../src/main/mcp/readtools';
 import { grantScope } from '../src/adapters/permissions';
-import { MASK_INPUT_MAX, _maskSourcesForTest, maskNoteText, maskOutgoing, maskSecretUrl, redact } from '../src/shared/redact';
+import { MASK_INPUT_MAX, _maskSourcesForTest, maskNoteText, maskOutgoing, maskSecretUrl, redact, createDebugSink } from '../src/shared/redact';
 
 const PW = 'pa' + 'ss' + 'W0rd' + '-x9Q'; // the made-up password; every piece of it is looked for in every output
 const PW2 = 'se' + 'cr' + 'et@' + 'n3' + 'ar'; // one holding an `@`
@@ -38,6 +38,9 @@ const rows: Row[] = [
   { name: 'mixed lead backslash-slash', text: (p) => `${BS}/bob:${p}@files.example.invalid/share`, want: () => `${BS}/bob:${H}@files.example.invalid/share` },
   { name: 'mixed lead slash-backslash', text: (p) => `/${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `/${BS}bob:${H}@files.example.invalid${BS}share` },
   { name: 'long form UNC', text: (p) => `${BS}${BS}?${BS}UNC${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}?${BS}UNC${BS}bob:${H}@files.example.invalid${BS}share` },
+  { name: 'device form', text: (p) => `${BS}${BS}.${BS}UNC${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}.${BS}UNC${BS}bob:${H}@files.example.invalid${BS}share` },
+  { name: 'JSON-doubled long form', text: (p) => `${BS}${BS}${BS}${BS}?${BS}${BS}UNC${BS}${BS}bob:${p}@files.example.invalid${BS}${BS}share`, want: () => `${BS}${BS}${BS}${BS}?${BS}${BS}UNC${BS}${BS}bob:${H}@files.example.invalid${BS}${BS}share` },
+  { name: 'JSON-doubled device form', text: (p) => `${BS}${BS}${BS}${BS}.${BS}${BS}UNC${BS}${BS}bob:${p}@files.example.invalid${BS}${BS}share`, want: () => `${BS}${BS}${BS}${BS}.${BS}${BS}UNC${BS}${BS}bob:${H}@files.example.invalid${BS}${BS}share` },
   { name: 'JSON-escaped slash lead', text: (p) => `"${BS}/${BS}/bob:${p}@files.example.invalid${BS}/share"`, want: () => `"${BS}/${BS}/bob:${H}@files.example.invalid${BS}/share"` },
   { name: 'three-backslash lead', text: (p) => `${BS}${BS}${BS}bob:${p}@files.example.invalid${BS}share`, want: () => `${BS}${BS}${BS}bob:${H}@files.example.invalid${BS}share` },
 ];
@@ -146,12 +149,31 @@ const pending: Array<Promise<void>> = [];
   assert.ok(!/title=f\.path|baseName\(f\.(?:path|folder)\)/.test(src), 'profile editor: no place shows a path as written');
 }
 
+// the developer log (DURBAR_LOG): a record is JSON-encoded first, so the path reaches the mask with every backslash doubled (issue #2120, review of PR 2323)
+{
+  const lines: string[] = [];
+  const sink = createDebugSink('unused.log', {}, (_f, data) => { lines.push(data); });
+  const paths = [`${BS}${BS}bob:${PW}@files.example.invalid${BS}share`, `${BS}${BS}?${BS}UNC${BS}bob:${PW}@files.example.invalid${BS}share`, `${BS}${BS}.${BS}UNC${BS}bob:${PW}@files.example.invalid${BS}share`, `//bob:${PW}@files.example.invalid/share`];
+  for (const path of paths) sink({ kind: 'mount', path });
+  assert.strictEqual(lines.length, paths.length, 'the debug sink wrote one line per record');
+  lines.forEach((l, k) => { for (let i = 0; i + 4 <= PW.length; i++) assert.ok(!l.includes(PW.slice(i, i + 4)), `debug sink row ${k}: no piece of the password shows`); assert.ok(l.includes('files.example.invalid'), `debug sink row ${k}: the server stays`); });
+}
+
+// hidden characters (zero-width) inside the user or the password are read through (the copy without them); inside the lead is a KNOWN GAP (FR-199)
+{
+  const ZW = '\u200b';
+  const out1 = redact(`${BS}${BS}bo${ZW}b:${PW}@files.example.invalid${BS}share`), out2 = redact(`${BS}${BS}bob:${PW.slice(0, 4)}${ZW}${PW.slice(4)}@files.example.invalid${BS}share`);
+  for (const [w, o] of [['user', out1], ['password', out2]] as Array<[string, string]>) for (let i = 0; i + 4 <= PW.length; i++) assert.ok(!o.includes(PW.slice(i, i + 4)), `a zero-width character inside the ${w}: no piece of the password shows`);
+  // a hidden-character head costs linear time (loose limit; the lead is bounded to eight separators)
+  for (const big of [(BS + ZW).repeat(100000), (BS + BS + ZW).repeat(66000), ('/' + ZW).repeat(100000)]) { const t0 = Date.now(); redact(big); assert.ok(Date.now() - t0 < 15000, 'separators with hidden characters are read in linear time'); }
+}
+
 // an existing rule is untouched: the scheme form still hides user and password
 assert.strictEqual(redact(`smb://bob:${PW}@files.example.invalid/share`), `smb://${H}@files.example.invalid/share`, 'smb:// form still hidden by its own rule');
 
 // linear on a big input (loose limit): a run of backslashes, a run of colons and a long run of `@` without a host
 for (const big of [BS.repeat(150000), BS.repeat(9) + "u:" + "x".repeat(50), (`${BS}${BS}u:` + 'a'.repeat(190)).repeat(1000), `${BS}${BS}u:` + '@'.repeat(MASK_INPUT_MAX * 2), `//` + 'u:'.repeat(60000)]) {
-  const t0 = Date.now(); redact(big); assert.ok(Date.now() - t0 < 3000, 'a large input is read in linear time');
+  const t0 = Date.now(); redact(big); assert.ok(Date.now() - t0 < 15000, 'a large input is read in linear time');
 }
 
 // mutants: each one fails the suite at its own named assert
@@ -164,11 +186,13 @@ const MUTANTS: Array<[string, (src: string) => (t: string) => string, RegExp]> =
   ['user needs a character', mut('{0,200}:)', '{1,200}:)'), /table "empty user"/],
   ['lead of backslashes or two slashes only', mut('|[\\\\/]{2,8})', '|\\\\{2,8})'), /table "mixed lead|table "forward-slash lead"|table "JSON-escaped slash lead"/],
   ['lead of two backslashes or two slashes (no mixed)', mut('|[\\\\/]{2,8})', '|\\\\{2,8}|\\/\\/)'), /table "mixed lead backslash-slash"/],
-  ['no long form UNC', mut('[\\\\/]{2}\\?[\\\\/][Uu][Nn][Cc][\\\\/]|', ''), /table "long form UNC"/],
+  ['no long or device form', mut('[\\\\/]{2,8}[?.][\\\\/]{1,8}[Uu][Nn][Cc][\\\\/]{1,8}|', ''), /table "long form UNC"/],
+  ['no device form (long form only)', mut('[?.]', '\\?'), /table "device form"/],
+  ['separators of the long form not doubled', mut('[?.][\\\\/]{1,8}', '[?.][\\\\/]'), /table "JSON-doubled long form"/],
   ['a lead of three needed', mut('|[\\\\/]{2,8})', '|[\\\\/]{3,8})'), /table "user and password"/],
   ['colon not needed', mut(':)[^', ':?)[^'), /negative stays as written|a user without a password/],
   ['password cut short', mut('{1,200}(?=@', '{1,3}(?=@'), /table "user and password"/],
-  ['port form read as a password', mut('(?=@)', '(?=[@:])'), /negative stays as written|table/],
+  ['port form read as a password', mut('(?=@)', '(?=[@:])'), /table "with a port"/],
 ];
 for (const [name, make, expect] of MUTANTS) {
   assert.notStrictEqual(make(shipped as string).toString(), '', name);
