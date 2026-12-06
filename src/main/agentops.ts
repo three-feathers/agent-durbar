@@ -248,7 +248,7 @@ export function restorable(folders: SavedFolder[], has: (id: string) => boolean,
     const adapterId = adapterOf(f);
     if (!has(adapterId)) {
       // Saved by a build that knows more adapters: stays in the file, is not shown, and is never started as another adapter. No path in the log.
-      if (!warned.has(adapterId)) warn(`Skipping saved folders of unknown adapter ${JSON.stringify(adapterId.slice(0, 40))}`);
+      if (!warned.has(adapterId)) warn(`Skipping saved folders of unknown adapter ${/^[a-z][a-z0-9-]{0,39}$/.test(adapterId) ? adapterId : '(not an adapter id)'}`); // spec 120 FR-444: an id, or fixed words
       warned.add(adapterId);
       continue;
     }

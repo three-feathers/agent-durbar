@@ -1,4 +1,5 @@
 import { copilotHooksJson } from '../shared/foldersetup';
+import { errorFacts } from '../shared/errorfacts';
 import { makeSocketSafePrivateDir } from './privatedirs';
 import { readCopilotOrgPolicy, resolveCopilotManaged } from './copilotOrgPolicy';
 import type { CopilotManagedClient } from './copilotOrgPolicy';
@@ -469,7 +470,7 @@ export class CopilotAdapter implements AgentAdapter {
   private sessions = new Map<string, Live>();
   /** Spec 011 FR-071: ids of Durbar-raised limit requests. */
   private capSeq = 0;
-  /** Optional debug sink (DURBAR_LOG): what was actually handed to the SDK. */
+  /** Optional debug sink (DURBAR_LOG): fixed words, ids, lengths and codes of what was handed to the SDK, never its text (spec 120 FR-445). */
   debug?: (message: string) => void;
   /** Spec 065 FR-001: assigned by the main process (router.setWriteGuard). */
   writeGuard?: WriteGuard;
@@ -538,7 +539,7 @@ export class CopilotAdapter implements AgentAdapter {
       // passed explicitly so an env such as COPILOT_SDK_DEFAULT_CONNECTION=inprocess cannot pick the in-process transport, which takes no env
       // (review of #1126). No token is passed or stored here; the runtime uses the Copilot login on this machine.
       const runtimePath = unpackedRuntimePath();
-      this.debug?.(`runtime: ${runtimePath ?? 'sdk default'}`);
+      this.debug?.(`runtime: ${runtimePath ? 'unpacked' : 'sdk default'}`); // spec 120 FR-445: no path
       const env = copilotRuntimeEnv(process.env, tmp.dir, process.platform);
       const c = await this.newClient(runtimePath ? { connection: RuntimeConnection.forStdio({ path: runtimePath }), workingDirectory: os.homedir(), env } : { connection: RuntimeConnection.forStdio(), env });
       this.runtimeTmps.set(c, tmp.cleanup);
@@ -612,7 +613,7 @@ export class CopilotAdapter implements AgentAdapter {
         const errors = await old.stop();
         if (errors?.length) this.debug?.(`refreshAuth: ${errors.length} cleanup error(s) on the old client`);
       } catch (e) {
-        this.debug?.(`refreshAuth: old client stop failed: ${e instanceof Error ? e.message : String(e)}`);
+        this.debug?.(`refreshAuth: old client stop failed: ${errorFacts(e)}`); // spec 120 FR-445: class and code only
       }
     }
     this.releaseRuntimeTmp(old); // spec 087 FR-023: only the stopped runtime's own folder
@@ -658,7 +659,7 @@ export class CopilotAdapter implements AgentAdapter {
     this.sessions.delete(sid);
     this.endKeptFloor(sid, live);
     this.mappers.delete(sid);
-    this.debug?.(`refreshAuth: ${sid.slice(0, 8)} not resumed: ${e instanceof Error ? e.message : String(e)}`);
+    this.debug?.(`refreshAuth: ${sid.slice(0, 8)} not resumed: ${errorFacts(e)}`);
     this.emit(sid, { type: 'status', status: 'stopped', intent: 'Could not reconnect after the sign-in. Send a message to resume.' });
   }
 
@@ -1068,7 +1069,8 @@ export class CopilotAdapter implements AgentAdapter {
       // `oneShotConfig` or `renameResumeConfig` (no MCP there).
       mcpOAuthTokenStorage: 'persistent' as const,
     };
-    this.debug?.(`mcp: servers=[${Object.keys(options.mcpServers ?? {}).join(',')}] disabled=[${(options.disabledMcpServers ?? []).join(',')}]`);
+    const mcpN = Object.keys(options.mcpServers ?? {}).length;
+    this.debug?.(`mcp: ${mcpN} server${mcpN === 1 ? '' : 's'}, ${(options.disabledMcpServers ?? []).length} off`); // spec 120 FR-445: counts
     let session: CopilotSession;
     // The saved model, effort and tier go on create AND resume, so a model the user switched to survives an ended session or a restart.
     // `modelConfig` adds the `auto` routing preference only to a NEW session (on resume it would override the session's own).
@@ -1140,7 +1142,7 @@ export class CopilotAdapter implements AgentAdapter {
         .catch(() => undefined);
     if (resumedExisting) this.askTitle(sid);
     // Without a registered consumer the runtime does not ask the user when the cap is reached (SDK docs of `registerInterest`).
-    void session.rpc.eventLog.registerInterest({ eventType: 'session_limits_exhausted.requested' }).catch((err: unknown) => this.debug?.(`limit interest not registered: ${err instanceof Error ? err.message : String(err)}`));
+    void session.rpc.eventLog.registerInterest({ eventType: 'session_limits_exhausted.requested' }).catch((err: unknown) => this.debug?.(`limit interest not registered: ${errorFacts(err)}`));
     if (!options.quiet) this.emit(sid, { type: 'status', status: 'idle', intent: `Ready in ${cwd}` });
     // spec 087 FR-004: the floor before the first send of a created or resumed session (a refused update holds the first send back)
     const live87 = this.sessions.get(sid);
@@ -1273,11 +1275,7 @@ export class CopilotAdapter implements AgentAdapter {
       }
       return { type: 'file' as const, path: a.path, displayName: name };
     });
-    this.debug?.(
-      `send ${sid.slice(0, 8)} prompt=${JSON.stringify(message.text)} attachments=${JSON.stringify(
-        attachments.map((a) => (a.type === 'blob' ? { type: a.type, mimeType: a.mimeType, displayName: a.displayName, base64Chars: a.data.length } : a)),
-      )}`,
-    );
+    this.debug?.(`send ${sid.slice(0, 8)}: ${message.text.length} chars, attachments ${attachments.map((a) => (a.type === 'blob' ? `${a.mimeType} ${a.data.length}` : a.type)).join(', ') || 'none'}`); // spec 120 FR-445: lengths, no text or file name
     const atts = attachments.length ? attachments : undefined;
     if (!startsRun || !goal?.ok) {
       // spec 099 FR-058: during a run a plain message, never a new goal
@@ -2770,7 +2768,7 @@ export class CopilotAdapter implements AgentAdapter {
       const r = copilotQuotaReset(await rpc.account.getQuota({}));
       if (r && this.sessions.has(sid)) this.emit(sid, { ...body, resetsAt: r.resetsAt, ...(r.estimated ? { estimated: true } : {}), update: true }); // update: ignored when the break already ended (Retry now, a message)
     } catch (e) {
-      this.debug?.(`quota reset not read: ${e instanceof Error ? e.message : String(e)}`);
+      this.debug?.(`quota reset not read: ${errorFacts(e)}`);
     }
   }
 
