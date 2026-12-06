@@ -61,13 +61,15 @@ module.exports = async (ctx) => {
     // 2b. FR-441's visible marks (review of #2351, Ruben's side F1): a working intent with a direction override, a zero-width joiner and a bell shows each as its
     //     mark in the desk's text line, title and accessible name, never the raw character; a picture of it at each size
     {
-      const HIDE = 'Fix ' + 'report\u202etxt.exe' + ' a\u200db\u2060c\x07d';
+      const PERSIAN = '\u0645\u06cc\u200c\u062e\u0648\u0627\u0647\u0645';
+      const HIDE = PERSIAN + ' pay\u200dpal ' + 'report\u202etxt.exe' + ' a\u200db\u2060c\x07d'; /* the two joiner cases first, so the desk's text line shows them in the picture */
       await emit({ type: 'status', sessionId: m3, timestamp: Date.now(), status: 'working', intent: HIDE });
       const seenMarks = await until(`(()=>{const d=document.querySelector(${jsLiteral('#stage .desk[data-id="' + m3 + '"]')});return !!d&&(d.title+' '+(d.getAttribute('aria-label')||'')).includes('\u27e6U+202E\u27e7')})()`, 8000);
       const dm = await js(`(()=>{const d=document.querySelector(${jsLiteral('#stage .desk[data-id="' + m3 + '"]')});return {t:d.title,a:d.getAttribute('aria-label')||'',x:d.innerText}})()`);
-      const rawIn = (t) => /[\u202e\u200d\u2060\x07]/.test(t);
+      const rawIn = (t) => /[\u202e\u2060\x07]|[a-z]\u200d[a-z]/.test(t);
       assert.ok(seenMarks && ['\u27e6U+202E\u27e7', '\u27e6U+200D\u27e7', '\u27e6U+2060\u27e7', '\u27e6U+0007\u27e7'].every((m) => dm.t.includes(m) && dm.a.includes(m)), `${tag}: MARKS the desk's title and accessible name show each hidden character as its mark: ${JSON.stringify(dm).slice(0, 300)}`);
       assert.ok(!rawIn(dm.t) && !rawIn(dm.a) && !rawIn(dm.x), `${tag}: MARKS no raw hidden character in the desk's title, accessible name or text`);
+      assert.ok(dm.t.includes(PERSIAN) && dm.t.includes('pay\u27e6U+200D\u27e7pal'), `${tag}: JOINERS a Persian word keeps its non-joiner, a joiner in a Latin word is marked: ${dm.t.slice(0, 300)}`);
       await H.shot(path.join(OUT, `120-desk-marks-${w}x${h}.png`), { tag: 'desk-marks' });
     }
     // 3. a working intent: the stored task holds the values (plain)
