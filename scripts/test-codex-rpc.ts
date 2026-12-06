@@ -258,7 +258,7 @@ async function main(): Promise<void> {
     fc.emit('error', new Error('kill failed'));
     assert.strictEqual(rpc.exited, false, 'error with a pid must not end the client');
     assert.strictEqual(exits.length, 0);
-    assert.ok(dbg.includes('child error: kill failed'));
+    assert.ok(dbg.includes('child error: Error') && !dbg.some((l) => l.includes('kill failed')), 'a child error is logged by class only (spec 120 FR-445)');
     fc.out('{"id":1,"result":1}\n');
     assert.strictEqual(await p, 1);
     rpc.close();

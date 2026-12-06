@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.39": {
+      "breaking": false,
+      "notes": "Daily release: the activity log and saved loops no longer keep agent commands or addresses, a password in a Windows network path is hidden, the chat's Markdown sanitiser is updated to a fixed version, and a build tooling dependency is updated. Nothing to do before or after you update; older activity rows lose their stored request text the first time the log is read.",
+      "action": ""
+    },
     "0.1.38": {
       "breaking": false,
       "notes": "Daily release: a whiter, tighter Open office look by default with a Settings switch back to the earlier look, a restored session shows its title before it runs, groundwork for sending rules to agents (rules are still not sent), and a build tooling dependency is updated. Nothing to do before or after you update; Durbar keeps its data where it did.",

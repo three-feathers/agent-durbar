@@ -9,6 +9,7 @@
  */
 import * as fs from 'fs';
 import { atomicWriteSync, unlinkFile } from './atomicwrite';
+import { logFailed } from './ipcerror';
 import { MAX_PROMPT } from './schedules';
 
 /** One prompt held behind a door before the update. */
@@ -184,6 +185,11 @@ function removeFile(file: string): void {
 export function saveHeld(file: string, doc: HeldDoc): void {
   if (!Object.keys(doc.held).some((k) => doc.held[k].length)) return removeFile(file);
   atomicWriteSync(file, heldText(doc));
+}
+
+/** main's `persist`: a save that fails is logged by class and code only (spec 120 FR-444); the queue stays in memory. `save` is injected for the tests. */
+export function persistHeld(file: string, doc: HeldDoc, save: (file: string, doc: HeldDoc) => void = saveHeld): void {
+  try { save(file, doc); } catch (err) { logFailed('[held] could not save', err); }
 }
 
 /** One run as the window sees it. */

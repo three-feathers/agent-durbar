@@ -46,8 +46,9 @@ import { register as registerMemoryIpc } from './ipc/memory';
 import { defaultProfileEnv } from './profilefiles';
 import { memorySource, StartRoots } from './memorynote';
 import { FirstMessage } from './firstmessage';
-import { rulesSources } from './rulessource';
-import { gateFirstParts, noFirstSent } from './firstmessage';
+import { folderFirstSent, rulesSources, sessionTarget } from './rulessource';
+import { gateFirstParts, setDigestKeySource } from './firstmessage';
+import { loadDigestKey } from './digestkey';
 import type { FirstSentLookup } from './firstmessage';
 import { NoteSentStore, fingerprint } from './notesent';
 import { MemoryOps, OfficeMap, nodeMemoryCtx, collectOfficeFolders, cappedWorkspaceReader } from './memoryops';
@@ -65,7 +66,7 @@ import { NotesFile } from './notesfile';
 import { register as registerQuestionsIpc } from './ipc/questions';
 import { register as registerRemoteIpc } from './ipc/remote';
 import { register as registerHeldMigIpc } from './ipc/heldmig';
-import { HeldBeforeUpdate, discardAside, loadHeld, saveHeld } from './doormigrate';
+import { HeldBeforeUpdate, discardAside, loadHeld, persistHeld } from './doormigrate';
 import { register as registerSchedulesIpc } from './ipc/schedules';
 import { register as registerSettingsIpc } from './ipc/settings';
 import { register as registerThemesIpc } from './ipc/themes';
@@ -132,7 +133,7 @@ import { loopActivity, loopPrompt, loopPush, loopStillWanted, loopWaitOf, routeL
 import { UsageTotalsStore } from './usagetotalsstore';
 import { ActivityStore } from './activitystore';
 import { maskActivityAction } from './activitymask';
-import { decisionOf } from '../shared/activity';
+import { isPermissionDecision, permissionActivity } from '../shared/activity';
 import type { ActivityDecision } from '../shared/activity';
 import { folderKeyOf, folderNameOf } from '../shared/usagedoc';
 import { agentLabel } from '../shared/toolusage';
@@ -158,7 +159,8 @@ import { parseCapIn, parseThemeId, startCap } from '../shared/credits';
 import { broadFolderKind } from '../shared/broadfolder';
 import { REPO_URL, aboutPanelOptions } from '../shared/about';
 import { modelControlFor } from '../shared/modelswitch';
-import { createDebugSink, redact } from '../shared/redact';
+import { redact } from '../shared/redact';
+import { createDurbarLog } from './debuglog';
 import { eventGate } from '../adapters/eventguard';
 import { profileDir } from './profiledir';
 import { simClockSetup } from './simclock';
@@ -166,6 +168,11 @@ import { debugSwitchesToRemove } from './debugguard';
 import { aumidToSet } from './aumid';
 import { ShownError } from '../shared/shownerror';
 import { failText } from './ipcerror';
+import { installUncaughtHandlers } from './uncaught';
+
+// Spec 120 T570 (FR-444): an uncaught exception or unhandled rejection in main is logged as facts (place, class name, code), not with
+// Electron's print of its message and stack; the uncaught exception still gets Electron's error box (fixed words), and the app runs on.
+installUncaughtHandlers({ on: (ev, fn) => process.on(ev, fn), showErrorBox: (title, content) => dialog.showErrorBox(title, content) });
 
 // Spec 008 FR-038: no DevTools endpoint in a packaged build. No fuse covers these switches; removing them before ready is shown to work on the packed Linux app (npm run check:fuses-launch).
 for (const sw of debugSwitchesToRemove(app.isPackaged)) app.commandLine.removeSwitch(sw);
@@ -359,9 +366,12 @@ router.onEvent((e) => {
   if (st) a.sandbox = st;
   else delete a.sandbox;
 });
-/** Spec 114 T014 replaces this with the store of `firstSent`; no record means a rules frame in a replayed message is the text it is. */
-const firstSentLookup: FirstSentLookup = noFirstSent;
-const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` says this session sent them; T014 wires the store, until then nothing matches and they stay visible // FR-067: resume replies skip outward()
+let digestKeyValue: Buffer | undefined;
+setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(path.join(app.getPath('userData'), 'durbar-digest.key')))); // spec 114 FR-025: the per-install key of the firstSent digests, read at the first use, never logged or sent
+/** spec 114 T014 (FR-025): the `firstSent` record on the folder entry, kept by the session's own id (`resumeIdFor`); the rules sources and the history gate's lookup (`firstSentLookup`) read the same record. */
+const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }) });
+const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;
+const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
 /** Open MCP elicitations (spec 012 FR-151): main checks each answer against the fields it was asked with. */
 const elicitTracker = createElicitTracker();
 router.onEvent((e) => elicitTracker.onEvent(e));
@@ -405,17 +415,17 @@ router.onEvent((e) => {
   if (a) usageTotalsStore?.record(folderKeyOf(a), folderNameOf(a), e);
 });
 /** One activity row for agent `a` (spec 052 FR-071): names, the folder's base name, the adapter's display name and a short summary. */
-const logActivity = (a: AgentInfo, decision: ActivityDecision, action: string, mode: string = a.permMode, kind?: string): void => {
-  // the action is masked as the chat masks a permission request (spec 012 FR-175, issue #1295): the command mask, tool names, escape-split tokens
-  activityStore?.record({ agent: a.alias || a.label || a.name, folder: folderNameOf(a), path: a.workspaceFile || a.cwd, app: registry.get(a.adapterId)?.displayName ?? a.adapterId, mode, action: maskActivityAction(action, kind), decision });
+const logActivity = (a: AgentInfo, decision: ActivityDecision, action: string): void => {
+  // spec 120 FR-443: a permission row's action is built from fields (`permissionActivity`), so it is not masked; the other rows' words still go through the row mask (spec 012 FR-175) until stage 3
+  activityStore?.record({ agent: a.alias || a.label || a.name, folder: folderNameOf(a), path: a.workspaceFile || a.cwd, app: registry.get(a.adapterId)?.displayName ?? a.adapterId, mode: a.permMode, action: isPermissionDecision(decision) ? action : maskActivityAction(action), decision });
 };
 // The answer to a permission request, or an automatic approval (Allow all, a session permission), arrives as a `permission` event;
 // it is logged here, in main, so the window cannot add or change rows. Pending requests, plain reads and stopped sessions are not logged.
 router.onEvent((e) => {
   if (e.type !== 'permission') return;
   const a = agents.get(e.sessionId);
-  const decision = decisionOf(e.permission);
-  if (a && decision) logActivity(a, decision, e.permission.summary, undefined, e.permission.kind);
+  const row = permissionActivity(e.permission);
+  if (a && row) logActivity(a, row.decision, row.action); // spec 120 FR-443: the kind, a tool name and the length; the chat card still shows the request
 });
 // The runtime confirms the cap now in force (also after a change made by another client): keep AgentInfo and the folder's saved cap in step.
 router.onEvent((e) => {
@@ -444,12 +454,12 @@ router.onEvent((e) => {
 /** Spec 007 FR-019: a tier switch the runtime could not apply: the tier still in effect is shown and saved again, so a resume does not ask for the failed one. */
 router.onEvent((e) => onAutoTierFailed(e, agents, folderStore, wsKey));
 
-// Dev/test: DURBAR_LOG=/path/events.jsonl records every normalized event and what is sent to the SDK.
+// Dev/test: DURBAR_LOG=/path/events.jsonl records each normalized event's kinds, ids, phases, numbers and text lengths, and the adapters' debug lines (spec 120 FR-445: never agent text).
 if (dev.DURBAR_LOG) {
   const logFile = dev.DURBAR_LOG;
-  const write = createDebugSink(logFile, process.env, fs.appendFileSync); // redacts once, at the sink (spec 012 FR-006)
-  router.onEvent((e) => write({ t: Date.now(), event: outward(e) })); // FR-022: the sink's redact() does not know a folder extra's secret values
-  router.setDebug((m) => write({ t: Date.now(), debug: m }));
+  const log = createDurbarLog(logFile, process.env, fs.appendFileSync);
+  router.onEvent((e) => log.event(outward(e))); // FR-022: the sink's redact() does not know a folder extra's secret values
+  router.setDebug((m) => log.debug(m));
 }
 
 const infoFor = (workspace: string, permMode: PermMode, id: string, model: string, effort: string | undefined, extra: Partial<AgentInfo> = {}, ad: AgentAdapter = router.instance(registry.defaultId)): AgentInfo => {
@@ -1046,13 +1056,14 @@ const getMemoryOps = (): MemoryOps | undefined => (SIMULATOR || !settingsStore ?
   })));
 // spec 116 T009 (FR-022), spec 114 T011: what goes in front of a session's first typed message is one chain of sources (`src/main/firstmessage.ts`): the
 // rules parts and the memory note; the memory note's sent-state is in userData (`memory-note-sent.json`). The chain does not depend on the memory being on.
-/** spec 114 T011: the rules sources are built and tested but NOT in the chain until T012 (send path, `rulesChanged`, size limit) and T014 (`firstSent`) land: nothing of the rules is previewed or sent */
+/** spec 114: the rules sources are built, wired to `firstSent` (T014) and tested, but NOT in the chain until T015 (composer line) flips this: nothing of the rules is previewed or sent */
 const SEND_RULES = false;
 let firstMessage: FirstMessage | undefined;
 let noteSent: NoteSentStore | undefined;
 const getFirstMessage = (): FirstMessage | undefined => (SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([
   ...(SEND_RULES && rulesStore ? rulesSources({
     state: () => (rulesStore as RulesStore).state(),
+    sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,
     floorOf: (id) => { const a = agents.get(id); const f = a ? folderStore?.floorOfFolder(wsKey(a)) : undefined; const n = f ? folderStore?.floors().floors.find((x) => x.id === f)?.name : undefined; return f && n !== undefined ? { id: f, name: n } : undefined; },
   }) : []),
   memorySource({
@@ -1354,7 +1365,7 @@ app.whenReady().then(() => {
       sessionOf: (key) => [...agents.keys()].find((id) => resumeIdFor(id) === key),
       scheduleExists: (id) => !!id && !!scheduler?.doc.schedules.some((x) => x.id === id),
       release: (run) => (scheduler ? scheduler.releaseDoorRun(run.scheduleId, run.prompt) : Promise.resolve('failed' as const)),
-      persist: (doc) => { try { saveHeld(dfile, doc); } catch (err) { console.warn('[held] could not save', redact(err instanceof Error ? err.message : err)); } }, // FR-066: read, not shown
+      persist: (doc) => persistHeld(dfile, doc),
       discardBad: () => discardAside(dfile),
       changed: () => toRenderer('heldmig:changed', heldBefore?.list()),
       stopped: (agentId, why) => toRenderer('heldmig:stopped', { id: agentId, why }),

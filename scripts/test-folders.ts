@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { MAX_FOLDER_LABEL } from '../src/shared/names';
-import { FolderStore, hasLegacyClosed, adapterOf, parseAdapterId, parseDefaultAgent, parseLabel, labelError, renameFolderOp, MAX_LABEL, parseLastSession, parseOpenSessions, parsePrevMarks, MAX_PREV_MARKS, parseSavedFloors, parseSavedFolders, restoreMode, sessionsToRestore, MAX_OPEN_SESSIONS, MAX_SESSION_NAMES, parseSessionNames, parseSessionModes, modeForSession, MAX_SESSION_MODES } from '../src/main/folders';
+import { FolderStore, hasLegacyClosed, adapterOf, parseAdapterId, parseDefaultAgent, parseLabel, labelError, renameFolderOp, MAX_LABEL, parseLastSession, parseOpenSessions, parsePrevMarks, MAX_PREV_MARKS, parseSavedFloors, parseSavedFolders, restoreMode, sessionsToRestore, MAX_OPEN_SESSIONS, MAX_SESSION_NAMES, parseSessionNames, parseSessionModes, modeForSession, MAX_SESSION_MODES, parseFirstSent, MAX_FIRST_SENT, FOLDER_KEY_EXPORTED } from '../src/main/folders';
 import { GROUND, GROUND_NAME } from '../src/shared/floors';
 
 const abs = (p: string): string => path.resolve('/', p);
@@ -824,5 +824,67 @@ function await_sync(): void {
   assert.throws(() => check(mut(pre, "sub('agents:title', cb)", "sub('agents:renamed', cb)"), app), assert.AssertionError, 'mutant survives: preload channel');
   assert.throws(() => check(pre, mut(app, 'if(a)applyTitle(a,e.title);', 'if(a)onLiveEvent({type:\'title\',sessionId:a.id,title:e.title});')), assert.AssertionError, 'mutant survives: replayed as an event');
   assert.throws(() => check(pre, mut(app, 'if(bridge.onAgentTitle)bridge.onAgentTitle(', 'if(bridge.onAgentTitleX)bridge.onAgentTitleX(')), assert.AssertionError, 'mutant survives: not listened');
+}
+// spec 114 T014 (FR-025): `firstSent` on the folder entry: the rules part kinds with 16-hex digests, or skipped, per session id
+{
+  const hex = (n: number): string => n.toString(16).padStart(16, '0');
+  assert.strictEqual(MAX_FIRST_SENT, 50);
+  assert.strictEqual(parseFirstSent('x'), undefined);
+  assert.strictEqual(parseFirstSent([]), undefined);
+  assert.deepStrictEqual(parseFirstSent([
+    { id: 'a', parts: [{ kind: 'general', digest: hex(1) }, { kind: 'memory', digest: hex(2) }, { kind: 'floor', digest: 'NOTHEX0123456789' }, { kind: 'floor', digest: hex(3) }, 7, { kind: 'general', digest: hex(4) }] },
+    { id: '../x', parts: [{ kind: 'general', digest: hex(1) }] },
+    { id: 'b', parts: [] },
+    { id: 'c', parts: [{ kind: 'role', digest: hex(1) }] },
+    { id: 'd', skipped: true },
+    { id: 'e', parts: [{ kind: 'general', digest: hex(5).toUpperCase().replace('0000', '000G') }] },
+    { id: 'f', parts: [{ kind: 'floor', digest: hex(6) + '0' }] },
+    { id: 'g', parts: [{ kind: 'general', digest: 'ABCDEF0123456789' }] },
+    null, 'x',
+  ]), [{ id: 'a', parts: [{ kind: 'floor', digest: hex(3) }, { kind: 'general', digest: hex(4) }] }, { id: 'd', parts: [], skipped: true }], 'bad ids, unknown kinds, non-hex or wrong-length digests, empty entries dropped; one part per kind, the later wins');
+  assert.strictEqual(parseFirstSent(Array.from({ length: 60 }, (_, i) => ({ id: 's' + i, parts: [{ kind: 'general', digest: hex(i) }] })))?.length, 50, 'the newest 50 kept');
+  const old = parseSavedFolders(JSON.stringify({ folders: [{ workspace: abs('o'), permMode: 'allow' }] }));
+  assert.ok(!('firstSent' in old[0]), 'an older file reads back unchanged');
+  assert.ok(parseSavedFolders(JSON.stringify({ folders: [{ workspace: abs('o'), permMode: 'allow', firstSent: [{ id: 'a', parts: [{ kind: 'general', digest: hex(9) }] }] }] }))[0].firstSent, 'the parser of the folder file keeps it');
+  const d9 = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-folders9-'));
+  try {
+    const f9 = path.join(d9, 'f.json');
+    const st = new FolderStore(f9);
+    st.upsert({ workspace: abs('m'), permMode: 'read-only' });
+    assert.strictEqual(st.recordFirstSent(abs('nope'), 'A', 'general', hex(1)), false, 'only saved folders');
+    assert.strictEqual(st.recordFirstSent(abs('m'), 'bad id', 'general', hex(1)), false, 'a bad id is refused');
+    assert.strictEqual(st.recordFirstSent(abs('m'), 'A', 'memory' as never, hex(1)), false, 'an unknown kind is refused');
+    assert.strictEqual(st.recordFirstSent(abs('m'), 'A', 'general', 'a rules text, not a digest'), false, 'a text is refused: only a 16-hex digest is kept');
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'general', hex(1)));
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(2)));
+    const mtime = fs.statSync(f9).mtimeMs;
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(2)));
+    assert.strictEqual(fs.statSync(f9).mtimeMs, mtime, 'unchanged: no write');
+    // the same kind with a new digest replaces the digest and writes (FR-026 relies on it); an identical record writes nothing
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(7)));
+    assert.deepStrictEqual(st.firstSentOf(abs('m'), 'A')?.parts, [{ kind: 'general', digest: hex(1) }, { kind: 'floor', digest: hex(7) }], 'a new digest for the same kind replaces it');
+    assert.ok(new FolderStore(f9).load()[0].firstSent?.[0].parts.some((x) => x.digest === hex(7)) && !fs.readFileSync(f9, 'utf8').includes(hex(2)), 'and it is written');
+    const mt2 = fs.statSync(f9).mtimeMs;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(7)));
+    assert.strictEqual(fs.statSync(f9).mtimeMs, mt2, 'an identical record does not write');
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(2)));
+    assert.ok(st.skipFirstSent(abs('m'), 'B'));
+    const back = new FolderStore(f9).load()[0];
+    assert.deepStrictEqual(back.firstSent, [{ id: 'A', parts: [{ kind: 'general', digest: hex(1) }, { kind: 'floor', digest: hex(2) }] }, { id: 'B', parts: [], skipped: true }], 'round trip after a restart');
+    assert.deepStrictEqual(new FolderStore(f9).firstSentOf(abs('m'), 'A') ?? null, null, 'an unloaded store knows nothing');
+    const st2 = new FolderStore(f9); st2.load();
+    assert.strictEqual(st2.firstSentOf(abs('m'), 'A')?.parts.length, 2);
+    assert.strictEqual(st2.firstSentOf(abs('m'), 'Z'), undefined);
+    for (let i = 0; i < 55; i++) st2.recordFirstSent(abs('m'), 'x' + i, 'general', hex(i));
+    assert.strictEqual(st2.get(abs('m'))?.firstSent?.length, 50, 'the live store itself holds at most 50 (not only the parser on re-read)');
+    assert.ok(!st2.get(abs('m'))?.firstSent?.some((x) => x.id === 'A' || x.id === 'x0'), 'the oldest are gone from the live store');
+    const capped = new FolderStore(f9).load()[0];
+    assert.strictEqual(capped.firstSent?.length, 50, 'capped at 50');
+    assert.ok(!fs.readFileSync(f9, 'utf8').includes('"A"') && fs.readFileSync(f9, 'utf8').includes('"x54"'), 'the oldest dropped, the newest kept');
+  } finally {
+    fs.rmSync(d9, { recursive: true, force: true });
+  }
+  assert.strictEqual(FOLDER_KEY_EXPORTED.firstSent, false, 'firstSent is not in the keys a setup export may carry (109 FR-019)');
 }
 console.log('folders tests passed');

@@ -171,9 +171,9 @@ let killed = 0;
 for (const m of mutants) {
   const src = m.file === 'rules' ? rulesJs : instrJs;
   assert.ok(src.includes(m.from), 'mutant anchor not found: ' + m.name);
-  const fi = path.join(dir, 'instructiontext.mutant.js'), fr = path.join(dir, 'rules.mutant.js');
+  const fi = path.join(dir, `instructiontext.mutant-${process.pid}.js`), fr = path.join(dir, `rules.mutant-${process.pid}.js`);
   fs.writeFileSync(fi, m.file === 'instr' ? instrJs.split(m.from).join(m.to) : instrJs);
-  fs.writeFileSync(fr, (m.file === 'rules' ? rulesJs.split(m.from).join(m.to) : rulesJs).split('require("./instructiontext")').join('require("./instructiontext.mutant")'));
+  fs.writeFileSync(fr, (m.file === 'rules' ? rulesJs.split(m.from).join(m.to) : rulesJs).split('require("./instructiontext")').join(`require("./instructiontext.mutant-${process.pid}")`));
   try {
     delete require.cache[fi]; delete require.cache[fr];
     const api = require(fr) as Api;

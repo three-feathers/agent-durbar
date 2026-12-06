@@ -84,7 +84,7 @@ const mutants: { name: string; from: string; to: string; breaks: string }[] = [
 let killed = 0;
 for (const m of mutants) {
   assert.ok(compiled.includes(m.from), 'mutant anchor not found: ' + m.name);
-  const file = path.join(dir, 'instructiontext.mutant.js');
+  const file = path.join(dir, `instructiontext.mutant-${process.pid}.js`);
   fs.writeFileSync(file, compiled.split(m.from).join(m.to));
   try {
     delete require.cache[file];

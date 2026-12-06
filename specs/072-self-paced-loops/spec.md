@@ -308,6 +308,15 @@ The agent gets two tools, `schedule_next(minutes, reason)` and `stop_loop(reason
 
 ## Changes
 
+### 2026-12-05: the agent's pace reason is not saved or logged (spec 120 FR-453)
+
+Spec 120 stage 1 slice A ([spec 120](../120-remove-masking/spec.md) FR-443, FR-453, `## Changes` 2026-12-05) changes what this spec keeps of the agent's reason:
+- FR-002: `lastAsk` is `{ minutes, source, asked? }`, plus `reason` only for Durbar's own words of a default wait (`the pass failed`, `the agent did not say`); the agent's reason is not saved in `schedules.json`.
+- `ended.text` is always Durbar's fixed words of its end reason (`LOOP_END_WORDS`, `src/shared/looppace.ts`): the agent's stop gives "Stopped by the agent", not "Stopped by the agent: all green" (acceptance scenario 4 above reads that way now); an older file's text is replaced on load.
+- FR-024: the `loop-pass` and `loop-end` activity rows hold numbers and fixed words, never the agent's reason (a clamped ask keeps `asked N min (maximum|minimum)`).
+- FR-023: the `loop:pass` push still carries this run's reason (`next`, and now `end` as `reason`), from the scheduler's memory only (dropped when the loop ends, restarts or is removed). T012, which shows it, is still open.
+No FR or task number changes here.
+
 ### 2026-11-06: owner answers on the cap, Restart session and Stop loop (Paco)
 
 Paco (fjcabello, 2026-11-06, terminal session, answering "2 ok" to the three questions below with the recommended answers) confirms what the Phase 1 wiring already does. No code changes.

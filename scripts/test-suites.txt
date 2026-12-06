@@ -72,6 +72,7 @@ test:modelswitch
 test:simmodel
 test:schedules
 test:loops
+test:marker-schedules
 test:schedrules
 test:simevents
 test:copilotmodel
@@ -112,6 +113,7 @@ test:broadfolder
 test:remote
 test:truth
 test:activity
+test:marker-activity
 test:authcheck
 test:account
 test:autherrors
@@ -154,6 +156,8 @@ test:platforms
 test:checkpoints
 test:ipcchannels
 test:ipcthrow
+test:marker-logs
+test:marker-adapters
 test:planmode
 test:probe
 test:logo-assets
@@ -337,4 +341,5 @@ test:prready
 test:pencilpark
 test:arcade-wall-signs
 test:force-blur
+test:unc-credentials
 test:gitretry

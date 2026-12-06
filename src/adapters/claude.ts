@@ -11,6 +11,7 @@
  * - Settings files are never loaded (`--setting-sources ""`, Q8); the folder's `CLAUDE.md` (with `@` imports inside the
  *   folder) goes in as an appended system prompt instead (owner decision, review of #160).
  */
+import { errorFacts } from '../shared/errorfacts';
 import { livePrivateDirs, makePrivateDir, sweepPrivateDirs } from './privatedirs';
 import { readClaudeOrgPolicy } from './claudeOrgPolicy';
 import type { OrgPolicy } from '../shared/orgpolicy';
@@ -973,7 +974,7 @@ export class ClaudeAdapter implements AgentAdapter {
       (r) => { entry.settled = true; return r; },
       (e) => {
         entry.settled = true;
-        this.debug?.(`claude: initialize probe failed: ${e instanceof Error && /^\w{1,40}$/.test(e.name) ? e.name : 'Error'}`); // spec 030 FR-069: the type only
+        this.debug?.(`claude: initialize probe failed: ${errorFacts(e)}`); // spec 030 FR-069, spec 120 FR-445: class and code only
         if (this.initCache === entry) this.initCache = undefined; // try again next time (an older probe never wipes a newer one)
         return {} as Record<string, unknown>;
       },
@@ -2066,7 +2067,7 @@ export class ClaudeAdapter implements AgentAdapter {
     if (s.stopping || !this.sessions.has(s.id)) return;
     // spec 099 FR-040, FR-054: a run ends with error; its halt finds the child gone, ends the session and says so
     if (s.auto?.running) return void s.auto.finish('error');
-    if (info.stderrTail) this.debug?.(`claude stderr (exit ${String(info.code)}): ${info.stderrTail}`);
+    this.debug?.(`claude exited (code ${String(info.code)}, signal ${String(info.signal)}, stderr ${info.stderrTail.length} char${info.stderrTail.length === 1 ? '' : 's'})`); // spec 120 FR-445: never the stderr text
     s.broker.denyPending();
     this.cancelQuestions(s, 'exit');
     // FR-157: Claude ended because its sign-in failed; the stderr text itself is never shown (only this sentence)

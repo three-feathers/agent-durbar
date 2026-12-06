@@ -14,7 +14,7 @@ DURBAR_SIM=15 npm start   # 15 simulated agents, no sessions, no AI credits
 
 `npm start` and the simulator keep their data in `agent-durbar-dev` under the OS app-data folder, not in the installed app's `agent-durbar` (spec 008 FR-034); `DURBAR_USER_DATA=<folder>` overrides both. To reuse older dev data, run once with `DURBAR_USER_DATA=<old folder>` or copy it by hand.
 
-Node 20.19+ or 22.12+ is required. `npm start` with real sessions needs at least one signed-in agent app (GitHub Copilot, Claude Code or OpenAI Codex) and spends your AI credits; prefer the simulator (`DURBAR_SIM`) and the tests while developing.
+Node 22.12+ is required (spec 045, 2026-12-05: the pinned `tar` 8 needs it). `npm start` with real sessions needs at least one signed-in agent app (GitHub Copilot, Claude Code or OpenAI Codex) and spends your AI credits; prefer the simulator (`DURBAR_SIM`) and the tests while developing.
 
 ## Guidelines
 
@@ -74,7 +74,7 @@ The gate checks **presence, not quality**: it cannot tell a good spec from a one
 
 ## Developer hooks
 
-`DURBAR_*` environment variables (`DURBAR_SIM`, `DURBAR_DRIVER`, `DURBAR_LOG`, `DURBAR_OPEN`, `DURBAR_PERM`, `DURBAR_PICK`, `DURBAR_USER_DATA`, `DURBAR_SHOT*`, ...) are developer/test hooks (spec 010). They work with `npm start` / `electron .`. A **packaged** build ignores all of them unless `DURBAR_DEV=1` is set (it then prints a warning on stderr), so a release does not carry a back door. Read hooks in the main process only through `devEnv()` in `src/main/devhooks.ts`; `npm run test:devhooks` fails otherwise.
+`DURBAR_*` environment variables (`DURBAR_SIM`, `DURBAR_DRIVER`, `DURBAR_LOG`, `DURBAR_OPEN`, `DURBAR_PERM`, `DURBAR_PICK`, `DURBAR_USER_DATA`, `DURBAR_SHOT*`, ...) are developer/test hooks (spec 010). `DURBAR_LOG` writes each event's kinds, ids, phases, numbers and text lengths, and the adapters' debug lines, never agent text (spec 120 FR-445). They work with `npm start` / `electron .`. A **packaged** build ignores all of them unless `DURBAR_DEV=1` is set (it then prints a warning on stderr), so a release does not carry a back door. Read hooks in the main process only through `devEnv()` in `src/main/devhooks.ts`; `npm run test:devhooks` fails otherwise.
 
 `DURBAR_CLAUDE_BIN=<absolute path of a claude file>` (spec 012 FR-163) makes detection try that Claude Code CLI first, so you can run Durbar against an old and a new CLI side by side; a relative path or a missing file is refused with a warning. `npm run test:claudecli` (opt-in, never in CI) compares the flags `claudeArgs` can emit with each installed CLI's `--help`.
 

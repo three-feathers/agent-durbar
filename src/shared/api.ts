@@ -8,6 +8,7 @@ import type { HistoryItem, PreviousSession } from '../adapters/history';
 import type { VsChatSummary, VsChatTranscript } from '../adapters/vscodeChat';
 import type { UsageDoc } from './toolusage';
 import type { UsageNumbers } from './usagedoc';
+import type { LoopDefaultWhy } from './looppace';
 import type { McpServerInput, McpServerView, McpTransport, McpTrustInfo } from './mcp';
 
 export type { McpServerInput, McpServerView, McpTransport, McpTrustInfo };
@@ -406,7 +407,8 @@ export interface LoopInfo {
   startedAt?: number;
   passes?: number;
   inPass?: boolean;
-  lastAsk?: { minutes: number; reason: string; source: 'agent' | 'default' | 'clamped'; asked?: number };
+  /** Spec 120 FR-453: `reason` only for Durbar's own words of a default wait; never the agent's reason. */
+  lastAsk?: { minutes: number; source: 'agent' | 'default' | 'clamped'; asked?: number; reason?: LoopDefaultWhy };
   noPaceStreak?: number;
   errorStreak?: number;
   hold?: 'pause-all' | 'person' | 'break';

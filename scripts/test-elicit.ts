@@ -46,6 +46,9 @@ assert.deepStrictEqual(many.unsupportedRequired, ['f14']);
 // ---- an unsupported REQUIRED field: the request is declined with a reason ----
 const bad = parseElicitRequest({ message: 'Pick', schema: { properties: { tags: { type: 'array', items: { type: 'string', enum: ['a'] } } }, required: ['tags'] } });
 assert.ok(!bad.ok && /tags/.test(bad.reason), 'declined, naming the field');
+assert.ok(!bad.ok && bad.code === 'unsupported-field', 'spec 120 FR-445: the decline carries its fixed code for the debug line');
+const badUrl = parseElicitRequest({ message: 'x', mode: 'url', url: 'http://example.invalid/x' });
+assert.ok(!badUrl.ok && badUrl.code === 'bad-url', 'spec 120 FR-445: an address that is not https carries the code bad-url');
 const missing = parseElicitRequest({ message: 'x', schema: { properties: {}, required: ['ghost'] } });
 assert.ok(!missing.ok, 'a required name with no property is declined');
 const ok = parseElicitRequest({ message: '  Where‮ should\nthis go? ', schema, source: 'deploy-mcp' });
