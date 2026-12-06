@@ -487,24 +487,24 @@ async function main(): Promise<void> {
       console.log(`mcp read tools: 15 agents + 40 folders, all seven tools in ${ms.toFixed(1)} ms of CPU`);
     }
 
-    // 12k. T054: the per-string cap (4096 chars, token boundary, ` [truncated]`): a server name and a saved folder path
+    // 12k. T054: the per-string cap (4096 chars, token boundary, ` [truncated]`) on a saved folder path; a server name is bounded to 48 (review of #2340, Q1)
     {
       const exact = '/' + 'a'.repeat(4095);
-      const longName = 'S'.repeat(5000);
       const ex = (name: string): McpServerView => ({ name, transport: 'stdio', enabled: true, trusted: true, needsSecrets: false, env: [], headers: [] } as any);
       const { call } = mk(2, 2, {
-        mcpExtras: (k) => (k === exact ? [ex(longName), ex('n'.repeat(4096))] : []),
+        mcpExtras: (k) => (k === exact ? [ex('S'.repeat(5000))] : []),
+        mcpCli: () => ({ cli: [{ name: 'c'.repeat(60), origin: 'copilot-config', transport: 'stdio', enabled: true } as McpAmbientView], file: { label: 'f', found: true, skipped: 0 }, secretsPersist: false }),
         folders: () => [{ workspace: exact, permMode: 'read-only', hidden: false } as SavedFolder],
       });
-      const servers = (await call('durbar_mcp_state')).data.extras[0].servers as Array<{ name: string }>;
-      assert.ok(servers[0].name.length <= 4096 + 12 && servers[0].name.endsWith(' [truncated]'), 'a 5000-character server name is cut');
-      assert.strictEqual(servers[1].name.length, 4096, 'a string of exactly 4096 comes back whole');
+      const m = (await call('durbar_mcp_state')).data;
+      assert.strictEqual(m.extras[0].servers[0].name, 'S'.repeat(48), 'an extra\'s name is cut at 48 characters');
+      assert.strictEqual(m.copilotCli.servers[0].name, 'c'.repeat(48), 'a Copilot CLI name is cut at 48 characters');
       const fl = (await call('durbar_list_folders')).data.folders[0].key as string;
       assert.strictEqual(fl, exact, 'a 4096-character folder path comes back whole');
       // token boundary: 6-letter words, 6000+ chars, ends on a whole word
-      const words = Array.from({ length: 960 }, () => 'abcdef').join(' ');
-      const w = (await mk(1, 1, { mcpExtras: () => [ex(words)], folders: () => [{ workspace: exact, permMode: 'read-only', hidden: false } as SavedFolder] }).call('durbar_mcp_state')).data.extras[0].servers[0].name as string;
-      assert.ok(/abcdef \[truncated\]$/.test(w) && w.slice(0, -12).split(' ').every((x) => x === 'abcdef') && w.length <= 4096 + 12, 'cut at a word boundary');
+      const words = '/' + Array.from({ length: 960 }, () => 'abcdef').join(' ');
+      const w = (await mk(1, 1, { folders: () => [{ workspace: words, permMode: 'read-only', hidden: false } as SavedFolder] }).call('durbar_list_folders')).data.folders[0].key as string;
+      assert.ok(/abcdef \[truncated\]$/.test(w) && w.length <= 4096 + 12, 'a long string is cut at a word boundary');
     }
 
     // 12l. T065: a bounded answer. At most MCP_MAX_ENTRIES servers over the CLI list and every folder's extras; one more gives the note

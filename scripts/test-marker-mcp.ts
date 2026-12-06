@@ -43,6 +43,8 @@ const PIECES = Array.from({ length: MARKER.length - 9 }, (_, i) => MARKER.slice(
 const leak = (text: string): string | undefined => (text.includes(MARKER) ? MARKER : PIECES.find((p) => text.includes(p)));
 const around = (text: string, hit: string): string => { const i = text.indexOf(hit); return JSON.stringify(text.slice(Math.max(0, i - 80), i + 40)); };
 
+/** Review of #2340 (Q1): a Copilot CLI name is the person's own text, bounded to 48 characters like a folder extra's (`NAME_RE`). */
+const LONG_NAME = 'cli-long-' + 'n'.repeat(39) + MARKER;
 const SAYS_READ = 'Durbar MCP read tools: no planted marker';
 const SAYS_READ_SHAPE = 'Durbar MCP read tools: each server is its name, transport, on/off and health (FR-446)';
 const SAYS_WINDOW = 'window (MCP IPC replies): no held value';
@@ -130,6 +132,7 @@ async function readToolsSink(mod: RT, Store: StoreMod, root: string): Promise<vo
       { name: 'cli1', origin: 'copilot-config', transport: 'stdio', command: `node ${ws}/${MARKER}.js`, args: ['--dir', MARKER], enabled: true, env: { K: MARKER } },
       { name: 'cli2', origin: 'copilot-config', transport: 'http', url: `https://h.example.test/mcp?q=${MARKER}`, enabled: false },
       { name: 'github-mcp-server', origin: 'builtin', enabled: true },
+      { name: LONG_NAME, origin: 'copilot-config', transport: 'stdio', command: 'x', enabled: true }, // a name from the person's file, past the bound: the marker sits after 48 characters
     ], file: { label: '~/.copilot/mcp-config.json', found: true, skipped: 0, error: `could not read /home/u/${MARKER}` }, secretsPersist: true }),
     mcpExtras: (k: string) => (k === ws ? [...store.list(ws), planted] : []),
     windowSim: () => false,
@@ -151,7 +154,12 @@ async function readToolsSink(mod: RT, Store: StoreMod, root: string): Promise<vo
     { name: 'cli1', origin: 'copilot-config', transport: 'stdio', enabled: true },
     { name: 'cli2', origin: 'copilot-config', transport: 'http', enabled: false },
     { name: 'github-mcp-server', origin: 'builtin', enabled: true },
+    { name: LONG_NAME.slice(0, 48), origin: 'copilot-config', transport: 'stdio', enabled: true },
   ], `${SAYS_READ_SHAPE}: the Copilot CLI list`);
+  // review of #2340 (R1): the description an MCP client reads promises no field the answer lacks
+  const desc = READ_TOOLS.find((t) => t.name === 'durbar_mcp_state')!.description;
+  assert.ok(!/key name|command|argument|\burl\b|address|\benv|header|value/i.test(desc), `Durbar MCP read tools: the description names only fields the answer has (got ${JSON.stringify(desc)})`);
+  assert.ok(/name/.test(desc) && /transport/.test(desc) && /on\/off/.test(desc) && /health/.test(desc), `Durbar MCP read tools: the description says name, transport, on/off and health (got ${JSON.stringify(desc)})`);
   assert.deepStrictEqual(st.extras, [{ folder: ws, servers: [
     { name: 'srv', transport: 'stdio', enabled: false, trusted: false, needsSecrets: true },
     { name: 'web', transport: 'http', enabled: false, trusted: false, needsSecrets: false },
@@ -322,6 +330,7 @@ async function main(): Promise<void> {
     { name: 'the read tools give a CLI server\'s command and arguments again', file: 'main/mcp/readtools.js', edits: [[/origin: s\.origin, transport: s\.transport,/, 'origin: s.origin, transport: s.transport, command: s.command, args: s.args,']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
     { name: 'the read tools give 12 characters of an extra\'s URL', file: 'main/mcp/readtools.js', edits: [[/needsSecrets: s\.needsSecrets/, 'needsSecrets: s.needsSecrets, url: s.url?.slice(-12)']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
     { name: 'the read tools give the env and header key names again', file: 'main/mcp/readtools.js', edits: [[/needsSecrets: s\.needsSecrets/, 'needsSecrets: s.needsSecrets, envKeys: (s.env ?? []).map((e) => e.key), headerKeys: (s.headers ?? []).map((e) => e.key)']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
+    { name: 'the read tools give a CLI server\'s name unbounded', file: 'main/mcp/readtools.js', edits: [[/name: serverName\(s\.name\), origin/, 'name: s.name, origin']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
     { name: 'the read tools pass the store\'s view through', file: 'main/mcp/readtools.js', edits: [[/servers\.push\(extraView\(x\)\)/, 'servers.push({ ...x, ...extraView(x) })']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
     // the window test makes its stores from the module it is given
     { name: 'the store\'s view keeps the value', file: 'main/mcpstore.js', edits: [[/\(\{ key: s\.key, set: this\.isSet\(s\) \}\)/, '({ key: s.key, set: this.isSet(s), value: s.value })']], run: async (x) => winRun({ store: x as StoreMod }), says: SAYS_WINDOW },

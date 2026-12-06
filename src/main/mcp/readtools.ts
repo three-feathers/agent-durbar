@@ -71,17 +71,25 @@ export const MCP_MAX_ENTRIES = 250;
 export const MCP_LIST_NOTE = `list cut: only the first ${MCP_MAX_ENTRIES} servers are listed`;
 
 /**
+ * Spec 120 FR-446 (review of #2340, Q1): a server's name is kept because it is the person's own configuration and bounded: at most
+ * 48 characters, the length a folder extra's name may have (`NAME_RE`). A Copilot CLI name from the person's file is cut there (no
+ * character change).
+ */
+const NAME_MAX = 48;
+const serverName = (n: string): string => String(n).slice(0, NAME_MAX);
+
+/**
  * Spec 120 FR-446: an MCP server is its name, transport, on/off and health, nothing else. Never its command, arguments, URL, working
  * directory, tools or any env or header key or value: those are what a server's owner or an agent can write, and a read tool sends
  * its answer to an agent app. Built field by field, so a field that is not named here cannot reach a client.
  */
 function cliView(s: McpAmbientView) {
-  return { name: s.name, origin: s.origin, transport: s.transport, enabled: s.enabled };
+  return { name: serverName(s.name), origin: s.origin, transport: s.transport, enabled: s.enabled };
 }
 
 /** FR-446: health is `trusted` (the person confirmed this definition) and `needsSecrets` (a value is missing, so it does not start). */
 function extraView(s: McpServerView) {
-  return { name: s.name, transport: s.transport, enabled: s.enabled, trusted: s.trusted, needsSecrets: s.needsSecrets };
+  return { name: serverName(s.name), transport: s.transport, enabled: s.enabled, trusted: s.trusted, needsSecrets: s.needsSecrets };
 }
 
 export function createReadToolHandlers(deps: ReadToolsDeps): ToolHandlers {
@@ -162,18 +170,18 @@ export function createReadToolHandlers(deps: ReadToolsDeps): ToolHandlers {
 
     durbar_mcp_state: () => {
       const c = deps.mcpCli();
-      let cut = false;
+      let listCut = false;
       const cliServers: Array<ReturnType<typeof cliView>> = [];
-      for (const x of c.cli) { if (cliServers.length >= MCP_MAX_ENTRIES) { cut = true; break; } cliServers.push(cliView(x)); }
+      for (const x of c.cli) { if (cliServers.length >= MCP_MAX_ENTRIES) { listCut = true; break; } cliServers.push(cliView(x)); }
       let listed = cliServers.length;
       const extras: Array<{ folder: string; servers: Array<ReturnType<typeof extraView>> }> = [];
       for (const f of deps.folders()) {
         const servers: Array<ReturnType<typeof extraView>> = [];
-        for (const x of deps.mcpExtras(f.workspace)) { if (listed >= MCP_MAX_ENTRIES) { cut = true; break; } servers.push(extraView(x)); listed++; }
+        for (const x of deps.mcpExtras(f.workspace)) { if (listed >= MCP_MAX_ENTRIES) { listCut = true; break; } servers.push(extraView(x)); listed++; }
         if (servers.length > 0) extras.push({ folder: f.workspace, servers });
-        if (cut) break;
+        if (listCut) break;
       }
-      return json({ copilotCli: { servers: cliServers, file: { label: c.file.label, found: c.file.found, skipped: c.file.skipped }, secretsPersist: c.secretsPersist }, extras, ...(cut ? { note: MCP_LIST_NOTE } : {}) });
+      return json({ copilotCli: { servers: cliServers, file: { label: c.file.label, found: c.file.found, skipped: c.file.skipped }, secretsPersist: c.secretsPersist }, extras, ...(listCut ? { note: MCP_LIST_NOTE } : {}) });
     },
 
     // Stub until T031 (the change queue): nothing can have been requested yet, so there is no status to give.

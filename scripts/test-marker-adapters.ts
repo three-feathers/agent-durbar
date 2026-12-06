@@ -63,6 +63,9 @@ function scripted(turn: (c: FakeClaudeChild) => void) {
   };
 }
 
+/** Spec 120 FR-449: a session's MCP servers with the env and header values the person entered (the marker). */
+const HELD = (): never => ({ held: { type: 'stdio', command: 'node', args: [], env: { HELD_KEY: MARKER } }, web: { type: 'http', url: 'https://web.example.test/mcp', headers: { Authorization: `Bearer ${MARKER}` } } }) as never;
+
 const SAYS_CLAUDE = 'claude exit handler: no planted marker in a debug line';
 async function claudeSink(mod: ClaudeMod, ws: string): Promise<void> {
   const sp = fakeSpawn();
@@ -75,7 +78,7 @@ async function claudeSink(mod: ClaudeMod, ws: string): Promise<void> {
   const events: AgentEvent[] = [];
   ad.onEvent((e) => events.push(e));
   try {
-    const sid = await ad.start({ workspace: ws, quiet: true });
+    const sid = await ad.start({ workspace: ws, quiet: true, mcpServers: HELD() }); // spec 120 FR-449 (review of #2340, Q2): env and header values the person entered
     await ad.send(sid, { text: 'go' });
     await until('the error status', () => events.find((e) => e.sessionId === sid && e.type === 'status' && e.status === 'error'));
     await settle();
@@ -96,7 +99,7 @@ async function codexSink(mod: CodexMod, ws: string): Promise<void> {
   const events: AgentEvent[] = [];
   ad.onEvent((e) => events.push(e));
   try {
-    const sid = await ad.start({ workspace: ws, quiet: true });
+    const sid = await ad.start({ workspace: ws, quiet: true, mcpServers: HELD() }); // spec 120 FR-449 (review of #2340, Q2): env and header values the person entered
     const child = server.childOfThread(sid)!;
     child.stderrText(`${MARKER}: fatal, the agent app says ${MARKER}\n`);
     child.stderrText(`at /home/u/${MARKER}\n`);
@@ -263,6 +266,8 @@ async function main(): Promise<void> {
       { name: 'HM2: the claude exit line adds the first 40 stderr characters', file: 'adapters/claude.js', edits: [[/stderr \$\{info\.stderrTail\.length\}/, 'stderr ${info.stderrTail.slice(0, 40)} ${info.stderrTail.length}']], run: (x) => claudeSink(x as ClaudeMod, ws), says: SAYS_CLAUDE },
       { name: 'codex logs its stderr tail again (the line main had)', file: 'adapters/codex.js', edits: [[/this\.debug\?\.\(`codex exited \(code [^`]*`\)/, "this.debug?.(`codex stderr (last lines): ${(0, redact_1.redact)(tail.slice(-5).join(' | '), { ...process.env, ...this.env })}`)"]], run: (x) => codexSink(x as CodexMod, ws), says: SAYS_CODEX },
       { name: 'HM3: the codex exit line adds 30 characters of the first stderr line', file: 'adapters/codex.js', edits: [[/stderr \$\{tail\.length\}/, 'stderr ${String(tail[0]).slice(0, 30)} ${tail.length}']], run: (x) => codexSink(x as CodexMod, ws), says: SAYS_CODEX },
+      { name: 'FR-449: the claude exit line writes the held MCP values', file: 'adapters/claude.js', edits: [[/stderr \$\{info\.stderrTail\.length\} char/, 'stderr ${JSON.stringify(s.options.mcpServers)} ${info.stderrTail.length} char']], run: (x) => claudeSink(x as ClaudeMod, ws), says: SAYS_CLAUDE },
+      { name: 'FR-449: the codex exit line writes the held MCP values', file: 'adapters/codex.js', edits: [[/stderr \$\{tail\.length\} line/, 'stderr ${JSON.stringify(live.options.mcpServers)} ${tail.length} line']], run: (x) => codexSink(x as CodexMod, ws), says: SAYS_CODEX },
       { name: 'HM5: the copilot send line logs the prompt', file: 'adapters/copilot.js', edits: [[/\$\{message\.text\.length\} chars/, '${message.text} chars']], run: (x) => copilotSink(x as CopilotMod, ws), says: SAYS_COPILOT },
       { name: 'HM6: the copilot MCP line names the servers', file: 'adapters/copilot.js', edits: [[/\$\{mcpN\} server/, "${Object.keys(options.mcpServers ?? {}).join(',')} server"]], run: (x) => copilotSink(x as CopilotMod, ws), says: SAYS_COPILOT },
       { name: 'FR-449: the copilot MCP line writes the held env and header values', file: 'adapters/copilot.js', edits: [[/\$\{mcpN\} server/, "${Object.values(options.mcpServers ?? {}).map((x) => JSON.stringify(x.env ?? x.headers)).join(',')} ${mcpN} server"]], run: (x) => copilotSink(x as CopilotMod, ws), says: SAYS_COPILOT },
