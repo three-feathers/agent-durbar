@@ -1,6 +1,6 @@
 /**
  * Guard (spec 008 delta 2026-11-23, spec 117 O1, T480): no workflow runs a job on a macOS runner for a `pull_request`,
- * `pull_request_target` or `merge_group` event. macOS runs on `main` pushes, nightly and by hand only.
+ * `pull_request_target`, `pull_request_review`, `pull_request_review_comment` or `merge_group` event, or a `push` with no branch filter (it runs on every PR branch). macOS runs on `main` pushes, nightly and by hand only.
  * Every workflow is parsed (js-yaml, LF-normalised; the same run on a CRLF copy). For each PR-event job it works out the runner
  * labels: a literal `runs-on`, or `${{ matrix.os }}` with a literal list, `include:` entries, or an expression evaluated for that
  * event (scripts/test-ui-platforms-events.ts's evaluator, every unknown `needs.`/`inputs.`/`vars.` value tried as null, 'true' and
@@ -19,7 +19,7 @@ assert.ok(yaml, 'js-yaml is missing (a transitive dependency, as test:electronca
 const Y = yaml as { load: (s: string) => unknown };
 
 const WF = path.join(__dirname, '..', '..', '.github', 'workflows');
-const PR_EVENTS = ['pull_request', 'pull_request_target', 'merge_group'];
+const PR_EVENTS = ['pull_request', 'pull_request_target', 'pull_request_review', 'pull_request_review_comment', 'merge_group'];
 type Job = { 'runs-on'?: unknown; if?: unknown; uses?: unknown; needs?: unknown; strategy?: { matrix?: unknown }; steps?: { id?: string; run?: string }[]; outputs?: Record<string, string> };
 type V = Parameters<typeof evaluate>[1][string];
 
@@ -32,6 +32,19 @@ function events(on: unknown): string[] {
   if (typeof on === 'string') return [on];
   if (Array.isArray(on)) return on.map(String);
   return on && typeof on === 'object' ? Object.keys(on) : [];
+}
+/** The events of `on:` that can start a run for a pull request: PR_EVENTS, and `push` with no branch or tag filter (it runs on every PR branch;
+ *  a `branches` list with a wildcard or a negation counts as no filter, a `tags`-only filter never runs for a branch). */
+function prEventsOf(on: unknown): string[] {
+  const out = events(on).filter((e) => PR_EVENTS.includes(e));
+  if (events(on).includes('push')) {
+    const cfg = on && typeof on === 'object' && !Array.isArray(on) ? (on as Record<string, unknown>).push : null;
+    const c = cfg && typeof cfg === 'object' ? (cfg as { branches?: unknown; tags?: unknown }) : {};
+    const b = Array.isArray(c.branches) ? c.branches.map(String) : typeof c.branches === 'string' ? [c.branches] : null;
+    const filtered = (b !== null && b.length > 0 && b.every((x) => !/[*!?\[]/.test(x))) || (b === null && c.tags !== undefined);
+    if (!filtered) out.push('push');
+  }
+  return out;
 }
 /** True when the job-level `if:` can never be true for this event: `&&` parts only, one of them `github.event_name != '<event>'`. */
 function skipped(cond: unknown, event: string): boolean {
@@ -79,7 +92,7 @@ export function problems(file: string, raw: string): string[] {
   const bad: string[] = [];
   let doc: { on?: unknown; true?: unknown; jobs?: Record<string, Job> };
   try { doc = Y.load(text) as typeof doc; } catch { return [`${file}: not valid YAML`]; }
-  const evs = events(doc.on ?? doc.true).filter((e) => PR_EVENTS.includes(e));
+  const evs = prEventsOf(doc.on ?? doc.true);
   if (!evs.length) return [];
   for (const [id, job] of Object.entries(doc.jobs || {})) {
     for (const ev of evs) {
@@ -112,7 +125,7 @@ const all = (set: Record<string, string>, crlf = false): string[] => Object.entr
 assert.deepStrictEqual(all(live), [], 'no workflow runs a macOS job on pull_request or merge_group');
 assert.deepStrictEqual(all(live, true), [], 'the same on CRLF copies');
 // the guard sees the PR workflows it must (a parse that silently found nothing would pass the line above)
-const seen = files.filter((f) => events((Y.load(live[f]) as { on?: unknown }).on).some((e) => PR_EVENTS.includes(e)));
+const seen = files.filter((f) => prEventsOf((Y.load(live[f]) as { on?: unknown }).on).length > 0);
 for (const f of ['ci.yml', 'ui-platforms.yml', 'fast-lane.yml', 'install-check.yml', 'spec-kit.yml']) assert.ok(seen.includes(f), `${f} is read as a PR-event workflow`);
 for (const f of ['macos-pr.yml', 'mac-titlebar-pr.yml']) assert.ok(!seen.includes(f), `${f} has no PR event (by hand only)`);
 
@@ -134,6 +147,11 @@ const mutants: [string, Record<string, string>, string[]][] = [
   ['a reusable workflow job', { ...live, 'zz.yml': 'on:\n  pull_request:\njobs:\n  r:\n    uses: ./.github/workflows/macos-pr.yml\n' }, ['zz.yml r on pull_request: a reusable workflow, cannot tell its runner']],
   ['install-check.yml filter dropped', swap('install-check.yml', INSTALL_FILTER, `f='.'`), ['install-check.yml install on pull_request: matrix.os has a shape this guard cannot read']],
   ['install-check.yml in the merge queue', swap('install-check.yml', 'on:\n  workflow_dispatch:\n', 'on:\n  merge_group:\n  workflow_dispatch:\n'), ['install-check.yml install on merge_group: matrix.os has a shape this guard cannot read']],
+  ['a macOS job on pull_request_review', { ...live, 'zz.yml': 'on:\n  pull_request_review:\njobs:\n  m:\n    runs-on: macos-latest\n' }, ['zz.yml m on pull_request_review: runs on macOS (macos-latest)']],
+  ['a macOS job on pull_request_review_comment', { ...live, 'zz.yml': 'on: [pull_request_review_comment]\njobs:\n  m:\n    runs-on: macos-14\n' }, ['zz.yml m on pull_request_review_comment: runs on macOS (macos-14)']],
+  ['a macOS job on an unfiltered push', { ...live, 'zz.yml': 'on:\n  push:\njobs:\n  m:\n    runs-on: macos-latest\n' }, ['zz.yml m on push: runs on macOS (macos-latest)']],
+  ['a macOS job on a push filtered to a wildcard branch', { ...live, 'zz.yml': "on:\n  push:\n    branches: ['**']\njobs:\n  m:\n    runs-on: macos-latest\n" }, ['zz.yml m on push: runs on macOS (macos-latest)']],
+  ['a macOS job on a push to main only is fine', { ...live, 'zz.yml': 'on:\n  push:\n    branches: [main]\njobs:\n  m:\n    runs-on: macos-latest\n' }, []],
   ['a self-hosted Mac label list, on: as a string', { ...live, 'zz.yml': 'on: pull_request\njobs:\n  m:\n    runs-on: [self-hosted, macOS]\n' }, ['zz.yml m on pull_request: runs on macOS (macOS)']],
 ];
 for (const [name, set, want] of mutants) {
