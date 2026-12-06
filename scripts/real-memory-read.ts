@@ -8,7 +8,7 @@
  *
  * Without `--spend` nothing is sent (the run stops before it contacts the app); with `CI` set it refuses. It prints the expected cost first. The 3-prompt budget
  * is the owner's: the run also refuses when 3 markers (`sent-*`, any app) already exist in `out/116-real/`. It keeps the markers and never removes the
- * `memory-<app>` and `work-<app>` folders (delete them by hand; never the markers). Known limit: the Copilot "version" line prints empty (`detectCopilot`
+ * `memory-<app>` and `work-<app>` folders (delete them by hand; never the markers). The cap is an accident guard, not a lock: deleting `out/116-real/` resets it, and the owner's written OK is the real limit. Known limit: the Copilot "version" line prints empty (`detectCopilot`
  * has no version; the Copilot version comes from the SDK and is recorded in the spec, not by this driver).
  *
  * The session goes through the real adapter with `startOptionsOf(..., readOnlyFolders = [real path of the memory folder])`, Read-only, in a temp working folder
