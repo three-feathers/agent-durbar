@@ -58,6 +58,8 @@ const MUTANTS: Record<string, Mut> = {
   sameFolderIgnored: { kind: 'js', mod: 'main/rulessource', from: 'a.ws === b.ws &&', to: '', section: 'resolve' },
   simRulesChangedWords: { kind: 'src', file: 'src/renderer/sim.ts', from: "const RULES_CHANGED = 'The rules changed.", to: "const RULES_CHANGED = 'The rules have changed.", section: 'resolve' },
   simTakeIgnoresUsable: { kind: 'src', file: 'src/renderer/sim.ts', from: "b[0] !== 'memory' || simNote.usable()", to: 'true', section: 'resolve' },
+  skipInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'return { ok: st.skipFirstSent(t.ws, t.sid) === true };', to: "claimed.add(slot(t.ws, t.sid, 'general')); claimed.add(slot(t.ws, t.sid, 'floor')); return { ok: true };", section: 'skip' },
+  skipDropsMemory: { kind: 'js', mod: 'main/firstmessage', from: 'skip = { rulesSkipped: true };', to: 'return { none: true, rulesSkipped: true };', section: 'skip' },
   sameKeyUnwired: { kind: 'src', file: 'src/main/main.ts', from: 'keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,', to: 'keyOf: firstSentRecord.keyOf,', section: 'resolve' },
   // spec 114 T014 (FR-025)
   digestNotStored: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "Buffer.from(part.body).toString('hex').slice(0, 16)", section: 'record' },
@@ -165,6 +167,8 @@ const EXPECT: Record<string, string> = {
   sameFolderIgnored: 'sameKey: a different folder is a different key',
   simRulesChangedWords: 'the simulator has the rulesChanged sentence of main word for word',
   simTakeIgnoresUsable: 'the simulator leaves a memory part out at send when the memory is off',
+  skipInMemoryOnly: 'the skip is in durbar-folders.json',
+  skipDropsMemory: 'after the skip the preview carries no rules part, but the memory note still goes',
   sameKeyUnwired: 'main gives the rules sources the key check',
 };
 const mutantName = process.env.RULESSEND_MUTANT || '';
@@ -322,7 +326,7 @@ section('limit', async () => {
   ok(room > 200_000, 'the chain is small next to the limit (' + p.text.length + ')');
   const over = r.first.take('a1', p.id, room + 1);
   eq(over && over.refused, 'tooLong', 'chain plus message one character over the limit is refused (tooLong)');
-  ok(/rules/.test(over.error) && /Shorten the message or the rules/.test(over.error) && !/switch|turn off|Send rules/i.test(over.error) && /262,144/.test(over.error), 'the answer names the rules and the limit and asks to shorten the message or the rules, with no switch (T019 adds it)');
+  ok(/rules/.test(over.error) && /Shorten the message or the rules/.test(over.error) && /turn off Send rules for this chat/.test(over.error) && /262,144/.test(over.error), 'the answer names the rules and the limit and asks to shorten the message or the rules, and points to the Send rules switch (T019)');
   eq(CLAIMS(r.log), [], 'a refusal claims nothing');
   const fit = r.first.take('a1', p.id, room);
   ok(fit && fit.text === p.text, 'exactly at the limit goes (the preview was kept by the refusal)'); fit.release();
@@ -852,6 +856,97 @@ section('resolve', async () => {
     ok(source('src/main/main.ts').includes('keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,'), 'main gives the rules sources the key check');
     ok(/const resumeIdFor = \(id: string\): string => router\.forAgent\(id\)\?\.resumeIdOf\?\.\(id\) \?\? id;/.test(source('src/main/main.ts')), 'main: resumeIdFor is the adapter\'s resume id, else the chat id');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// ---------- spec 114 T019 (FR-023): the per-chat Send rules switch only records ----------
+section('skip', async () => {
+  const os = await import('os');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-skip-'));
+  try {
+    const file = path.join(dir, 'folders.json');
+    const ws = path.join(dir, 'proj');
+    const TEXT = 'Keep every answer under ' + 'ten lines.';
+    const st = { general: { text: TEXT, from: 'own', send: true, chars: 1, lines: 1 }, floors: [] };
+    const memDone = new Set<string>(); // the memory note's own record (outside the folder store), kept across "restarts" like its file
+    /** one "run" of Durbar: a folder store read from the file, the rules sources and a memory test source on the real chain */
+    const run = (sids: Record<string, string>) => {
+      const store = new fstore.FolderStore(file);
+      store.load();
+      if (!store.get(ws)) store.upsert({ workspace: ws, permMode: 'read-only' });
+      const rec = rsrc.folderFirstSent({ store: () => store, target: (id: string) => (sids[id] ? { ws, sid: sids[id] } : undefined) });
+      const memory = {
+        kind: 'memory', build: () => ({ id: 'memory', open: note.noteOpen, body: MEM_BODY, close: note.noteClose }), key: (id: string) => 'mem|' + (sids[id] ?? id),
+        has: (k: string) => memDone.has(k), claim: (k: string) => !memDone.has(k), commit: (k: string) => { memDone.add(k); }, release: () => undefined,
+      };
+      const sources = [...rsrc.rulesSources({ state: () => st, floorOf: () => undefined, keyOf: rec.keyOf, sent: rec.sent }), memory];
+      return { store, rec, first: new fm.FirstMessage(sources, { skipped: rec.skipped }) };
+    };
+    const raw = (): string => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+
+    let r = run({ a1: 'S1', a2: 'S2', a3: 'S3' });
+    eq(r.first.preview('a1').parts, ['general', 'memory'], 'before the switch the chat would get the rules and the memory note');
+    ok(r.first.preview('a1').rulesSkipped === undefined, 'a chat that was not skipped does not say so');
+    eq(r.rec.skip('a1'), { ok: true }, 'rules:skip records the choice');
+    ok(raw().includes('"skipped": true') || raw().includes('"skipped":true'), 'the skip is in durbar-folders.json');
+    ok(!raw().includes(TEXT) && !/General rules|from Agent Durbar/.test(raw()), 'and no text and no frame words');
+    const e1 = r.store.firstSentOf(ws, 'S1');
+    eq(e1, { id: 'S1', parts: [], skipped: true }, 'a skipped session has skipped: true and no digest');
+    const p1 = r.first.preview('a1');
+    eq(p1.parts, ['memory'], 'after the skip the preview carries no rules part, but the memory note still goes');
+    ok(p1.rulesSkipped === true, 'and the preview says the rules were skipped');
+    ok(!p1.text.includes(TEXT) && !p1.text.includes('General rules'), 'the previewed text has no rules');
+
+    // the send: the chain is the memory note only; main decides from the record, also for an older preview id of a window
+    const old = run({ a2: 'S2' });
+    const oldPreview = old.first.preview('a2'); // previewed before the skip: it holds the rules
+    eq(oldPreview.parts, ['general', 'memory'], 'a preview taken before the skip holds the rules');
+    eq(old.rec.skip('a2'), { ok: true }, 'the chat is skipped after the preview');
+    const sent: Sent[] = [];
+    const res = await ops.sendWithFirstMessage({ send: async (_i: string, m: Sent): Promise<void> => { sent.push(m); } }, 'a2', { text: 'hello' }, (n: number) => old.first.take('a2', oldPreview.id, n));
+    ok(!sent.some((m) => typeof m.text === 'string' && m.text.includes(TEXT)) && !JSON.stringify(res).includes(TEXT), 'an old preview id never brings rules to a skipped chat');
+    ok(old.store.firstSentOf(ws, 'S2')?.skipped === true && old.store.firstSentOf(ws, 'S2')?.parts.length === 0, 'and the record still holds only the skip');
+
+    // restart: a new store from the file, the same session id: still no rules, the memory note not yet sent still goes
+    r = run({ b1: 'S1' });
+    eq(r.first.preview('b1').parts, ['memory'], 'after a restart the skipped session still gets no rules (the record is on disk)');
+    ok(r.first.preview('b1').rulesSkipped === true, 'and the line still says so');
+    const fresh = run({ b1: 'S1' });
+    const after = await (async () => { const p = fresh.first.preview('b1'); const out: Sent[] = []; await ops.sendWithFirstMessage({ send: async (_i: string, m: Sent): Promise<void> => { out.push(m); } }, 'b1', { text: 'hi' }, (n: number) => fresh.first.take('b1', p.id, n)); return out; })();
+    ok(after.length === 1 && !String(after[0].text).includes(TEXT) && String(after[0].text).includes('Memory note'), 'the send after a restart carries the memory note and no rules');
+    ok(fresh.first.preview('b1') === undefined || fresh.first.preview('b1').rulesSkipped === true && fresh.first.preview('b1').none === true, 'then only the plain skipped line is left');
+    // a new session of the same folder is not skipped
+    eq(run({ c9: 'S9' }).first.preview('c9').parts, ['general', 'memory'], 'a new session of the same folder is not skipped: it gets the rules');
+
+    // harmless cases
+    const h = run({ a3: 'S3' });
+    eq(h.rec.skip('nobody'), { ok: false }, 'an unknown chat: nothing recorded');
+    const before = raw();
+    ok(raw() === before && h.store.firstSentOf(ws, 'S3') === undefined, 'and nothing written');
+    const s3 = h.first.preview('a3');
+    const got: Sent[] = [];
+    await ops.sendWithFirstMessage({ send: async (_i: string, m: Sent): Promise<void> => { got.push(m); } }, 'a3', { text: 'x' }, (n: number) => h.first.take('a3', s3.id, n));
+    eq(h.rec.skip('a3'), { ok: false }, 'a session that already got the rules cannot be skipped');
+    ok(h.store.firstSentOf(ws, 'S3')?.skipped === undefined, 'and its record is as it was');
+    eq(h.rec.skip('a3'), { ok: false }, 'again: the same answer');
+    const unsaved = new fstore.FolderStore(path.join(dir, 'other.json'));
+    const rec2 = rsrc.folderFirstSent({ store: () => unsaved, target: () => ({ ws: path.join(dir, 'nowhere'), sid: 'Z1' }) });
+    eq(rec2.skip('q'), { ok: false }, 'a folder with no saved entry cannot keep a skip: nothing recorded');
+    // rules going out right now (a claim held): no skip
+    const c = run({ k1: 'K1' });
+    const key = c.rec.keyOf('k1', 'general', '0123456789abcdef');
+    ok(c.rec.sent.claim(key), 'a claim is held');
+    eq(c.rec.skip('k1'), { ok: false }, 'a skip while the rules are being sent is refused');
+    c.rec.sent.release(key);
+    eq(c.rec.skip('k1'), { ok: true }, 'and works once the claim is given back');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+section('skipwiring', () => {
+  const m = source('src/main/main.ts');
+  ok(m.includes("rulesSkip: (id) => (agents.has(id) ? firstSentRecord.skip(id) : { ok: false })"), 'main records the skip through the firstSent record');
+  ok(m.includes('{ skipped: (id) => firstSentRecord.skipped(id) }'), 'main tells the preview which chats are skipped');
+  ok(source('src/main/ipc/memory.ts').includes("ipcHandle('rules:skip'"), 'rules:skip is a window-only handler');
+  ok(fm.TOO_LONG_ERROR.includes('turn off Send rules for this chat'), 'the too-long words point to the switch');
 });
 
 section('recordwiring', () => {

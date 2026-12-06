@@ -53,10 +53,13 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   gateRemoved: ['screens', 'window.DurbarMemory&&window.DurbarMemory.shown()&&X.bridge.memoryStatus?', 'window.DurbarMemory&&X.bridge.memoryStatus?'],
   simFlag: ['app', 'DurbarMemory.init({bridge,sim:!!SIM,', 'DurbarMemory.init({bridge,sim:true,'],
   noUnhideWired: ['app', 'unhide:t=>window.DurbarRedact.unhide(t),', ''],
+  skipSwitchAlways: ['memory', "if(d&&typeof onSkip==='function'&&(p.parts.includes('general')||p.parts.includes('floor'))){", "if(d&&typeof onSkip==='function'){"],
+  skipClickRepeats: ['memory', 'if(used)return;used=true;', ''],
+  skipLineLost: ['memory', "if(skippedLine){const q=", "if(false){const q="],
   noteOpenLost: ['memory', 'if(wasOpen)d.open=true;', ''],
   noteFocusLost: ['memory', 'if(hadFocus){const sm=d.querySelector?d.querySelector(\'summary\'):d.children&&d.children[0];if(sm&&typeof sm.focus===\'function\')sm.focus({preventScroll:true});}', ''],
   noteFocusStolen: ['memory', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(doc0&&doc0.activeElement);'],
-  timerNotClearedBeforeSet: ['app', 'if(M.paintNotePreview(host,r,said)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(', 'if(M.paintNotePreview(host,r,said)){memNoteFor=my;memNoteTimer=setTimeout('],
+  timerNotClearedBeforeSet: ['app', ')){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(', ')){memNoteFor=my;memNoteTimer=setTimeout('],
   noteHtml: ['memory', 'pre.textContent=t;pre.tabIndex=0; /* spec 114 T015', 'pre.innerHTML=t;pre.tabIndex=0; /* spec 114 T015'],
   partsNotInOrder: ['memory', 'const have=PART_ORDER.filter(k=>parts.includes(k)),names=[];', 'const have=parts.filter(k=>PART_ORDER.includes(k)),names=[];'],
   emptyPartsShown: ['memory', "&&p.text!==''&&partsLine(p.parts)!==''", "&&p.text!==''"],
@@ -336,7 +339,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     const fn = SRC.app.slice(SRC.app.indexOf('function refreshMemNote(a,said){'), SRC.app.indexOf('async function sendMessage(text,forId,typed){'));
     ok(fn.includes('if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}') && fn.includes('setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$(\'memNote\')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS)'), 'the refresh timer is cleared on every refresh and fires only for the same agent and host'); }
   // spec 114 T011 (round 3, R3): the old timer is cleared right before the new one is set, so two overlapping refreshes leave one timer
-  ok(SRC.app.includes('if(M.paintNotePreview(host,r,said)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout('), 'the refresh timer is cleared again just before it is set (two overlapping refreshes leave one timer)');
+  ok(SRC.app.includes(')){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout('), 'the refresh timer is cleared again just before it is set (two overlapping refreshes leave one timer)');
   // spec 114 T011 (round 3, R1): a repaint of the shown preview keeps the disclosure open and the focus inside it; it never takes focus from elsewhere
   { class FEl { tag: string; children: FEl[] = []; dataset: Record<string, string> = {}; hidden = false; open = false; className = ''; text = ''; constructor(t: string, public ownerDocument: FDoc) { this.tag = t; }
       get textContent(): string { return this.text; } set textContent(v: string) { this.text = v; this.children = []; }
@@ -355,7 +358,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     const sm = host.children[0].children[0]; sm.focus(); M.paintNotePreview(host, { id: 'five', text: T, parts: ['memory'] }); ok(doc.activeElement === host.children[0].children[0] && doc.activeElement !== sm, 'focus inside the note moves to the new summary after a repaint'); }
 
   // spec 114 T015 (FR-024): the composer line names the parts that will go, in PART_ORDER, holds the exact chain text as text, says main's words after a refused send, and hides when nothing is left
-  { class LEl { tag: string; children: LEl[] = []; dataset: Record<string, string> = {}; hidden = false; open = false; className = ''; text = ''; innerHTML?: string; attrs: Record<string, string> = {}; constructor(t: string, public ownerDocument: LDoc) { this.tag = t; }
+  { class LEl { tag: string; children: LEl[] = []; dataset: Record<string, string> = {}; hidden = false; open = false; className = ''; text = ''; innerHTML?: string; attrs: Record<string, string> = {}; id = ''; type = ''; disabled = false; tabIndex = 0; handlers: Array<() => void> = []; addEventListener(_e: string, f: () => void): void { this.handlers.push(f); } click(): void { for (const f of this.handlers) f(); } constructor(t: string, public ownerDocument: LDoc) { this.tag = t; }
       get textContent(): string { return this.text; } set textContent(v: string) { this.text = v; this.children = []; }
       appendChild(c: LEl): LEl { this.children.push(c); return c; }
       setAttribute(k: string, v: string): void { this.attrs[k] = v; }
@@ -386,6 +389,22 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     M.paintNotePreview(host, { id: 'x4', text: CHAIN, parts: ['general'] }, '<i>x</i>'); eq(host.children[1].textContent, '<i>x</i>', 'main\'s words are text, not HTML');
     M.paintNotePreview(host, { id: 'x5', text: CHAIN, parts: ['general'] }); ok(host.children.length === 1, 'the next repaint has no sentence');
     M.paintNotePreview(host, { ok: true, none: true }, SAID); ok(host.hidden === true && host.children.length === 0, 'nothing to send: the sentence alone does not show the line');
+    // spec 114 T019 (FR-023): the Send rules switch is offered only when a rules part goes and a way to record is given; one click records once; the plain line follows
+    { let skips = 0; const sk = (): void => { skips++; };
+      type Q = { tag: string; className: string; children: Q[]; attrs: Record<string, string>; disabled: boolean; textContent: string; click(): void };
+      const sw = (): Q | undefined => (host.children as Q[]).find((c) => c.children.some((g) => g.tag === 'button'))?.children.find((g) => g.tag === 'button');
+      M.paintNotePreview(host, { id: 's1', text: CHAIN, parts: ['general', 'memory'] }, undefined, sk);
+      const b = sw(); ok(b !== undefined && b.attrs.role === 'switch' && b.attrs['aria-checked'] === 'true', 'rules in the preview: a real switch, on');
+      const row = (host.children as Q[]).find((c) => /mem-rules-row/.test(c.className)) as Q;
+      eq(row.children[0].textContent, 'Send rules', 'the switch is labelled Send rules'); ok(/^On: /.test(row.children[2].textContent), 'its state is in words');
+      b!.click(); b!.click(); eq(skips, 1, 'a click records once, a second click does nothing'); ok(b!.attrs['aria-checked'] === 'false' && b!.disabled === true && /^Off: /.test(row.children[2].textContent), 'and the switch shows off, in words');
+      M.paintNotePreview(host, { id: 's2', text: CHAIN, parts: ['memory'] }, undefined, sk); ok(sw() === undefined, 'no rules part, no switch (the memory note has its own record)');
+      M.paintNotePreview(host, { id: 's3', text: CHAIN, parts: ['floor'] }); ok(sw() === undefined, 'no way to record: no switch');
+      M.paintNotePreview(host, { id: 's4', text: CHAIN, parts: ['memory'], rulesSkipped: true }, undefined, sk);
+      ok(host.hidden === false && host.children.length === 2 && host.children[1].textContent === 'Rules not sent in this chat. It stays off here; a new chat sends them.' && sw() === undefined, 'a skipped chat: the note part still shows, the plain line says the rules are not sent, no switch');
+      M.paintNotePreview(host, { ok: true, none: true, rulesSkipped: true }); ok(host.hidden === false && host.children.length === 1 && /^Rules not sent in this chat/.test(host.children[0].textContent) && host.dataset.noteId === undefined, 'a skipped chat with nothing else to send keeps the plain line, with no preview id');
+      M.paintNotePreview(host, { ok: true, none: true }); ok(host.hidden === true && host.children.length === 0, 'and without the skip the line is hidden again'); }
+    ok(SRC.app.includes('bridge.rulesSkip?()=>{') && SRC.app.includes('bridge.rulesSkip(my)'), 'the window gives paintNotePreview the way to record through rulesSkip');
     // the window: a refusal refreshes the line with main's words; a send that went refreshes it (it then hides); a refusal refreshes once
     const sw = SRC.app.slice(SRC.app.indexOf('async function sendLive('), SRC.app.indexOf('async function sendLive(') + 9000);
     ok(sw.includes("refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;"), 'a refusal refreshes the line with the error text of main (rulesChanged: "The rules changed. Check what is sent and press Send again.")');

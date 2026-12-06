@@ -119,6 +119,32 @@ module.exports = async (ctx) => {
     assert.strictEqual(await js(`document.querySelector('.dlg .mem-note-text').textContent`), fresh, 'and what went is the refreshed preview');
     assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the line is gone');
 
+    // T019 (FR-023): the Send rules switch for this chat: off records, the line says so, the first bubble's Sent first line lists no rules
+    await open({ simrules: 'on', simmemory: 'on' });
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) #memRulesSw')`), `${w}: the Send rules switch is on the line`);
+    const sw = await js(`(()=>{const b=document.getElementById('memRulesSw'),l=document.getElementById('memRulesLabel'),s=document.getElementById('memRulesState');return {role:b.getAttribute('role'),checked:b.getAttribute('aria-checked'),tag:b.tagName,label:l.textContent,state:s.textContent,tab:b.tabIndex,small:[l,s].filter(e=>parseFloat(getComputedStyle(e).fontSize)<10.5).length,w:b.getBoundingClientRect().width,over:(()=>{const c=document.querySelector('.composer');return c.scrollWidth>c.clientWidth+1})()}})()`);
+    assert.deepStrictEqual({ role: sw.role, checked: sw.checked, tag: sw.tag, label: sw.label, small: sw.small, over: sw.over }, { role: 'switch', checked: 'true', tag: 'BUTTON', label: 'Send rules', small: 0, over: false }, 'a real switch, on, labelled, text at least 10.5px, no overflow');
+    assert.ok(/^On: /.test(sw.state) && sw.tab >= 0 && sw.w > 0, 'the state is in words and the switch is keyboard reachable');
+    await shot('switch-on');
+    await js(`document.getElementById('memRulesSw').focus();true`);
+    await H.key('Enter'); // the keyboard works the switch (a button)
+    assert.ok(await until(`!!document.querySelector('#memNote .mem-rules-off')`), `${w}: the line says the rules are not sent`);
+    assert.strictEqual(await js(`document.querySelector('#memNote .mem-rules-off').textContent`), 'Rules not sent in this chat. It stays off here; a new chat sends them.');
+    assert.strictEqual(await js(summary), 'Sent with your next message: memory note', 'the memory note still goes');
+    assert.ok(await js(`!document.getElementById('memRulesSw')&&!/General rules/.test(document.querySelector('#memNote pre').textContent)`), 'no switch and no rules in the preview any more');
+    assert.ok(await js(`document.activeElement&&document.activeElement.closest('#memNote')!==null`), 'the focus stays on the line (its summary), not lost');
+    assert.strictEqual(await js(`[...document.querySelectorAll('#memNote .mem-rules-off,#memNote summary')].filter(e=>parseFloat(getComputedStyle(e).fontSize)<10.5).length`), 0, 'text is at least 10.5px');
+    await shot('switch-off');
+    await type('Tell me about the notes');
+    assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), `${w}: the sent line appears`);
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent button span:last-child').textContent`), 'Sent first: memory note', 'the first bubble lists no rules');
+    await js(`document.querySelector('#chat .mem-note-sent button').click();true`);
+    assert.ok(await until(`!!document.querySelector('.dlg .mem-note-text')`), 'the line opens the dialog');
+    assert.ok(!/General rules|Answer in short plain sentences/.test(await js(`document.querySelector('.dlg .mem-note-text').textContent`)), 'what went holds no rules');
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`);
+    assert.ok(await until(`!document.querySelector('.dlg')`), 'Esc closes the dialog');
+    assert.ok(await until(`document.getElementById('memNote').hidden===false&&document.querySelector('#memNote .mem-rules-off')&&!document.querySelector('#memNote details')`), 'after the send only the plain skipped line is left');
+
     // full-size rules (80 lines, under 4,000 characters), disclosure open: the text scrolls inside itself and the message box stays in the window
     await H.load({ w, h, query: { ...base, simrules: 'on', simmemory: 'on' }, ...opts(world) });
     const longRules = Array.from({ length: 80 }, (_, i) => `Rule ${i + 1}: answer briefly and name each file.`).join('\n');
