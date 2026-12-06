@@ -8,7 +8,7 @@ import { createHmac, randomBytes } from 'crypto';
 import { maskOutgoing } from '../shared/redact';
 import { PART_ORDER } from '../shared/rulesframe';
 import type { PartKind } from '../shared/rulesframe';
-import { noteOpen, noteBody, noteClose } from '../shared/memorynote';
+import { noteOpen, noteBody, noteClose, ENTRY_NAMES } from '../shared/memorynote';
 import type { FirstMark, FirstRemoved } from '../shared/memorynote';
 import type { FrameKind } from '../shared/rulesframe';
 export { PART_ORDER };
@@ -135,11 +135,11 @@ export function noteFolderOf(part: string): string | undefined {
   const m = /^\[[^\n]*\]\nMemory folder: ([^\n]+)\n/.exec(part);
   return m ? m[1] : undefined;
 }
-/** The entry file the note names: one plain top-level name (`entryNameOf` only ever gives README.md or INDEX.md, but the text is read back, so it is checked). */
-const plainEntry = (e: string): boolean => e !== '' && e !== '.' && e !== '..' && !/[\\/\u0000-\u001f\u007f]/.test(e);
+/** The entry file the note names: only a name Durbar writes (`ENTRY_NAMES`, the list `entryNameOf` picks from); the text is read back, so anything else is not the note. */
+const plainEntry = (e: string): boolean => ENTRY_NAMES.includes(e);
 /**
  * R1b: the memory folder of a part that IS Durbar's note, byte for byte: `noteOpen(nonce)`, `noteBody(folder, entry)`, `noteClose(nonce)` (the shared builders) joined by one newline,
- * the entry absent or one plain name. Anything else (extra text after the body, another sentence, a path in the entry) is not the note: undefined.
+ * the entry absent or one of `ENTRY_NAMES`. Anything else (extra text after the body, another sentence, any other entry text) is not the note: undefined.
  */
 export function memoryNoteFolder(part: string, nonce: string): string | undefined {
   const folder = noteFolderOf(part);
