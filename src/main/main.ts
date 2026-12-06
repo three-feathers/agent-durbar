@@ -66,7 +66,7 @@ import { NotesFile } from './notesfile';
 import { register as registerQuestionsIpc } from './ipc/questions';
 import { register as registerRemoteIpc } from './ipc/remote';
 import { register as registerHeldMigIpc } from './ipc/heldmig';
-import { HeldBeforeUpdate, discardAside, loadHeld, saveHeld } from './doormigrate';
+import { HeldBeforeUpdate, discardAside, loadHeld, persistHeld } from './doormigrate';
 import { register as registerSchedulesIpc } from './ipc/schedules';
 import { register as registerSettingsIpc } from './ipc/settings';
 import { register as registerThemesIpc } from './ipc/themes';
@@ -159,7 +159,8 @@ import { parseCapIn, parseThemeId, startCap } from '../shared/credits';
 import { broadFolderKind } from '../shared/broadfolder';
 import { REPO_URL, aboutPanelOptions } from '../shared/about';
 import { modelControlFor } from '../shared/modelswitch';
-import { createDebugSink, redact } from '../shared/redact';
+import { redact } from '../shared/redact';
+import { createDurbarLog } from './debuglog';
 import { eventGate } from '../adapters/eventguard';
 import { profileDir } from './profiledir';
 import { simClockSetup } from './simclock';
@@ -448,12 +449,12 @@ router.onEvent((e) => {
 /** Spec 007 FR-019: a tier switch the runtime could not apply: the tier still in effect is shown and saved again, so a resume does not ask for the failed one. */
 router.onEvent((e) => onAutoTierFailed(e, agents, folderStore, wsKey));
 
-// Dev/test: DURBAR_LOG=/path/events.jsonl records every normalized event and what is sent to the SDK.
+// Dev/test: DURBAR_LOG=/path/events.jsonl records each normalized event's kinds, ids, phases, numbers and text lengths, and the adapters' debug lines (spec 120 FR-445: never agent text).
 if (dev.DURBAR_LOG) {
   const logFile = dev.DURBAR_LOG;
-  const write = createDebugSink(logFile, process.env, fs.appendFileSync); // redacts once, at the sink (spec 012 FR-006)
-  router.onEvent((e) => write({ t: Date.now(), event: outward(e) })); // FR-022: the sink's redact() does not know a folder extra's secret values
-  router.setDebug((m) => write({ t: Date.now(), debug: m }));
+  const log = createDurbarLog(logFile, process.env, fs.appendFileSync);
+  router.onEvent((e) => log.event(outward(e))); // FR-022: the sink's redact() does not know a folder extra's secret values
+  router.setDebug((m) => log.debug(m));
 }
 
 const infoFor = (workspace: string, permMode: PermMode, id: string, model: string, effort: string | undefined, extra: Partial<AgentInfo> = {}, ad: AgentAdapter = router.instance(registry.defaultId)): AgentInfo => {
@@ -1359,7 +1360,7 @@ app.whenReady().then(() => {
       sessionOf: (key) => [...agents.keys()].find((id) => resumeIdFor(id) === key),
       scheduleExists: (id) => !!id && !!scheduler?.doc.schedules.some((x) => x.id === id),
       release: (run) => (scheduler ? scheduler.releaseDoorRun(run.scheduleId, run.prompt) : Promise.resolve('failed' as const)),
-      persist: (doc) => { try { saveHeld(dfile, doc); } catch (err) { console.warn('[held] could not save', redact(err instanceof Error ? err.message : err)); } }, // FR-066: read, not shown
+      persist: (doc) => persistHeld(dfile, doc),
       discardBad: () => discardAside(dfile),
       changed: () => toRenderer('heldmig:changed', heldBefore?.list()),
       stopped: (agentId, why) => toRenderer('heldmig:stopped', { id: agentId, why }),

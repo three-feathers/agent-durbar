@@ -5,7 +5,7 @@
  *  1. a thrown Error whose message, fields and cause carry an invented token and path: the window gets `IPC_FAILED`, nothing else;
  *  2. a thrown non-Error value (a string, an object, null) and an async rejection: the same;
  *  3. a `ShownError` (an adapter's or main's own words) keeps its text, masked again; a real adapter refusal and the start guard's refusal pass;
- *  4. the main log line names the channel and the error, through `redact` (no token);
+ *  4. the main log line names the channel and the error's class and code only (spec 120 FR-444; `test:marker-logs` plants a marker);
  *  5. a value or a resolved promise comes back unchanged; the sender check and the simulator refusal keep their own texts;
  *  6. `ipcHandle` runs every handler through `answer` (read from its source), and `ipcguard.ts` is still the only file that touches `ipcMain`
  *     (that scan and its own mutants are `test:ipcchannels`);
@@ -72,8 +72,8 @@ async function main(): Promise<void> {
     onlyFixed(await ask('t:throwError'), 'a thrown Error');
     const line = logged.find((l) => l.includes('"t:throwError"'));
     assert.ok(line, 'main logs the failed channel by name');
-    assert.ok(line!.includes(marker), 'the main log line carries the real error');
-    assert.ok(!line!.includes(token), 'the main log line is masked (no token)');
+    assert.ok(!line!.includes(marker) && !line!.includes(token) && !line!.includes(where), 'the main log line holds the class name only, no message, token or path (spec 120 FR-444)');
+    assert.ok(/failed: Error$/.test(line!), `the main log line names the class (got ${JSON.stringify(line)})`);
 
     // 2. non-Error values and an async rejection
     ipcHandle('t:throwString', () => { throw `${marker} ${token} ${where}`; });
@@ -88,7 +88,7 @@ async function main(): Promise<void> {
     onlyFixed(await ask('t:reject'), 'an async rejection');
     ipcHandle('t:rejectValue', () => Promise.reject(`${marker} ${token}`));
     onlyFixed(await ask('t:rejectValue'), 'a rejected promise with a string');
-    assert.ok(logged.some((l) => l.includes('"t:reject"') && l.includes(marker) && !l.includes(token)), 'an async rejection is logged in main, masked');
+    assert.ok(logged.some((l) => l.includes('"t:reject"') && !l.includes(marker) && !l.includes(token)), 'an async rejection is logged in main, by class only');
     assert.ok(logged.some((l) => l.includes('"t:throwBadToString"') && !l.includes(token)), 'an unreadable thrown value is still logged');
 
     // 3. a ShownError keeps its words (masked again); the real adapter's and the start guard's refusals pass
@@ -130,8 +130,7 @@ async function main(): Promise<void> {
     assert.strictEqual(failText(raw, 'test'), IPC_FAILED, 'failText: a plain Error gives IPC_FAILED');
     assert.strictEqual(failText(`${token} ${where}`, 'test'), IPC_FAILED, 'failText: a thrown string gives IPC_FAILED');
     assert.strictEqual(failText(raw, 'test', 'Could not start it.'), 'Could not start it.', "failText: a plain Error gives the caller's fixed fallback");
-    assert.ok(logged.length === before + 3 && logged.slice(before).every((l) => l.includes('[ipc] test failed') && !l.includes(token)), 'failText logs one masked main line per error');
-    assert.ok(logged[before].includes(marker), "failText's log line carries the real error");
+    assert.ok(logged.length === before + 3 && logged.slice(before).every((l) => l.includes('[ipc] test failed') && !l.includes(token) && !l.includes(marker)), 'failText logs one main line per error, class and code only (spec 120 FR-444)');
     assert.strictEqual(failText(new ShownError('That session is open. End it first.'), 'test', 'x'), 'That session is open. End it first.', 'failText: a ShownError keeps its words');
     const shownMixed = failText(new ShownError(`Codex refused the settings: ${where} ${token}`), 'test');
     assert.ok(shownMixed.startsWith('Codex refused the settings: ') && !shownMixed.includes(token), `failText: a ShownError is masked for tokens (got ${JSON.stringify(shownMixed)})`);

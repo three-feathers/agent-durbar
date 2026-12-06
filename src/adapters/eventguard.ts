@@ -14,8 +14,10 @@ const optNum = (v: unknown): boolean => v === undefined || (typeof v === 'number
 const oneOf = (v: unknown, xs: readonly string[]): boolean => typeof v === 'string' && xs.includes(v);
 
 export const EVENT_TYPES = ['user', 'question', 'agentProfile', 'status', 'permission', 'grants', 'thinking', 'output', 'toolCall', 'subagent', 'usage', 'context', 'model', 'compaction', 'mcp', 'limit', 'usageLimit', 'retry', 'title', 'agentSchedule', 'remote', 'plan', 'sandbox', 'autopilot', 'assisted'] as const;
-const RETRY_REASONS = ['rate-limit', 'overloaded', 'server', 'network', 'timeout', 'auth', 'other'] as const;
-const STATUSES = ['idle', 'working', 'needs-permission', 'error', 'stopped'] as const;
+/** The values of `RetryEvent.reason` (also read by main's `DURBAR_LOG`, spec 120 FR-445). */
+export const RETRY_REASONS = ['rate-limit', 'overloaded', 'server', 'network', 'timeout', 'auth', 'other'] as const;
+/** The values of `StatusEvent.status` (also read by main's `DURBAR_LOG`, spec 120 FR-445). */
+export const STATUSES = ['idle', 'working', 'needs-permission', 'error', 'stopped'] as const;
 /** Spec 058 FR-180: the values of `McpServerStatus.signInEnd`. */
 export const SIGN_IN_ENDS = ['next-message', 'failed'] as const;
 /** Spec 058 FR-180: a `signInEnd` main accepts (anything else is ignored, as if missing). */

@@ -1,4 +1,5 @@
 /** IPC for the model of a session: change it in place, cancel a queued change, hand off, compact, and the list of models (spec 030, spec 012 FR-120; moved out of main.ts as it was, spec 045 FR-060). */
+import { errorFacts } from '../../shared/errorfacts';
 import { ipcHandle } from '../ipcguard';
 import type { AdapterRegistry } from '../../adapters/registry';
 import type { AdapterRouter } from '../../adapters/router';
@@ -136,7 +137,7 @@ export async function modelListReply(load: () => Promise<ModelChoice[]>, hidden:
     const h = hidden();
     return { ok: true, models, ...(h > 0 ? { hidden: h } : {}), ...(models.length ? {} : { reason: h > 0 ? 'every model is turned off by your account\'s policy' : 'the app returned no models' }) };
   } catch (err) {
-    warn(`[models] the list failed: ${err instanceof Error && /^\w{1,40}$/.test(err.name) ? err.name : 'Error'}`);
+    warn(`[models] the list failed: ${errorFacts(err)}`); // spec 120 FR-444: the shared class-and-code rule
     return { ok: false, error: listReason(err), reason: listReason(err), models: [] };
   }
 }

@@ -6,6 +6,7 @@
  * Same pattern as `EventMapper` in map.ts: stateful, emits event bodies (the adapter adds `sessionId` and `timestamp`).
  * Needs the SDK options `includePartialMessages: true` and `forwardSubagentText: true`.
  */
+import { errorFacts } from '../shared/errorfacts';
 import { isAuthError } from './autherrors';
 import { isMcpAuthChallenge } from './mcpauth';
 import { claudeLimitText, resetMs, usageLimitClosing } from './usagelimit';
@@ -128,6 +129,11 @@ export function claudeMcpServerErrors(list: unknown, listed: readonly string[]):
   return out;
 }
 
+/** The stream message and content block types the mapper reads; any other `type` is written as `other` in a debug line (spec 120 FR-445). */
+const WIRE_TYPES: ReadonlySet<string> = new Set(['system', 'stream_event', 'assistant', 'user', 'result', 'rate_limit_event', 'text', 'thinking', 'redacted_thinking', 'tool_use', 'tool_result', 'image']);
+/** A message's or block's `type` for a debug line: a type the mapper knows, else `other` (the agent app's text never). */
+const wireType = (t: unknown): string => (typeof t === 'string' && WIRE_TYPES.has(t) ? t : 'other');
+
 /** A later `mcp_status` list does not name the servers skipped at launch: keep them, unless the CLI now lists that name. */
 export function withSkipped(list: McpServerStatus[], skipped: readonly McpServerStatus[]): McpServerStatus[] {
   if (!skipped.length) return list;
@@ -222,7 +228,7 @@ export class ClaudeMapper {
       this.dispatch(m);
     } catch (e) {
       // A shape the mapper does not expect must not end the session (FR-020).
-      this.opts.onDropped?.(`message ${String(m.type)}: ${e instanceof Error ? e.message : 'error'}`);
+      this.opts.onDropped?.(`message ${wireType(m.type)}: ${errorFacts(e)}`); // spec 120 FR-445: no agent app text in the debug line
     }
   }
 
@@ -450,7 +456,7 @@ export class ClaudeMapper {
           }
         }
       } catch (e) {
-        this.opts.onDropped?.(`assistant block ${String(b.type)}: ${e instanceof Error ? e.message : 'error'}`);
+        this.opts.onDropped?.(`assistant block ${wireType(b.type)}: ${errorFacts(e)}`);
       }
     });
     const u = msg.usage;
