@@ -8,6 +8,7 @@ import { createHmac, randomBytes } from 'crypto';
 import { maskOutgoing } from '../shared/redact';
 import { PART_ORDER } from '../shared/rulesframe';
 import type { PartKind } from '../shared/rulesframe';
+import { noteOpen, noteBody, noteClose } from '../shared/memorynote';
 import type { FirstMark, FirstRemoved } from '../shared/memorynote';
 import type { FrameKind } from '../shared/rulesframe';
 export { PART_ORDER };
@@ -109,7 +110,7 @@ interface GateItem { type: string; text?: string; note?: true; first?: FirstRemo
  * check, run by main's `maskHistory`. A rules part (general, floor, updated) is taken off, and labelled as the person's rules, only when this session's
  * `firstSent` has a part of the same kind and the same digest; the first part that does not match, and every part after it, stays in the text as written (a
  * schedule prompt or a remote send can carry a fake frame). A memory note part is taken off only when `look.note` says the session was sent the note for the folder the note names
- * (`noteFolderOf`); no `note`, a throw or no folder line is no record. The marks never leave main.
+ * (`memoryNoteFolder`: the part must be exactly Durbar's note); no `note`, a throw or no folder line is no record. The marks never leave main.
  */
 export function gateFirstParts<H extends { items: readonly { type: string }[] }>(agentId: string, h: H, look: FirstSentLookup = noFirstSent, maxText: number = MAX_VISIBLE_TEXT): H {
   const items = (h.items as readonly GateItem[]).map((it): GateItem => {
@@ -134,10 +135,28 @@ export function noteFolderOf(part: string): string | undefined {
   const m = /^\[[^\n]*\]\nMemory folder: ([^\n]+)\n/.exec(part);
   return m ? m[1] : undefined;
 }
+/** The entry file the note names: one plain top-level name (`entryNameOf` only ever gives README.md or INDEX.md, but the text is read back, so it is checked). */
+const plainEntry = (e: string): boolean => e !== '' && e !== '.' && e !== '..' && !/[\\/\u0000-\u001f\u007f]/.test(e);
+/**
+ * R1b: the memory folder of a part that IS Durbar's note, byte for byte: `noteOpen(nonce)`, `noteBody(folder, entry)`, `noteClose(nonce)` (the shared builders) joined by one newline,
+ * the entry absent or one plain name. Anything else (extra text after the body, another sentence, a path in the entry) is not the note: undefined.
+ */
+export function memoryNoteFolder(part: string, nonce: string): string | undefined {
+  const folder = noteFolderOf(part);
+  if (folder === undefined) return undefined;
+  const lines = part.split('\n');
+  let entry: string | undefined;
+  if (lines.length === 5) {
+    if (!lines[3].startsWith('Start with: ')) return undefined;
+    entry = lines[3].slice('Start with: '.length);
+    if (!plainEntry(entry)) return undefined;
+  } else if (lines.length !== 4) return undefined;
+  return part === [noteOpen(nonce), noteBody(folder, entry), noteClose(nonce)].join('\n') ? folder : undefined;
+}
 function partMatches(agentId: string, removed: string, m: FirstMark, look: FirstSentLookup): boolean {
   try {
     if (m.kind === 'memory') {
-      const folder = noteFolderOf(removed.slice(m.start, m.end));
+      const folder = memoryNoteFolder(removed.slice(m.start, m.end), m.nonce);
       return folder !== undefined && look.note?.(agentId, folder) === true;
     }
     return look.has(agentId, m.kind, partDigest(removed.slice(m.start, m.end), m.nonce)) === true;

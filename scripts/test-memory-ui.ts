@@ -76,6 +76,7 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   updatedLabelPlain: ['memory', "if(Array.isArray(parts)&&parts.includes('updated'))return 'Updated rules sent';", ''],
   bareNoKinds: ['memory', "if(partsLine(f.kinds)!=='')return sentLineBare(doc,f.kinds);", ''],
   viewerNoDescribe: ['memory', "role:'dialog',describe:true /*", "role:'dialog' /*"],
+  bodyAlwaysRulesLater: ['memory', "(ps.some(k=>k==='general'||k==='floor'||k==='updated')?'; changing the rules later does not change it':'')", "'; changing the rules later does not change it'"],
   viewerAlert: ['memory', "role:'dialog',describe:true /* read-only: not an alert, and its body line stays its description */,", ''],
   viewerNoName: ['memory', "pre.setAttribute('aria-label','Exact text sent');", ''],
   retroSwitch: ['css', '.swt:not(.on){border-color:var(--line-ctl)}', ''],
@@ -451,6 +452,8 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
         ok(b && b.children.length === 0 && b.textContent === want && /bare/.test(b.className), 'rules with an unsafe text: the plain line ' + want);
       }
       eq(M.sentLineFor(sdoc, { first: { kinds: [], text: 'a\u202eb' } }), null, 'no known part and an unsafe text: no line');
+      // W1: "changing the rules later does not change it" only when a rules part went
+      ok(!/rules later/.test(open(M.sentLine(sdoc, TXT, ['memory']) as SEl).body), 'the memory note alone: no sentence about changing the rules'); ok(/changing the rules later does not change it/.test(open(M.sentLine(sdoc, TXT, ['floor', 'memory']) as SEl).body), 'with rules: the sentence stays');
       // R5: the Updated rules frame keeps its words
       eq(M.sentLabel(['updated']), 'Updated rules sent', 'updated rules: FR-050 words'); eq((M.sentLine(sdoc, TXT, ['updated']) as SEl).children[0].textContent, 'Updated rules sent', 'the line says it');
       // an item with a note and no usable `first`: the plain line, no button; a malformed `first` never throws
