@@ -31,7 +31,7 @@ import * as assert from 'assert';
 import { randomInt } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { BARE_ARG, CALL_TEXT, WRAPPED_ERR, callArgs, callEnd, regexEnd } from './marker-scan';
+import { BARE_ARG, CALL_TEXT, WRAPPED_ERR, callArgs, callEnd, withoutComments } from './marker-scan';
 import { tmpDir } from './test-tmp';
 
 type IpcErr = typeof import('../src/main/ipcerror');
@@ -275,27 +275,6 @@ function sourceFiles(): Map<string, string> {
   };
   for (const top of ['main', 'adapters', 'shared']) walk(top);
   return out;
-}
-/** The text with every comment blanked (line breaks kept, so line numbers stay): a comment can neither hide nor exempt a call. */
-function withoutComments(src: string): string {
-  const out = src.split('');
-  let mode: 'code' | 'line' | 'block' | "'" | '"' | '`' = 'code';
-  const tpl: number[] = []; // brace depth inside each ${ } of the template literals around the current position
-  for (let i = 0; i < src.length; i++) {
-    const c = src[i], n = src[i + 1];
-    if (mode === 'line') { if (c === '\n') mode = 'code'; else out[i] = ' '; continue; }
-    if (mode === 'block') { if (c === '*' && n === '/') { out[i] = out[i + 1] = ' '; i++; mode = 'code'; } else if (c !== '\n') out[i] = ' '; continue; }
-    if (mode === "'" || mode === '"') { if (c === '\\') i++; else if (c === mode) mode = 'code'; continue; }
-    if (mode === '`') { if (c === '\\') i++; else if (c === '`') mode = 'code'; else if (c === '$' && n === '{') { tpl.push(0); mode = 'code'; i++; } continue; }
-    if (c === '\\') { i++; continue; } // an escaped character in code (never the start of a comment)
-    if (c === '/' && n !== '/' && n !== '*') { const r = regexEnd(src, i); if (r > 0) { i = r; continue; } } // a regex literal: its `//`, quotes and backticks are not code
-    if (c === '/' && n === '/') { out[i] = out[i + 1] = ' '; i++; mode = 'line'; }
-    else if (c === '/' && n === '*') { out[i] = out[i + 1] = ' '; i++; mode = 'block'; }
-    else if (c === "'" || c === '"' || c === '`') mode = c;
-    else if (tpl.length && c === '{') tpl[tpl.length - 1]++;
-    else if (tpl.length && c === '}') { if (tpl[tpl.length - 1] === 0) { tpl.pop(); mode = '`'; } else tpl[tpl.length - 1]--; }
-  }
-  return out.join('');
 }
 /** Returns how many calls it read; throws at the first one that carries an error or agent text, an alias, or a reused exemption. */
 function consoleScan(files: Map<string, string>): number {

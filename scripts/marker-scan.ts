@@ -79,3 +79,26 @@ export function callArgs(src: string, open: number, end: number): string[] {
   if (last) out.push(last);
   return out;
 }
+
+/** `src` with every comment blanked to spaces (line breaks kept, so offsets and line numbers hold); strings, template literals and regular
+ * expression literals are read as code, so a `//` inside one is not a comment (review of #2333). Shared by `test:marker-logs` and `test:marker-stores`. */
+export function withoutComments(src: string): string {
+  const out = src.split('');
+  let mode: 'code' | 'line' | 'block' | "'" | '"' | '`' = 'code';
+  const tpl: number[] = []; // brace depth inside each ${ } of the template literals around the current position
+  for (let i = 0; i < src.length; i++) {
+    const c = src[i], n = src[i + 1];
+    if (mode === 'line') { if (c === '\n') mode = 'code'; else out[i] = ' '; continue; }
+    if (mode === 'block') { if (c === '*' && n === '/') { out[i] = out[i + 1] = ' '; i++; mode = 'code'; } else if (c !== '\n') out[i] = ' '; continue; }
+    if (mode === "'" || mode === '"') { if (c === '\\') i++; else if (c === mode) mode = 'code'; continue; }
+    if (mode === '`') { if (c === '\\') i++; else if (c === '`') mode = 'code'; else if (c === '$' && n === '{') { tpl.push(0); mode = 'code'; i++; } continue; }
+    if (c === '\\') { i++; continue; } // an escaped character in code (never the start of a comment)
+    if (c === '/' && n !== '/' && n !== '*') { const r = regexEnd(src, i); if (r > 0) { i = r; continue; } } // a regex literal: its `//`, quotes and backticks are not code
+    if (c === '/' && n === '/') { out[i] = out[i + 1] = ' '; i++; mode = 'line'; }
+    else if (c === '/' && n === '*') { out[i] = out[i + 1] = ' '; i++; mode = 'block'; }
+    else if (c === "'" || c === '"' || c === '`') mode = c;
+    else if (tpl.length && c === '{') tpl[tpl.length - 1]++;
+    else if (tpl.length && c === '}') { if (tpl[tpl.length - 1] === 0) { tpl.pop(); mode = '`'; } else tpl[tpl.length - 1]--; }
+  }
+  return out.join('');
+}
