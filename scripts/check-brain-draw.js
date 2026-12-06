@@ -37,6 +37,10 @@ module.exports = async (ctx) => {
   const media = (features) => dbg().sendCommand('Emulation.setEmulatedMedia', { features });
   const emit = (e) => js(`void window.__durbarSimEmit(Object.assign({timestamp:Date.now()},${jsLiteral(e)}));0`);
   const stats = () => js(`window.__durbarSimUi.brain.host().stats()`);
+  // spec 106 FR-104: a low battery (not charging, under 20 %) forces Still. The page's Battery API is replaced by a stub from the start of the load, so the Full checks do not
+  // depend on this machine's battery (a laptop unplugged under 20 % failed them); the stub is changed in place, and the page reads it through its own events
+  const batteryStub = async () => { await dbg().sendCommand('Page.enable'); return dbg().sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{const b=Object.assign(new EventTarget(),{charging:true,level:0.5});window.__fakeBattery=b;navigator.getBattery=()=>Promise.resolve(b);})()` }); };
+  const battery = (charging, level) => js(`(()=>{const b=window.__fakeBattery;b.charging=${charging};b.level=${level};b.dispatchEvent(new Event('chargingchange'));b.dispatchEvent(new Event('levelchange'));return 1})()`);
   const calmDown = async () => { await H.until(`window.__durbarSimUi.brain.host()&&!window.__durbarSimUi.brain.host().stats().loopRunning`, 8000); };
   const SELA = (x) => `document.querySelector('#stage .desk[data-id="'+CSS.escape(${jsLiteral(x)})+'"],#stage .ro-plate[data-id="'+CSS.escape(${jsLiteral(x)})+'"]')`;
   const openChat = async (x) => { await js(`(()=>{const d=${SELA(x)};if(d)d.click();})()`); await must(`document.body.classList.contains('panel-open')&&!!document.querySelector('#brainRail .bv')`, 'the chat and its dock'); };
@@ -78,6 +82,7 @@ module.exports = async (ctx) => {
     assert.strictEqual(await js(`!!document.querySelector('.bv')`), false, 'no masking, no brain: nothing is shown');
 
     // ---- on: the layout is unchanged, the brain follows the agent
+    await batteryStub();
     await H.load({ w, h });
     // the OS may take the focus from a driver (three run at a time): an unfocused page draws Still, which would make the "no loop" checks below pass for any code
     assert.ok(await H.focusPage({ emulate: 'first' }), `the page has the focus (real or emulated) before the Full checks at ${tag}`);
@@ -95,6 +100,14 @@ module.exports = async (ctx) => {
     const why = full ? null : await js(`({mode:window.__durbarSimUi.brain.host().draw.mode(),degraded:window.__durbarSimUi.brain.host().stats().degraded,hasFocus:document.hasFocus(),reduce:matchMedia('(prefers-reduced-motion: reduce)').matches,forced:matchMedia('(forced-colors: active)').matches})`);
     assert.ok(full, 'the brain is in Full (the page has focus), so the Still checks below test something at ' + tag + ': ' + JSON.stringify(why));
     assert.ok((await stats()).loops >= 1, 'a step in Full ran an animation loop');
+    // FR-104's low-battery path stays tested on every machine: a discharging 4 % battery shows Still, a charging one (and exactly 20 %) Full again
+    await battery(false, 0.04);
+    assert.ok(await H.until(`window.__durbarSimUi.brain.host().draw.mode()==='still'`, 3000), 'a discharging battery under 20 % forces Still (FR-104) at ' + tag);
+    await battery(true, 0.04);
+    assert.ok(await H.until(`window.__durbarSimUi.brain.host().draw.mode()==='full'`, 3000), 'a charging battery at 4 % is Full again (FR-104) at ' + tag);
+    await battery(false, 0.2);
+    assert.ok(await H.until(`window.__durbarSimUi.brain.host().draw.mode()==='full'`, 3000), 'a discharging battery at exactly 20 % is not low (FR-104) at ' + tag);
+    await battery(true, 0.5);
     assert.ok(await js(`!!document.querySelector('#brainRail #brainSlot .bv')`), 'the brain is in the chat\'s right rail (T006)');
     const everything = await js(`document.querySelector('.bv').outerHTML+'|'+document.querySelector('.bv').innerText+'|'+document.querySelector('.bv canvas').toDataURL().length`);
     assert.ok(!everything.includes(CANARY) && !everything.includes('ghp_'), 'a token in a command reaches no text of the brain (FR-021)');
