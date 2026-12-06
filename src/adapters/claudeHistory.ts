@@ -58,7 +58,7 @@ export function parseSessionHead(text: string): ClaudeSessionHead {
   let named: string | undefined;
   for (const o of lines(text)) {
     if (o.type === 'custom-title' && typeof o.customTitle === 'string') named = o.customTitle;
-    else if (o.type === 'summary' && typeof o.summary === 'string' && !named) named = o.summary;
+    else if (o.type === 'summary' && typeof o.summary === 'string' && !named) named = vendorTitle(o.summary); // spec 114 T041: a summary the runtime made may start with the frame; `custom-title` is the person's name and is left as it is
     if (o.type !== 'user' || o.isSidechain === true) continue;
     if (h.cwd === undefined && typeof o.cwd === 'string') h.cwd = o.cwd;
     if (h.startTime === undefined) h.startTime = tsOf(o);

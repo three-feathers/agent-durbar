@@ -24,6 +24,9 @@ void (0 as unknown as typeof VT);
 const COMPILED = path.join(__dirname, '..', 'src');
 const MUTANTS: Record<string, { mod: string; from: string; to: string; section: string }> = {
   titleNotStripped: { mod: 'shared/vendortitle', from: 'return stripped ? t : raw;', to: 'return raw;', section: 'helper' },
+  claudeSummaryNotStripped: { mod: 'adapters/claudeHistory', from: 'named = (0, vendortitle_1.vendorTitle)(o.summary);', to: 'named = o.summary;', section: 'history' },
+  inLoopCutCheckRemoved: { mod: 'shared/vendortitle', from: 'if (isCutOpening(t) !== undefined && openingAt(t) === undefined)', to: 'if (false)', section: 'helper' },
+  simCopyAnyClose: { mod: 'src:sim', from: "const c = '[End of ' + m[1].toLowerCase() + ' ' + m[2] + ']';", to: "const c = '[End of';", section: 'parity' }, // rewrites the simulator's text in memory
   noFolderFallback: { mod: 'adapters/map', from: "return title ? this.emit({ type: 'title', title }) : undefined;", to: "return this.emit({ type: 'title', title: title ?? '' });", section: 'mapper' },
 };
 const mutantName = process.env.VTITLE_MUTANT || '';
@@ -41,6 +44,7 @@ function load(mod: string): any { // eslint-disable-line @typescript-eslint/no-e
 }
 process.on('exit', () => { for (const f of made) try { fs.unlinkSync(f); } catch { /* gone */ } });
 const vendorTitle: typeof VT = load('shared/vendortitle').vendorTitle;
+const { parseSessionHead: parseHead } = load('adapters/claudeHistory') as { parseSessionHead: typeof parseSessionHead };
 const { EventMapper: Mapper } = load('adapters/map') as { EventMapper: typeof EventMapper };
 const section = (name: string, f: () => void): void => { try { f(); } catch (e) { console.error('FAIL in section ' + name + ': ' + (e as Error).message); process.exit(1); } };
 
@@ -73,6 +77,10 @@ section('helper', () => {
   assert.strictEqual(vendorTitle(oneLine(GENERAL + '\n\nSay hi in five words.')), 'Say hi in five words.');
   assert.strictEqual(vendorTitle(GENERAL + '\n\n' + note + '\n\nFix the login bug'), 'Fix the login bug');
   assert.strictEqual(vendorTitle('  ' + GENERAL + '\nFix it'), 'Fix it');
+  // a whole frame, then a second frame the vendor cut: nothing is left
+  assert.strictEqual(vendorTitle(GENERAL + '\n\n[Memory note 1a2b'), '');
+  assert.strictEqual(vendorTitle(GENERAL + '\n\n' + noteOpen(N).slice(0, 60)), '');
+  assert.strictEqual(vendorTitle(GENERAL + '\n\n' + noteOpen(N)), '');
   // a closing line with another code or another part does not close it: nothing of the person's is there
   assert.strictEqual(vendorTitle(generalOpen(N) + '\nbody\n' + rulesClose('general', 'f'.repeat(16)) + ' hi'), '');
   assert.strictEqual(vendorTitle(generalOpen(N) + '\nbody\n' + rulesClose('floor', N) + ' hi'), '');
@@ -105,6 +113,12 @@ section('history', () => {
   assert.strictEqual(parseSessionHead(user(generalOpen(N).slice(0, 120))).title, undefined);
   assert.strictEqual(parseSessionHead(user(GENERAL + '\n\nSay hi')).title, 'Say hi');
   assert.strictEqual(parseSessionHead(user('Fix the login bug')).title, 'Fix the login bug');
+  // a `summary` line is the runtime's title (stripped); a `custom-title` line is the person's name (as it is)
+  const sum = (s: string): string => JSON.stringify({ type: 'summary', summary: s });
+  const named = (s: string): string => JSON.stringify({ type: 'custom-title', customTitle: s });
+  assert.strictEqual(parseHead([sum(GENERAL + '\n\nSay hi'), user('Fix the login bug')].join('\n')).title, 'Say hi');
+  assert.strictEqual(parseHead([sum(generalOpen(N).slice(0, 120)), user('Fix the login bug')].join('\n')).title, 'Fix the login bug');
+  assert.strictEqual(parseHead([named('My own name'), user('Fix it')].join('\n')).title, 'My own name');
   // Codex: preview
   const thread = (preview: string): unknown[] => [{ id: '0198a0a0-1111-7222-8333-444455556666', cwd: '/example.invalid/a', preview, updatedAt: 1000, createdAt: 900 }];
   assert.strictEqual(codexPreviousSessions(thread(generalOpen(N).slice(0, 120)), '/example.invalid/a')[0].title, 'Untitled session');
@@ -115,6 +129,20 @@ section('history', () => {
   assert.strictEqual(previousSessionsFor(meta({ summary: generalOpen(N).slice(0, 120), name: GENERAL.slice(0, 100) }) as never, '/example.invalid/a')[0].title, 'Untitled session');
   assert.strictEqual(previousSessionsFor(meta({ summary: GENERAL + '\n\nSay hi' }) as never, '/example.invalid/a')[0].title, 'Say hi');
   assert.strictEqual(previousSessionsFor(meta({ summary: generalOpen(N), name: 'My own name' }) as never, '/example.invalid/a')[0].title, 'My own name');
+});
+
+section('parity', () => {
+  // the simulator's copy (src/renderer/sim.ts) and the helper give the same answer on the same fixtures
+  let sim = fs.readFileSync(path.join(__dirname, '..', '..', 'src/renderer/sim.ts'), 'utf8');
+  const sm = MUTANTS[mutantName];
+  if (sm && sm.mod === 'src:sim') { if (sim.split(sm.from).length !== 2) { console.error('MUTATION DID NOT APPLY: ' + mutantName); process.exit(99); } sim = sim.replace(sm.from, sm.to); }
+  const m = /const simVendorTitle = (\(raw: string\): string => \{[^\n]*\});/.exec(sim);
+  assert.ok(m, 'the simulator keeps its copy in one line');
+  const simVT = new Function('return ' + m![1].replace(/\(raw: string\): string/, '(raw)').replace(/\/\*[\s\S]*$/, '').replace(/;\s*$/, ''))() as (s: string) => string; // eslint-disable-line no-new-func
+  const OTHER = 'f'.repeat(16);
+  const fixtures = [GENERAL, GENERAL + '\n\nSay hi', frame(floorOpen(N, 'Client A'), 'floor') + ' Fix it', generalOpen(N), generalOpen(N).slice(0, 120), `[General rules ${N.slice(0, 15)} from Agent Durbar. x`, `[General rules ${N.toUpperCase()} from Agent Durbar. x`,
+    generalOpen(N) + '\nbody\n' + rulesClose('general', OTHER) + ' hi', generalOpen(N) + '\nbody\n' + rulesClose('floor', N) + ' hi', GENERAL + '\n\n' + noteOpen(N), GENERAL + '\n\n' + note + '\n\nFix it', 'Fix the General rules page', 'Hello'];
+  for (const f of fixtures) assert.strictEqual(simVT(f), vendorTitle(f), `the simulator's copy agrees on: ${f.slice(0, 50)}`);
 });
 
 section('wiring', () => {
