@@ -1,6 +1,6 @@
 /* Spec 087 FR-009/FR-010/FR-012: the words for an agent app's OS sandbox, from the normalized SandboxState (no vendor name or key).
-   Pure: no DOM. In the page: window.DurbarSandboxText; in Node: module.exports. Text only (the caller escapes it). The state's reason
-   was masked and cut in main; `mask` masks it again before it is shown (fail closed: no mask, no reason). */
+   Pure: no DOM. In the page: window.DurbarSandboxText; in Node: module.exports. Text only (the caller escapes it). The state's reason and the
+   left-out folder names are shown as main sent them, cut by `clean` (spec 120 stage 2: the window masks nothing; main's own masking is stage 3's). */
 (function(root, api){
   if(typeof module==='object'&&module.exports) module.exports=api; else root.DurbarSandboxText=api;
 })(typeof self!=='undefined'?self:this, (function(){
@@ -38,24 +38,24 @@
     if(s.covers.includes('mcp'))return 'Shell commands and MCP servers run in '+where+' (writes: '+(s.approvedMayLeave?'this folder and '+(app||'the app')+'\u2019s temp folder':w==='none'?'none asked; a temp folder likely':w)+', network: off). File reads and edits are checked by Durbar.'+(s.approvedMayLeave?' '+(app||'The app')+' keeps a temp folder writable; Durbar gives it a private one.':'');
     return 'Shell commands run in '+where+' (writes: '+w+', network: off). MCP servers, hooks, the status line, file reads and edits are outside it.';
   }
-  /* the tooltip (at most 300 characters: a data tooltip); `mask` is the window's masking, applied to the reason once more */
-  function tooltip(s0,app,mask){const t=tip(s0,app,mask);return t.length>300?t.slice(0,299).replace(/\s+\S*$/,'')+'\u2026':t;}
+  /* the tooltip (at most 300 characters: a data tooltip) */
+  function tooltip(s0,app){const t=tip(s0,app);return t.length>300?t.slice(0,299).replace(/\s+\S*$/,'')+'\u2026':t;}
   /* the mode menu note: the tooltip and the details that do not fit in it (FR-004: what PATH grants) */
   /* review round 4 on PR 733: the state names session folders the floor left out (credential folders): short in the tooltip, in full here */
-  const leftOut=(s,mask)=>{ /* review round 6: a bounded list field, each entry masked again; a count for the rest */
-    if(s.state==='off'||!s.leftOut.length||typeof mask!=='function')return '';
-    const names=s.leftOut.map(x=>String(mask(x)||'')).filter(Boolean);
+  const leftOut=s=>{ /* review round 6: a bounded list field; a count for the rest */
+    if(s.state==='off'||!s.leftOut.length)return '';
+    const names=s.leftOut.filter(Boolean);
     return names.length?'Left out of the sandbox: '+names.join('; ')+(s.leftOutMore?'; and '+s.leftOutMore+' more':'')+'.':'';};
-  function details(s0,app,mask){const s=clean(s0);if(!s)return '';const l=leftOut(s,mask),t=tip(s0,app,mask).replace('Some session folders are left out (the mode menu names them). ','');return (l?l+' ':'')+(s.state!=='off'&&s.covers.includes('mcp')?t+' Sandboxed commands can read your PATH folders, also those in your home folder.':t);}
-  function tip(s0,app,mask){
+  function details(s0,app){const s=clean(s0);if(!s)return '';const l=leftOut(s),t=tip(s0,app).replace('Some session folders are left out (the mode menu names them). ','');return (l?l+' ':'')+(s.state!=='off'&&s.covers.includes('mcp')?t+' Sandboxed commands can read your PATH folders, also those in your home folder.':t);}
+  function tip(s0,app){
     const s=clean(s0); if(!s)return '';
-    const reason=s.reason&&typeof mask==='function'?String(mask(s.reason)||''):'';
+    const reason=s.reason;
     if(s.state==='off')return (reason?reason.replace(/[.\s]+$/,'')+'.':'The OS sandbox is not in force.')+(/own checks still apply/.test(reason)?'':' Durbar’s own checks still apply.');
     const parts=[];
     if(s.state==='unknown')parts.push('Checked when '+(app||'the app')+' starts.');
     if(s.managed)parts.push('Your organization keeps '+(app||'the app')+'’s sandbox on.');
     if(s.untilNewSession)parts.push('Set earlier in this session; it stays until a new session.');
-    if(leftOut(s,mask))parts.push('Some session folders are left out (the mode menu names them).');
+    if(leftOut(s))parts.push('Some session folders are left out (the mode menu names them).');
     parts.push(coverage(s,app));
     if(!s.verified)parts.push(NOT_VERIFIED);
     return parts.join(' ');

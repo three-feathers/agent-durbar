@@ -1,4 +1,4 @@
-/** Agent text on the office floor (spec 041 FR-065, issue #541): mask first, then plain, then cut; fails closed. `npm run test:safetext`. No credits spent. */
+/** The desk masks that stay until spec 120 stage 3 (main reads them through liveact.js; the window's chat, spoken and permission surfaces through `create().mask` until slice 2a-2): mask first; fails closed. The desk excerpt went in stage 2 slice 2a-1 (the window shows agent text as sent). `npm run test:safetext`. No credits spent. */
 import './safetext-shared'; // the compiled hidden-character module for safetext.js (spec 084 FR-033)
 import { cases1593 } from './safetext-1593-corpus';
 import assert from 'assert';
@@ -6,17 +6,16 @@ import { assertLinearShape } from './redact-growth-lib';
 import fs from 'fs';
 import crypto from 'crypto';
 import path from 'path';
-import { redact, maskSecretCommand, maskSecretUrl, withoutShell, withoutLoose, maskLoose, withoutLooseAll, withoutAfterMask } from '../src/shared/redact';
+import { redact, maskSecretCommand, maskSecretUrl, withoutShell, withoutLoose, maskLoose, withoutAfterMask } from '../src/shared/redact';
 
 const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
 const { cutText } = require(path.join(R, 'cuttext.js')) as { cutText: (t: unknown, max: number) => string };
 const S = require(path.join(R, 'safetext.js')) as {
-  create(o: { redact?: ((s: string) => string) | null; cut?: ((s: string, n: number) => string) | null }): { mask(t: unknown): string; excerpt(t: unknown, n: number, fb?: string): string; plain(t: unknown): string; ready: boolean };
+  create(o: { redact?: ((s: string) => string) | null; cut?: ((s: string, n: number) => string) | null }): { mask(t: unknown): string; plain(t: unknown): string; ready: boolean };
   plain(t: unknown, codeWord?: boolean): string;
   plainKeep(t: unknown, codeWord?: boolean): string;
   unesc(t: unknown): string;
-  excerpt(raw: unknown, redact: unknown, n?: number, codeWord?: boolean): string;
   maskLabel(raw: unknown, kind: string, mask: Record<string, unknown>): string;
   maskRaw(raw: unknown, redact: unknown): string;
 };
@@ -31,68 +30,20 @@ const pat = 'github' + '_pat_' + '11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ012345678
 const sk = 's' + 'k-' + 'proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
 const T = S.create({ redact: (s) => redact(s, {}), cut: cutText });
 const secrets = [ghp, pat, sk];
-const hasSecret = (t: string) => secrets.some((x) => t.includes(x) || t.includes(x.replace(/[_*`]/g, '')) || t.includes(x.slice(0, 14)));
 
-// the whole point: the order. Markdown stripping first would turn ghp_... into ghp... and the pattern would miss it
-const raw = `**Done.** The token is ${ghp} and \`${pat}\` and *${sk}*.`;
-ok(!hasSecret(T.excerpt(raw, 300)), 'no token in the excerpt');
-const wrong = cutText(T.plain(raw), 300); // plain first (the old order)
-ok(redact(wrong, {}).includes('ghp') && hasSecret(redact(wrong, {})), 'the old order (plain, then redact) really leaks: the test can tell the orders apart');
 for (const s of secrets) ok(!T.mask(`x ${s} y`).includes(s), 'mask hides ' + s.slice(0, 6));
-
-// tokens glued to an underscore or a word (the shapes of spec 012 T127/T128, #543): masked before the text is made plain
-for (const t of [`_${ghp}_`, `my_${sk}`, `my_${pat}_x`]) {
-  const out = T.excerpt(`value ${t} end`, 300);
-  ok(!hasSecret(out) && !out.includes('A1b2C3'), `glued token masked: ${out}`);
-}
-
-// a cut that lands inside a token: the token is masked before the cut, so no half token stays
-for (let cutAt = 10; cutAt < 90; cutAt += 7) {
-  const t = 'a'.repeat(cutAt) + ' ' + ghp + ' tail';
-  const out = T.excerpt(t, cutAt + 12);
-  ok(!/gh+p_?A1b2/.test(out) && !out.includes('A1b2C3d4'), `cut at ${cutAt}: no part of the token`);
-}
-
-// text that is not secret reads as before (Markdown gone, whitespace collapsed, cut with the ellipsis)
-eq(T.excerpt('**Done.**   `registry.ts` is _ready_', 100), 'Done. registry.ts is ready', 'plain');
-eq(T.excerpt('x'.repeat(50), 10), 'x'.repeat(9) + '…', 'cut');
-eq(T.excerpt(null, 10), '', 'null');
-eq(T.excerpt('', 10), '', 'empty');
 eq(T.mask(null), '', 'mask null');
 
 // fails closed: no redact function, never the raw text
+const raw = `**Done.** The token is ${ghp} and \`${pat}\` and *${sk}*.`;
 const none = S.create({ redact: null, cut: cutText });
-eq(none.excerpt(raw, 300), 'Finished.', 'no redact: neutral word');
-eq(none.excerpt(raw, 300, 'Error'), 'Error', 'no redact: the caller word');
 eq(none.mask(raw), '', 'no redact: mask gives nothing');
-eq(S.create({}).excerpt(raw, 300), 'Finished.', 'no options at all');
 const boom = S.create({ redact: () => { throw new Error('x'); }, cut: cutText });
-eq(boom.excerpt(raw, 300), 'Finished.', 'a throwing redact fails closed');
 eq(boom.mask(raw), '', 'a throwing redact: mask gives nothing');
-
-// time: 200k characters, generous limit
-{
-  const big = ('word ' + ghp + ' ').repeat(5000);
-  const out = T.excerpt(big, 140);
-  assertLinearShape('excerpt', (x) => void T.excerpt(x, 140), (n) => big.slice(0, n), 200_000); // same shape, same run (spec 012 T138)
-  ok(!hasSecret(out), 'big input masked');
-}
 
 // tokens that Markdown breaks up: an escaped underscore, a backtick or emphasis inside the token (FR-065, review of #567)
 {
   const tail = ghp.slice(4);
-  const skTail = sk.slice(8);
-  const cases: Array<[string, string]> = [
-    [`token: gh${'p'}\\_${tail}`, 'escaped underscore'],
-    [`gh\`p_${tail}\` done`, 'backtick inside'],
-    [`use sk-proj_*${skTail}* now`, 'emphasis after the underscore'],
-    [`**Done.** ${ghp} and \`snake_case\``, 'plain control'],
-  ];
-  for (const [txt, what] of cases) {
-    const out = T.excerpt(txt, 300);
-    ok(!/A1b2C3d4|AbCdEfGh/.test(out) && !/ghp|sk-proj/i.test(out.replace('[redacted]', '')), `${what}: ${out}`);
-  }
-  eq(T.excerpt(`**Done.** ${ghp} and \`snake_case\``, 300), 'Done. [redacted] and snakecase', 'the control keeps its words');
   eq(S.unesc('a\\_b \\* \\`'), 'a_b * `', 'unesc');
   eq(S.plainKeep('a_b *c* `d`'), 'a_b c d', 'plainKeep keeps the underscore');
   eq(S.plain('a_b *c* `d`'), 'ab c d', 'plain drops it');
@@ -110,7 +61,7 @@ eq(boom.mask(raw), '', 'a throwing redact: mask gives nothing');
         const split = tok.slice(0, i) + open + tok.slice(i, i + 8) + close + tok.slice(i + 8);
         const tail = norm(tok.slice(i));
         for (const ctx of [`Saved ${split} to the vault.`, `**Done.** ${split}`]) {
-          for (const [what, out] of [['excerpt', T.excerpt(ctx, 400)], ['mask', T.mask(ctx)]] as const) {
+          for (const [what, out] of [['mask', T.mask(ctx)]] as const) {
             const o = norm(out);
             for (let k = 0; k + 6 <= tail.length; k++) assert.ok(!o.includes(tail.slice(k, k + 6)), `${what} leaks "${tail.slice(k, k + 6)}" (${name}, offset ${i}): ${out}`);
             cases++;
@@ -119,32 +70,14 @@ eq(boom.mask(raw), '', 'a throwing redact: mask gives nothing');
       }
     }
   }
-  ok(cases > 300, `split-token cases: ${cases}`);
+  ok(cases >= 230, `split-token cases: ${cases}`);
 }
-// the "Since you were away" prompt: sent whole by main, so the token that starts at character 76 is masked before the cut at 80
-{
-  const prompt = ('Morning summary of failing checks and so on '.repeat(3)).slice(0, 75) + ' ' + ghp + ' tail';
-  const out = T.excerpt(prompt, 80);
-  ok(!/ghp|A1b2/i.test(out.replace('[redacted]', '')), `away prompt cut after the mask: ${out}`);
-  ok(out.includes('[redacted]') || out.endsWith('…'), 'the away prompt is still cut');
-  const wrong = DurbarCutText_(prompt, 80); // the old order (main cut it first) leaves a piece the pattern does not know
-  ok(/ghp/.test(wrong) && !/\[redacted\]/.test(redact(wrong, {})), 'cutting first leaves "ghp_..." unmasked: the test can tell the orders apart');
-}
-// excerpt without n is not cut (the wrapper too)
-eq(T.excerpt('word '.repeat(100), undefined as unknown as number), 'word '.repeat(100).trim(), 'create().excerpt without n does not cut');
 // the stateless parts (liveact.js and the page share them)
 eq(S.plain('a\n```js\nx\n```\nb'), 'a b', 'plain: a code block leaves a space');
 eq(S.plain('a\n```js\nx\n```\nb', true), 'a code b', 'plain: the desk variant leaves the word "code"');
 eq(S.plain('start ```never closed ghost'), 'start', 'plain: a code fence that never closes is dropped to the end');
 eq(S.plain('+ one\n- two\n* three\n> four\n# five'), 'one two three four five', 'plain: list marks (+ - *), quotes and headings go');
 eq(S.plain('[a link](http://x) and ![img](y) **bold** _it_ `code` ~~gone~~'), 'a link and img bold it code gone', 'plain: links, emphasis, backticks');
-eq(S.excerpt('x '.repeat(100), redact_(), 10), S.excerpt('x '.repeat(100), redact_(), 10), 'excerpt: deterministic');
-eq(S.excerpt(`**${ghp}**`, redact_()).includes('ghp'), false, 'excerpt: masked before plain');
-eq(S.excerpt('a '.repeat(50), redact_()).length, 99, 'excerpt: no n, not cut');
-eq(S.excerpt(raw, undefined), '', 'excerpt: missing redact gives nothing');
-eq(S.excerpt(raw, () => { throw new Error('x'); }), '', 'excerpt: a throwing redact gives nothing');
-eq(S.excerpt(raw, () => 42), '', 'excerpt: a non-string result gives nothing');
-function redact_() { return (x: string) => redact(x, {}); }
 // the tool label: a command, a URL and anything else are masked the way the chat chip masks them
 {
   const KEY = 'Kd93' + 'LmP27xQvB' + 'w5Zt';
@@ -168,15 +101,15 @@ eq(T.ready, true, 'redact: ready');
 // page wiring
 {
   const html = fs.readFileSync(path.join(R, 'index.html'), 'utf8');
-  ok(/<script src="exports-shim\.js"><\/script>\s*<script src="\.\.\/shared\/redact\.js"><\/script>\s*(?:<script src="\.\.\/shared\/answerlimits\.js"><\/script>(?:<!--[^>]*-->)?\s*)?<script src="safetext\.js"><\/script>\s*<script src="lookalike\.js"><\/script>\s*<script src="liveact\.js"><\/script>\s*<script src="app\.js">/.test(html), 'script order: exports-shim, redact, safetext, lookalike (spec 003 FR-113), liveact, app');
+  ok(/<script src="exports-shim\.js"><\/script>\s*<script src="\.\.\/shared\/redact\.js"><\/script>\s*(?:<script src="\.\.\/shared\/answerlimits\.js"><\/script>(?:<!--[^>]*-->)?\s*)?<script src="mdplain\.js"><\/script>(?:<!--[^>]*-->)?\s*<script src="safetext\.js"><\/script>\s*<script src="lookalike\.js"><\/script>\s*<script src="liveact\.js"><\/script>\s*<script src="app\.js">/.test(html), 'script order: exports-shim, redact, mdplain (spec 120 stage 2), safetext, lookalike (spec 003 FR-113), liveact, app');
   const la = fs.readFileSync(path.join(R, 'liveact.js'), 'utf8');
-  ok(/ST\.plain\(t\)/.test(la) && !/replace\(\/\[\*_`~\]\//.test(la), 'liveact.js keeps no plain() of its own');
-  ok(fs.readFileSync(path.join(ROOT, 'scripts', 'copy-assets.js'), 'utf8').includes("'safetext.js'"), 'copied to dist');
+  ok(/MP\.plain\(t\)/.test(la) && !/replace\(\/\[\*_`~\]\//.test(la), 'liveact.js keeps no plain() of its own (mdplain.js)');
+  ok(fs.readFileSync(path.join(ROOT, 'scripts', 'copy-assets.js'), 'utf8').includes("'safetext.js'") && fs.readFileSync(path.join(ROOT, 'scripts', 'copy-assets.js'), 'utf8').includes("'mdplain.js'"), 'copied to dist');
   const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8');
   ok(!/plainMd\(/.test(app), 'app.js has no plain-then-cut path of its own left');
   ok(!/SHORT\(plainMd/.test(app), 'no SHORT(plainMd(...))');
   ok(/function setState\(a,state,label,task\)\{\s*if\(typeof task==='string'\)task=taskMask\(task\);/.test(app), 'setState masks the stored task (backstop)');
-  ok(/a\.lastOutput\?safeExcerpt\(a\.lastOutput,140\):'Finished\.'/.test(app), 'the done desk uses the excerpt helper');
+  ok(/a\.lastOutput\?plainExcerpt\(a\.lastOutput,140\):'Finished\.'/.test(app), 'the done desk uses the excerpt helper (spec 120 stage 2: plain, not masked)');
 }
 // review of PR #614 (issue #608): removing `**` can GLUE a token to the word before it (`x**ghp_...**` -> `xghp_...`, no shape starts
 // after a letter); the pass that found something else must not hide what the other pass found. Both passes are combined.
@@ -189,9 +122,8 @@ eq(T.ready, true, 'redact: ready');
     `word~~${pat}~~ and \`${z}\`x`, `[${ghp}](u)tail`, `x**${ghp}**y and **${z.slice(0, 24)}**${z.slice(24)}`,
   ];
   for (const t of glued) {
-    const a = T.mask(t), b = T.excerpt(t, 300);
+    const a = T.mask(t);
     ok(!piece(a), `mask hides a glued token: ${t.slice(0, 20)} -> ${a}`);
-    ok(!piece(b), `excerpt hides a glued token: ${t.slice(0, 20)} -> ${b}`);
   }
   eq(T.mask('Run `npm test` on my_branch **now**'), 'Run `npm test` on my_branch **now**', 'no token: the text stays as written');
 }
@@ -208,9 +140,7 @@ eq(T.ready, true, 'redact: ready');
   const w = bare.create({ redact: (s: string) => redact(s, {}), cut: DurbarCutText_ });
   eq(w.ready, false, 'no shared module: not ready');
   eq(w.mask(`a ${tok} b`), '', 'no shared module: mask gives nothing (no throw)');
-  eq(w.excerpt(`a ${tok} b`, 40), 'Finished.', 'no shared module: excerpt gives the fallback word');
   eq(bare.maskRaw(`a ${tok} b`, (s: string) => redact(s, {})), '', 'no shared module: maskRaw gives nothing');
-  eq(bare.excerpt(`a ${tok} b`, (s: string) => redact(s, {})), '', 'no shared module: excerpt gives nothing');
   eq(bare.maskLabel(`cat ${tok}`, 'read', { redact: (s: string) => redact(s, {}) }), '', 'no shared module: a label gives nothing');
   assert.throws(() => bare.unhide('x'), /no unhide/, 'no shared module: unhide throws (its callers fail closed)');
   eq(bare.useShared({ unhide: 42 }), false, 'a module without unhide is refused');
@@ -224,19 +154,14 @@ eq(T.ready, true, 'redact: ready');
   const red = (x: string): string => redact(x, {});
   const opens = (k: number): string => '[redacted:'.repeat(Math.ceil(k / 10)).slice(0, k) + ']a\\b';
   assertLinearShape('#1593 maskRaw of many [redacted: openings', (x) => void S.maskRaw(x, red), opens, 400_000); // 25,000 and 400,000: both over the window, one path
-  assertLinearShape('#1593 excerpt of many [redacted: openings', (x) => void S.excerpt(x, red, 140), opens, 400_000);
   const pwRun = (k: number, f: (i: number) => string = (i) => 'password=' + String(i).padStart(14, 'K') + ' '): string => { let t = '*'; for (let i = 0; t.length < k; i++) t += f(i); return t.slice(0, k); };
   assertLinearShape('#1593 maskRaw of many distinct secrets after a mark', (x) => void S.maskRaw(x, red), (k) => pwRun(k), 400_000);
-  assertLinearShape('#1593 excerpt of many distinct secrets after a mark', (x) => void S.excerpt(x, red, 140), (k) => pwRun(k), 400_000);
   // over the budget: nothing, never a half-masked text; also when the secrets' names hold a hidden character (the copy without it is over the budget, the text
   // as written is not: the failure is final, the text as written is not read in its place)
   const over = pwRun(200_000);
   eq(S.maskRaw(over, red), '', '#1593 over the budget: maskRaw gives nothing');
-  eq(S.excerpt(over, red, 140), '', '#1593 over the budget: the excerpt gives nothing');
   eq(T.mask(over), '', '#1593 over the budget: the wrapper mask gives nothing');
-  eq(T.excerpt(over, 140), 'Finished.', '#1593 over the budget: the wrapper excerpt gives its fallback word');
   const hid = pwRun(60_000, (i) => 'pass\u200bword=' + String(i).padStart(14, 'K') + ' ');
-  eq(S.excerpt(hid, red, 140), '', '#1593 over the budget with a hidden character in each name: the excerpt gives nothing');
   eq(S.maskRaw(hid, red), '', '#1593 over the budget with a hidden character in each name: maskRaw gives nothing');
   // the boundary, with an injected mask: 8,192 runs it changes x an output of 8,192 characters is exactly the budget (runs); one more character is over it (nothing)
   {
@@ -273,7 +198,6 @@ eq(T.ready, true, 'redact: ready');
     pwRun(40_000), manyPlain]; // near the budget (about 5.5e7); many runs the mask leaves alone and a few secrets
   let same = 0;
   let cont = 0;
-  let l185 = 0;
   const { withoutLinkSplit, withoutContinuation } = require('../src/shared/redact') as { withoutLinkSplit<X>(f: () => X): X; withoutContinuation<X>(f: () => X): X };
   const SECRETS = [ghp.slice(4), pat.slice(11), sk.slice(3), z.slice(4), 'Hx9Kq2Lm7Np4Rs'];
   for (const t of [...cases, ...shapes]) {
@@ -282,7 +206,6 @@ eq(T.ready, true, 'redact: ready');
     // nothing that reading hides, so it may hide more than main (and the excerpt masks a line continuation as written first); it never shows a piece main's output does not show
     const shell = /\\|[A-Za-z0-9_\-.~+/=:@%][`^][A-Za-z0-9_\-.~+/=:@%]/.test(t);
     let differs = false;
-    let loose = false;
     const sameOrMore = (h: string, r: string, what: string, off?: () => string): void => {
       if (h === r) return;
       // spec 012 FR-187: a text that differs only by the value pass after a mask (as on main with that pass off) is checked the same way: it shows nothing main hides
@@ -305,33 +228,18 @@ eq(T.ready, true, 'redact: ready');
     const run = <X,>(f: () => X): X => withoutLinkSplit(() => withoutContinuation(f));
     sameOrMore(run(() => S.maskRaw(t, red)), ref(() => R0.maskRaw(t, red)), 'maskRaw', () => run(() => withoutAfterMask(() => S.maskRaw(t, red))));
     sameOrMore(run(() => T.mask(t)), ref(() => RT.mask(t)), 'the wrapper mask', () => run(() => withoutAfterMask(() => T.mask(t))));
-    // the excerpt runs FR-185's pass before it drops `_` (the frozen copy cannot): with that pass fully off it is main's; with it on, more is hidden, so the cut can
-    // fall later and a mask can take other neighbouring marks: no 8 characters of a secret it shows that main's uncut excerpt hides
-    const exc = (what: string, head: () => string, main: () => string, mainAll: () => string): void => {
-      const h = run(head), h0 = run(() => withoutLooseAll(head));
-      sameOrMore(h0, ref(main), what);
-      if (h === h0) return;
-      loose = true;
-      const shown = ref(mainAll).replace(/\s+/g, '');
-      const hs = h.replace(/\s+/g, '');
-      for (const b of SECRETS) for (let i = 0; i + 8 <= b.length; i++) if (hs.includes(b.slice(i, i + 8))) assert.ok(shown.includes(b.slice(i, i + 8)), `#1329 differential: ${what} shows no secret main hides: ${where}: ${b.slice(i, i + 8)}`);
-    };
-    exc('excerpt', () => S.excerpt(t, red, 140), () => R0.excerpt(t, red, 140), () => R0.excerpt(t, red));
-    exc('excerpt with the code word', () => S.excerpt(t, red, undefined, true), () => R0.excerpt(t, red, undefined, true), () => R0.excerpt(t, red, undefined, true));
-    exc('the wrapper excerpt', () => T.excerpt(t, 140), () => RT.excerpt(t, 140), () => R0.excerpt(t, red, undefined, true));
     // spec 012 FR-190: the continuation step on (link step off): nothing shown that the reading with it off hides, or the surface fails closed (as `contBoth` does on
     // a text with an open mask label that the two readings read differently); the excerpts uncut (a cut falls elsewhere when more is hidden)
-    for (const [what, f, closed] of [['maskRaw', () => S.maskRaw(t, red), ''], ['excerpt', () => S.excerpt(t, red), ''], ['the wrapper excerpt', () => T.excerpt(t, 1_000_000), 'Finished.']] as Array<[string, () => string, string]>) {
+    for (const [what, f, closed] of [['maskRaw', () => S.maskRaw(t, red), '']] as Array<[string, () => string, string]>) {
       const on = withoutLinkSplit(f), off = run(f);
       if (on === off || on === closed) continue;
       const cutAt = /\s+|\[redacted(?::[^\]\r\n]{1,128})?\]/, shown = off.split(cutAt).join('\u0000');
       for (const p of on.split(cutAt)) assert.ok(p === '' || shown.includes(p), `#1320 continuation differential: ${what} shows nothing the reading without the step hides: ${where}: ${JSON.stringify(p)}`);
     }
     if (differs) { cont++; continue; }
-    if (loose) { l185++; continue; }
     same++;
   }
-  ok(same + l185 >= 1500 && same + cont + l185 >= 2000 + shapes.length, `#1593 differential: ${same} texts byte-identical, ${l185} more whose excerpt FR-185 changed (byte-identical with its pass off), ${cont} more changed by FR-184 that show nothing main hides (FR-189's link step off)`);
+  ok(same >= 1500 && same + cont >= 2000 + shapes.length, `#1593 differential: ${same} texts byte-identical, ${cont} more changed by FR-184 that show nothing main hides (FR-189's link step off)`);
   // over the budget the head shows nothing where main showed a masked text (the intended change)
   ok(R0.maskRaw(over, red).length > 0 && S.maskRaw(over, red) === '', '#1593 over the budget: main showed a masked text, the head shows nothing');
 }

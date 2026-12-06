@@ -3,7 +3,7 @@
  * run time from random letters (no committed secret shape), shaped like what the masks hid: a token-shaped word (`ghp_` and 36 letters), an
  * API key (`sk-proj-` and 40), a URL with a user and password, a Windows network path with `user:pw@` in its server part, a home folder.
  * Each surface is fed them and must show each one whole (or in the surface's own plain reading, named where it applies), with its own assert:
- *  1. mdplain.js: unesc, plain, excerpt; spec 012 FR-470 (#2113, from PR #2141): a network path keeps both lead separators, every other
+ *  1. mdplain.js: unesc, plain, excerpt; spec 012 FR-492 (#2113, from PR #2141): a network path keeps both lead separators, every other
  *     Markdown escape is undone as before;
  *  2. liveact.js: the readout (thinking, reply), the monitor (block, strict), the phrase and the tool name; control codes are still stripped
  *     (spec 097 FR-031, not masking); #2113 on the readout and the monitor;
@@ -57,7 +57,7 @@ const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string; p
   }
   eq(MP.excerpt('**Done.** All `tests` pass.\n```\ncode\n```'), 'Done. All tests pass. code', 'mdplain excerpt: Markdown made plain, a code block as the word "code"');
   eq(MP.plainMarks('[a link](https://x.test) **b** #1613'), 'a link b #1613', 'mdplain plainMarks: a link to its text, marks out, # kept');
-  // spec 012 FR-470 (issue #2113): the cases of PR #2141, on the display reading
+  // spec 012 FR-492 (issue #2113): the cases of PR #2141, on the display reading
   for (const [what, t] of [['at the start', UNC2113 + ' is open'], ['after a blank', 'open ' + UNC2113 + ' now'], ['in quotes', 'open "' + UNC2113 + '"'], ['in brackets', 'open (' + UNC2113 + ')'], ['after a colon', 'path:' + UNC2113]] as Array<[string, string]>) {
     eq(MP.unesc(t), t, '#2113 unesc keeps the lead of a network path ' + what);
     ok(MP.excerpt(t).includes(UNC2113), '#2113 excerpt shows a network path whole ' + what + ': ' + MP.excerpt(t));
@@ -94,7 +94,7 @@ const L = require(path.join(R, 'liveact.js')) as { create(o?: unknown): Feed; ph
   const g = L.create();
   eq(all(g.block('see \x1b[31m' + V.key + '\x1b[0m\x07 done.', 'reply')), 'see ' + V.key + ' done.', 'monitor: control codes still stripped (spec 097 FR-031), the value shown');
   ok(!/\x1b/.test(L.phrase({ kind: 'run', tool: 'bash', label: 'echo \x1b]0;t\x07' + V.key })), 'phrase: control codes still stripped');
-  // spec 012 FR-470 (#2113): the readout and the monitor keep both lead separators
+  // spec 012 FR-492 (#2113): the readout and the monitor keep both lead separators
   eq(g.block('see ' + UNC2113 + ' done.', 'reply').map((l) => l.t).join('\n'), 'see ' + UNC2113 + ' done.', '#2113 monitor: a network path keeps both lead separators');
   const f = L.create();
   f.onEvent('a', { type: 'thinking', reasoningId: 'r1', delta: 'Reading ' + UNC2113 + ' now. ' });

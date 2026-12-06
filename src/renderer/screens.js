@@ -1496,16 +1496,14 @@
     if(!rs)return {why:'',diag:''};
     const when=W.whenText(x.since);
     return {why:`<span class="srv-why" data-reason="${esc(rs.key)}"><b>Reason:</b> ${esc(rs.word)}${when?`<span class="srv-when"> · seen ${esc(when)}</span>`:''}</span>`,
-      diag:`<button class="btn sm srv-diag" type="button" ${attr} aria-label="${esc(label)}" title="Copy a masked summary (server, reason, time, transport, agent app, error) for an issue report">Copy diagnostics</button>`};
+      diag:`<button class="btn sm srv-diag" type="button" ${attr} aria-label="${esc(label)}" title="Copy a summary (server, reason, time, transport, agent app, error) for an issue report">Copy diagnostics</button>`};
   }
-  /* FR-093: built from the reply only and passed through the shared redact() again (DurbarRedact); nothing is copied if that fails */
+  /* FR-093: built from the reply only; spec 120 Q43: what the screen shows, not masked in the window */
   async function copyDiagnostics(server,x,app,appVersion){
-    const W=window.DurbarMcpWords, R=window.DurbarRedact;
-    /* the shared masking main uses (redact.ts): URL parts and OAuth values, token shapes, env values, then home folders to `~` */
-    const mask=R&&typeof R.redact==='function'&&typeof R.maskSecretUrl==='function'&&typeof R.maskHomePaths==='function'?(t=>R.maskHomePaths(R.maskSecretUrl(t))):null;
-    const text=W&&W.diagnostics?W.diagnostics({server,entry:x,app,appVersion},mask):'';
-    if(!text){X.toast('Could not mask the diagnostics, so nothing was copied.',4200).classList.add('err');return;}
-    await copyText(text,'Copied the diagnostics of '+esc(server)+' (masked).');
+    const W=window.DurbarMcpWords;
+    const text=W&&W.diagnostics?W.diagnostics({server,entry:x,app,appVersion}):'';
+    if(!text){X.toast('Could not build the diagnostics, so nothing was copied.',4200).classList.add('err');return;}
+    await copyText(text,'Copied the diagnostics of '+esc(server)+'.');
   }
   const btnRow=(a,b)=>a||b?`<div class="srv-btns">${a}${b}</div>`:'';
   /* Spec 058 FR-021/FR-031 and FR-022/FR-023/FR-027: one server's Restart and Restart session with these servers, shared by a chat's MCP
@@ -2129,7 +2127,7 @@
 
   window.DurbarScreens={saveFailText,oneShotCostLine,aiCredits,
     maker:{readyKinds,ideaChipsHtml,wireIdeaChips,harnessPickerHtml,wireHarnessPicker,imageCostLine}, /* spec 096 T040 */
-    init(ctx){X=ctx;if(window.DurbarHarnesses)window.DurbarHarnesses.init({bridge:ctx.bridge,mask:ctx.mask,handover:ctx.handover,toast:(t)=>ctx.toast(ctx.esc(t),3600),onAccounts:(a)=>{if(ctx.setAccounts)ctx.setAccounts(a);},onBadge:setUpdBadge,onChange:(again)=>{X._hsRefresh=true;X._acctRefresh='check';if(ctx.refreshKinds)ctx.refreshKinds();if(cur&&cur.kind==='settings')paint();}});},
+    init(ctx){X=ctx;if(window.DurbarHarnesses)window.DurbarHarnesses.init({bridge:ctx.bridge,handover:ctx.handover,toast:(t)=>ctx.toast(ctx.esc(t),3600),onAccounts:(a)=>{if(ctx.setAccounts)ctx.setAccounts(a);},onBadge:setUpdBadge,onChange:(again)=>{X._hsRefresh=true;X._acctRefresh='check';if(ctx.refreshKinds)ctx.refreshKinds();if(cur&&cur.kind==='settings')paint();}});},
     folderMcp:openFolder,
     folderNotes:openNotes, /* spec 083 T034a: {key, name, render(focus), onClose()} */
     notesKey:()=>cur&&cur.kind==='notes'?cur.key:null,

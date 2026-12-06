@@ -325,4 +325,4 @@ T133 verification (2026-10-25, review on #698): typecheck, build and the offline
 
 ## Changes 2026-12-06 (network path lead on Markdown surfaces: issue #2113)
 
-- [ ] T591 (2026-12-06, issue #2113, from PR #2141) FR-470: the display `unesc` in `src/renderer/mdplain.js` keeps the doubled lead of a Windows network path; the `#2113` asserts in `scripts/test-window-as-sent.ts`, `scripts/test-liveact.ts` (desk readout and monitor) and `scripts/test-helpercard.ts`. Built in spec 120 stage 2 slice 2a-1.
+- [ ] T713 (2026-12-06, issue #2113, from PR #2141) FR-492: the display `unesc` in `src/renderer/mdplain.js` keeps the doubled lead of a Windows network path; the `#2113` asserts in `scripts/test-window-as-sent.ts`, `scripts/test-liveact.ts` (desk readout and monitor) and `scripts/test-helpercard.ts`. Built in spec 120 stage 2 slice 2a-1.

@@ -18,7 +18,8 @@
  *   - a dark user theme: the same geometry; screenshots;
  *   - simslash=secret (spec 073 FR-013, issue #608): a folder skill and a command with fake token shapes in the name, hint,
  *     description and place, split by Markdown, escaped, and one at the tooltip's 300-character cut: no raw token (not even 6
- *     characters of one) in the list's text, any `title` or `aria-*`, the announcement or the "Sent the text of" note.
+ *     characters of one) in the announcement or the "Sent the text of" note (slice 2a-2's, still masked); spec 120 stage 2 slice 2a-1: the list's
+ *     rows and tooltips show the entries as sent (AS-SENT).
  * A miss throws (DRIVER FAILED); the npm script exits non-zero unless "all checks passed" is printed.
  */
 const path = require('path');
@@ -196,7 +197,7 @@ module.exports = async (ctx) => {
     m.P.forEach((p) => check(false, `${tag} dark: ${p}`));
     if (w === SIZES[0][0]) await shot(`073-slash-dark-${tag}.png`);
   }
-  /* FR-013 (issue #608): token shapes never reach the list, its tooltips, ARIA, the announcement or the note. Checked once (one size):
+  /* FR-013 (issue #608): token shapes never reach the announcement or the note (slice 2a-2); the list and its tooltips show them as sent (spec 120 stage 2 slice 2a-1). Checked once (one size):
      masking does not depend on the layout. The bodies are built at run time like the simulator's (push protection). */
   {
     const BODY = ['A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8', '11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ0123456789abcdefghij', 'proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789'];
@@ -213,11 +214,13 @@ module.exports = async (ctx) => {
     check(await until(`document.querySelectorAll('#slashList [role="option"]').length>=2`, 4000), 'secret: "/" opens no list');
     const all = await texts();
     check(Array.isArray(all) && all.length > 3, 'secret: nothing read from the list');
-    for (const t of all || []) { const l = leak(t); check(!l, `secret: a token piece "${l}" shows in ${t.slice(0, 160)}`); }
+    const annNow = (all || [])[(all || []).length - 1] || '';
+    check(!leak(annNow), `secret: a token piece "${leak(annNow)}" shows in the announcement (slice 2a-2): ${annNow.slice(0, 160)}`);
+    check(!!leak((all || [])[0]), `secret: AS-SENT the list's text shows the entries as sent: ${String((all || [])[0]).slice(0, 160)}`);
     const m = await M();
-    check(m.names[0] === '/[redacted]' && m.names.includes('/deploy-check'), `secret: the rows ${m.names.slice(0, 3).join()}`);
+    check(m.names[0] === '/' + ghp && m.names.includes('/deploy-check'), `secret: AS-SENT the rows ${m.names.slice(0, 3).join()}`);
     const tip = await js(`document.getElementById('slashOpt-1').getAttribute('title')`);
-    check(/\[redacted\]/.test(tip) && tip.length <= 300, `secret: the long tooltip ${tip.length}: ${tip.slice(-60)}`);
+    check(!!leak(tip) && tip.length <= 300, `secret: AS-SENT the long tooltip shows the entry as sent, within 300 characters ${tip.length}: ${tip.slice(-60)}`);
     /* Tab inserts the real name (it must match the file), and the read-out is masked */
     await key('Tab');
     check(await value() === '/' + ghp + ' ', 'secret: Tab did not insert the real name');

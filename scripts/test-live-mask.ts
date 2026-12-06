@@ -37,8 +37,8 @@ const block = (head: string): string => {
 };
 const twoLines = (head: string): string => { const i = LINES.findIndex((x) => x.startsWith(head)); assert.ok(i >= 0, head); return LINES[i] + '\n' + LINES[i + 1]; };
 
-const DEFS = ['const homeMask=', 'const helperMask=', 'const deskMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=',
-  'const safeExcerpt=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText(', 'function liveMask(', 'function stripMask(', 'function toast('].map(line).join('\n')
+const DEFS = ['const MDP=', 'const deskText=', 'const plainExcerpt=', 'const homeMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=',
+  'const safeMask=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText(', 'function liveMask(', 'function stripMask(', 'function toast('].map(line).join('\n')
   + '\n' + twoLines('function mountToast(') + '\n' + block('function toastActions(') + '\n' + block('function paintMcpStrip(') + '\n' + block('function renderRestoreStrip(') + '\n' + ['const crashSt=', 'const crashLeft='].map(line).join('\n')
   + '\n' + block('function paintCrashStrip(') + '\n' + twoLines('const awayWords=') + '\n' + block('async function renderAwayStrip(') + '\n' + block('function afRender(');
 
@@ -67,7 +67,7 @@ const page = (mode: Mode): Page => {
   const R = mode === 'throws' ? { ...shared, maskHomePaths: () => { throw new Error('boom'); } }
     : mode === 'failed' ? { ...shared, maskHomePaths: () => '[redaction failed]' } : mode === 'nokeep' ? { ...shared, keepShownBy: undefined } : mode === 'emptykeep' ? { ...shared, keepShownBy: () => '' } : mode ? shared : undefined;
   const base = {
-    window: { DurbarRedact: R, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')), DurbarScreens: { openSettings() {} } },
+    window: { DurbarRedact: R, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')), DurbarMdPlain: require(path.join(R_DIR, 'mdplain.js')), DurbarScreens: { openSettings() {} } },
     DurbarCutText: require(path.join(R_DIR, 'cuttext.js')),
     document: doc, NodeFilter: dom.window.NodeFilter,
     NO_REDACT: !mode || mode === 'noredact',
@@ -306,10 +306,10 @@ const HEAD_DEFS = (src: string): string => {
 eq(HEAD_DEFS(app.replace(/\n/g, '\r\n')), HEAD_DEFS(app), 'FR-197 the header definitions read the same from a CRLF copy');
 const headPage = (mode: boolean) => {
   const dom = new JSDOM('<!doctype html><body><h2 id="panelTitle"><button class="ttl-btn"></button></h2><h2 id="plain"></h2></body>');
-  const ctx = vm.createContext({ window: { DurbarRedact: mode ? shared : undefined, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')) },
+  const ctx = vm.createContext({ window: { DurbarRedact: mode ? shared : undefined, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')), DurbarMdPlain: require(path.join(R_DIR, 'mdplain.js')) },
     DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), document: dom.window.document, NO_REDACT: !mode,
     SN: () => ({ nameTip: (alias: string, title: string) => alias || title || '' }), titleRenameable: (a: { ren?: boolean }) => !!a.ren, ICON: () => '<svg></svg>' });
-  vm.runInContext(['const homeMask=', 'const deskMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeExcerpt=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText('].map(line).join('\n')
+  vm.runInContext(['const homeMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeMask=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText('].map(line).join('\n')
     + '\n' + HEAD_DEFS(app) + '\nthis.nameShown=nameShown;this.panelTipOf=panelTipOf;this.panelTitleHTML=panelTitleHTML;this.paintPanelTitle=paintPanelTitle;', ctx);
   return { doc: dom.window.document, C: ctx as unknown as { nameShown(a: object): string; panelTipOf(a: object): string; panelTitleHTML(a: object): string; paintPanelTitle(a: object, h: Element): void } };
 };
@@ -350,11 +350,11 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
   const block2 = (head: string): string => { const i = LINES.findIndex((x) => x.startsWith(head)); assert.ok(i >= 0, head); const j = LINES.findIndex((x, k) => k > i && x === '}'); return LINES.slice(i, j + 1).join('\n'); };
   const dom = new JSDOM('<!doctype html><body><h2 id="panelTitle"><button class="ttl-btn"></button></h2><div id="chat"></div><textarea id="msgInput"></textarea><button id="attFile"></button></body>');
   const doc = dom.window.document;
-  const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')) }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), document: doc, NO_REDACT: false,
+  const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')), DurbarMdPlain: require(path.join(R_DIR, 'mdplain.js')) }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), document: doc, NO_REDACT: false,
     SN: () => ({ nameTip: (alias: string, title: string) => alias || title || '', displayName: (alias: string, title: string) => alias || title }), titleRenameable: () => true, ICON: () => '',
     $: (id: string) => doc.getElementById(id), ui: { selected: 's1' }, fitPlaceholder() {}, answerObs: null, scheduleRender() {}, renderSchedDlg() {},
     APW: { placeholder: () => 'Autopilot', attachTip: () => '' }, kindWord: () => 'app', capsFor: () => ({ autopilot: { attachments: true } }) });
-  vm.runInContext(['const homeMask=', 'const deskMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeExcerpt=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText('].map(line).join('\n')
+  vm.runInContext(['const homeMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeMask=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText('].map(line).join('\n')
     + '\n' + HEAD_DEFS(app) + '\n' + block2('function repaintName(') + '\n' + block2('function apComposer(') + '\nthis.repaintName=repaintName;this.apComposer=apComposer;', ctx);
   const C2 = ctx as unknown as { repaintName(a: object): void; apComposer(a: object): void };
   for (const [what, nm] of NAMES) {
@@ -376,11 +376,11 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
   const one3 = (h: string): string => { const l = LINES.filter((x) => x.startsWith(h)); assert.strictEqual(l.length, 1, h); return l[0]; };
   const dom = new JSDOM('<!doctype html><body><button id="anchor"></button></body>');
   const doc = dom.window.document;
-  const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')) }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), document: doc, NO_REDACT: false,
+  const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')), DurbarMdPlain: require(path.join(R_DIR, 'mdplain.js')) }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), document: doc, NO_REDACT: false,
     closeModeMenu() { doc.getElementById('modeMenu')?.remove(); }, byId: (id: string) => AG[id], COFFEE: { retryable: () => true }, BREAKS: { get: () => null }, coffeeLeftWords: () => '', RETRY_TIP: 'Retry',
     coffeeWord: () => 'coffee break', coffeeNoRetry: () => '', CSS: { escape: (x: string) => x }, cardOf: () => null, focusIn() {}, announce() {}, innerWidth: 1440, innerHeight: 900 });
   const AG: Record<string, object> = {};
-  vm.runInContext(['const homeMask=', 'const deskMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeExcerpt=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText(', 'const nameShown=', 'const typingIndicator='].map(one3).join('\n')
+  vm.runInContext(['const homeMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeMask=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText(', 'const nameShown=', 'const typingIndicator='].map(one3).join('\n')
     + '\n' + block3('function openCoffeeMenu(') + '\nthis.openCoffeeMenu=openCoffeeMenu;this.typingIndicator=typingIndicator;', ctx);
   const C3 = ctx as unknown as { openCoffeeMenu(id: string, anchor: Element): void; typingIndicator(a: object): HTMLElement };
   for (const [what, nm] of NAMES) {
@@ -402,8 +402,8 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
 // model menus, the context-window dialog); run the page's own definition
 {
   const one4 = (h: string): string => { const l = LINES.filter((x) => x.startsWith(h)); assert.strictEqual(l.length, 1, h); return l[0]; };
-  const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')) }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), NO_REDACT: false });
-  vm.runInContext(['const homeMask=', 'const deskMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeExcerpt=', 'function annHome(', 'function annPart(', 'function liveText(', 'const nameShown=', 'const menuLabel='].map(one4).join('\n') + '\nthis.menuLabel=menuLabel;', ctx);
+  const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')), DurbarMdPlain: require(path.join(R_DIR, 'mdplain.js')) }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), NO_REDACT: false });
+  vm.runInContext(['const homeMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeMask=', 'function annHome(', 'function annPart(', 'function liveText(', 'const nameShown=', 'const menuLabel='].map(one4).join('\n') + '\nthis.menuLabel=menuLabel;', ctx);
   const ML = (ctx as unknown as { menuLabel(p: string, a: object): string }).menuLabel;
   for (const [what, nm] of NAMES) for (const pre of ['Actions for ', 'Permission mode for ', 'Profile for ', 'Model and context for ', 'Context window of ']) hides(ML(pre, { name: nm }), `FR-197 a session menu's label is masked (${pre.trim()}), ${what}`);
   eq(ML('Permission mode for ', { name: 'Noor' }), 'Permission mode for Noor', 'FR-197 a benign session menu label reads as written');
@@ -417,9 +417,9 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
   eq(hint.length, 1, 'FR-197 one line repaints the schedule hint');
   const dom = new JSDOM('<!doctype html><body><p id="scToHint"></p></body>');
   const doc = dom.window.document;
-  const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')) }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), NO_REDACT: false,
+  const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')), DurbarMdPlain: require(path.join(R_DIR, 'mdplain.js')) }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), NO_REDACT: false,
     $: (id: string) => doc.getElementById(id) });
-  vm.runInContext(['const homeMask=', 'const deskMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeExcerpt=', 'function annHome(', 'function annPart(', 'function liveText(', 'const nameShown='].map(one5).join('\n')
+  vm.runInContext(['const homeMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeMask=', 'function annHome(', 'function annPart(', 'function liveText(', 'const nameShown='].map(one5).join('\n')
     + '\nthis.paintHint=tgt=>{' + hint[0] + '};', ctx);
   const paintHint = (ctx as unknown as { paintHint(t: object | null): void }).paintHint;
   for (const [what, nm] of NAMES) { paintHint({ id: 's1', name: nm }); hides(shown(doc.getElementById('scToHint') as Element), `FR-197 the schedule hint's repaint is masked, ${what}`); }
@@ -447,16 +447,16 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
     folder: "a folder's name", floor: "a floor's name", file: "a file's or path's name", attribute: "an HTML attribute's name", theme: "a theme's name", world: "a world's name",
     crew: "a character set's or character's name", mcp: "an MCP server's name", profile: "a profile's name", model: "a model's name", app: "an agent app's name",
     service: "a remote-control service's name", template: "a schedule template's name", field: "a form field's name", slash: "a slash command's name",
-    helper: "a sub-agent's name, masked by helperMask where it is shown", label: "Durbar's own words", selector: 'a CSS class in a selector string', cssclass: 'a CSS class name in markup', column: "a list column's key, read through the sort keys",
+    helper: "a sub-agent's name", sent: 'shown as the agent app sent it (spec 120 stage 2 slice 2a-1, FR-441: the desk family no longer masks)', label: "Durbar's own words", selector: 'a CSS class in a selector string', cssclass: 'a CSS class name in markup', column: "a list column's key, read through the sort keys",
     data: 'a session name copied into data that a listed site reads again', rename: 'the rename field, which opens with the name as written (your own edit)',
     write: 'a write, not a read', compare: 'a comparison', sortkey: 'a sort key', width: 'a text width', cachekey: 'a cache key', comment: 'a comment',
   };
   const TABLE: Record<string, Row> = {
     ownRegister: { x: { crew: 1 } }, floorTag: { x: { floor: 1 } }, costData: { x: { folder: 1 } }, applyTheme: { x: { theme: 1 } },
-    deskTip: { m: 1, g: { desk: 1 }, x: { profile: 1 } }, visitorWords: { g: { places: 2 }, x: { folder: 1, floor: 1 } }, placeTip: { g: { places: 1 } },
+    deskTip: { g: { desk: 1 }, x: { profile: 1, sent: 1 } }, visitorWords: { g: { places: 2 }, x: { folder: 1, floor: 1 } }, placeTip: { g: { places: 1 } },
     lobbyInitW: { x: { width: 1 } }, lobbyHTML: { g: { places: 3 } }, postboxHTML: { x: { folder: 1 } }, openPlaceMenu: { g: { places: 1 }, x: { folder: 1, floor: 1 } },
     openCoffeeMenu: { m: 3 }, faceKey: { x: { cachekey: 1 } }, avatar: { g: { desk: 1 } }, renderFilter: { x: { folder: 1 } }, moreHTML: { g: { helpers: 1 } },
-    helperHTML: { m: 1, g: { helpers: 1 } }, helperWords: { v: 2 }, helperTileHTML: { m: 1, g: { helpers: 1 } }, helperCardHTML: { v: 2, g: { helpers: 1 } },
+    helperHTML: { g: { helpers: 1 }, x: { sent: 1 } }, helperWords: { v: 2 }, helperTileHTML: { g: { helpers: 1 }, x: { sent: 1 } }, helperCardHTML: { v: 2, g: { helpers: 1 } },
     cardHTML: { g: { desk: 2 }, x: { profile: 1, cssclass: 1 } }, renBtn: { g: { desk: 2 } }, renFolderBtn: { x: { folder: 2 } }, unitHTML: { g: { desk: 2 }, x: { profile: 1, cssclass: 1 } },
     restHTML: { g: { desk: 3 }, x: { profile: 1 } }, shuttersHTML: { g: { desk: 1 }, x: { folder: 3 } }, heldGroups: { x: { data: 1 } }, heldNotice: { g: { rows: 1 } },
     heldSettingsHTML: { g: { rows: 1 } }, folderOfRoom: { x: { folder: 1 } }, roomSchedChip: { x: { folder: 1 } }, headTip: { x: { folder: 1, floor: 1 } },
@@ -470,13 +470,13 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
     notesPalItems: { x: { folder: 1 } }, openNotesScreen: { x: { folder: 3 } }, nsRender: { x: { folder: 1 } }, nsPaint: { g: { views: 1 } }, nsExport: { x: { file: 1 } },
     nsDeleteAll: { x: { folder: 1 } }, mcpSignLinesDrop: { x: { mcp: 1 } }, openCtxMenu: { m: 1 }, 'after openLinkMenu': { x: { folder: 1 } }, reoName: { v: 1, x: { folder: 1 } },
     reoStepModel: { v: 1, x: { folder: 2 } }, 'after resetOrder': { m: 4, x: { folder: 2 } }, renderRestoreStrip: { v: 1, x: { folder: 1 } }, attentionItems: { g: { views: 1 } },
-    doorRepaint: { m: 1 }, paintInbox: { m: 3, v: 1, g: { rows: 2 }, x: { write: 1, folder: 2 } }, afBackToOffice: { x: { floor: 1 } }, afLeaveChat: { m: 1 },
-    afOnAccepted: { g: { follow: 1 } }, afDeliver: { m: 2 }, afRender: { g: { follow: 2 } }, afGo: { m: 1 }, palAll: { g: { palette: 1 }, x: { folder: 3 } },
+    doorRepaint: { m: 1 }, paintInbox: { m: 3, v: 1, g: { rows: 2 }, x: { write: 1, folder: 2 } }, afBackToOffice: { x: { floor: 1 } }, afLeaveChat: { x: { sent: 1 } },
+    afOnAccepted: { g: { follow: 1 } }, afDeliver: { m: 1, x: { sent: 1 } }, afRender: { g: { follow: 2 } }, afGo: { m: 1 }, palAll: { g: { palette: 1 }, x: { folder: 3 } },
     navSnap: { g: { palette: 1 }, x: { floor: 1, folder: 2 } }, navOpen: { m: 1 }, sendToSeveral: { v: 2, g: { palette: 1, follow: 1 } }, endAllSessions: { v: 1 },
     mcpLaunchSeen: { v: 1 }, paintMcpStrip: { x: { mcp: 3 } }, 'after openBrowserMenu': { m: 1, g: { views: 1 } }, showLiftPreview: { x: { floor: 1 } }, renderLift: { x: { floor: 3 } },
     flFocusTip: { x: { floor: 2 } }, renderIntoFloor: { x: { floor: 1 } }, floorsBodyHTML: { x: { floor: 9, folder: 3 } }, 'after floorCall': { x: { floor: 1 } },
     floorAction: { x: { floor: 5 } }, rulesBtn: { x: { floor: 1 } }, addLiveAgent: { x: { data: 6 } }, mcpReLine: { x: { mcp: 10 } }, toolTask: { x: { file: 1 } }, edPaint: { x: { file: 1 } }, edDiff: { x: { file: 1 } },
-    subBlock: { m: 1 }, subPinPaint: { m: 1 }, onSubagent: { m: 1, x: { helper: 5 } }, onTaskTool: { x: { helper: 2 } }, buildSubTranscript: { m: 1 }, ensureTurn: { g: { 'message-line': 1 } },
+    subBlock: { x: { sent: 1 } }, subPinPaint: { x: { sent: 1 } }, onSubagent: { x: { helper: 5, sent: 1 } }, onTaskTool: { x: { helper: 2 } }, buildSubTranscript: { x: { sent: 1 } }, ensureTurn: { g: { 'message-line': 1 } },
     openCapDialog: { m: 1, g: { dialog: 1 } }, showLimit: { m: 2 }, showPlan: { m: 2 }, qMdHTML: { x: { attribute: 1 } }, showQuestion: { m: 1 }, showElicitation: { m: 1, x: { field: 7 } },
     startCoffee: { m: 1 }, paintCoffeeBar: { m: 1 }, showPerm: { m: 1 }, roAskAfterSwitch: { m: 1 }, ctxRingHTML: { x: { label: 1 } }, updateCtxChip: { x: { comment: 1 } },
     repaintName: { m: 2, x: { write: 1 } }, brainLoad: { g: { views: 1 } }, brainFeed: { g: { views: 2 } }, brainDoorPaint: { m: 1, v: 2 }, onLiveEvent: { x: { profile: 1, model: 1 } },
@@ -498,7 +498,7 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
     'after pendingOpen': { g: { palette: 1, views: 1 }, x: { folder: 3 } }, 'after settleNow': { g: { views: 1 }, x: { crew: 1, folder: 1 } },
   };
   const SINK = /\.\s*name\b|\[\s*(['"`])name\1\s*\]|(['"`])name\2(?!\s*:)|\{[^{}]*?(?<![\w$.'"])name\b(?=\s*[,}:=])[^{}]*\}(?=\s*(?:=(?![=>])|\)\s*(?:=>|\{)|\s+of\b))|(?<![\w$.])(?:nameShown|menuLabel)\(/g;
-  const MASKED_LINE = /(?<![\w$.])(?:nameShown|menuLabel|liveText|deskMask|helperMask|maskLabel|announce|toast|toastAction)\(/;
+  const MASKED_LINE = /(?<![\w$.])(?:nameShown|menuLabel|liveText|maskLabel|announce|toast|toastAction)\(/;
   const DEF = /^(?:async\s+)?function\s*\*?\s*([\w$]+)|^(?:const|let|var)\s+([\w$]+)/;
   // the pattern flags each form of a read (fixtures), and not a longer word or a literal key
   const flags = (src: string): number => (src.match(SINK) || []).length;

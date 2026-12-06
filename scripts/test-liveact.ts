@@ -17,7 +17,7 @@ type Feed = {
   of(id: string): Readout; clear(id: string): void; due(id: string, now: number): boolean; wait(id: string, now: number): number; mark(id: string, now: number): void;
 };
 const L = require(path.join(R, 'liveact.js')) as {
-  create(o: { mask: { redact(s: string): string; cmd(s: string): string; url(s: string): string } }): Feed;
+  create(o?: unknown): Feed;
   lastSentences(t: string, max: number, one?: boolean): string;
   phrase(o: Record<string, unknown>, mask?: Record<string, (s: string) => string>): string;
   toolName(t: unknown, mask?: Record<string, (s: string) => string>): string;
@@ -25,7 +25,7 @@ const L = require(path.join(R, 'liveact.js')) as {
   PAINT_MS: number; LINE_MAX: number; PANEL_MAX: number; STREAM_MAX: number;
 };
 const mask = { redact: (s: string) => redact(s, {}), cmd: (s: string) => maskSecretCommand(s, {}), url: (s: string) => maskSecretUrl(s, {}) };
-const mk = () => L.create({ mask });
+const mk = () => L.create(); // spec 120 stage 2: the readout takes no mask
 const T = 1;
 const ev = (o: Record<string, unknown>) => ({ sessionId: 's', timestamp: T, ...o });
 let n = 0;
@@ -82,13 +82,13 @@ eq(L.lastSentences('', 50), '', 'empty');
   eq(f.onEvent('a', ev({ type: 'toolCall', callId: 't', tool: 'task', phase: 'start' }), { kind: 'tool', label: 'x', skip: true }), false, 'task tool skipped');
   ok(Array.from(L.phrase({ kind: 'read', tool: 'view', label: 'a/'.repeat(400) }, mask)).length <= L.LINE_MAX, 'phrase cut');
 }
-// spec 001 FR-047: the last tool phrase of the turn stays (masked) while the agent thinks or replies; the turn's end and a new message clear it
+// spec 001 FR-047: the last tool phrase of the turn stays (as sent, spec 120 stage 2) while the agent thinks or replies; the turn's end and a new message clear it
 {
   const f = mk();
   const key = 'sk-' + 'LiveTool0Secret0Value0123456789';
   f.onEvent('a', ev({ type: 'toolCall', callId: 'c', tool: 'bash', phase: 'start' }), { kind: 'run', label: `curl -H "Authorization: Bearer ${key}" https://x.test` });
   const t0 = f.of('a')!.tool;
-  ok(t0.startsWith('Running') && !t0.includes(key), `tool phrase masked: ${t0}`);
+  ok(t0.startsWith('Running') && t0.includes(key), `tool phrase as sent (spec 120 stage 2): ${t0}`);
   f.onEvent('a', ev({ type: 'thinking', reasoningId: 'r9', delta: 'The call worked. ' }));
   eq([f.of('a')!.kind, f.of('a')!.tool], ['think', t0], 'thinking keeps the last tool');
   f.onEvent('a', ev({ type: 'output', delta: 'All done here. ' }));
@@ -124,7 +124,7 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   eq(f.of('a'), null, 'clear');
 }
 
-// FR-031: no secrets. A secret in a command, URL, path, thinking or reply never reaches the readout.
+// spec 120 stage 2 (FR-441; was FR-031's mask): a secret-shaped value in a command, URL, path, thinking or reply reaches the readout as sent (the plain reading drops `_`).
 {
   const SECRET = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
   const RAW = 'S3cr3tV4lue9xQ';
@@ -142,30 +142,30 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
     const f = mk();
     f.onEvent('a', ev({ type: 'toolCall', callId: 'c', tool: 'bash', phase: 'start' }), { kind: 'run', label: c });
     const r = f.of('a')!;
-    ok(!r.text.includes(RAW) && !r.text.includes(SECRET), 'command masked: ' + c + ' -> ' + r.text);
+    ok(r.text.includes(RAW) || r.text.includes(SECRET), 'command as sent: ' + c + ' -> ' + r.text);
   }
   for (const u of [`https://x.example/cb?access_token=${RAW}&a=1`, `https://u:${RAW}@x.example/`, `https://api.telegram.org/bot123:${RAW}/send`]) {
     const f = mk();
     f.onEvent('a', ev({ type: 'toolCall', callId: 'c', tool: 'web_fetch', phase: 'start' }), { kind: 'read', label: u });
-    ok(!f.of('a')!.text.includes(RAW), 'url masked: ' + f.of('a')!.text);
+    ok(f.of('a')!.text.includes(RAW), 'url as sent: ' + f.of('a')!.text);
   }
   {
     const f = mk();
     f.onEvent('a', ev({ type: 'toolCall', callId: 'c', tool: 'view', phase: 'start' }), { kind: 'read', label: `/tmp/${SECRET}.txt` });
-    ok(!f.of('a')!.text.includes(SECRET), 'path masked');
+    ok(f.of('a')!.text.includes(SECRET), 'path as sent');
   }
   for (const type of ['thinking', 'output']) {
     const f = mk();
     f.onEvent('a', ev({ type, delta: `The token is ${SECRET}. I should not print it.` }));
     f.onEvent('a', ev({ type, delta: ` Using Bearer ${RAW}abcdef now.` }));
     const r = f.of('a')!;
-    ok(!(r.text + r.lines).includes(SECRET) && !(r.text + r.lines).includes(RAW), type + ' masked: ' + r.lines);
+    ok(r.lines.includes(SECRET.replace(/_/g, '')) && r.lines.includes(RAW), type + ' as sent (plain): ' + r.lines);
   }
-  // a secret split across two deltas is masked once the block holds it whole
+  // a value split across two deltas reads whole once the block holds it
   const f = mk();
   f.onEvent('a', ev({ type: 'thinking', delta: 'Key ' + SECRET.slice(0, 12) }));
   f.onEvent('a', ev({ type: 'thinking', delta: SECRET.slice(12) + ' is set.' }));
-  ok(!f.of('a')!.lines.includes(SECRET), 'split secret masked');
+  ok(f.of('a')!.lines.includes(SECRET.replace(/_/g, '')), 'split value whole');
 }
 
 // FR-030: at most one paint per 250 ms per desk; desks are independent
@@ -191,15 +191,14 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   ok(Array.from(f.of('a')!.lines).length <= L.PANEL_MAX, 'panel text bounded');
   ok(Array.from(f.of('a')!.long).length <= L.STREAM_MAX, 'grown desk text bounded');
 }
-// spec 001 FR-043: a grown desk gets the newest sentences, more of them than the panel, the newest last, masked
+// spec 001 FR-043: a grown desk gets the newest sentences, more of them than the panel, the newest last, as sent
 {
   const f = mk();
   const SECRET = 'sk-ant-' + 'A1b2C3d4E5f6G7h8I9j0K1L2';
   for (let i = 0; i < 30; i++) f.onEvent('a', ev({ type: 'thinking', reasoningId: 'r', delta: `Step ${i} is checked against the tests. ` }));
   f.onEvent('a', ev({ type: 'thinking', reasoningId: 'r', delta: `The key ${SECRET} is not needed. ` }));
   const r = f.of('a')!;
-  ok(/The key \[redacted\] is not needed\.$/.test(r.long), 'long: newest sentence last, masked: ' + r.long.slice(-60));
-  ok(!r.long.includes(SECRET), 'long: no secret');
+  ok(r.long.endsWith('The key ' + SECRET + ' is not needed.'), 'long: newest sentence last, as sent: ' + r.long.slice(-60));
   ok(r.long.length > r.lines.length && r.long.endsWith(r.lines), 'long holds more of the same newest sentences than the panel');
   ok(Array.from(r.long).length <= L.STREAM_MAX && Array.from(r.long).length > L.PANEL_MAX * 2, 'long is up to STREAM_MAX characters');
   ok(/^Step \d+ is checked/.test(r.long), 'long starts at a whole sentence');
@@ -207,39 +206,12 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   eq(f.of('a')!.long, 'Moved the handlers. Tests pass.', 'long follows the reply');
 }
 
-// spec 001 FR-043 (review of #532): a done desk's reply excerpt is masked on the RAW text, then made plain. `plain` strips `_`, `*` and
-// backticks, so masking after it let `ghp_…` through as `ghp…`. Every token shape, in every Markdown wrapping, must be gone.
+// spec 001 FR-043: a done desk's reply excerpt (spec 120 stage 2: plain and cut, not masked; its as-sent checks are test-window-as-sent's)
 {
-  const X = L as unknown as { excerpt(raw: string, redact: ((s: string) => string) | null): string };
-  const toks: Record<string, string> = {
-    ghp: 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2',
-    github_pat: 'github_pat_' + '11ABCDEFG0123456789_abcdefghijklmnopqrstuv',
-    sk: 'sk-' + 'proj-Abc123_def456-GHI789jkl',
-    bearer: 'Bearer ' + 'abcDEF123_ghiJKL456.mno',
-  };
-  /* the part of each token that must never show, in any form plain() can leave (with or without its underscores) */
-  const tails: Record<string, string[]> = {
-    ghp: ['A1b2C3d4E5f6G7h8I9j0K1l2'], github_pat: ['0123456789_abcdefghij', '0123456789abcdefghij'],
-    sk: ['Abc123_def456', 'Abc123def456'], bearer: ['abcDEF123_ghi', 'abcDEF123ghi', 'ghiJKL456'],
-  };
-  const wraps: Array<[string, (t: string) => string]> = [
-    ['plain', (t) => t], ['backticks', (t) => '`' + t + '`'], ['bold', (t) => '**' + t + '**'], ['italic _', (t) => '_' + t + '_'],
-    ['bold __', (t) => '__' + t + '__'], ['bold italic', (t) => '***' + t + '***'], ['snake_case', (t) => 'my_' + t],
-    ['code block', (t) => '```\n' + t + '\n```'], ['list', (t) => '- ' + t], ['heading', (t) => '## ' + t], ['quote', (t) => '> ' + t],
-    ['link text', (t) => '[' + t + '](https://example.com)'],
-  ];
-  for (const [k, t] of Object.entries(toks)) for (const [w, f] of wraps) {
-    const out = X.excerpt('**Done.** The key ' + f(t) + ' was in the old config.', mask.redact);
-    ok(out.startsWith('Done. The key '), `${k} ${w}: Markdown removed: ${out}`);
-    for (const tail of tails[k]) ok(!out.includes(tail), `${k} ${w}: no part of the token shows: ${out}`);
-  }
-  eq(X.excerpt('**Done.** All `tests` pass.', mask.redact), 'Done. All tests pass.', 'excerpt: plain text');
-  eq(X.excerpt('ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2', null), '', 'excerpt: no mask, nothing (fail closed)');
-  eq(X.excerpt('text', () => { throw new Error('x'); }), '', 'excerpt: a mask that throws, nothing');
   const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
-  ok(/function replyExcerpt\(a\)\{return safeExcerpt\(a\.lastOutput,600,''\);\}/.test(app) && !/redact\([^)]*plain\(a\.lastOutput/.test(app), 'grownLine masks through the one helper (spec 041 FR-065)');
-  ok(/if\(grownShowsReply\(a\)\)return replyExcerpt\(a\)\|\|\(vis\(a\)==='done'\?'Finished\.':'Ready\.'\);/.test(app), 'grownLine: nothing from the reply without a mask');
-  ok(/const rep=grownShowsReply\(a\)\?'':replyExcerpt\(a\)/.test(app) && !/gx-t">\$\{esc\((a\.lastOutput|taskOf)/.test(app), 'the reply column (FR-047) uses the same masked excerpt');
+  ok(/function replyExcerpt\(a\)\{return plainExcerpt\(a\.lastOutput,600\);\}/.test(app), 'grownLine reads the reply through the one helper');
+  ok(/if\(grownShowsReply\(a\)\)return replyExcerpt\(a\)\|\|\(vis\(a\)==='done'\?'Finished\.':'Ready\.'\);/.test(app), 'grownLine: Durbar\'s word when the reply has nothing left');
+  ok(/const rep=grownShowsReply\(a\)\?'':replyExcerpt\(a\)/.test(app) && !/gx-t">\$\{esc\((a\.lastOutput|taskOf)/.test(app), 'the reply column (FR-047) uses the same excerpt');
 }
 // review of #532: `long` is made only when a grown desk reads it; a desk that never does costs what it did before
 {
@@ -253,7 +225,7 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
 // page wiring: the shim, the compiled redact module and liveact.js load in order before app.js; redact.ts stays import-free
 {
   const html = fs.readFileSync(path.join(R, 'index.html'), 'utf8');
-  ok(/<script src="exports-shim\.js"><\/script>\s*<script src="\.\.\/shared\/redact\.js"><\/script>\s*(?:<script src="\.\.\/shared\/answerlimits\.js"><\/script>(?:<!--[^>]*-->)?\s*)?<script src="safetext\.js"><\/script>\s*<script src="lookalike\.js"><\/script>\s*<script src="liveact\.js"><\/script>\s*<script src="app\.js">/.test(html), 'script order (spec 003 FR-113: lookalike.js before liveact.js)');
+  ok(/<script src="exports-shim\.js"><\/script>\s*<script src="\.\.\/shared\/redact\.js"><\/script>\s*(?:<script src="\.\.\/shared\/answerlimits\.js"><\/script>(?:<!--[^>]*-->)?\s*)?<script src="mdplain\.js"><\/script>(?:<!--[^>]*-->)?\s*<script src="safetext\.js"><\/script>\s*<script src="lookalike\.js"><\/script>\s*<script src="liveact\.js"><\/script>\s*<script src="app\.js">/.test(html), 'script order (spec 003 FR-113: lookalike.js before liveact.js)');
   const red = fs.readFileSync(path.join(ROOT, 'src', 'shared', 'redact.ts'), 'utf8');
   ok(!/^\s*import\s/m.test(red) && !/\brequire\(/.test(red), 'redact.ts has no imports (it loads as a page script)');
   const copy = fs.readFileSync(path.join(ROOT, 'scripts', 'copy-assets.js'), 'utf8');
@@ -261,20 +233,20 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   ok(/feedStats\(a,e\);\s*liveFeed\(a,e\);/.test(app), 'onLiveEvent feeds the readout');
   ok(/function removeLiveAgent\(id\)\{[^}]*LIVEACT\.drop\(id\)/.test(app), 'a removed agent leaves no readout or timer');
-  ok(/if\(!L\|\|!R\|\|typeof R\.redact!=='function'\)return null;/.test(app), 'no masking module: the feature stays off (fail closed)');
+  ok(/const LIVEACT=window\.DurbarLiveAct\?window\.DurbarLiveAct\.create\(\):null;/.test(app), 'spec 120 stage 2: the readout needs liveact.js only, not the masking module');
   ok(/\[\['full',3,'side'\],\['full',2,'side'\],\['full',3\],\['full',2\]/.test(app), 'side panel candidates first');
   ok(/if\(side&&!liveOn\(\)\)continue;/.test(app), 'setting off: never the side panel');
-  ok(/if\(e\.phase==='start'&&LIVE_MASK&&window\.DurbarPlaces\.classify\(/.test(app), 'place activity words only with the masking loaded (spec 001 FR-036, fail closed; review on #511, M7)');
+  ok(/if\(e\.phase==='start'&&window\.DurbarLiveAct&&window\.DurbarPlaces\.classify\(/.test(app), 'place activity words with liveact.js loaded (spec 001 FR-036; spec 120 stage 2: no mask)');
   ok(/return \(liveOn\(\)&&PLACE_DOING\.get\(a\.id\)\)\|\|v\.label/.test(app), 'place entries show the command only with Live activity on desks (FR-028)');
   ok(/const key=JSON\.stringify\(\[aw,ah,FORCE_DENSITY,liveOn\(\),/.test(app), 'layout key follows the setting');
   const scr = fs.readFileSync(path.join(R, 'screens.js'), 'utf8');
   ok(scr.includes('id="liveActSw"') && scr.includes('Live activity on desks'), 'Settings switch');
 }
-// spec 097 FR-030, FR-031, SC-005: a Real office monitor's lines: the same events and masks, control codes stripped first, inert, capped
+// spec 097 FR-030, FR-031, SC-005: a Real office monitor's lines: the same events, control codes stripped first, inert, capped (spec 120 stage 2: as sent, no mask)
 {
   type Line = { n: number; k: string; t: string };
   const hm = { ...mask, home: (s: string) => maskHomePaths(s, []) };
-  const F = () => L.create({ mask: hm }) as unknown as Feed & { screen(id: string): Line[]; block(raw: string, k?: string): { k: string; t: string }[] };
+  const F = () => L.create() as unknown as Feed & { screen(id: string): Line[]; block(raw: string, k?: string): { k: string; t: string }[] };
   const TOKEN = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
   const all = (ls: Line[]) => ls.map((l) => l.t).join('\n');
   let f = F();
@@ -315,28 +287,28 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
     f = F();
     f.onEvent('s', ev({ type, reasoningId: 'r', delta: HOSTILE }));
     const t = all(f.screen('s'));
-    ok(!t.includes('ghp_') && !t.includes('A1b2C3d4'), type + ': token masked: ' + t);
-    ok(!t.includes('alice'), type + ': home path shortened: ' + t);
+    ok(t.includes('ghpA1b2C3d4E5f6G7h8I9j0K1l2M3n4'), type + ': the token as sent (plain): ' + t);
+    ok(t.includes('/Users/alice/.ssh/id'), type + ': the home path as sent: ' + t);
     ok(!/[\x00-\x08\x0b-\x1f\x7f-\x9f\u202a-\u202e]/.test(t), type + ': no control code left');
     ok(!t.includes('https://evil') && t.includes('click'), type + ': a Markdown link is its word');
     ok(t.includes('<img src=x onerror=alert(1)>'), type + ': HTML stays text for textContent to show: ' + t);
     ok(t.includes('red') && t.includes('end'), type + ': the words around the codes stay');
   }
-  // a token split by an escape is whole again BEFORE the mask (the strip must come first)
+  // a token split by an escape reads whole once the escape is stripped
   f = F();
   const split = 'ghp_A1b2\x1b[0mC3d4E5f6G7h8I9j0K1l2M3n4 next. ';
   f.onEvent('s', ev({ type: 'output', delta: split }));
-  ok(!all(f.screen('s')).includes('A1b2') && !all(f.screen('s')).includes('M3n4'), 'a token split by ANSI is masked: ' + all(f.screen('s')));
+  ok(all(f.screen('s')).includes('ghpA1b2C3d4E5f6G7h8I9j0K1l2M3n4'), 'a token split by ANSI reads whole: ' + all(f.screen('s')));
   f = F();
   f.onEvent('s', ev({ type: 'toolCall', phase: 'start', tool: 'bash', callId: 'c', args: {} }), { kind: 'run', label: 'curl -H "x: gh\x1b[0mp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4" /home/alice/y' });
-  ok(!all(f.screen('s')).includes('A1b2') && !all(f.screen('s')).includes('alice'), 'a tool label too: ' + all(f.screen('s')));
+  eq(all(f.screen('s')), 'Running curl -H "x: ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4" /home/alice/y', 'a tool label too, as sent, the escape stripped');
   // spec 097 FR-314 (review of PR 1272): the desk readout, the grown desk's last tool (`of().tool`, the zoom's fact) and the monitor line are ONE phrase:
-  // cleared, masked, home folder out BEFORE the cut
+  // control codes cleared before the cut (spec 120 stage 2: no mask)
   for (const [what, label] of [['ANSI', '/tmp/ghp_A1b2C3d4E5\x1b[0mf6G7h8I9j0K1l2M3n4 end'], ['bidi override', '/tmp/ghp_A1b2C3d4E5\u202ef6G7h8I9j0K1l2M3n4 end']]) {
     f = F();
     f.onEvent('s', ev({ type: 'toolCall', phase: 'start', tool: 'read', callId: 'c', args: {} }), { kind: 'read', label });
     const r = f.of('s') as NonNullable<Readout>, line = all(f.screen('s'));
-    eq(r.tool, 'Reading /tmp/[redacted] end', what + ': the readout tool is masked like the monitor line');
+    eq(r.tool, 'Reading /tmp/ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4 end', what + ': the readout tool is the monitor line, cleared');
     eq(r.text, r.tool, what + ': the desk line reads the same phrase');
     eq(line, r.tool, what + ': the monitor line is that phrase');
     ok(!/[\x00-\x1f\u202a-\u202e]/.test(r.tool), what + ': no control code in the tool fact');
@@ -344,58 +316,53 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   f = F();
   f.onEvent('s', ev({ type: 'toolCall', phase: 'start', tool: 'bash\x1b[0m', callId: 'c', args: {} }), { kind: 'tool', label: 'x' });
   ok(!/\x1b/.test((f.of('s') as NonNullable<Readout>).tool), 'the tool name is cleared too');
-  eq(L.phrase({ kind: 'read', tool: 'read', label: '/tmp/ghp_A1b2C3d4E5\x1b[0mf6G7h8I9j0K1l2M3n4' }, { ...hm }), 'Reading /tmp/[redacted]', 'phrase itself clears its input (the lobby place text calls it directly)');
-  // a long path whose user name straddles the 160-character cut: no start of the name shows
+  eq(L.phrase({ kind: 'read', tool: 'read', label: '/tmp/ghp_A1b2C3d4E5\x1b[0mf6G7h8I9j0K1l2M3n4' }), 'Reading /tmp/ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4', 'phrase itself clears its input (the lobby place text calls it directly)');
+  // a long path cut at 160: the readout and the monitor line agree
   for (const label of ['x'.repeat(130) + ' C:\\Users\\Alex Example\\proj\\a.txt', 'y'.repeat(140) + ' /home/alexexample/proj/a.txt', 'z'.repeat(120) + ' \\\\fs1.example.invalid\\share\\alexexample\\proj\\a.txt']) {
     f = F();
     f.onEvent('s', ev({ type: 'toolCall', phase: 'start', tool: 'read', callId: 'c', args: {} }), { kind: 'read', label });
     const t = (f.of('s') as NonNullable<Readout>).tool;
-    ok(!/Alex|Exampl|alexe|alex|fs1|share/.test(t.slice(-40)) && !/Users|home\//.test(t), 'home folder masked before the cut: ' + t);
+    ok(Array.from(t).length <= L.LINE_MAX && t.startsWith('Reading '), 'cut at the line length: ' + t);
     eq(all(f.screen('s')), t, 'the monitor line agrees: ' + t);
   }
-  eq(L.phrase({ kind: 'read', label: 'w'.repeat(140) + ' /home/alexexample/x' }, { ...hm }), L.phrase({ kind: 'read', label: 'w'.repeat(140) + ' /home/alexexample/x' }, { ...hm }), 'phrase is pure');
-  ok(!/alex/.test(L.phrase({ kind: 'read', label: 'w'.repeat(142) + ' /home/alexexample/x' }, { ...hm })), 'phrase itself masks home before it cuts (the cut falls inside the name)');
-  // Windows backslashes stay as they are: one mask, no unescape
+  eq(L.phrase({ kind: 'read', label: 'w'.repeat(140) + ' /home/alexexample/x' }), L.phrase({ kind: 'read', label: 'w'.repeat(140) + ' /home/alexexample/x' }), 'phrase is pure');
+  // Windows backslashes stay as they are: no unescape
   f = F();
   f.onEvent('s', ev({ type: 'toolCall', phase: 'start', tool: 'read', callId: 'c', args: {} }), { kind: 'read', label: 'C:\\Users\\alexexample\\proj\\.github\\a.txt' });
-  eq((f.of('s') as NonNullable<Readout>).tool, 'Reading ~\\proj\\.github\\a.txt', 'a Windows path keeps its backslashes');
+  eq((f.of('s') as NonNullable<Readout>).tool, 'Reading C:\\Users\\alexexample\\proj\\.github\\a.txt', 'a Windows path keeps its backslashes, as sent');
   // a token still arriving is not shown half: the word being written is held back until it ends
   f = F();
   f.onEvent('s', ev({ type: 'output', delta: 'Reading ghp_A1b2C3' }));
   eq(all(f.screen('s')), 'Reading', 'half a token: held back');
   f.onEvent('s', ev({ type: 'output', delta: 'd4E5f6G7h8I9j0K1l2M3n4 done ' }));
-  ok(!all(f.screen('s')).includes('A1b2'), 'the whole token: masked');
-  // a text cut at KEEP loses its first word: half a token at the cut is never shown
+  ok(all(f.screen('s')).includes('ghpA1b2C3d4E5f6G7h8I9j0K1l2M3n4'), 'the whole token: shown once whole (plain)');
+  // a text cut at KEEP loses its first word: a line shows whole words
   f = F();
   const pad = ' filler'.repeat(200);
   f.onEvent('s', ev({ type: 'output', delta: 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4' + pad.slice(0, 1200 - 10) + ' ' }));
   ok(!/[A-Za-z0-9]{6,}/.test(all(f.screen('s')).replace(/filler|redacted/g, '')), 'a cut token head or tail does not show: ' + all(f.screen('s')).slice(0, 80));
-  // fail closed: no working mask, no lines
-  const none = L.create({ mask: {} as never }) as unknown as ReturnType<typeof F>;
-  none.onEvent('s', ev({ type: 'output', delta: 'secret words ' }));
-  eq(none.screen('s'), [], 'no mask: no lines');
-  eq(none.block('secret words'), [], 'no mask: no block');
-  const bad = L.create({ mask: { ...mask, redact: () => { throw new Error('x'); } } }) as unknown as ReturnType<typeof F>;
-  bad.onEvent('s', ev({ type: 'output', delta: 'secret words ' }));
-  eq(bad.screen('s'), [], 'a throwing mask: no lines');
-  // review of P2: hidden characters inside a token, on a screen and on flat's own path; a joiner stays when nothing is masked
-  const ST = require(path.join(R, 'safetext.js')) as { excerpt(t: string, r: (s: string) => string, n?: number): string; maskRaw(t: string, r: (s: string) => string): string; maskLabel(t: string, k: string, m: Record<string, (s: string) => string>): string };
+  // spec 120 stage 2: a mask passed in is not read (the readout takes none)
+  const none = L.create({ mask: { redact: () => { throw new Error('x'); } } }) as unknown as ReturnType<typeof F>;
+  none.onEvent('s', ev({ type: 'output', delta: 'plain words ' }));
+  eq(all(none.screen('s')), 'plain words', 'no mask is read: the lines as sent');
+  eq(none.block('plain words.').map((l) => l.t), ['plain words.'], 'no mask is read: the block as sent');
+  // review of P2: hidden characters inside a token: the window shows it as sent (spec 120 stage 2); safetext's masks, which main still reads, hide it
+  const ST = require(path.join(R, 'safetext.js')) as { maskRaw(t: string, r: (s: string) => string): string; maskLabel(t: string, k: string, m: Record<string, (s: string) => string>): string };
   const tail = 'E5f6G7h8I9j0K1l2M3n4', head = 'ghp_A1b2C3d4';
   for (const [nm, ch] of [['ZWSP', '\u200b'], ['SHY', '\u00ad'], ['ALM', '\u061c'], ['LS', '\u2028'], ['ZWJ', '\u200d'], ['tag', '\u{e0041}'], ['VS', '\ufe0f']] as const) {
     const tok = head + ch + tail;
     f = F();
     f.onEvent('s', ev({ type: 'output', delta: 'See ' + tok + ' here. ' }));
-    ok(!/A1b2|M3n4/.test(all(f.screen('s'))), nm + ': masked on a screen: ' + all(f.screen('s')));
+    ok(/A1b2C3d4/.test(all(f.screen('s'))) && /M3n4/.test(all(f.screen('s'))), nm + ': as sent on a screen: ' + all(f.screen('s')));
     f = F();
     f.onEvent('s', ev({ type: 'toolCall', phase: 'start', tool: 'bash', callId: 'c', args: {} }), { kind: 'run', label: 'echo ' + tok });
-    ok(!/A1b2|M3n4/.test(all(f.screen('s'))), nm + ': masked in a tool line');
+    ok(/A1b2C3d4/.test(all(f.screen('s'))), nm + ': as sent in a tool line');
     const red = (x: string) => redact(x, {});
     ok(!/A1b2|M3n4/.test(ST.maskRaw(tok, red)), nm + ': flat maskRaw');
-    ok(!/A1b2|M3n4/.test(ST.excerpt(tok, red, 200)), nm + ': flat excerpt');
     ok(!/A1b2|M3n4/.test(ST.maskLabel(tok, 'read', mask)), nm + ': flat maskLabel');
-    const lo = L.create({ mask }) as unknown as Feed;
+    const lo = L.create() as unknown as Feed;
     lo.onEvent('s', ev({ type: 'output', delta: 'See ' + tok + ' now. Done. ' }));
-    ok(!/A1b2|M3n4/.test(String(lo.of('s')?.lines)), nm + ': flat readout');
+    ok(/A1b2C3d4/.test(String(lo.of('s')?.lines)), nm + ': flat readout as sent');
   }
   const persian = 'می\u200cخواهم', red2 = (x: string) => redact(x, {});
   eq(ST.maskRaw(persian, red2), persian, 'a joiner stays when nothing is masked (flat)');
@@ -406,21 +373,20 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   for (const intro of ['\x9b', '\x1b[', '\x1b', '\x9d', '\x90']) {
     f = F();
     f.onEvent('s', ev({ type: 'output', delta: 'See gh' + intro + 'p_A1b2C3d4E5f6G7h8I9j0K1l2M3n4 here. ' }));
-    ok(!/A1b2|M3n4/.test(all(f.screen('s'))), JSON.stringify(intro) + ': masked: ' + all(f.screen('s')));
+    ok(!/[\x00-\x1f\x7f-\x9f]/.test(all(f.screen('s'))) && all(f.screen('s')).startsWith('See'), JSON.stringify(intro) + ': the escape stripped (a DCS string takes what follows it), no control code shown: ' + all(f.screen('s')));
   }
-  // FR-035 strict: a question or approval: the command and URL masks too, one line, 200 characters; a missing mask: nothing
+  // FR-035 strict: a question or approval: one line, 200 characters, as sent (spec 120 stage 2)
   f = F();
   const lines = (f as unknown as { strict(raw: string, k?: string): { k: string; t: string }[] }).strict('Allow: curl --api-key abc123secretvalue9 https://user:pw@example.test/x?token=zzz999 and more. ' + 'word '.repeat(5000));
   eq(lines.length, 1, 'one line');
   ok(Array.from(lines[0].t).length <= 200, 'at most 200 characters');
-  ok(!lines[0].t.includes('abc123secretvalue9'), 'the command mask ran: ' + lines[0].t);
-  ok(!lines[0].t.includes('pw@') && !lines[0].t.includes('zzz999'), 'the URL mask ran: ' + lines[0].t);
+  ok(lines[0].t.includes('abc123secretvalue9') && lines[0].t.includes('user:pw@') && lines[0].t.includes('zzz999'), 'the command and URL as sent: ' + lines[0].t);
   const u1 = (f as unknown as { strict(raw: string): { t: string }[] }).strict('Open https://example.test/cb?code=zzz999&x=1 please')[0].t;
-  ok(!u1.includes('zzz999'), 'a URL secret the command mask leaves: ' + u1);
+  ok(u1.includes('code=zzz999'), 'a URL as sent: ' + u1);
   f = F();
   f.onEvent('s', ev({ type: 'output', delta: 'plain\u200b wo\u00adrd\u061c here. ' }));
   eq(all(f.screen('s')), 'plain word here.', 'invisible characters do not reach a screen');
-  eq((L.create({ mask: { redact: mask.redact } as never }) as unknown as { strict(r: string): unknown[] }).strict('words'), [], 'no command mask: nothing');
+  eq((L.create() as unknown as { strict(r: string): unknown[] }).strict('words'), [{ k: 'plain', t: 'words' }], 'no mask: the line as sent');
   // helpers' events never reach their parent's screen; a dropped agent keeps nothing
   f = F();
   f.onEvent('s', ev({ type: 'output', agentId: 'h', delta: 'helper words ' }));
@@ -428,7 +394,7 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   // the page wiring: main's masked events come through liveFeed; flat's readout does not change by it
   const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
   ok(/if\(LIVEACT\.onEvent\(a\.id,e,x\)\)livePaintSoon\(a\);\s*if\(OFFICE_VIEW==='real'&&window\.DurbarRealOffice\)window\.DurbarRealOffice\.feed\(a\.id\);/.test(app), 'liveFeed tells the monitor');
-  ok(/home:t=>R\.maskHomePaths\(t\)/.test(app), 'the page masks home paths on screens');
+  ok(/const LIVEACT=window\.DurbarLiveAct\?window\.DurbarLiveAct\.create\(\):null;/.test(app), 'spec 120 stage 2: the screens read no home or secret mask');
   const rs = app.slice(app.indexOf('function realScreen'), app.indexOf('const roFrozen='));
   ok(/quiet=!live&&\(state==='working'\|\|state==='thinking'\)/.test(rs) && /\|\|quiet\?\[\]/.test(rs), 'Live activity off: a busy screen shows no task');
   ok(/\(state==='done'\|\|state==='idle'\)&&a\.lastOutput/.test(rs), 'the last reply only when done or idle, as flat');
@@ -436,7 +402,8 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   const ro = fs.readFileSync(path.join(R, 'realoffice.js'), 'utf8');
   ok(!/\.ro-sl|ro-rows[^]*innerHTML/.test(ro.slice(ro.indexOf('function fillRows'), ro.indexOf('function paintScreen'))), 'rows take no markup');
 }
-// spec 097 FR-317 (issue #1284): a tool NAME goes through the mask like a label; a masked name shows as the generic word `tool`
+// spec 097 FR-317 (issue #1284): with a mask (the card's words, main's card check until spec 120 stage 3) a masked tool NAME shows as the generic word `tool`;
+// spec 120 stage 2: with none (the window's readout, phrase and chips) the name is shown as sent, control codes out
 {
   const names: Record<string, string> = {
     ghp: 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4',
@@ -449,14 +416,15 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   const hm = { ...mask, home: (s: string) => maskHomePaths(s, []) };
   for (const [what, name] of Object.entries(names)) {
     eq(L.toolName(name, hm), 'tool', what + ': toolName gives the generic word');
+    const clean = (L as unknown as { stripAnsi(t: string): string }).stripAnsi(name).trim();
     for (const kind of ['tool', 'read', 'run']) {
-      const p = L.phrase({ kind, tool: name, label: '' }, hm);
-      ok(!/ghp_|A1b2C3d4|sk-proj|AKIAZ7|Z7Q2W9|X4C6V8|f6G7h8/.test(p) && !/[\x00-\x1f\u202a-\u202e]/.test(p), what + '/' + kind + ': phrase shows no part of the name: ' + p);
+      const p = L.phrase({ kind, tool: name, label: '' });
+      ok(!/[\x00-\x1f\u202a-\u202e]/.test(p) && (kind !== 'tool' || p.includes(clean)), what + '/' + kind + ': phrase shows the name as sent, control codes out: ' + p);
     }
-    eq(L.phrase({ kind: 'tool', tool: name, label: '' }, hm), 'Using tool', what + ': the desk line says Using tool');
+    eq(L.phrase({ kind: 'tool', tool: name, label: '' }), 'Using ' + clean, what + ': the desk line names the tool as sent');
     const f = mk(); f.onEvent('s', ev({ type: 'toolCall', phase: 'start', callId: 'c', tool: name, args: {} }), { kind: 'tool', label: '' });
     const r = f.of('s');
-    ok(r && r.tool === 'Using tool' && !/ghp_|AKIA|sk-/.test(r.text + r.lines + r.long + r.tool), what + ': the monitor line, desk line and fact: ' + JSON.stringify(r));
+    ok(r && r.tool === 'Using ' + clean, what + ': the monitor line, desk line and fact: ' + JSON.stringify(r));
   }
   eq(L.toolName('read_file', hm), 'read_file', 'a plain name stays');
   eq(L.toolName('mcp__github__create_issue', hm), 'mcp__github__create_issue', 'an MCP name with underscores stays');
@@ -464,9 +432,11 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   eq(L.toolName(undefined, hm), 'tool', 'missing: tool');
   eq(L.toolName('bash\x1b[31m', hm), 'bash', 'control codes go');
   const TK = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
-  eq(L.toolName(TK, {}), 'tool', 'no mask: tool (fail closed, as a label)');
-  eq(L.toolName('read_file', {}), 'tool', 'no mask: tool even for a harmless name');
-  eq(L.toolName(TK, undefined), 'tool', 'no mask object: tool');
+  eq(L.toolName(TK, {}), TK, 'spec 120 stage 2: no mask, the name as sent');
+  eq(L.toolName('read_file', {}), 'read_file', 'no mask: a harmless name as sent');
+  eq(L.toolName(TK, undefined), TK, 'no mask object: the name as sent');
+  eq(L.toolName('\x1b[31m' + TK, undefined), TK, 'no mask: control codes still go');
+  eq(L.toolName('a'.repeat(300), undefined), 'a'.repeat(255) + '\u2026', 'no mask: cut at the 256-character cap');
   eq(L.toolName(TK, { redact: () => { throw new Error('boom'); } }), 'tool', 'a throwing mask: tool');
   { let got: unknown; try { got = L.toolName({ toString() { throw new Error('boom'); } }, hm); } catch (e) { got = 'threw: ' + (e as Error).message; }
     eq(got, 'tool', 'a mask that throws (toString throws) gives tool'); }
@@ -483,10 +453,10 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
     assertCutFirst('#1585 round 7 toolName: a 1 MB name is answered before any scan or mask (the 256-character cap)', 256, () => { r = L.toolName('\\a'.repeat(500_000), hm); });
     eq(r, 'tool', '#1585 round 7 toolName: a 1 MB backslash-dense name is the neutral word');
   }
-  eq(L.phrase({ kind: 'tool', tool: TK, label: '' }, { redact: () => '[redaction failed]' }), 'Using tool', 'phrase with a failed mask: Using tool');
+  eq(L.phrase({ kind: 'tool', tool: TK, label: '' }, { redact: () => '[redaction failed]' } as never), 'Using ' + TK, 'spec 120 stage 2: phrase reads no mask, even one passed in');
   // the chat: every surface that names a tool calls the one function
   const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
-  ok(/const shownTool=t=>LIVE_MASK&&window\.DurbarLiveAct\?window\.DurbarLiveAct\.toolName\(t,LIVE_MASK\):'tool'/.test(app), 'the page has one chat tool-name function, no mask: tool');
+  ok(/const shownTool=t=>window\.DurbarLiveAct\?window\.DurbarLiveAct\.toolName\(t\):'tool'/.test(app), 'the page has one chat tool-name function (spec 120 stage 2: no mask)');
   const chip = app.slice(app.indexOf('function makeChip('), app.indexOf('document.addEventListener', app.indexOf('function makeChip(')));
   ok(/name=TOOLNAME\[tool\]\|\|shownTool\(tool\)/.test(chip), 'the chip name uses it');
   ok(/el\.title=name\+': '\+label/.test(chip) && !/el\.title=[^;]*\btool\b/.test(chip.replace(/TOOLNAME\[tool\]\|\|shownTool\(tool\)/, '')), 'the chip tooltip is built from the masked name, not the raw tool');
@@ -578,8 +548,8 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
       const t = L.permText('mcp srv › create ' + tok, 'tool', hm), o = L.permText('fetch https://example.test/x and ' + tok, 'other', hm);
       ok(!parts.test(t.text) && t.hidden, what + ': tool kind: the escaped token is hidden: ' + t.text);
       ok(!parts.test(o.text) && o.hidden && /^fetch /.test(o.text), what + ': other kind: the escaped token is hidden: ' + o.text);
-      const p = L.phrase({ kind: 'run', tool: 'Bash', label: 'echo ' + tok }, hm);
-      ok(!parts.test(p) && /^Running /.test(p), what + ': the live readout (phrase) hides the escaped token too: ' + p);
+      const p = L.phrase({ kind: 'run', tool: 'Bash', label: 'echo ' + tok });
+      eq(p, 'Running echo ' + tok, what + ': the live readout (phrase) shows the command as sent (spec 120 stage 2)');
     }
     eq(L.permText('run echo a \\> b \\_x', 'shell', hm), { text: 'run echo a \\> b \\_x', hidden: false }, 'an escape without a token is shown as written, not flagged');
     // the final check: an escaped token the run pass cannot reach (glued after a token the mask already hid) leaves the label empty, so the card is blind
@@ -606,8 +576,8 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
       ok(!o.text.includes('Zq9x') && o.hidden, 'stretch ' + v.slice(0, 5) + ': other kind hides the rest: ' + o.text);
       ok(!t.text.includes('Zq9x') && t.hidden, 'stretch ' + v.slice(0, 5) + ': tool kind hides the rest: ' + t.text);
       ok(!sh.text.includes('Zq9x') && sh.hidden, 'stretch ' + v.slice(0, 5) + ': shell kind hides the rest: ' + sh.text);
-      const p = L.phrase({ kind: 'run', tool: 'Bash', label: 'echo ' + v }, hm), pr = L.phrase({ kind: 'read', tool: 'Read', label: 'notes ' + v }, hm);
-      ok(!p.includes('Zq9x') && !pr.includes('Zq9x'), 'stretch ' + v.slice(0, 5) + ': phrase hides the rest: ' + p + ' / ' + pr);
+      const p = L.phrase({ kind: 'run', tool: 'Bash', label: 'echo ' + v }), pr = L.phrase({ kind: 'read', tool: 'Read', label: 'notes ' + v });
+      ok(p.includes('Zq9x') && pr.includes('Zq9x'), 'stretch ' + v.slice(0, 5) + ': phrase shows it as sent (spec 120 stage 2): ' + p + ' / ' + pr);
       // the shared mask now hides the escaped rest as written (spec 012 FR-181, review of PR 1585), so the label keeps its text; a mask that reads only text without a backslash still fails closed
       eq(ST.maskLabel('send ' + v, 'other', mask), 'send ' + v.slice(0, v.indexOf(']') + 1), 'stretch ' + v.slice(0, 5) + ': the shared mask hides the escaped rest in place');
       eq(ST.maskLabel('send ' + v, 'other', { ...mask, redact: (x: string) => (x.includes('\\') ? x : redact(x, {})) }), '', 'stretch ' + v.slice(0, 5) + ': a mask that changes only the unescaped copy gives an empty label');
@@ -737,7 +707,8 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   // item 6: an escape string left open at the end of a name: the start of a token is not shown
   for (const n of ['ghp_A1b2' + ESC + ']', 'ghp_A1b2' + ESC + ']0;', 'ghp_A1b2' + ESC + 'P', 'ghp_A1b2\u009d', 'ghp_A1b2' + ESC + '_x', TK.slice(0, 8) + ESC + ']0;t' + TK.slice(8)]) {
     eq(L.toolName(n, mask), 'tool', 'item 6: an open escape string at the end of a name reads tool: ' + JSON.stringify(n));
-    eq(L.phrase({ kind: 'tool', tool: n, label: '' }, mask), 'Using tool', 'item 6: the desk line reads Using tool: ' + JSON.stringify(n));
+    const dl = L.phrase({ kind: 'tool', tool: n, label: '' });
+    ok(dl.startsWith('Using ') && !/[\x00-\x1f\x7f-\x9f]/.test(dl), 'item 6 (spec 120 stage 2: the desk line reads no mask): no control code shown: ' + JSON.stringify(dl));
   }
   eq(L.toolName('read' + ESC + ']0;t\u0007', mask), 'read', 'item 6: a closed escape string leaves a clean name alone');
   eq(L.toolName('read' + ESC + '[0m', mask), 'read', 'item 6: a colour code leaves a clean name alone');
@@ -958,80 +929,19 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   ok(!e.look || (e.look.n === 0 && !e.look.inHidden), 'an argument after ESC is not a program name: ' + JSON.stringify(e));
   ok((L.permText('run x\n' + P, 'shell', mask) as { look?: Look }).look!.n === 6, 'a line break still starts a command');
 }
-// spec 012 FR-187 (issue #1320): the monitor's lines read the home folder on the text as written too; two readings that differ show nothing. Invented user names.
+// spec 012 FR-187 (issue #1320) went with the monitor's home mask (spec 120 stage 2): the lines show a home folder as sent, in every spelling. Invented user names.
 {
-  const hm = { ...mask, home: (s: string) => maskHomePaths(s, []) };
-  const f = L.create({ mask: hm }) as unknown as { block(raw: string, k?: string): { k: string; t: string }[]; strict(raw: string, k?: string): { k: string; t: string }[] };
+  const f = L.create() as unknown as { block(raw: string, k?: string): { k: string; t: string }[]; strict(raw: string, k?: string): { k: string; t: string }[] };
   const user = 'zq' + 'mor' + 'vel';
   const bs = '\\';
   const all = (ls: { t: string }[]) => ls.map((l) => l.t).join('\n');
-  const cases: Array<[string, string]> = [
-    ['a UNC home written plainly', 'see ' + bs + bs + 'fs01' + bs + 'share' + bs + user + bs + 'notes done.'],
-    ['a UNC home with doubled escapes', 'see ' + bs.repeat(4) + 'fs01' + bs.repeat(2) + 'share' + bs.repeat(2) + user + bs.repeat(2) + 'notes done.'],
-    ['an escape inside the user name', 'see /home/zq' + bs + '_' + user.slice(2) + '/notes done.'],
-    ['a Windows home in Markdown', 'see C:' + bs + bs + 'Users' + bs + bs + user + bs + bs + 'notes done.'],
-  ];
-  for (const [label, t] of cases) {
-    ok(!all(f.block(t, 'reply')).includes(user.slice(2)), `#1320 monitor: block hides the user name (${label}): ${all(f.block(t, 'reply'))}`);
-    ok(!all(f.strict(t, 'err')).includes(user.slice(2)), `#1320 monitor: strict hides the user name (${label}): ${all(f.strict(t, 'err'))}`);
+  for (const [label, t] of [['a UNC home written plainly', 'see ' + bs + bs + 'fs01' + bs + 'share' + bs + user + bs + 'notes done.'], ['a plain home', 'see /home/' + user + '/notes done.'], ['an entity form', 'see &#47;home&#47;' + user + '&#47;notes done.']] as Array<[string, string]>) {
+    eq(all(f.block(t, 'reply')), t, `spec 120 stage 2: the monitor block shows ${label} as sent`);
+    eq(all(f.strict(t, 'err')), t, `spec 120 stage 2: the monitor strict line shows ${label} as sent`);
   }
-  // a home folder both readings agree on is still shown (shortened), and a text with no home folder is read as before
-  const plainHome = 'see /home/' + user + '/notes done.';
-  ok(all(f.block(plainHome, 'reply')).includes('notes done.') && !all(f.block(plainHome, 'reply')).includes(user), '#1320 monitor: a plain home folder still shows its line, shortened');
-  ok(all(f.strict(plainHome, 'err')).includes('notes done.'), '#1320 monitor: strict shows a plain home folder line, shortened');
-  eq(all(f.block('all tests passed.', 'reply')), 'all tests passed.', '#1320 monitor: a text with no home folder is read once, as before');
-  // review of PR 1872: a line with a home folder and anything the mask hides (a token, a link) still shows, masked; the home mask's `~` is no difference
-  const tok = 'gh' + 'p_' + 'Zq3' + 'x'.repeat(16) + 'K9m' + 'p'.repeat(14);
-  const busy = 'see /home/' + user + '/notes and [docs](https://x.invalid/a) ' + tok + ' done.';
-  for (const [nm, g] of [['block', (t: string) => f.block(t, 'reply')], ['strict', (t: string) => f.strict(t, 'err')]] as const) {
-    const out = all(g(busy));
-    ok(out.includes('notes and docs [redacted] done.') && !out.includes(user) && !out.includes('Zq3'), `#1320 monitor: ${nm} shows a line with a home folder, a link and a token, masked: ${out}`);
-    const multi = all(g('# Done\nsee /Users/' + user + '/x and ' + tok + '.\n- next /home/' + user + '/y'));
-    ok(multi.includes('[redacted]') && multi.includes('next') && !multi.includes(user), `#1320 monitor: ${nm} shows Markdown lines with home folders and a token: ${multi}`);
-  }
-  // more home folder spellings (escaped and entity slashes, escapes and emphasis inside the name, the tilde form next to a token): nothing of the name shows
-  const more: Array<[string, string]> = [
-    ['escaped slashes', 'see ' + bs + '/home' + bs + '/' + user + bs + '/notes done.'],
-    ['entity slashes', 'see &#47;home&#47;' + user + '&#47;notes done.'],
-    ['hex entity slashes', 'see &#x2F;Users&#x2F;' + user + '&#x2F;notes done.'],
-    ['named entity slashes', 'see &sol;home&sol;' + user + '&sol;notes done.'],
-    // review of PR 1872, round 2: a backslash written as an HTML entity, in a Windows and a UNC home folder
-    ['entity backslashes, Windows', 'see C:&#92;Users&#92;' + user + '&#92;notes done.'],
-    ['hex entity backslashes, UNC', 'see &#x5C;&#x5C;fs01&#x5C;share&#x5C;' + user + '&#x5C;notes done.'],
-    ['named entity backslashes, Windows', 'see C:&bsol;Users&bsol;' + user + '&bsol;notes done.'],
-    // round 3: the same entities without their closing semicolon
-    ['entity backslashes without a semicolon, Windows', 'see C:&#92Users&#92' + user + '&#92notes done.'],
-    ['hex entity backslashes without a semicolon, UNC', 'see &#x5C&#x5Cnas&#x5Cshare&#x5C' + user + '&#x5Cnotes done.'],
-    // round 4: entity slashes without their semicolon
-    ['entity slashes without a semicolon', 'see &#47home&#47' + user + '&#47notes done.'],
-    ['hex entity slashes without a semicolon', 'see &#x2fhome&#x2f' + user + '&#x2fnotes done.'],
-    ['emphasis inside the name', 'see /home/*zq*' + user.slice(2) + '/notes done.'],
-    ['strong emphasis inside the name', 'see /home/zq**' + user.slice(2) + '**/notes done.'],
-    ['a nested escape inside the name', 'see /home/zq' + bs.repeat(3) + '_' + user.slice(2) + '/notes done.'],
-    ['the tilde form next to a token', 'see ~' + user + '/x.txt and ' + tok + ' done.'],
-  ];
-  for (const [label, t] of more) {
-    ok(!all(f.block(t, 'reply')).includes(user.slice(2)), `#1320 monitor: block hides the user name (${label}): ${all(f.block(t, 'reply'))}`);
-    ok(!all(f.strict(t, 'err')).includes(user.slice(2)), `#1320 monitor: strict hides the user name (${label}): ${all(f.strict(t, 'err'))}`);
-  }
-  // round 3, near misses: an entity whose number goes on is another character (as HTML reads it), not a backslash, so the line is not blanked
+  // near misses kept from FR-187's review: an entity whose number goes on is another character, read as written
   for (const t of ['see C:&#x5CUsers&#x5C' + 'ab12 done.', 'see C:&#92Users&#92' + '12ab done.']) eq(all(f.block(t, 'reply')), t, `#1320 monitor: an entity whose number goes on is no backslash: ${t}`);
   eq(all(f.block('see &#470;home&#470;' + user + ' done.', 'reply')), 'see &#470;home&#470;' + user + ' done.', '#1320 monitor: an entity whose number goes on is no slash');
-  eq(all(f.block('see /home&#47' + '12ab/notes done.', 'reply')), 'see /home&#47' + '12ab/notes done.', '#1320 monitor: an entity whose number goes on is no slash (before a digit)');
-  eq(all(f.block('see /home&#x2f' + 'ab12/notes done.', 'reply')), 'see /home&#x2f' + 'ab12/notes done.', '#1320 monitor: a hex entity whose number goes on is no slash (before a hex digit)');
-  // round 4: the normal form is ONE pass (code scanning js/double-escaping): a backslash written as an entity is not read again as an escape of what follows it.
-  // So an entity backslash before a slash stays a backslash: no home folder in the normal form, the line shows as written ([KNOWN GAP], as on main: `/home\/<user>`),
-  // and before `_` it stays too: the readings differ and the line shows nothing (fail closed). A second pass would change both.
-  eq(all(f.block('see /home&#92;/' + user + '/notes done.', 'reply')), 'see /home&#92;/' + user + '/notes done.', '#1320 monitor: an entity backslash before a slash is kept (one pass)');
-  eq(f.block('see /home/' + user + '/a&#92;_b done.', 'reply'), [], '#1320 monitor: an entity backslash before an underscore is kept (one pass)');
-  // a home mask that fails on the reading of the text as written only (here: on a doubled backslash, which maskRaw halves): nothing shows
-  const failRaw = { ...mask, home: (s: string) => (s.includes(bs + bs) ? (null as unknown as string) : maskHomePaths(s, [])) };
-  const fr = L.create({ mask: failRaw }) as unknown as { block(raw: string, k?: string): { t: string }[]; strict(raw: string, k?: string): { t: string }[] };
-  const uncLine = 'see ' + bs + bs + 'fs01' + bs + 'share' + bs + user + bs + 'notes done.';
-  eq(fr.block(uncLine, 'reply'), [], '#1320 monitor: block shows nothing when the home mask fails on the text as written');
-  eq(fr.strict(uncLine, 'err'), [], '#1320 monitor: strict shows nothing when the home mask fails on the text as written');
-  // no home mask: as before (no home folder step at all)
-  const g = L.create({ mask }) as unknown as { block(raw: string, k?: string): { t: string }[] };
-  eq(all(g.block('see /x done.', 'reply')), 'see /x done.', '#1320 monitor: no home mask, the text as masked');
+  eq(all(f.block('all tests passed.', 'reply')), 'all tests passed.', '#1320 monitor: a text with no home folder is read as before');
 }
 console.log(`liveact: ${n} checks passed`);

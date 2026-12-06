@@ -115,7 +115,7 @@ module.exports = async (ctx) => {
     assert.deepStrictEqual(patch.diff.files.map((t) => t.replace(/\s+\+\d+−\d+$/, '')), ['src/routes/users.ts', 'src/routes/index.ts'], `${w}: each file listed`);
     const env = r.find((x) => x.name === '.env.example');
     assert.ok(env && env.verb === 'Created' && env.dir === 'config', `${w}: the new file ${JSON.stringify(env)}`);
-    assert.ok(!/ghp_/.test(env.diff.text) && /\[redacted\]/.test(env.diff.text), `${w}: the token is masked in the page (FR-024)`);
+    assert.ok(/API_TOKEN=ghp_simulatedTokenValue0123456789abcdef/.test(env.diff.text), `${w}: spec 120 stage 2 slice 2a-1: the edit row shows the diff line as the simulator sent it (the window no longer masks it again; main's FR-024 mask is stage 3's)`);
     // a refused edit never reads as done (review on #463)
     const refused = r.find((x) => x.name === 'old-routes.js');
     assert.ok(refused && refused.verb === 'Could not delete' && refused.dir === 'src/legacy' && !refused.run, `${w}: the refused delete ${JSON.stringify(refused)}`);

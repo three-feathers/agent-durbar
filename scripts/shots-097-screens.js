@@ -5,7 +5,7 @@
  * At 1440x900 and 1280x800 with 15 agents it fails (exit 1) when:
  *   - a screen is a placeholder: an awake desk's screen has no real text, its text is under 10.5 px, or text does not change when the agent writes (FR-030, FR-032);
  *   - the newest line is not at the bottom of the glass, or a repaint comes sooner than 2 s after the last under a stream of lines (FR-033);
- *   - a hostile line (token, home path, markup, a link, ANSI, 1 MB) shows on a screen or in the zoom other than masked, inert and capped (FR-031, SC-005);
+ *   - a hostile line (token, home path, markup, a link, ANSI, 1 MB) shows on a screen or in the zoom other than as sent (spec 120 stage 2 slice 2a-1), inert and capped (FR-031, SC-005);
  *   - a status screen is wrong: an amber screen with no ring when it needs you, a red screen on an error (FR-236), dark glass with no text when asleep, a green done line (FR-035);
  *   - the zoom, for every one of the 15 screens by real pointer moves: covers its own plate or a needs-you plate, leaves the window, is not 380-480 px wide or 12.5 px
  *     text, or stays after the pointer left; Esc closes it and it stays closed until the pointer has left; Tab to a desk's plate opens the same zoom, Esc closes it
@@ -28,7 +28,9 @@ if (process.env.SCREENS_WORLD && !RETRO) throw new Error('SCREENS_WORLD must be 
 const WORLD_Q = RETRO ? { worldflags: 'retro', world: 'retro' } : {};
 const TOKEN = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
 /* what no screen, zoom or fact may show: the token whole or in its parts around an escape, a home folder, a link, a terminal or text-direction control */
-const BAD = ['ghp_', 'A1b2C3d4', 'E5f6G7h8', 'f6G7h8', 'alice', 'evil.example', '\u001b', '\u202e', 'Bearer ghp'];
+/* spec 120 stage 2 slice 2a-1 (FR-441): a screen and the zoom show the agent's text as sent; still never a link's address (the text is made plain), an escape or a
+   direction control (spec 097 FR-031) */
+const BAD = ['evil.example', '\u001b', '\u202e'];
 
 module.exports = async (ctx) => {
   const H = helpers(ctx);
@@ -147,14 +149,12 @@ module.exports = async (ctx) => {
     await emit({ type: 'output', sessionId: victim, delta: 'word '.repeat(220000) });
     await emit({ type: 'toolCall', sessionId: victim, callId: 'drv-h', tool: 'bash', phase: 'start', args: { command: 'curl -H "Authorization: Bearer ' + TOKEN + '" /home/alice/x' } });
     await must(`window.__scr(${jsLiteral(victim)}).textContent.includes('curl')`, 'the hostile command on the screen', 10000);
-    /* FR-317 (issue #1284): a token-shaped TOOL NAME (an MCP server chooses it), plain and split by an escape and U+202E, shows as `Using tool` on the screen and no
-       surface of the page (text, title, aria-label, any attribute) holds the token or a part of it */
+    /* FR-317 (issue #1284): a token-shaped TOOL NAME (an MCP server chooses it), plain and split by an escape and U+202E; spec 120 stage 2 slice 2a-1: shown as sent
+       on the screen, the escape and the direction control stripped (spec 097 FR-031) */
     const NAME = 'ghp_' + 'Zq9Xw8Vu7Ts6Rp5On4Ml3Kj2Ih1G';
     for (const [n, tn] of [['plain', NAME], ['split', NAME.slice(0, 9) + '\u001b[0m' + NAME.slice(9, 15) + '\u202e' + NAME.slice(15)]]) {
       await emit({ type: 'toolCall', sessionId: victim, callId: 'drv-n-' + n, tool: tn, phase: 'start', args: {} });
-      await must(`window.__scr(${jsLiteral(victim)}).textContent.includes('Using tool')`, 'the masked tool name (' + n + ') as a generic word on the screen', 10000);
-      const all = await js(`document.documentElement.outerHTML+' '+document.body.innerText`);
-      for (const bad of ['ghp_Z', 'Zq9Xw8', 'Ts6Rp5', 'Kj2Ih1']) assert.ok(!all.includes(bad), `${n} tool name: the page shows "${bad}"`);
+      await must(`window.__scr(${jsLiteral(victim)}).textContent.includes(${jsLiteral('Using ' + NAME)})`, 'AS-SENT the tool name (' + n + ') as sent on the screen, controls stripped', 10000);
     }
     /* review of PR 1272, FR-314: a token split by an escape and by U+202E, in a tool label, must be masked on the screen, in the zoom and on the flat desk alike (the tool fact is
        built from the cleared input); markup in it stays text; then the agent thinks, so the zoom names it "Last tool" */
@@ -162,6 +162,7 @@ module.exports = async (ctx) => {
     await must(`window.__scr(${jsLiteral(victim)}).textContent.includes('/tmp/')`, 'the split-token tool line on the screen', 10000);
     const evil = await js(`(()=>{const e=window.__scr(${jsLiteral(victim)});return {text:e.textContent,tags:e.querySelectorAll('a,img,script').length,pwned:!!window.__pwned};})()`);
     for (const bad of BAD) assert.ok(!evil.text.includes(bad), `the screen shows "${bad}": ${evil.text.slice(0, 200)}`);
+    assert.ok(evil.text.includes('/tmp/' + TOKEN), `AS-SENT the split token is shown whole on the screen, controls stripped: ${evil.text.slice(0, 200)}`);
     await emit({ type: 'thinking', sessionId: victim, reasoningId: 'drv-r', delta: 'Checking the result. Then the next step. ' });
     assert.strictEqual(evil.tags, 0, 'no element from the text');
     assert.ok(!evil.pwned, 'nothing ran');
@@ -213,8 +214,8 @@ module.exports = async (ctx) => {
       if (i === victim) {
         const lt = z.facts.find((f) => /^Last tool /.test(f));
         assert.ok(lt, 'the thinking victim names its Last tool: ' + JSON.stringify(z.facts));
-        assert.ok(lt.startsWith('Last tool Reading /tmp/[redacted] '), 'the split token is masked in the zoom as on the screen: ' + lt);
-        assert.ok(lt.includes('<img src=x onerror=window.__pwned=1>') && lt.includes('~/x'), 'markup stays text, the home folder is ~: ' + lt);
+        assert.ok(lt.startsWith('Last tool Reading /tmp/' + TOKEN + ' '), 'AS-SENT the split token is shown in the zoom as on the screen: ' + lt);
+        assert.ok(lt.includes('<img src=x onerror=window.__pwned=1>') && lt.includes('/Users/alice/x'), 'markup stays text, the home folder as sent: ' + lt);
         seen.victim = true;
       }
       if (z.facts.some((f) => /^Last tool /.test(f))) seen.lastTool++;
@@ -486,7 +487,7 @@ module.exports = async (ctx) => {
   }
 
   mark('no redact');
-  /* review of PR 1272 (4, 7): without the redact module the zoom fails closed, tidily: no fact, not even a label with nothing after it, and the facts block is hidden */
+  /* review of PR 1272 (4, 7); spec 120 stage 2 slice 2a-1: the zoom's facts read no mask, so without the redact module they are still shown, and no label is left with nothing after it */
   {
     await loadReal(1440, 900, { sim: '3', noredact: '1' });
     await js(INSTALL);
@@ -497,7 +498,7 @@ module.exports = async (ctx) => {
     const pt = await js(`(()=>{const b=document.querySelector('#stage .ro-screen[data-for="'+CSS.escape(${jsLiteral(ids[0])})+'"]').getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/3};})()`);
     await hover(ids[0], pt);
     const nz = await js(`(()=>{const P=document.getElementById('roZoom');const k=P.querySelector('.ro-zk');return {items:k.querySelectorAll('.ro-zi').length,hidden:k.hidden,empty:[...k.querySelectorAll('.ro-zv')].filter(e=>!e.textContent.trim()).length,text:P.textContent};})()`);
-    assert.deepStrictEqual([nz.items, nz.hidden, nz.empty], [0, true, 0], 'no redact: no fact, no empty label, the block hidden: ' + JSON.stringify(nz));
+    assert.ok(nz.items > 0 && !nz.hidden && nz.empty === 0, 'no redact module: the facts are shown, no empty label: ' + JSON.stringify(nz));
     await moveTo(1, 1);
     await must(`!document.getElementById('roZoom')`, 'the zoom closed');
   }

@@ -2,7 +2,7 @@
  * Spec 012 FR-178 (issue #1419): the screen-reader announcements (`announce()` in `src/renderer/app.js`, the polite live region
  * `#srAnnounce`) mask the whole line: home folders on the raw text, then the desk mask, then the 300-character cut. An agent or folder name
  * can hold a token-shaped string or a home folder, and many lines are built from one (`<name> finished. New reply.`).
- * The page's own definitions (`homeMask`, `helperMask`, `deskMask`, `SAFE`, `annHome`, `annPart`, `annMask`, `announce`) are cut out of app.js and run in a
+ * The page's own definitions (`homeMask`, `SAFE`, `safeMask`, `annHome`, `annPart`, `annMask`, `announce`) are cut out of app.js and run in a
  * sandbox with the compiled shared mask and safetext.js, so a change to the page's code is what is tested. Source checks keep every caller
  * on that one function. Fake tokens only, built at run time. `npm run test:announcemask`. No credits spent.
  */
@@ -28,8 +28,8 @@ const line = (head: string): string => {
   assert.strictEqual(lines.length, 1, `app.js has exactly one line starting with ${head}`);
   return lines[0];
 };
-const DEFS = ['const homeMask=', 'const helperMask=', 'const deskMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=',
-  'const safeExcerpt=', 'let announceT=', 'const ANN_REQUEST=', 'const ANN_UNCHECKED=', 'function annHome(', 'function annPart(', 'function annMask(',
+const DEFS = ['const MDP=', 'const deskText=', 'const homeMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=',
+  'const safeMask=', 'let announceT=', 'const ANN_REQUEST=', 'const ANN_UNCHECKED=', 'function annHome(', 'function annPart(', 'function annMask(',
   'function announce(', 'function joinQuestionParts(', 'function requestRaw(', 'function requestText('].map(line).join('\n');
 const UNCHECKED = 'A line was not read out: Durbar could not check it for secrets.';
 
@@ -45,7 +45,7 @@ const page = (mode: Mode): Page => {
   const R = mode === 'throws' ? { ...shared, maskHomePaths: () => { throw new Error('boom'); } }
     : mode === 'failed' ? { ...shared, maskHomePaths: () => '[redaction failed]' } : mode ? shared : undefined;
   const ctx = vm.createContext({
-    window: { DurbarRedact: R, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')) },
+    window: { DurbarRedact: R, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')), DurbarMdPlain: require(path.join(R_DIR, 'mdplain.js')) },
     DurbarCutText: require(path.join(R_DIR, 'cuttext.js')),
     document: DOC,
     NO_REDACT: !mode || mode === 'noredact',
@@ -190,7 +190,7 @@ for (const c of CMDS) {
   eq(P.say(['Allow once', ': ', P.requestRaw(card)]), 'Allow once: ' + shown, `the answer-bar line says the command as the card shows it: ${c}`);
   eq(P.say(['Ada', ' asks: ', P.requestRaw(qCard(c))], 1), 'Ada asks: ' + c, `the question line says the question as the card shows it: ${c}`);
 }
-ok(P.requestText(permCard(CMDS[0])) !== CMDS[0], 'requestText (desk-masked) differs from the card for an escaped command: why announce reads requestRaw');
+ok(P.requestText(permCard(CMDS[0])) !== CMDS[0], 'requestText (the display reading: escapes undone, spec 120 stage 2) differs from the card for an escaped command: why announce reads requestRaw');
 clean(P.say(['Ada', ' needs your OK: ', P.requestRaw(permCard('run deploy --token ' + GHP))], 1), 'the queue line through the card with a token');
 
 // 3d. a part {text, max} (the MCP request's message) is masked, then cut, and said as written
@@ -217,7 +217,7 @@ P.queue('Ada needs your OK: run tests', 1); P.queue('Showing all agents.'); eq(P
 const fnAnn = line('function announce(');
 ok(/const said=annMask\(text\)/.test(fnAnn) && /textContent=said\.slice\(0,300\)/.test(fnAnn), 'announce masks, then cuts what it masked');
 ok(!/String\(text\)/.test(fnAnn), 'announce never puts the unmasked text in the live region');
-ok(/const h=annHome\(s\)/.test(line('function annPart(')) && /deskMask\(h\)/.test(line('function annPart(')) && /homeMask\(c\)/.test(line('function annHome(')) && /homeMask\(s\)/.test(line('function annHome(')), 'annPart is the helpers\' masks (home folders first, then the desk mask)');
+ok(/const h=annHome\(s\)/.test(line('function annPart(')) && /safeMask\(h\)/.test(line('function annPart(')) && /homeMask\(c\)/.test(line('function annHome(')) && /homeMask\(s\)/.test(line('function annHome(')), 'annPart is the helpers\' masks (home folders first, then the desk mask)');
 const writers = fs.readdirSync(R_DIR).filter((f) => f.endsWith('.js')).filter((f) => /srAnnounce/.test(fs.readFileSync(path.join(R_DIR, f), 'utf8')));
 eq(writers, ['app.js'], 'only app.js touches #srAnnounce');
 eq((app.match(/srAnnounce/g) || []).length, 1, 'app.js touches #srAnnounce in announce() only');

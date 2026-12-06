@@ -18,13 +18,13 @@
     for(const n of Array.isArray(notes)?notes:[])if(valid(n))(n.done===true?done:open).push(n);
     return {open:open.sort(newest),done:done.sort(newest)};
   }
-  /* FR-043 on the screen: the drawer's search (`search` is DurbarNotes.search, `rank` DurbarNav.rank, `mask` the masking function) run
-     over both groups; an empty query keeps everything. A missing search function matches nothing (fail closed). */
-  function filter(g,query,search,rank,mask){
+  /* FR-043 on the screen: the drawer's search (`search` is DurbarNotes.search, `rank` DurbarNav.rank, `show` the page's reading of a field) run
+     over both groups; an empty query keeps everything. A missing search function matches nothing. */
+  function filter(g,query,search,rank,show){
     const q=String(query==null?'':query).trim();
     if(!q)return g;
     if(typeof search!=='function')return {open:[],done:[]};
-    let r=null;try{r=search({session:g.open,folder:g.done},q,rank,mask);}catch(e){r=null;}
+    let r=null;try{r=search({session:g.open,folder:g.done},q,rank,show);}catch(e){r=null;}
     return r&&Array.isArray(r.session)&&Array.isArray(r.folder)?{open:r.session,done:r.folder}:{open:[],done:[]};
   }
   /* the folder `⋯` item (D10): "Notes (N)…" with N the notes not done; "Notes…" while the count is not known yet */

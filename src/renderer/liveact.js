@@ -1,12 +1,15 @@
 /* Live activity on the desks (spec 001 FR-028..FR-031): one readout per main agent, built from its normalized events (thinking and
-   reply deltas, tool starts), masked through src/shared/redact.ts and repainted at most 4 times a second. Pure: no DOM, time is passed in.
+   reply deltas, tool starts), shown as the agent app sent them (spec 120 FR-441: control codes out, Markdown made plain, no masking) and repainted
+   at most 4 times a second. The permission card's words (permText, permCard, reviewable) still take the masks they are given: the window's card until
+   spec 120 slice 2a-2, main's activity row mask and the app reviewer's card check until stage 3. Pure: no DOM, time is passed in.
    In the page: window.DurbarLiveAct (it also names the compiled redact module that exports-shim.js collected window.DurbarRedact); in Node: module.exports. */
 (function(root, api){
   if(typeof module==='object'&&module.exports) module.exports=api;
   else{root.DurbarLiveAct=api; if(root.exports&&typeof root.exports.redact==='function')root.DurbarRedact=root.exports;} /* the global `exports` stays: the compiled module reads its own constants from it */
 })(typeof self!=='undefined'?self:this, (function(){
   'use strict';
-  const ST=(typeof module==='object'&&module.exports?require('./safetext.js'):self.DurbarSafeText)||{plain:()=>'',maskLabel:()=>'',maskRaw:()=>''}; /* no safetext.js: the readout is empty, nothing leaks (fail closed) */ /* spec 041 FR-065: the one owner of plain() and the label mask (safetext.js loads first) */
+  const ST=(typeof module==='object'&&module.exports?require('./safetext.js'):self.DurbarSafeText)||{maskLabel:()=>'',maskRaw:()=>''}; /* the masks the card functions are given masks for (safetext.js loads first); no safetext.js: a masked card is neutral words (fail closed) */
+  const MP=(typeof module==='object'&&module.exports?require('./mdplain.js'):self.DurbarMdPlain)||{plain:t=>String(t==null?'':t),unesc:t=>String(t==null?'':t)}; /* spec 120 stage 2: Markdown made plain for display, no masking (mdplain.js loads first) */
   const KEEP=1200;          /* characters of the current thinking block or reply kept (the newest) */
   const PAINT_MS=250;       /* FR-030: at most 4 paints a second per desk */
   const LINE_MAX=160;       /* one-line readout (desk text line) */
@@ -15,11 +18,8 @@
   const SCREEN_LINES=24;    /* spec 097 FR-031: a Real office monitor keeps at most 24 lines... */
   const SCREEN_CHARS=200;   /* ...of at most 200 characters */
   const cutOf=(s,n)=>{s=String(s==null?'':s).replace(/\s+/g,' ').trim();const c=Array.from(s);return c.length<=n?s:c.slice(0,n-1).join('').trimEnd()+'…';};
-  /* Markdown to plain words: code blocks, links, emphasis, headings and list marks go; whitespace collapses */
-  const plain=t=>ST.plain(t);
-  /* spec 001 FR-043, spec 041 FR-065: a reply shown on a desk. Masked by safetext's maskRaw (unescaped, and again on the plain-kept text when Markdown
-     could split a token), then made plain. No working mask: '' (fail closed). Never a bare redact(raw). */
-  const excerpt=(raw,redact)=>{const m=ST.maskRaw(String(raw==null?'':raw),redact);return m?plain(m):'';};
+  /* Markdown to plain words: code blocks, links, emphasis, headings and list marks go; whitespace collapses (mdplain.js) */
+  const plain=t=>MP.plain(t);
   /* a heading line ("**Planning the change**", "## Plan") is a title, not a sentence: it is left out */
   const HEAD=/^[ \t]*(?:#{1,6}[ \t].*|\*\*[^*\n]+\*\*[ \t]*)$/gm;
   /* The newest whole sentences that fit in `max` characters (only the newest one with `one`). A sentence ends at . ! ? or … followed by a
@@ -38,12 +38,13 @@
     return cutOf(out,max);
   }
   const openStr=raw=>{const t=String(raw==null?'':raw),i=Math.max(t.lastIndexOf('\x1b]'),t.lastIndexOf('\x1bP'),t.lastIndexOf('\x1b^'),t.lastIndexOf('\x1b_'),t.lastIndexOf('\x1bX'),t.lastIndexOf('\x90'),t.lastIndexOf('\x98'),t.lastIndexOf('\x9d'),t.lastIndexOf('\x9e'),t.lastIndexOf('\x9f'));return i>=0&&!/[\x07\x9c]|\x1b\\/.test(t.slice(i+1));};
-  /* spec 097 FR-317 (issue #1284): a tool NAME is shown through the same mask as a label (MCP servers choose names). Control codes out first, then the mask;
-     a name the mask changed in ANY way is shown as the generic word `tool`, never half hidden. No mask or a failing one: `tool` too. Every surface that shows a name calls this. */
+  /* spec 097 FR-317 (issue #1284): a tool NAME, control codes out first. Spec 120 stage 2: with no mask (the window) the name is shown as sent, cut at TOOL_CAP;
+     with a mask (the card's words, main's card check until stage 3) a name the mask changed in ANY way is the generic word `tool`, never half hidden, and a
+     failing mask gives `tool` too. Every surface that shows a name calls this. */
   /* spec 012 FR-181 (review of PR 1585, round 7): a tool name longer than this is the neutral word before any mask runs (fail closed); the longest real names are under 30 characters, and an
      uncapped name was the one input that let a backslash-dense or `[redacted:`-dense text reach maskRaw at up to 1,000,000 characters (issue #1593) */
   const TOOL_CAP=256;
-  const toolName=(raw,mask)=>{const m=mask||{};try{if(typeof m.redact!=='function')return 'tool'; /* no mask: fail closed, as a label */
+  const toolName=(raw,mask)=>{const m=mask||{};try{if(typeof m.redact!=='function'){const n=stripAnsi(raw==null?'':raw).trim();return n?cutOf(n,TOOL_CAP):'tool';} /* spec 120 stage 2: no mask, the name as sent */
     if(String(raw==null?'':raw).length>TOOL_CAP)return 'tool';
     if(openStr(raw))return 'tool'; /* an escape string left open at the end swallows what follows it, and what is shown would be the start of a token (ghp_ and four characters): fail closed (review of PR 1292) */
     const t=String(clearIn(raw==null?'':raw,m.redact)).trim();if(!t)return 'tool';
@@ -212,14 +213,11 @@
       return true;
     }catch(e){return false;}
   }
-  /* A tool start as a verb phrase. kind: read | edit | run | search | tool (the chat's toolKind); label: the chat's toolLabel. */
-  function phrase(o,mask){
-    const m=mask||{}, cl=x=>m.redact?clearIn(x,m.redact):stripAnsi(x); /* control codes out first, the way the monitor line does (a token split by an escape must be whole for the mask) */
-    const kind=o&&o.kind||'tool', tool=toolName(o&&o.tool,m), raw=String(cl(o&&o.label||'')).trim();
-    const isUrl=/^[a-z][a-z0-9+.-]{1,20}:\/\//i.test(raw);
-    /* spec 097 FR-314 (review of PR 1272): the home folder goes BEFORE the cut, so a cut user name leaves no start of itself; no home mask: as it is */
-    const hm=x=>{if(typeof m.home!=='function')return x;const h=m.home(x);return typeof h==='string'?h:'';};
-    const lab=hm(ST.maskLabel(raw,kind,m));
+  /* A tool start as a verb phrase. kind: read | edit | run | search | tool (the chat's toolKind); label: the chat's toolLabel. Spec 120 stage 2: as sent,
+     control codes out (spec 097 FR-031, the way the monitor line does), no masking. */
+  function phrase(o){
+    const kind=o&&o.kind||'tool', tool=toolName(o&&o.tool), lab=String(stripAnsi(o&&o.label||'')).trim();
+    const isUrl=/^[a-z][a-z0-9+.-]{1,20}:\/\//i.test(lab);
     const t=tool.toLowerCase();
     let verb;
     if(isUrl||/fetch|web|url|http/.test(t))verb='Opening';
@@ -227,8 +225,8 @@
     else if(kind==='edit')verb='Editing';
     else if(kind==='run')verb='Running';
     else if(kind==='search')verb='Searching';
-    else return cutOf(hm('Using '+tool+(lab?' '+lab:'')),LINE_MAX);
-    return cutOf(hm(verb+(lab?' '+lab:'')),LINE_MAX);
+    else return cutOf('Using '+tool+(lab?' '+lab:''),LINE_MAX);
+    return cutOf(verb+(lab?' '+lab:''),LINE_MAX);
   }
   /* spec 097 FR-031: terminal control codes never reach a screen: CSI, OSC, DCS and the like, control characters and text-direction overrides.
      Stripped BEFORE masking: an escape inside a token (gh<ESC>[0mp_...) would hide it from the mask and be glued back by the strip. */
@@ -246,37 +244,20 @@
     while(c.length-i>SCREEN_CHARS){let j=i+SCREEN_CHARS;for(let k=j;k>i+SCREEN_CHARS/2;k--)if(c[k]===' '){j=k;break;}out.push(c.slice(i,j).join('').trim());i=j;}
     out.push(c.slice(i).join('').trim());return out.filter(Boolean);};
   /* Per-agent readouts. onEvent returns true when what a desk should show changed. */
-  function create(opts){
-    const o=opts||{}, mask=o.mask||{}, red=s=>mask.redact?ST.maskRaw(s,mask.redact):s; /* FR-065: also masks a token that Markdown broke up (ghp\_..., gh`p_...) */
+  function create(){
+    /* spec 120 stage 2 (FR-441): the readout shows the agent's text as sent: Markdown escapes undone and made plain where it was (mdplain.js), no masking */
+    const shown=s=>MP.unesc(s);
     const st=new Map();
     const get=id=>{let s=st.get(id);if(!s){s={kind:'',text:'',lines:'',long:null,body:'',tool:'',buf:'',rid:null,lastPaint:-Infinity,log:[],seq:0,blk:'',done:false};st.set(id,s);}return s;};
-    /* spec 097 FR-030, FR-031: a Real office monitor's lines, from the same events and masks as the readout above (it adds no masker):
-       control codes stripped, then maskRaw (mask before any cut), the home folder shortened, then plain text in lines of at most 200
-       characters. No working mask: nothing (fail closed). `done` false: the word still arriving is held back, since half a token matches no shape.
-       A text cut at KEEP loses its first word for the same reason. */
-    const home=t=>{if(!mask.home)return t;const h=mask.home(t);return typeof h==='string'?h:'';};
-    /* spec 012 FR-187 (issue #1320, review of PR 1872): maskRaw undoes Markdown escapes, so a home folder written with a doubled backslash (a UNC path) has no home folder
-       form after it, and the home mask read only that output. When the text holds a home folder read in a normal form (escaped or entity slashes `\/`, `&#47;`, `&sol;` as
-       plain slashes, entity backslashes `&#92;`, `&#x5C;`, `&bsol;` as backslashes, backslash runs before `_` or `*` and `*` left out: tool output, HTML and escapes inside a user name), the home mask also reads that form FIRST.
-       The line shows (as the first reading, its spelling kept) when every word of it (letters and digits of its plain text) is a word of the home-first reading:
-       then it shows nothing that reading hides. The words, not the strings: maskRaw drops the home mask's `~` as a Markdown mark when it finds anything to mask, and
-       its Markdown path changes line marks and blanks. Otherwise, or when a reading fails, nothing (fail closed). No home folder in the normal form: one reading, as before. */
-    /* review of PR 1872, rounds 2 and 3: ONE pass over the text, so what one spelling turns into is never read again by another (`&#92;/` stays a backslash and a slash):
-       a backslash or a slash written as an HTML entity (with or without its `;`), an escaped slash, a backslash run before `_` or `*`, and `*` itself */
-    const NORM_SPELL=/&#0*92(?![0-9]);?|&#[xX]0*5[cC](?![0-9a-fA-F]);?|&bsol;|&#0*47(?![0-9]);?|&#[xX]0*2[fF](?![0-9a-fA-F]);?|&sol;|\\\/|\\+(?=[_*])|\*/g;
-    const normOne=m=>/^&#0*92|^&#[xX]0*5[cC]|^&bsol;/.test(m)?'\\':m[0]==='&'||m==='\\/'?'/':'';
-    const norm=t=>t.replace(NORM_SPELL,normOne), words=t=>plain(norm(t)).match(/[\p{L}\p{N}]+/gu)||[];
-    const covered=(a,b)=>{const w=new Set(words(b));return words(a).every(x=>w.has(x));};
-    const twoHomes=(t,f)=>{const a0=f(t),a=a0?home(a0):'';if(!a||!mask.home)return a;const n=norm(t),h=home(n);if(h===n)return a;if(!h)return '';const b0=f(h),b=b0?home(b0):'';return b&&covered(a,b)?a:'';};
-    /* control codes out: as escapes, unless read the other way they leave a token, which must then be masked in that reading */
-    const clear=raw=>clearIn(raw,mask.redact);
+    /* spec 097 FR-030, FR-031: a Real office monitor's lines, from the same events as the readout above: control codes stripped (stripAnsi), Markdown escapes
+       undone, then plain text in lines of at most 200 characters. `done` false: the word still arriving is held back, and a text cut at KEEP loses its first
+       word, so a line shows whole words (as before spec 120, when this also kept half a token from the masks). */
     const block=(raw,k,done)=>{
-      if(!mask.redact)return [];
       let t=String(raw==null?'':raw);
       if(t.length>=KEEP){t=t.slice(-KEEP);const m=/\s/.exec(t);t=m?t.slice(m.index+1):'';}
-      t=clear(t);
+      t=stripAnsi(t);
       if(!done){let e=t.length;while(e>0&&!/\s/.test(t[e-1]))e--;t=t.slice(0,e);}
-      const m=twoHomes(t,x=>ST.maskRaw(x,mask.redact));
+      const m=shown(t);
       if(!m)return [];
       const out=[];
       for(const para of m.replace(/```[\s\S]*?(```|$)/g,' ').replace(HEAD,'').split(/\n+/)){
@@ -284,20 +265,16 @@
         if(p)for(const x of p.split(/(?<=[.!?…])\s+/))for(const c of chunks(x))out.push({k,t:c});
       }
       return out.slice(-SCREEN_LINES);};
-    /* spec 097 FR-035 (review of P2): a question, an approval or an error on a monitor: all it shows is one line, cut at 200 like the desk's title, read through the
-       command and URL masks too since an approval quotes a command; any of them missing: nothing */
+    /* spec 097 FR-035 (review of P2): a question, an approval or an error on a monitor: all it shows is one line, cut at 200 like the desk's title, as sent */
     const strict=(raw,k)=>{
-      if(!mask.redact||!mask.cmd||!mask.url)return [];
       try{let t=String(raw==null?'':raw);
         if(t.length>KEEP){t=t.slice(0,KEEP);const m=/\s\S*$/.exec(t.slice(-200));t=m?t.slice(0,t.length-200+m.index):'';}
-        t=clear(t);
-        const m=twoHomes(t,x=>{const m0=ST.maskRaw(x,mask.redact);if(!m0)return '';const m1=mask.cmd(m0);if(typeof m1!=='string')return '';const m2=mask.url(m1);return typeof m2==='string'?m2:'';});if(!m)return [];
-        const l=cutOf(plain(m.replace(/```[\s\S]*?(```|$)/g,' ')),SCREEN_CHARS);
+        const l=cutOf(plain(shown(stripAnsi(t)).replace(/```[\s\S]*?(```|$)/g,' ')),SCREEN_CHARS);
         return l?[{k:k||'plain',t:l}]:[];}catch(e){return [];}};
     const logPush=(s,k,t,cid)=>{s.log.push({n:s.seq++,k,t,cid});if(s.log.length>SCREEN_LINES)s.log.splice(0,s.log.length-SCREEN_LINES);};
     /* the text block being streamed becomes finished lines (a tool, a new turn or a status ends it) */
     const commit=s=>{if(s.blk&&s.buf)for(const l of block(s.buf,s.blk,true))logPush(s,l.k,l.t);s.blk='';s.done=false;};
-    /* body: the masked text a grown desk's `long` is made from, only when one asks (of()); a tool phrase or '' has none (long = lines) */
+    /* body: the text a grown desk's `long` is made from, only when one asks (of()); a tool phrase or '' has none (long = lines) */
     const set=(s,kind,text,lines,body)=>{body=body||'';const ch=s.kind!==kind||s.text!==text||s.lines!==lines||(s.body!==body&&s.long!==null);
       if(s.body!==body)s.long=null;s.kind=kind;s.text=text;s.lines=lines;s.body=body;return ch;};
     const longOf=s=>{if(!s.body)return s.lines||s.text;if(s.long===null)s.long=lastSentences(s.body,STREAM_MAX);return s.long;};
@@ -309,13 +286,13 @@
         if(s.kind!=='think'||(e.reasoningId&&e.reasoningId!==s.rid)){commit(s);s.buf='';s.rid=e.reasoningId||null;}
         s.blk='think';s.done=false;
         s.buf=(s.buf+String(e.delta||'')).slice(-KEEP);
-        const body=red(s.buf);
+        const body=shown(s.buf);
         return set(s,'think','Thinking: '+lastSentences(body,LINE_MAX-10,true),lastSentences(body,PANEL_MAX),body);}
       case 'output':{
         if(s.kind!=='reply'){commit(s);s.buf='';}
         s.blk='reply';s.done=!!e.final;
         s.buf=e.final&&typeof e.text==='string'?e.text.slice(-KEEP):(s.buf+String(e.delta||'')).slice(-KEEP);
-        const body=red(s.buf), l=lastSentences(body,LINE_MAX-10,true);
+        const body=shown(s.buf), l=lastSentences(body,LINE_MAX-10,true);
         if(!l)return false;
         return set(s,'reply','Replying: '+l,lastSentences(body,PANEL_MAX),body);}
       case 'toolCall':{
@@ -324,10 +301,10 @@
         if(e.phase!=='start'||x.skip)return false;
         commit(s);
         s.buf='';
-        /* spec 097 FR-314 (review of PR 1272): ONE phrase (`phrase` clears its input, masks it, the home folder too, before the cut): the desk line, the
-           grown desk's last tool, the zoom and the monitor line all read it. No redact: control codes are stripped and the label masks fail closed. */
-        const p=phrase({kind:x.kind,tool:e.tool,label:x.label},mask);
-        if(mask.redact&&p)logPush(s,'cmd',p,e.callId);
+        /* spec 097 FR-314 (review of PR 1272): ONE phrase (`phrase` clears its input of control codes before the cut): the desk line, the
+           grown desk's last tool, the zoom and the monitor line all read it */
+        const p=phrase({kind:x.kind,tool:e.tool,label:x.label});
+        if(p)logPush(s,'cmd',p,e.callId);
         s.tool=p; /* spec 001 FR-047: the last tool of this turn stays for a wide grown desk while the agent thinks or replies */
         return set(s,'tool',p,p);}
       case 'user':commit(s);s.buf='';s.tool='';return set(s,'','','');
@@ -340,7 +317,7 @@
     return {
       onEvent,
       /* {kind, text, lines, long, tool} or null when there is nothing to show (long: a grown desk's newest sentences, spec 001 FR-043;
-         tool: the last tool phrase of this turn, masked, or '', FR-047) */
+         tool: the last tool phrase of this turn, or '', FR-047) */
       of:id=>{const s=st.get(id);if(!s||!s.text)return null;const o={kind:s.kind,text:s.text,lines:s.lines||s.text,tool:s.tool||''};
         Object.defineProperty(o,'long',{enumerable:true,get:()=>longOf(s)||o.lines});return o;},
       /* spec 097 FR-030: the monitor's newest lines, oldest first: [{n,k,t}] (n: a number that stays with the line; k: think, reply, cmd, ok, err) */
@@ -359,5 +336,5 @@
     };
   }
   const KIND_WORD={think:'Thinking',tool:'Working',reply:'Replying'};
-  return {create,phrase,toolName,permText,permCard,reviewable,grantText,permKind,lastSentences,plain,excerpt,stripAnsi,KIND_WORD,PAINT_MS,LINE_MAX,PANEL_MAX,STREAM_MAX,SCREEN_LINES,SCREEN_CHARS};
+  return {create,phrase,toolName,permText,permCard,reviewable,grantText,permKind,lastSentences,plain,stripAnsi,KIND_WORD,PAINT_MS,LINE_MAX,PANEL_MAX,STREAM_MAX,SCREEN_LINES,SCREEN_CHARS};
 })());

@@ -32,7 +32,6 @@
   /* spec 052 FR-072: a CLI installed just now may need Durbar to restart before it shows up (the new PATH is not re-read) */
   const RESTART_HINT = 'Installed? If Durbar still says Not installed, close and reopen Durbar, then choose Check again.';
   let B = null; /* the bridge */
-  let MASK = null; /* the window's masking (DurbarSafeText); none: no vendor reason is shown (fail closed) */
   let SBXH = null; /* spec 087 FR-012: per app, its OS sandbox on this computer (from main) */
   const activeRun = new Set(); /* kinds with an open progress dialog */
   const waitKinds = new Set(); /* spec 081: updates waiting for sessions to end, started later by main */
@@ -497,7 +496,7 @@
     const v = SBXH && Object.prototype.hasOwnProperty.call(SBXH, id) ? SBXH[id] : null;
     const T = window.DurbarSandboxText;
     if (!v || !T) return '';
-    const m = (t) => (typeof t === 'string' && t && MASK ? String(MASK(t.slice(0, 400)) || '') : '');
+    const m = (t) => (typeof t === 'string' && t ? t.slice(0, 400) : ''); /* main's reason and fix as sent, at most 400 characters (spec 120 stage 2: no mask) */
     const line = T.hostLine({ available: v.available === true, mechanism: v.mechanism, reason: m(v.reason) });
     return `<p class="scr-note small hs-sbx-line">${esc(line)}</p>${v.fix && m(v.fix) ? `<p class="scr-note small hs-sbx-fix">${esc(m(v.fix))}</p>` : ''}${v.alwaysContinue ? `<p class="scr-note small hs-sbx-always">Always continue without the OS sandbox on this computer is on. <button type="button" class="btn sm" data-hs="sbxundo" data-kind="${esc(id)}">Undo</button></p>` : ''}`;
   }
@@ -532,7 +531,7 @@
 
   window.DurbarHarnesses = {
     init(o) {
-      B = o.bridge; MASK = typeof o.mask === 'function' ? o.mask : null; onChange = o.onChange || onChange; toastLike = o.toast || toastLike; onAccounts = o.onAccounts || onAccounts; onBadge = o.onBadge || onBadge; HAND = o.handover || HAND;
+      B = o.bridge; onChange = o.onChange || onChange; toastLike = o.toast || toastLike; onAccounts = o.onAccounts || onAccounts; onBadge = o.onBadge || onBadge; HAND = o.handover || HAND;
       if (B && B.onHarnessProgress) B.onHarnessProgress((p) => {
         LASTP[p.kind] = p;
         /* an update that waited for sessions to end has started: show its progress */

@@ -175,14 +175,12 @@
     const w=whenText(at,now);
     return w?'Renewed '+w.replace(/^at /,'').replace(/^on /,'').replace(' at ',' '):'';
   }
-  /* FR-093: the Copy diagnostics text, from the reply only (main masked the error, FR-005). Each value is masked by `redact` (the shared
-     masking, the same code as main) BEFORE it is cut and flattened, so no head of a token survives a cut; then the whole text is masked
-     again. The time is UTC only: with a local time next to it the text would give away the user's time zone. No folder, path, agent name
-     or environment value. Fails closed: no redact, a throw or a non-string result gives ''. o = {server, entry, app, appVersion}. */
-  function diagnostics(o,redact){
-    if(typeof redact!=='function')return '';
+  /* FR-093: the Copy diagnostics text, from the reply only. Spec 120 Q43 (FR-447): it copies what the screen shows, as main sent it (the window masks
+     nothing; main's own error masking, FR-005, is spec 120 stage 3's); each value made plain and cut. The time is UTC only: with a local time next to it the
+     text would give away the user's time zone. No folder, path, agent name or environment value. A throw gives ''. o = {server, entry, app, appVersion}. */
+  function diagnostics(o){
     try{
-      const m=(v,n)=>{const r=redact(String(v==null?'':v));if(typeof r!=='string')throw new Error('mask');return plain(r,n);};
+      const m=(v,n)=>plain(String(v==null?'':v),n);
       const e=o&&o.entry&&typeof o.entry==='object'?o.entry:{};
       const rs=reasonOf(e), ok=whenText(e.since,e.since)!=='';
       const lines=[
@@ -193,10 +191,9 @@
         'When (UTC): '+(ok?new Date(e.since).toISOString():'not known'),
         'Transport: '+(e.transport?m(e.transport,60):'not reported'),
         'Agent app: '+(o&&o.app?m(o.app,60):'not known')+(o&&o.appVersion?' '+m(o.appVersion,40):' (version not known)'),
-        'Error (masked): '+(e.error?m(e.error,400):'none reported')
+        'Error: '+(e.error?m(e.error,400):'none reported')
       ];
-      const out=redact(lines.join('\n'));
-      return typeof out==='string'?out:'';
+      return lines.join('\n');
     }catch(err){return '';}
   }
   /* Spec 058 FR-081: one server's live state over the running chats, for Settings > MCP servers. `sessions` = [{id, name, folder, reply}],

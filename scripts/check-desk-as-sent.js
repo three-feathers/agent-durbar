@@ -1,0 +1,94 @@
+/*
+ * Check for spec 120 stage 2 slice 2a-1 (FR-441; was check-done-desk-mask.js, spec 041 FR-065): the office floor shows agent text as the agent
+ * app sent it. Simulator only (no AI credits).
+ *
+ *   npm run check:ui -- --only check-desk-as-sent
+ *
+ * `simreply=secrets` plants three token-shaped words (`ghp_`, `github_pat_`, `sk-`; built at run time here and in sim.ts, invented) in every done
+ * reply, every sub-agent's task, result and error, a helper's tool starts (`bash --api-key K`, a fetch URL with `?key=K`) and an error intent. The
+ * driver adds, through the page's own event handler, a main agent's tool start with an API key, a working intent and a question holding the
+ * values. They must be shown where they were sent: the done desks' accessible name and title (their plain reading: Markdown marks and `_` out, as
+ * before), the expanded helper cards, the live readout of a tool start and a lobby place's words, the stored task of a working intent, and the Needs
+ * you inbox's row of an agent's error line. The answer bar repeats the question card's own words (the card is slice 2a-2's and still masks).
+ * Kept from the old driver: the navigator opens with Ctrl+F (⌘F) and closes with Escape (spec 074 T043).
+ * Without the redact module (`noredact=1`) and without safetext.js the desk family still shows the text (it no longer reads a mask).
+ * Slice 2a-2's surfaces still mask until that slice (a permission line's command): checked here so the interim state is pinned.
+ * At 1440x900 and 1280x800. A miss prints DRIVER FAILED (Electron still exits 0), so the npm script exits non-zero unless "all checks passed" is printed.
+ */
+const assert = require('assert');
+const { helpers, jsLiteral } = require('./driver-helpers');
+const GHP = 'gh' + 'p_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'; // as sim.ts SECRETS_TEXT
+const GHP_PLAIN = GHP.replace(/_/g, ''); // the desk's plain reading drops `_` (Markdown emphasis), as before spec 120
+const SK = 's' + 'k-' + 'proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
+const KEY = 'Kd93' + 'LmP27xQvB' + 'w5Zt';
+module.exports = async (ctx) => {
+  const H = helpers(ctx);
+  const { js, until } = H;
+  const emit = (ev) => js(`window.__durbarSimUi.emit(JSON.parse(${jsLiteral(JSON.stringify(ev))}))`);
+  const doneDesks = () => js(`[...document.querySelectorAll('#stage .desk.is-done')].map(d=>({t:d.title,a:d.getAttribute('aria-label')||''}))`);
+  const back = async () => { await js(`(()=>{const b=document.getElementById('backBtn');if(b)b.click();})()`); await until(`!document.body.classList.contains('panel-open')`); };
+  for (const [w, h] of [[1440, 900], [1280, 800]]) {
+    const tag = `${w}`;
+    await H.load({ w, h, query: { simreply: 'secrets' }, ready: 'fit' });
+    // 1. done desks: the reply's start, as sent (plain)
+    const dd = await doneDesks();
+    assert.ok(dd.length > 0 && dd.some((d) => d.a.includes('Token check: ' + GHP_PLAIN)), `${tag}: DESK a done desk's accessible name shows the reply as sent: ${JSON.stringify(dd.slice(0, 2))}`);
+    assert.ok(dd.some((d) => d.t.includes('Token check: ' + GHP_PLAIN)) || dd.every((d) => d.t === ''), `${tag}: DESK a done desk's title shows the reply as sent (desks on the couch have none): ${JSON.stringify(dd.slice(0, 2))}`);
+    const main = await js(`(()=>{const a=window.__durbarSimUi.agents().filter(x=>!x.parent&&x.live);return a.map(x=>x.id)})()`);
+    assert.ok(main.length >= 4, `${tag}: live main agents (${main.length})`);
+    const [m1, m2, m3] = main;
+    // 2. a tool start: the live readout's phrase on the desk (and its tooltip), as sent
+    await js(`window.__durbarSimUi.agents().find(x=>x.id===${jsLiteral(m1)}).intent=''`);
+    await emit({ type: 'status', sessionId: m1, timestamp: Date.now(), status: 'working' });
+    await emit({ type: 'toolCall', sessionId: m1, timestamp: Date.now(), callId: 'x1', tool: 'bash', phase: 'start', args: { command: 'curl --api-key ' + KEY + ' https://example.test/a' } });
+    assert.ok(await until(`(()=>{const d=document.querySelector(${jsLiteral('#stage .desk[data-id="' + m1 + '"]')});return !!d&&(d.textContent+' '+d.title+' '+(d.getAttribute('aria-label')||'')).includes(${jsLiteral(KEY)})})()`, 8000), `${tag}: READOUT the desk shows the tool start's argument as sent`);
+    // 2a. the lobby (spec 001 FR-034..FR-040): a lobby chip says what its agent is doing, as sent; then the navigator opens with Ctrl+F (⌘F) and closes with Escape (spec 074 T043, kept from the old driver)
+    const lobbyWords = `[...document.querySelectorAll('.lobby .pv, .lobby .place')].map(e=>e.textContent+' '+e.title+' '+(e.getAttribute('aria-label')||'')).join(' | ')`;
+    const lobbyOk = await until(`(${lobbyWords}).includes(${jsLiteral(KEY)})`, 8000);
+    assert.ok(lobbyOk, `${tag}: LOBBY a lobby chip or place says the tool start's argument as sent: ${String(await js(lobbyWords)).slice(0, 600)}`);
+    await H.key('F', [process.platform === 'darwin' ? 'meta' : 'control'], { char: 'never' });
+    assert.ok(await until(`!!document.getElementById('palDlg')`, 5000), `${tag}: the navigator opens with Ctrl+F (⌘F)`);
+    await js(`(document.getElementById('palIn')||{focus(){}}).focus()`);
+    for (let k = 0; k < 6 && (await js(`!!document.getElementById('palDlg')`)); k++) await H.key('Escape', [], { char: 'never' });
+    assert.ok(await until(`!document.getElementById('palDlg')`, 3000), `${tag}: Escape closes the navigator`);
+    // 3. a working intent: the stored task holds the values (plain)
+    await emit({ type: 'status', sessionId: m2, timestamp: Date.now(), status: 'working', intent: 'Using ' + GHP + ' and ' + SK });
+    const st2 = await js(`window.__durbarSimUi.agents().find(x=>x.id===${jsLiteral(m2)}).task`);
+    assert.ok(st2.includes(GHP_PLAIN) && st2.includes(SK), `${tag}: TASK the working intent is stored as sent (plain): ${JSON.stringify(st2)}`);
+    // 4. slice 2a-2 still masks a permission line's command until that slice
+    await emit({ type: 'status', sessionId: m3, timestamp: Date.now(), status: 'needs-permission', intent: 'Waiting for permission: run curl --api-key ' + KEY + ' https://example.test/a' });
+    const st3 = await js(`window.__durbarSimUi.agents().find(x=>x.id===${jsLiteral(m3)}).task`);
+    assert.ok(/^Waiting for permission: run /.test(st3) && !st3.includes(KEY), `${tag}: PERM-2a-2 the permission line is still masked until slice 2a-2: ${JSON.stringify(st3)}`);
+    // 5. the Needs you inbox (an agent's error line as sent) and the answer bar
+    await emit({ type: 'question', sessionId: m2, timestamp: Date.now(), phase: 'asked', requestId: 'q-sent', questions: [{ question: 'Shall I keep ' + SK + ' in the file?', header: 'Keys', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] });
+    await js(`document.getElementById('inboxBtn').click()`);
+    const inboxOk = await until(`[...document.querySelectorAll('.ib-t')].some(e=>e.textContent.includes(${jsLiteral('Token check: ' + GHP_PLAIN)}))`, 8000);
+    const rows = String(await js(`[...document.querySelectorAll('.ib-t')].map(e=>e.textContent.slice(0,60)).join(' | ')`));
+    assert.ok(inboxOk, tag + ": INBOX the Needs you inbox shows an agent's error line as sent: " + rows.slice(0, 2000));
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
+    await emit({ type: 'output', sessionId: m2, timestamp: Date.now(), delta: 'Long note.\n\n'.repeat(80), final: true, text: 'Long note.\n\n'.repeat(80) });
+    await js(`(()=>{const d=document.querySelector(${jsLiteral('#stage .desk[data-id="' + m2 + '"]')});if(d)d.click();})()`);
+    await until(`document.body.classList.contains('panel-open')&&!!document.querySelector('#chat .note.perm')`);
+    // the answer bar repeats the question card's own words (deskText of the card's text, no mask of its own); the card itself is slice 2a-2's (still masked there)
+    const barOk = await until(`(()=>{const c=document.getElementById('chat');c.scrollTop=0;c.dispatchEvent(new Event('scroll'));const b=document.getElementById('answerBar'),q=document.querySelector('#chat .note.question .q-md');return !!b&&!b.hidden&&!!q&&b.textContent.includes(q.textContent.trim())&&/Shall I keep/.test(b.textContent)})()`, 20000);
+    assert.ok(barOk, `${tag}: BAR the answer bar shows the question as the card shows it`);
+    await back();
+    // 6. sparse offices with expanded helper cards: the planted task, result and error as sent (plain)
+    await H.load({ w, h, query: { sim: '2', simrooms: '1', simhelpers: '3', simreply: 'secrets' }, ready: 'fit' });
+    assert.ok(await until(`document.querySelectorAll('#stage .helper.hx').length===6`, 10000), `${tag}: the expanded cards are on the floor`);
+    const cards = await js(`[...document.querySelectorAll('#stage .helper.hx')].map(x=>x.innerText+' '+x.title).join(' | ')`);
+    assert.ok(cards.includes(GHP_PLAIN), `${tag}: CARDS the expanded helper cards show the planted text as sent (plain): ${cards.slice(0, 300)}`);
+  }
+  // 7. no redact module, and no safetext.js: the desk family reads no mask, so the done desks still show the reply
+  await H.load({ w: 1440, h: 900, query: { simreply: 'secrets', noredact: '1' }, ready: 'fit' });
+  const nr = await doneDesks();
+  assert.ok(nr.length > 0 && nr.some((d) => (d.t + ' ' + d.a).includes('Token check: ' + GHP_PLAIN)), `NOREDACT: done desks show the reply without the redact module: ${JSON.stringify(nr.slice(0, 2))}`);
+  ctx.win.webContents.session.webRequest.onBeforeRequest({ urls: ['*://*/*safetext.js', 'file:///*safetext.js'] }, (d, cb) => cb({ cancel: true }));
+  try {
+    await H.load({ w: 1440, h: 900, query: { simreply: 'secrets' }, ready: 'fit' });
+    const ns = await js(`(()=>({st:typeof window.DurbarSafeText,desks:document.querySelectorAll('#stage .desk[data-id]').length,done:[...document.querySelectorAll('#stage .desk.is-done')].map(d=>d.title+' '+(d.getAttribute('aria-label')||''))}))()`);
+    assert.strictEqual(ns.st, 'undefined', 'safetext.js was blocked');
+    assert.ok(ns.desks >= 15 && ns.done.some((t) => t.includes('Token check: ' + GHP_PLAIN)), `NOSAFETEXT: the office draws and done desks show the reply: ${JSON.stringify({ d: ns.desks, done: ns.done.slice(0, 2) })}`);
+  } finally { ctx.win.webContents.session.webRequest.onBeforeRequest(null); } // always removed (a later driver must answer every request)
+  console.log('[desk-as-sent] all checks passed');
+};

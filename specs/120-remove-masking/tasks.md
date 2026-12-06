@@ -25,7 +25,7 @@
 
 ## Stage 2: window masks (depends on stage 1)
 
-- [ ] T558 Remove `src/renderer/safetext.js` and the window's mask calls; keep the invisible-character marks. [FR-441] Planned 2026-12-06 (spec `## Changes`, stage 2 plan): main loads `safetext.js` through `liveact.js` (the activity row mask, the app reviewer's card check, `convmask`'s `unhide`), so the file goes in stage 3 with those callers; stage 2 makes the window call no mask, in two slices. Slice 2a-1 (the desk family, #2113's lead fix): open. Slice 2a-2 (chat notes, names, announcements, toasts, the question and permission cards): open.
+- [ ] T558 Remove `src/renderer/safetext.js` and the window's mask calls; keep the invisible-character marks. [FR-441] Planned 2026-12-06 (spec `## Changes`, stage 2 plan): main loads `safetext.js` through `liveact.js` (the activity row mask, the app reviewer's card check, `convmask`'s `unhide`), so the file goes in stage 3 with those callers; stage 2 makes the window call no mask, in two slices. Slice 2a-1 (the desk family, #2113's lead fix): built 2026-12-06 (`test:window-as-sent`; drivers `check-desk-as-sent`, `check-toolchip-as-sent`; spec `## Changes` 2026-12-06), in review. Slice 2a-2 (chat notes, names, announcements, toasts, the question and permission cards): open.
 - [ ] T559 Remove the FR-197 sink table (`scripts/test-live-mask.ts`) and the window mask drivers and tests (section 5 stage 2 list); update the mixed tests' asserts. [FR-441] Per slice, with the surfaces each tests (spec `## Changes`, stage 2 plan); `check-console-mask.js` is main's console check, not a window driver, and stays.
 
 ## Stage 3: main-side shown-text masks (depends on stage 2)

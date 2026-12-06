@@ -876,7 +876,7 @@ const run = async (ctx, reqs) => {
 };
 
 /* The three listeners are on the session, which Electron keeps one per event: a later driver in the same process would inherit or replace them, and onBeforeRequest
-   must answer every request. So they are installed here and always removed (as check-done-desk-mask.js does), then a probe request proves they are gone (review of #1435). */
+   must answer every request. So they are installed here and always removed (as check-desk-as-sent.js does), then a probe request proves they are gone (review of #1435). */
 module.exports = async (ctx) => {
   const reqs = new Map();
   const wr = ctx.win.webContents.session.webRequest;
