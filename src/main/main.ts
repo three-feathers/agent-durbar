@@ -168,6 +168,11 @@ import { debugSwitchesToRemove } from './debugguard';
 import { aumidToSet } from './aumid';
 import { ShownError } from '../shared/shownerror';
 import { failText } from './ipcerror';
+import { installUncaughtHandlers } from './uncaught';
+
+// Spec 120 T570 (FR-444): an uncaught exception or unhandled rejection in main is logged as facts (place, class name, code), not with
+// Electron's print of its message and stack; the uncaught exception still gets Electron's error box (fixed words), and the app runs on.
+installUncaughtHandlers({ on: (ev, fn) => process.on(ev, fn), showErrorBox: (title, content) => dialog.showErrorBox(title, content) });
 
 // Spec 008 FR-038: no DevTools endpoint in a packaged build. No fuse covers these switches; removing them before ready is shown to work on the packed Linux app (npm run check:fuses-launch).
 for (const sw of debugSwitchesToRemove(app.isPackaged)) app.commandLine.removeSwitch(sw);

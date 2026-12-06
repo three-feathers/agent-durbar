@@ -17,7 +17,12 @@
  *     to a function other than `errorFacts`, and none of the shapes of the debug scan; exempt by name only (`CONSOLE_EXEMPT`); its
  *     mutants are real lines of those folders changed back to logging the error;
  *  7. one mutant per sink, on a copy of its compiled file: each writes the marker (or a piece of it) into that sink and must fail at that
- *     sink's own assert text (a kill by a compile error, a missing file or another assert is not a kill).
+ *     sink's own assert text (a kill by a compile error, a missing file or another assert is not a kill);
+ *  8. T570, stderr: main's uncaught-exception and unhandled-rejection handlers (`uncaught.ts`), run with a fake `process.on` and a fake
+ *     error box on the planted throws: each log line is the place, a class name and a code; the error box (Electron's own title) holds
+ *     fixed words and those facts, once per uncaught exception (a crash is not silent); a rejection gets no box (as Electron's default);
+ *     a box that throws does not escape the handler; `main.ts` installs the handlers at its top level, before the app is ready (a
+ *     source check, CRLF-safe, with its own mutant). Each of the two paths has its own assert and its own mutants.
  *
  * Named exception (FR-444): a test driver's own failure (`DRIVER FAILED`, `DURBAR_DRIVER`) prints its stack; it is inline in main.ts
  * and is not tested here. Slice A (activity.json, schedules.json) has its own test file.
@@ -36,6 +41,7 @@ type Crash = typeof import('../src/main/crashmarker');
 type Facts = typeof import('../src/shared/errorfacts');
 type Auto = typeof import('../src/main/autopilotops');
 type Shown = typeof import('../src/shared/shownerror');
+type Uncaught = typeof import('../src/main/uncaught');
 
 /**
  * The planted value: a random body made now, so no shape is committed and no secret format is named (FR-450, D2). Lower-case letters
@@ -116,6 +122,54 @@ function autopilotSink(api: Auto): void {
   assert.strictEqual(warned.length, 2, 'stderr autopilot drop: one line per dropped event');
   for (const l of warned) assert.ok(!leak(l), `${SAYS_AUTO} (got ${JSON.stringify(l.slice(0, 200))})`);
   assert.ok(warned.every((l) => /^\[autopilot\] dropped a bad event: [\w.[\]]+: [a-z ]+(?:; [\w.[\]]+: [a-z ]+)*$/.test(l)), `stderr autopilot drop: field names and kinds of problem only (got ${JSON.stringify(warned)})`);
+}
+
+const SAYS_UNCAUGHT = 'stderr uncaught exception: no planted marker in the log line or the error box';
+const SAYS_REJECTION = 'stderr unhandled rejection: no planted marker in the log line';
+const FACTS = '(?:[A-Z][A-Za-z0-9_]*|a thrown (?:object|string|null|undefined|number))(?: \\((?:[A-Z][A-Z0-9_]*|-?\\d+)\\))?';
+/** T570: the two handlers, fired with the planted throws; `which` runs one path only, so each path fails at its own assert. */
+function uncaughtSink(api: Uncaught, which: 'exception' | 'rejection'): void {
+  const handlers = new Map<string, (v: unknown) => void>();
+  const boxes: Array<[string, string]> = [];
+  let boxThrows = false;
+  api.installUncaughtHandlers({ on: (ev, fn) => { handlers.set(ev, fn); }, showErrorBox: (t, c) => { boxes.push([t, c]); if (boxThrows) throw new Error(`box failed ${MARKER}`); } });
+  assert.deepStrictEqual([...handlers.keys()].sort(), ['uncaughtException', 'unhandledRejection'], 'uncaught: both handlers are installed');
+  const throws = plantedThrows();
+  if (which === 'exception') {
+    const lines = captured(() => { for (const t of throws) handlers.get('uncaughtException')!(t); });
+    const all = [...lines, ...boxes.map(([t, c]) => `${t}\n${c}`)];
+    for (const l of all) assert.ok(!leak(l), `${SAYS_UNCAUGHT} (got ${JSON.stringify(l.slice(0, 200))})`);
+    assert.strictEqual(lines.length, throws.length, 'stderr uncaught exception: one log line per exception');
+    const line = new RegExp(`^\\[main\\] uncaught exception: ${FACTS}$`);
+    for (const l of lines) assert.ok(line.test(l), `stderr uncaught exception: the line is the place, a class name and a code only (got ${JSON.stringify(l)})`);
+    assert.strictEqual(lines[2], '[main] uncaught exception: Error (ECONNRESET)', 'stderr uncaught exception: the line names a code');
+    // a crash is not silent: Electron's box, its own title, once per exception; the text is fixed words and the facts
+    assert.strictEqual(boxes.length, throws.length, 'uncaught exception: the error box is shown for each exception (not swallowed)');
+    for (const [t, c] of boxes) assert.strictEqual(t, 'A JavaScript error occurred in the main process', 'uncaught exception: the box keeps Electron\'s title');
+    assert.strictEqual(boxes[3][1], 'Uncaught exception: TypeError.\nAgent Durbar keeps running. If something no longer works, quit it and start it again.', 'uncaught exception: the box text is fixed words and the class');
+    boxThrows = true;
+    const more = captured(() => handlers.get('uncaughtException')!(new Error(MARKER)));
+    assert.ok(!more.some((l) => leak(l)), `${SAYS_UNCAUGHT} (a box that throws: ${JSON.stringify(more)})`);
+    assert.deepStrictEqual(more, ['[main] uncaught exception: Error'], 'uncaught exception: a box that throws does not escape the handler');
+  } else {
+    const lines = captured(() => { for (const t of throws) handlers.get('unhandledRejection')!(t); });
+    for (const l of lines) assert.ok(!leak(l), `${SAYS_REJECTION} (got ${JSON.stringify(l.slice(0, 200))})`);
+    assert.strictEqual(lines.length, throws.length, 'stderr unhandled rejection: one log line per rejection');
+    const line = new RegExp(`^\\[main\\] unhandled promise rejection: ${FACTS}$`);
+    for (const l of lines) assert.ok(line.test(l), `stderr unhandled rejection: the line is the place, a class name and a code only (got ${JSON.stringify(l)})`);
+    assert.strictEqual(boxes.length, 0, 'unhandled rejection: no error box (Electron shows none for a rejection either)');
+  }
+}
+
+const SAYS_WIRED = 'uncaught: main.ts installs the handlers at its top level, before the app is ready';
+/** T570: main.ts calls `installUncaughtHandlers` at its top level (no indent), with `process.on` and Electron's box, before `whenReady`. */
+function uncaughtWired(mainSrc: string): void {
+  const src = mainSrc.replace(/\r\n/g, '\n');
+  const at = src.search(/^installUncaughtHandlers\(\{ on: \(ev, fn\) => process\.on\(ev, fn\), showErrorBox: \(title, content\) => dialog\.showErrorBox\(title, content\) \}\);$/m);
+  assert.ok(at >= 0, SAYS_WIRED);
+  const ready = src.search(/\bapp\.whenReady\(\)|app\.on\('ready'/);
+  assert.ok(ready < 0 || at < ready, `${SAYS_WIRED} (it comes after whenReady)`);
+  assert.strictEqual(src.match(/\binstallUncaughtHandlers\(/g)?.length, 1, `${SAYS_WIRED} (exactly once)`);
 }
 
 /** One event of every kind (adapters/types.ts `AgentEvent`), the marker in every text field the kinds have and in the free word fields. */
@@ -329,6 +383,21 @@ function main(): void {
     heldSink(require('../src/main/doormigrate') as Door);
     autopilotSink(require('../src/main/autopilotops') as Auto);
     durbarLogSink(require('../src/main/debuglog') as DLog);
+    const unc = require('../src/main/uncaught') as Uncaught;
+    uncaughtSink(unc, 'exception');
+    uncaughtSink(unc, 'rejection');
+    const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
+    uncaughtWired(mainSrc);
+    uncaughtWired(mainSrc.replace(/\n/g, '\r\n')); // a Windows checkout
+    for (const [what, text] of [
+      ['the call removed', mainSrc.replace(/^installUncaughtHandlers\(.*$/m, '')],
+      ['the call moved into whenReady', mainSrc.replace(/^installUncaughtHandlers\(.*$/m, '').replace(/app\.whenReady\(\)/, '(installUncaughtHandlers({ on: (ev, fn) => process.on(ev, fn), showErrorBox: (title, content) => dialog.showErrorBox(title, content) }), app).whenReady()')],
+      ['a monitor that keeps Electron\'s print', mainSrc.replace(/process\.on\(ev, fn\)/, "process.on(ev === 'uncaughtException' ? 'uncaughtExceptionMonitor' as never : ev, fn)")],
+    ] as const) {
+      let msg = '';
+      try { uncaughtWired(text); } catch (e) { msg = (e as Error).message; }
+      assert.ok(msg.includes(SAYS_WIRED), `wiring mutant NOT killed: ${what} (got: ${msg || 'no failure'})`);
+    }
     const files = sourceFiles();
     const consoleCalls = consoleScan(files);
     assert.ok(consoleCalls >= 22, `stderr scan: it read ${consoleCalls} console and stderr calls in src (at least 22 expected)`);
@@ -341,7 +410,7 @@ function main(): void {
     }
     fs.mkdirSync(path.join(root, 'crash'));
     crashSink(require('../src/main/crashmarker') as Crash, path.join(root, 'crash'));
-    let n = 7 + CONSOLE_MUTANTS.length;
+    let n = 10 + CONSOLE_MUTANTS.length;
     // an `errorFacts` mutant is reached through a copy of ipcerror.js that requires the mutant copy (killed() writes errorfacts.mutant.js)
     const viaFacts: Mutant['run'] = () => {
       const isrc = path.join(__dirname, '..', 'src', 'main', 'ipcerror.js');
@@ -365,6 +434,12 @@ function main(): void {
       { name: 'a closed reason code is written as its length', file: 'main/debuglog.js', edits: [[/\n\s*reason: words\([^\n]*\),/, '']], run: (x) => durbarLogSink(x as DLog), says: 'DURBAR_LOG sink: a closed code is kept as a code' },
       { name: 'WORDS.type no longer reads the shape gate\'s list', file: 'main/debuglog.js', edits: [[/\.\.\.eventguard_1\.EVENT_TYPES, /, '']], run: (x) => durbarLogSink(x as DLog), says: 'DURBAR_LOG sink: every event kind of the shape gate is kept' },
       ...['scope', 'reason', 'type', 'errorKind', 'elicitAction'].map((f): Mutant => ({ name: `HM20: WORDS.${f} accepts any value`, file: 'main/debuglog.js', edits: [[new RegExp(`\\n(\\s*)${f}: words\\([^\\n]*\\),`), `\n$1${f}: { has: () => true },`]], run: (x) => durbarLogSink(x as DLog), says: SAYS_DLOG })),
+      { name: 'T570: the uncaught line logs the stack again', file: 'main/uncaught.js', edits: [[/logFailed\)\('\[main\] uncaught exception', err\)/, "logFailed)('[main] uncaught exception', err), console.warn('[main] uncaught exception', String(err instanceof Error ? err.stack : JSON.stringify(err)))"]], run: (x) => uncaughtSink(x as Uncaught, 'exception'), says: SAYS_UNCAUGHT },
+      { name: 'T570: the box shows the message (Electron\'s default text)', file: 'main/uncaught.js', edits: [[/`Uncaught exception: \$\{\(0, errorfacts_1\.errorFacts\)\(err\)\}/, '`Uncaught exception: ${err instanceof Error ? err.message : String(err)}']], run: (x) => uncaughtSink(x as Uncaught, 'exception'), says: SAYS_UNCAUGHT },
+      { name: 'T570: the uncaught line adds the last 10 characters of the message', file: 'main/uncaught.js', edits: [[/'\[main\] uncaught exception'/, "'[main] uncaught exception' + (err instanceof Error ? ' ' + err.message.slice(-10) : '')"]], run: (x) => uncaughtSink(x as Uncaught, 'exception'), says: SAYS_UNCAUGHT },
+      { name: 'T570: the rejection line logs the reason whole', file: 'main/uncaught.js', edits: [[/\(0, ipcerror_1\.logFailed\)\('\[main\] unhandled promise rejection', reason\)/, "console.warn('[main] unhandled promise rejection', String(reason instanceof Error ? reason.stack : reason))"]], run: (x) => uncaughtSink(x as Uncaught, 'rejection'), says: SAYS_REJECTION },
+      { name: 'T570: the rejection line adds the last 10 characters of the reason', file: 'main/uncaught.js', edits: [[/'\[main\] unhandled promise rejection'/, "'[main] unhandled promise rejection' + (reason instanceof Error ? ' ' + reason.message.slice(-10) : '')"]], run: (x) => uncaughtSink(x as Uncaught, 'rejection'), says: SAYS_REJECTION },
+      { name: 'T570: the uncaught exception is swallowed silently (no box)', file: 'main/uncaught.js', edits: [[/d\.showErrorBox\(/, 'void (']], run: (x) => uncaughtSink(x as Uncaught, 'exception'), says: 'uncaught exception: the error box is shown for each exception (not swallowed)' },
       { name: 'the crash marker keeps what it is given', file: 'main/crashmarker.js', edits: [[/this\.busy = cleanBusy\(list\);/, 'this.busy = list;'], [/busy: cleanBusy\(m\.busy\) \}\)/, 'busy: m.busy })']], run: (x) => { const d = path.join(root, 'crash-mutant'); fs.mkdirSync(d); crashSink(x as Crash, d); }, says: SAYS_CRASH },
     ];
     for (const m of mutants) { killed(m); n++; }

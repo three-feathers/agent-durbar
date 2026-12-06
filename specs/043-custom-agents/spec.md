@@ -78,6 +78,10 @@ The runtime has no queue for an agent switch. A choice made while the agent work
 
 ## Changes
 
+### 2026-12-06: the `no file content saved` check uses a long marker (CI flake on #2341)
+
+`test:agentprofiles` planted the word `Arr` in an agent file and asserted the trust file did not contain it. The trust file holds the folder path, whose last part is a random `mkdtemp` name (6 letters and digits), so `Arr` can occur there by chance (about 4 / 62^3, roughly 1 in 60,000 per run and per OS); it failed once on Windows CI at #2341, which does not touch this suite. The planted text is now the fixed literal `agent-file-body-marker-7f3a91c2e5d84b06`, which no generated name can contain, and the suite first checks that the matcher sees that marker in a saved body. What the check protects (an agent file's text is never saved, only folder, agent and SHA-256) is unchanged. Mutant: the trust file also saving the file body dies at `no file content saved` (checked by hand 2026-12-06; not on Windows). Test only; no `src/` change.
+
 ### 2026-11-11: FR-044's `dev`/`ino` check compares bigints (issue #1491)
 
 Without `O_NOFOLLOW` (Windows), `readAgentFile` read the `lstat`'s `dev` and `ino` as plain numbers; an NTFS file ID above 2^53 loses its low bit, so a swapped file with a neighbouring ID could pass. The `lstat` and an `fstat` of the opened descriptor (which `readCapped` now hands its `vet`) are read with `{ bigint: true }` and compared as bigints. Nothing stored changes. Details, tests and limits: spec 083 *Changes* 2026-11-11 (`test:agentconfirm`, *issue 1491 agenttrust ino* and *dev*; not run on Windows).
