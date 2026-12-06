@@ -76,7 +76,13 @@ const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string; p
   { const sh = (t: string): string => (MP as unknown as { shown(t: string): string }).shown(t);
     for (const [what, t] of [['a Persian word with its non-joiner', 'می\u200cخواهم'], ['a Devanagari conjunct with its joiner', 'क\u094d\u200dष'], ['an emoji family', '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}'], ['an emoji with its variation selector', '\u26a0\ufe0f ok'], ['a keycap', '1\ufe0f\u20e3']] as Array<[string, string]>)
       eq(sh(t), t, 'JOINERS mdplain shown keeps the joiners ' + what + ' needs');
-    eq(sh('pay\u200dpal'), 'pay\u27e6U+200D\u27e7pal', 'JOINERS a joiner inside a Latin word is marked (it only hides something there)'); }
+    eq(sh('pay\u200dpal'), 'pay\u27e6U+200D\u27e7pal', 'JOINERS a joiner inside a Latin word is marked (it only hides something there)');
+    /* review of PR 2351, round 3: only between letters of ONE script that writes with joiners (Ruben's side's IDNA CONTEXTJ rule); each wrong case has its own assert */
+    const J = '\u27e6U+200D\u27e7';
+    for (const [what, t, want] of [['Han', '\u4e2d\u200d\u6587', '\u4e2d' + J + '\u6587'], ['Hangul', '\ud55c\u200d\uad6d', '\ud55c' + J + '\uad6d'], ['Hebrew', '\u05e9\u200d\u05dc', '\u05e9' + J + '\u05dc'],
+      ['Thai', '\u0e01\u200d\u0e02', '\u0e01' + J + '\u0e02'], ['combining marks in Latin text', 'e\u0301\u200d\u0301x', 'e\u0301' + J + '\u0301x'], ['a variation selector inside a number', '1\ufe0f00', '1\u27e6U+FE0F\u27e700'],
+      ['two scripts (Arabic then Latin)', '\u0627\u200db', '\u0627' + J + 'b'], ['a text-style selector after an emoji', '\u26a0\ufe0e', '\u26a0\u27e6U+FE0E\u27e7']] as Array<[string, string, string]>)
+      eq(sh(t), want, 'JOINERS marked: ' + what); }
   // spec 012 FR-513 (issue #2113): the cases of PR #2141, on the display reading
   for (const [what, t] of [['at the start', UNC2113 + ' is open'], ['after a blank', 'open ' + UNC2113 + ' now'], ['in quotes', 'open "' + UNC2113 + '"'], ['in brackets', 'open (' + UNC2113 + ')'], ['after a colon', 'path:' + UNC2113]] as Array<[string, string]>) {
     eq(MP.unesc(t), t, '#2113 unesc keeps the lead of a network path ' + what);
@@ -292,6 +298,13 @@ function sourceChecks(nl: string, tag: string): void {
   /* FR-441's visible marks where no unit test reaches (review of #2351, Ruben's side F1): the agent apps' reasons, the edit rows, the helper cards' deps, mcpwords' set */
   ok(/const m = \(t\) => \(typeof t === 'string' && t \? \(M && M\.markHidden \? M\.markHidden\(/.test(src('harnesses.js')), `${tag}: harnesses.js shows main's reasons with hidden characters marked`);
   ok((app.match(/sp\.textContent=MDP\.markHidden\(l\.s/g) || []).length === 2, `${tag}: app.js edit rows show hidden characters marked`);
+  /* review of PR 2351, round 3 (R2): the call sites that hand the marked reading on, each pinned on its own line */
+  const defLine = (head: string): string => { const i = app.indexOf('\n' + head); assert.ok(i >= 0, `${tag}: app.js has ${head}`); return app.slice(i + 1, app.indexOf('\n', i + 1)); };
+  ok(/SLASH\.optionHtml\(SLASH\.view\(x,deskText\),/.test(app), `${tag}: PIN drawSlash: the "/" list rows read deskText`);
+  ok(/^function slashTip\(x\)\{return SLASH\.tip\(x,deskText,DurbarCutText\.cutText\);\}/.test(defLine('function slashTip(')), `${tag}: PIN slashTip: the "/" list tooltip reads deskText`);
+  ok(/v=DN\.rowView\(n,\{text:deskText,excerpt:plainExcerpt\},nm\)/.test(defLine('  const ck=n.id+')), `${tag}: PIN noteRowHTML: a notes row reads deskText and plainExcerpt`);
+  ok(/q:deskText\(qt\.textContent\.replace\(/.test(app), `${tag}: PIN inboxQFit: the answer bar's question reads deskText`);
+  ok(/^function requestText\(n\)\{return deskText\(requestRaw\(n\)\);\}/.test(defLine('function requestText(')), `${tag}: PIN requestText: the inbox's question reads deskText`);
   ok(/const HXC=window\.DurbarHelperCard\?window\.DurbarHelperCard\.create\(\{excerpt:\(t,n\)=>plainExcerpt\(t,n\),text:t=>deskText\(t\),toolLabel:\(tool,l,n\)=>labelText\(l,n\),toolName:t=>shownTool\(t\),/.test(app), `${tag}: app.js helper cards read deskText, plainExcerpt, labelText and shownTool`);
   ok(/const plain=\(t,n\)=>\{const s=String\(t==null\?'':t\)\.slice\(0,n\+160\)\.replace\(hiddenRuns\(\),' '\)/.test(src('mcpwords.js')) && /h\.source/.test(src('mcpwords.js')), `${tag}: mcpwords.js flattens the shared HIDDEN_CHARS, no list of its own`);
   ok(!/\bmask\s*:/.test(src('helpercard.js')) && !/\bD\.mask\b/.test(src('helpercard.js')), `${tag}: helpercard.js reads no injected mask`);
