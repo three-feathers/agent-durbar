@@ -40,7 +40,7 @@ module.exports = async (ctx) => {
   // spec 106 FR-104: a low battery (not charging, under 20 %) forces Still. The page's Battery API is replaced by a stub from the start of the load, so the Full checks do not
   // depend on this machine's battery (a laptop unplugged under 20 % failed them); the stub is changed in place, and the page reads it through its own events
   const batteryStub = async () => { await dbg().sendCommand('Page.enable'); return dbg().sendCommand('Page.addScriptToEvaluateOnNewDocument', { source: `(()=>{const b=Object.assign(new EventTarget(),{charging:true,level:0.5});window.__fakeBattery=b;navigator.getBattery=()=>Promise.resolve(b);})()` }); };
-  const battery = (charging, level) => js(`(()=>{const b=window.__fakeBattery;b.charging=${charging};b.level=${level};b.dispatchEvent(new Event('chargingchange'));b.dispatchEvent(new Event('levelchange'));return 1})()`);
+  const battery = (charging, level) => js(`(()=>{const b=window.__fakeBattery;b.charging=${jsLiteral(charging)};b.level=${jsLiteral(level)};b.dispatchEvent(new Event('chargingchange'));b.dispatchEvent(new Event('levelchange'));return 1})()`);
   const calmDown = async () => { await H.until(`window.__durbarSimUi.brain.host()&&!window.__durbarSimUi.brain.host().stats().loopRunning`, 8000); };
   const SELA = (x) => `document.querySelector('#stage .desk[data-id="'+CSS.escape(${jsLiteral(x)})+'"],#stage .ro-plate[data-id="'+CSS.escape(${jsLiteral(x)})+'"]')`;
   const openChat = async (x) => { await js(`(()=>{const d=${SELA(x)};if(d)d.click();})()`); await must(`document.body.classList.contains('panel-open')&&!!document.querySelector('#brainRail .bv')`, 'the chat and its dock'); };
