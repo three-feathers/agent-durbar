@@ -6,7 +6,7 @@
   if(typeof module==='object'&&module.exports) module.exports=api; else root.DurbarMdPlain=api;
 })(typeof self!=='undefined'?self:this, (function(){
   'use strict';
-  /* Markdown escapes undone (`release\_notes` reads `release_notes`). Spec 012 FR-492 (issue #2113, from PR #2141): `\\` is an escape too, but a doubled
+  /* Markdown escapes undone (`release\_notes` reads `release_notes`). Spec 012 FR-513 (issue #2113, from PR #2141): `\\` is an escape too, but a doubled
      backslash that starts a word (at the start or after a blank, a quote, a bracket, `=`, `:`, `,`, `;`, `|` or `>`) and has a letter, a digit, `.`, `?` or a
      non-ASCII character after it (so no third backslash, no `$`, `_` or `*`) is the lead of a Windows network path and stays doubled: `\\srv\share` is not `\srv\share` */
   const unesc=t=>String(t==null?'':t).replace(/(?<![^\s"'`(\[<=:,;|>])\\\\(?=[A-Za-z0-9.?]|[^\x00-\x7f])|\\([\\`*_{}\[\]()#+\-.!~|<>])/g,(m,c)=>c===undefined?m:c);

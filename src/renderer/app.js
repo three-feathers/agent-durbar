@@ -443,7 +443,7 @@ const isAway=a=>!a.parent&&(!!VISITS.at(a.id)||RETURNING.has(a.id));
 const taskOf=a=>{const v=a.parent?null:VISITS.at(a.id),D=window.DurbarPlaces;if(v&&(v.place===D.COFFEE||v.place===D.BANK))return taskText(a);
   if(v&&v.place===D.BOSS)return wordOf('boss-note')+' · '+taskText(a); /* spec 001 FR-034: the empty desk's small note */return v?'At '+placeLabel(v.place)+': '+visitDoing(a,v)+' · '+taskText(a):taskText(a);};
 /* spec 120 stage 2 (FR-441): agent text on the desks, cards, chips, notes and lists as the agent app sent it, with no masking. Where the window read it as
-   Markdown it still does (mdplain.js): `deskText` undoes Markdown escapes (a network path keeps its lead, spec 012 FR-492), `plainExcerpt` also makes it plain
+   Markdown it still does (mdplain.js): `deskText` undoes Markdown escapes (a network path keeps its lead, spec 012 FR-513), `plainExcerpt` also makes it plain
    (Markdown marks and `_` out, a code block as the word "code") and cuts it to n characters (no n: not cut); '' for no text. */
 const MDP=window.DurbarMdPlain||{unesc:t=>String(t==null?'':t),excerpt:t=>String(t==null?'':t),plainMarks:t=>String(t==null?'':t)};
 const deskText=t=>MDP.unesc(t);
@@ -5391,7 +5391,7 @@ function afLeaveChat(a,what,head){
      Any other guard (a dialog, a menu, the window in the background) keeps the move off, as before. */
   const typing=()=>{const sn=afSnapshot();return sn.editable&&sn.editableText;};
   const show=()=>{
-    const nm=deskText(a.name)||'The agent';
+    const nm=safeMask(a.name)||'The agent'; /* the follow notice is spoken (FR-178, FR-238): slice 2a-2 */
     afNotice({head:head||nm+' is working on this',sub:'Taking you to the office. Auto-follow brings you back when '+(head?'they finish or need you':nm+' finishes or needs you')+'.',stay:'Stay here',
       said:(head||nm+' is working on this')+'. Taking you to the office',toOffice:true,still:()=>AFT.has(a.id)})
       .then(go=>{if(go&&AF_ON&&!AF_PAUSED&&afPanelId()===shown&&AFT.has(a.id))afBackToOffice(a,what);afTick();}); /* FR-242: finished meanwhile in this chat: stay */
@@ -5443,7 +5443,7 @@ function afDeliver(){
   const a=byId(d.id);
   if(a&&!(afPanelId()===d.id)){ /* already shown: nothing moves */
     /* FR-238, FR-239: the notice first; Stay in the office leaves the arrival delivered (in the queue, New kept) and the tracker quiet until you act */
-    const cur=afPanelId(), nm=deskText(a.name)||'The agent', head=nm+(AF_ARRIVE[d.kind]||AF_ARRIVE.done), see=d.kind==='done'?'See if it is OK. ':'';
+    const cur=afPanelId(), nm=safeMask(a.name)||'The agent', head=nm+(AF_ARRIVE[d.kind]||AF_ARRIVE.done), see=d.kind==='done'?'See if it is OK. ':'';
     afNotice({head,sub:see+'Opening its chat.',stay:'Stay in the office',said:head+'. '+see+'Opening its chat',toOffice:false}).then(go=>{
       if(!go||!AF_ON||AF_PAUSED||afPanelId()!==cur||!byId(d.id)){afTick();return;}
       AF_AUTO=true; try{openPanel(d.id,'title');}finally{AF_AUTO=false;}
@@ -7058,7 +7058,7 @@ function subBlock(s,T){
   v.paint=()=>{
     el.classList.toggle('running',s.status==='running');el.classList.toggle('failed',s.status==='failed');el.classList.toggle('done',s.status==='done');
     el.querySelector('.sub-name').textContent=deskText(s.name)||'Sub-agent';
-    el.querySelector('.sub-task').textContent=s.status==='running'?plainExcerpt(s.task||s.prompt,90):plainExcerpt(s.result||s.lastFinal||s.error||s.task,110); /* spec 015 FR-021: home folders on the raw text first */
+    el.querySelector('.sub-task').textContent=s.status==='running'?plainExcerpt(s.task||s.prompt,90):plainExcerpt(s.result||s.lastFinal||s.error||s.task,110); /* spec 015 FR-021: the helper's words as sent (spec 120 stage 2) */
     el.querySelector('.sub-st').textContent=subStatusText(s);
     el.querySelector('.sub-open').hidden=!s.card;
   };
@@ -7110,7 +7110,7 @@ function onSubEvent(a,e){
 function onSubagent(a,e){
   if(subIsGone(a,e.subagentId))return; /* FR-240: a late event for a retired helper */
   const s=subRec(a,e.subagentId), card=s.card;
-  if(e.name)s.name=deskText(e.name)||s.name; if(e.model)s.model=e.model; if(e.agentName)s.agentName=deskText(e.agentName)||''; /* spec 041 FR-065; spec 015 FR-021: home folders first, on the raw text */
+  if(e.name)s.name=deskText(e.name)||s.name; if(e.model)s.model=e.model; if(e.agentName)s.agentName=deskText(e.agentName)||''; /* spec 015 FR-021: as sent (spec 120 stage 2) */
   if(e.task&&e.phase==='started')s.task=e.task;
   if(e.phase==='started'&&e.background===true)s.background=true; /* spec 015 FR-018: the parent's call returns at once; only this helper's own end ends it */
   if(e.durationMs)s.durationMs=e.durationMs; if(e.totalTokens)s.tokens=e.totalTokens; if(e.totalToolCalls!=null)s.tools=Math.max(s.tools,e.totalToolCalls);
@@ -7249,7 +7249,7 @@ function closeTurn(a){
   if(t.T.chat&&t.T.chat.turn===t)t.T.chat.turn=null;
   a.turn=null;
 }
-const TASK_LOG_KEEP=500; /* spec 005 FR-239: the simulator's task log keeps the last 500 lines (check-desk-as-sent reads a few per check) */
+const TASK_LOG_KEEP=500; /* spec 005 FR-239: the simulator's task log keeps the last 500 lines (no driver reads it since spec 120 stage 2; check-done-desk-mask did) */
 function setState(a,state,label,task){
   if(typeof task==='string')task=taskMask(task); /* the permission line's words (spec 097 FR-318) whatever path built the line; any other line as sent (spec 120 stage 2) */
   const ch=a.state!==state||(label!==undefined&&a.label!==label)||(task!==undefined&&a.task!==task);
@@ -7263,7 +7263,7 @@ function setState(a,state,label,task){
 }
 const SHORT=(v,n)=>DurbarCutText.cutText(v,n);
 const RED=!NO_REDACT&&window.DurbarRedact&&typeof window.DurbarRedact.redact==='function'?window.DurbarRedact:null;
-const STX=window.DurbarSafeText; /* if safetext.js did not load the page still draws, and shows no agent text */
+const STX=window.DurbarSafeText; /* slice 2a-2's chat, spoken and permission masks (spec 120); without safetext.js those surfaces show neutral words, the desk family is unaffected */
 const SAFE=STX?STX.create({redact:RED?t=>RED.redact(t):null}):{ready:false,mask:()=>''}; /* spec 041 FR-065: the chat, spoken and permission surfaces' mask until spec 120 slice 2a-2; no redact module: '' */
 const safeMask=t=>SAFE.mask(t); /* spec 120: the chat, spoken and permission surfaces' mask until slice 2a-2 */
 /* the tool label of a task line: as sent (spec 120 stage 2), trimmed, then cut */

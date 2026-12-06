@@ -177,7 +177,7 @@
   }
   /* FR-093: the Copy diagnostics text, from the reply only. Spec 120 Q43 (FR-447): it copies what the screen shows, as main sent it (the window masks
      nothing; main's own error masking, FR-005, is spec 120 stage 3's); each value made plain and cut. The time is UTC only: with a local time next to it the
-     text would give away the user's time zone. No folder, path, agent name or environment value. A throw gives ''. o = {server, entry, app, appVersion}. */
+     text would give away the user's time zone. Durbar adds no folder, agent name or environment value of its own; the copied error is what the screen shows, so it can hold a path the agent app wrote. A throw gives ''. o = {server, entry, app, appVersion}. */
   function diagnostics(o){
     try{
       const m=(v,n)=>plain(String(v==null?'':v),n);

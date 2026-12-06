@@ -48,7 +48,10 @@ const SIZES = [[1440, 900], [1280, 800]];
 const COUNTS = (process.env.KIDS_COUNTS || '1,2,3,4').split(',').map(Number);
 const TOKEN = 'ghp_' + 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2';
 const HOSTILE = `Hx ${TOKEN} /Users/alice/.ssh/id_rsa [click](https://evil.example/x)`;
-const RAW = [TOKEN, '/Users/alice', 'evil.example'];
+/* spec 120 stage 2 slice 2a-1 (FR-441): a helper's name is shown as sent, so its path is shown (a link still shows only its text: its address never reaches a label);
+   the token may still be hidden by the name's own path (session titles and names are slice 2a-2's), so it is not asserted either way */
+const RAW = ['evil.example'];
+const SENT = '/Users/alice/.ssh/id_rsa';
 
 module.exports = async (ctx) => {
   const OUT = process.env.SHOTS_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-097-kids-'));
@@ -152,7 +155,7 @@ module.exports = async (ctx) => {
         assert.ok(/\bdot\b/.test(k.dot), `${tag}: ${k.id} has a status dot`);
         assert.ok(k.text === '', `${tag}: ${k.id} draws text "${k.text}" (the name is drawn nowhere)`);
         assert.ok(/helper of /.test(k.label) && k.label.includes(d.name) && k.title.length > 0, `${tag}: ${k.id}'s accessible name and tooltip: ${k.label} | ${k.title}`);
-        assert.deepStrictEqual(RAW.filter((x) => k.label.includes(x) || k.title.includes(x)), [], `${tag}: a token, a path or a link reached ${k.id}'s name or tooltip`);
+        assert.deepStrictEqual(RAW.filter((x) => k.label.includes(x) || k.title.includes(x)), [], `${tag}: a link address reached ${k.id}'s name or tooltip`);
         if (i) assert.ok(rank(d.kids[i - 1].state) <= rank(k.state), `${tag}: waiting and error kids stand first (${d.kids.map((x) => x.state)})`);
         for (const [what, list] of [['a plate', s.plates], ['a screen', s.screens], ['a sign', s.signs]]) for (const b of list) assert.ok(!hit(r, b), `${tag}: ${k.id} lies over ${what} ${JSON.stringify([r, b])}`);
         if (d.person) assert.ok(!hit(r, d.person), `${tag}: ${k.id} lies over the person`);
@@ -165,7 +168,8 @@ module.exports = async (ctx) => {
         moreSeen++;
         const K = d.helpers - d.kz.shown;
         assert.ok(d.more && d.more.text === '+' + K && d.more.fs >= 10.5 && d.more.label === `${K} more helper${K > 1 ? 's' : ''} of ${d.name}` && d.more.id === d.id, `${tag}: ${d.id}'s "+K" is "+${K}", 10.5 px or more, named (${JSON.stringify(d.more)})`);
-        assert.deepStrictEqual(RAW.filter((x) => d.more.title.includes(x) || d.more.label.includes(x)), [], `${tag}: a token, a path or a link reached the "+K" tooltip`);
+        assert.deepStrictEqual(RAW.filter((x) => d.more.title.includes(x) || d.more.label.includes(x)), [], `${tag}: a link address reached the "+K" tooltip`);
+        if (/Hx /.test(d.more.title)) assert.ok(d.more.title.includes(SENT), `${tag}: AS-SENT the "+K" tooltip shows the hostile helper's path as sent: ${d.more.title.slice(0, 300)}`);
         for (const b of s.plates) assert.ok(!hit(d.more.box, b), `${tag}: "+K" of ${d.id} lies over a plate`);
       } else assert.ok(!d.more, `${tag}: ${d.id} shows all its helpers: no "+K"`);
     }

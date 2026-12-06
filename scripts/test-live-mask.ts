@@ -470,8 +470,8 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
     notesPalItems: { x: { folder: 1 } }, openNotesScreen: { x: { folder: 3 } }, nsRender: { x: { folder: 1 } }, nsPaint: { g: { views: 1 } }, nsExport: { x: { file: 1 } },
     nsDeleteAll: { x: { folder: 1 } }, mcpSignLinesDrop: { x: { mcp: 1 } }, openCtxMenu: { m: 1 }, 'after openLinkMenu': { x: { folder: 1 } }, reoName: { v: 1, x: { folder: 1 } },
     reoStepModel: { v: 1, x: { folder: 2 } }, 'after resetOrder': { m: 4, x: { folder: 2 } }, renderRestoreStrip: { v: 1, x: { folder: 1 } }, attentionItems: { g: { views: 1 } },
-    doorRepaint: { m: 1 }, paintInbox: { m: 3, v: 1, g: { rows: 2 }, x: { write: 1, folder: 2 } }, afBackToOffice: { x: { floor: 1 } }, afLeaveChat: { x: { sent: 1 } },
-    afOnAccepted: { g: { follow: 1 } }, afDeliver: { m: 1, x: { sent: 1 } }, afRender: { g: { follow: 2 } }, afGo: { m: 1 }, palAll: { g: { palette: 1 }, x: { folder: 3 } },
+    doorRepaint: { m: 1 }, paintInbox: { m: 3, v: 1, g: { rows: 2 }, x: { write: 1, folder: 2 } }, afBackToOffice: { x: { floor: 1 } }, afLeaveChat: { m: 1 },
+    afOnAccepted: { g: { follow: 1 } }, afDeliver: { m: 2 }, afRender: { g: { follow: 2 } }, afGo: { m: 1 }, palAll: { g: { palette: 1 }, x: { folder: 3 } },
     navSnap: { g: { palette: 1 }, x: { floor: 1, folder: 2 } }, navOpen: { m: 1 }, sendToSeveral: { v: 2, g: { palette: 1, follow: 1 } }, endAllSessions: { v: 1 },
     mcpLaunchSeen: { v: 1 }, paintMcpStrip: { x: { mcp: 3 } }, 'after openBrowserMenu': { m: 1, g: { views: 1 } }, showLiftPreview: { x: { floor: 1 } }, renderLift: { x: { floor: 3 } },
     flFocusTip: { x: { floor: 2 } }, renderIntoFloor: { x: { floor: 1 } }, floorsBodyHTML: { x: { floor: 9, folder: 3 } }, 'after floorCall': { x: { floor: 1 } },
@@ -498,7 +498,7 @@ for (const [form, t] of [['LF', app], ['CRLF', app.replace(/\n/g, '\r\n')]] as c
     'after pendingOpen': { g: { palette: 1, views: 1 }, x: { folder: 3 } }, 'after settleNow': { g: { views: 1 }, x: { crew: 1, folder: 1 } },
   };
   const SINK = /\.\s*name\b|\[\s*(['"`])name\1\s*\]|(['"`])name\2(?!\s*:)|\{[^{}]*?(?<![\w$.'"])name\b(?=\s*[,}:=])[^{}]*\}(?=\s*(?:=(?![=>])|\)\s*(?:=>|\{)|\s+of\b))|(?<![\w$.])(?:nameShown|menuLabel)\(/g;
-  const MASKED_LINE = /(?<![\w$.])(?:nameShown|menuLabel|liveText|maskLabel|announce|toast|toastAction)\(/;
+  const MASKED_LINE = /(?<![\w$.])(?:nameShown|menuLabel|liveText|maskLabel|safeMask|announce|toast|toastAction)\(/;
   const DEF = /^(?:async\s+)?function\s*\*?\s*([\w$]+)|^(?:const|let|var)\s+([\w$]+)/;
   // the pattern flags each form of a read (fixtures), and not a longer word or a literal key
   const flags = (src: string): number => (src.match(SINK) || []).length;

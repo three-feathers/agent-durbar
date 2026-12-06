@@ -12,7 +12,8 @@
  * you inbox's row of an agent's error line. The answer bar repeats the question card's own words (the card is slice 2a-2's and still masks).
  * Kept from the old driver: the navigator opens with Ctrl+F (⌘F) and closes with Escape (spec 074 T043).
  * Without the redact module (`noredact=1`) and without safetext.js the desk family still shows the text (it no longer reads a mask).
- * Slice 2a-2's surfaces still mask until that slice (a permission line's command): checked here so the interim state is pinned.
+ * Slice 2a-2's surfaces still mask until that slice: a permission line's command, a previous session's title and the chat's "Send failed" note
+ * (simsendfail=secret); checked here so the interim state is pinned (the last two were the old driver's only checks of them; review of #2351).
  * At 1440x900 and 1280x800. A miss prints DRIVER FAILED (Electron still exits 0), so the npm script exits non-zero unless "all checks passed" is printed.
  */
 const assert = require('assert');
@@ -90,5 +91,28 @@ module.exports = async (ctx) => {
     assert.strictEqual(ns.st, 'undefined', 'safetext.js was blocked');
     assert.ok(ns.desks >= 15 && ns.done.some((t) => t.includes('Token check: ' + GHP_PLAIN)), `NOSAFETEXT: the office draws and done desks show the reply: ${JSON.stringify({ d: ns.desks, done: ns.done.slice(0, 2) })}`);
   } finally { ctx.win.webContents.session.webRequest.onBeforeRequest(null); } // always removed (a later driver must answer every request)
+  // 8. slice 2a-2's surfaces this driver checked before spec 120 (as check-done-desk-mask): still masked until that slice (review of #2351, R9)
+  //    a. the previous-sessions list: a session title is agent text (masked through `safeMask` until 2a-2)
+  await H.load({ w: 1440, h: 900, query: { simreply: 'secrets' }, ready: 'fit' });
+  await js(`(()=>{const d=[...document.querySelectorAll('#stage .desk[data-id]')].find(x=>/Ada/.test(x.innerText));d.click();})()`);
+  await until(`!!document.getElementById('prevBtn')&&!document.getElementById('prevBtn').hidden`);
+  if (!(await js(`!!document.querySelector('#prev .prev-row')`))) await js(`document.getElementById('prevBtn').click()`);
+  await until(`document.querySelectorAll('#prevLists .prev-row').length>=2`);
+  await until(`[...document.querySelectorAll('#prevLists .prev-t')].some(e=>/\\[redacted\\]/.test(e.textContent))`).catch(() => {});
+  const titles = await js(`[...document.querySelectorAll('#prevLists .prev-t')].map(e=>e.textContent).join(' | ')`);
+  assert.ok(/\[redacted\]/.test(titles) && !titles.includes(GHP) && !titles.includes(GHP_PLAIN), 'PREV-2a-2 a previous session title is still masked until slice 2a-2: ' + titles.slice(0, 200));
+  await back();
+  //    b. the chat's "Send failed" note (simsendfail=secret): the app's error, masked until 2a-2
+  await H.load({ w: 1440, h: 900, query: { simsendfail: 'secret' }, ready: 'fit' });
+  const sid = await js(`(()=>{const a=window.__durbarSimUi.agents().find(x=>!x.parent&&x.live);return a?a.id:''})()`);
+  assert.ok(sid, 'sendfail: a live agent');
+  await js(`document.querySelector('#stage .desk[data-id='+JSON.stringify(${jsLiteral(sid)})+']').click()`);
+  await until(`document.body.classList.contains('panel-open')&&!!document.getElementById('msgInput')`);
+  await until(`(()=>{const v=e=>!!e&&e.getClientRects().length>0;return v(document.getElementById('sendBtn'))})()`, 15000);
+  await js(`(()=>{const m=document.getElementById('msgInput');m.focus();m.value='hello';m.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('sendBtn').click();})()`);
+  assert.ok(await until(`[...document.querySelectorAll('#chat .note')].some(n=>/Send failed/.test(n.textContent))`, 6000), 'sendfail: a "Send failed" note');
+  const note = await js(`[...document.querySelectorAll('#chat .note')].filter(n=>/Send failed/.test(n.textContent)).map(n=>n.textContent).join(' | ')`);
+  assert.ok(/\[redacted\]/.test(note) && /refused the message/.test(note), 'SENDFAIL-2a-2 the "Send failed" note keeps the error, still masked until slice 2a-2: ' + note.slice(0, 200));
+  await back();
   console.log('[desk-as-sent] all checks passed');
 };

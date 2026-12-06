@@ -14,7 +14,7 @@
  *      a failed launch call ends a background one as Failed.
  *   4. spec 015 FR-021 (issue 1330): a driver-made helper with a hostile name and task (fake token, homes, UNC); spec 120 stage 2 slice 2a-1
  *      (FR-441): shown as the agent app sent it in the flat tile (aria-label), the Sub-agent activity panel (title, task line, error line) and the
- *      page (AS-SENT), a network path with both lead separators (spec 012 FR-470).
+ *      page (AS-SENT), a network path with both lead separators (spec 012 FR-513).
  * A miss prints DRIVER FAILED (Electron still exits 0), so the npm script exits non-zero unless "all checks passed" is printed.
  */
 const assert = require('assert');
