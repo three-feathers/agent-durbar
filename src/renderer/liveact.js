@@ -9,7 +9,7 @@
 })(typeof self!=='undefined'?self:this, (function(){
   'use strict';
   const ST=(typeof module==='object'&&module.exports?require('./safetext.js'):self.DurbarSafeText)||{maskLabel:()=>'',maskRaw:()=>''}; /* the masks the card functions are given masks for (safetext.js loads first); no safetext.js: a masked card is neutral words (fail closed) */
-  const MP=(typeof module==='object'&&module.exports?require('./mdplain.js'):self.DurbarMdPlain)||{plain:t=>String(t==null?'':t),unesc:t=>String(t==null?'':t)}; /* spec 120 stage 2: Markdown made plain for display, no masking (mdplain.js loads first) */
+  const MP=(typeof module==='object'&&module.exports?require('./mdplain.js'):self.DurbarMdPlain)||{plain:t=>String(t==null?'':t),unesc:t=>String(t==null?'':t),shown:t=>String(t==null?'':t),markHidden:t=>String(t==null?'':t)}; /* spec 120 stage 2: Markdown made plain for display, no masking (mdplain.js loads first) */
   const KEEP=1200;          /* characters of the current thinking block or reply kept (the newest) */
   const PAINT_MS=250;       /* FR-030: at most 4 paints a second per desk */
   const LINE_MAX=160;       /* one-line readout (desk text line) */
@@ -44,7 +44,7 @@
   /* spec 012 FR-181 (review of PR 1585, round 7): a tool name longer than this is the neutral word before any mask runs (fail closed); the longest real names are under 30 characters, and an
      uncapped name was the one input that let a backslash-dense or `[redacted:`-dense text reach maskRaw at up to 1,000,000 characters (issue #1593) */
   const TOOL_CAP=256;
-  const toolName=(raw,mask)=>{const m=mask||{};try{if(typeof m.redact!=='function'){const n=stripAnsi(raw==null?'':raw).trim();return n?cutOf(n,TOOL_CAP):'tool';} /* spec 120 stage 2: no mask, the name as sent */
+  const toolName=(raw,mask)=>{const m=mask||{};try{if(typeof m.redact!=='function'){const n=clearShown(raw).trim();return n?cutOf(n,TOOL_CAP):'tool';} /* spec 120 stage 2: no mask, the name as sent */
     if(String(raw==null?'':raw).length>TOOL_CAP)return 'tool';
     if(openStr(raw))return 'tool'; /* an escape string left open at the end swallows what follows it, and what is shown would be the start of a token (ghp_ and four characters): fail closed (review of PR 1292) */
     const t=String(clearIn(raw==null?'':raw,m.redact)).trim();if(!t)return 'tool';
@@ -216,7 +216,7 @@
   /* A tool start as a verb phrase. kind: read | edit | run | search | tool (the chat's toolKind); label: the chat's toolLabel. Spec 120 stage 2: as sent,
      control codes out (spec 097 FR-031, the way the monitor line does), no masking. */
   function phrase(o){
-    const kind=o&&o.kind||'tool', tool=toolName(o&&o.tool), lab=String(stripAnsi(o&&o.label||'')).trim();
+    const kind=o&&o.kind||'tool', tool=toolName(o&&o.tool), lab=clearShown(o&&o.label||'').trim();
     const isUrl=/^[a-z][a-z0-9+.-]{1,20}:\/\//i.test(lab);
     const t=tool.toLowerCase();
     let verb;
@@ -233,6 +233,10 @@
   const ANSI=/\x1b\[[0-?]*[ -\/]*[@-~]?|\x9b[0-?]+[ -\/]*[@-~]|\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?|\x9d[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[^\x1b\x9c]*(?:\x1b\\|\x9c)?|\x1b[ -\/]*[0-~]?/g;
   const CTRL=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
   const stripAnsi=t=>String(t==null?'':t).replace(ANSI,'').replace(/\r\n?/g,'\n').replace(CTRL,'');
+  /* spec 120 FR-441 (review of #2351, Ruben's side F1, F2): what the window shows of a readout, monitor line, phrase or tool name: terminal sequences out (spec 097
+     FR-031), then every remaining invisible, control or direction character as a visible mark from the one shared HIDDEN_CHARS (mdplain.js), not CTRL's own list
+     (CTRL stays for the permission card's mask readings, stage 3) */
+  const clearShown=t=>MP.markHidden(String(t==null?'':t).replace(ANSI,'').replace(/\r\n?/g,'\n'));
   /* the same text with only the escape's introducer gone: what `gh<ESC>[p_...` or `gh<U+009B>p_...` is if the letter after it belongs to a token, not to the escape */
   const INTRO=/\x1b\[|\x1b\]|\x1b[P^_X]|\x1b|[\x90\x98\x9b\x9d\x9e\x9f]/g;
   const introOut=t=>String(t==null?'':t).replace(INTRO,'').replace(/\r\n?/g,'\n').replace(CTRL,'');
@@ -246,7 +250,7 @@
   /* Per-agent readouts. onEvent returns true when what a desk should show changed. */
   function create(){
     /* spec 120 stage 2 (FR-441): the readout shows the agent's text as sent: Markdown escapes undone and made plain where it was (mdplain.js), no masking */
-    const shown=s=>MP.unesc(s);
+    const shown=s=>MP.shown(s); /* escapes undone, hidden characters as visible marks (FR-441) */
     const st=new Map();
     const get=id=>{let s=st.get(id);if(!s){s={kind:'',text:'',lines:'',long:null,body:'',tool:'',buf:'',rid:null,lastPaint:-Infinity,log:[],seq:0,blk:'',done:false};st.set(id,s);}return s;};
     /* spec 097 FR-030, FR-031: a Real office monitor's lines, from the same events as the readout above: control codes stripped (stripAnsi), Markdown escapes
@@ -255,7 +259,7 @@
     const block=(raw,k,done)=>{
       let t=String(raw==null?'':raw);
       if(t.length>=KEEP){t=t.slice(-KEEP);const m=/\s/.exec(t);t=m?t.slice(m.index+1):'';}
-      t=stripAnsi(t);
+      t=clearShown(t);
       if(!done){let e=t.length;while(e>0&&!/\s/.test(t[e-1]))e--;t=t.slice(0,e);}
       const m=shown(t);
       if(!m)return [];
@@ -269,7 +273,7 @@
     const strict=(raw,k)=>{
       try{let t=String(raw==null?'':raw);
         if(t.length>KEEP){t=t.slice(0,KEEP);const m=/\s\S*$/.exec(t.slice(-200));t=m?t.slice(0,t.length-200+m.index):'';}
-        const l=cutOf(plain(shown(stripAnsi(t)).replace(/```[\s\S]*?(```|$)/g,' ')),SCREEN_CHARS);
+        const l=cutOf(plain(shown(clearShown(t)).replace(/```[\s\S]*?(```|$)/g,' ')),SCREEN_CHARS);
         return l?[{k:k||'plain',t:l}]:[];}catch(e){return [];}};
     const logPush=(s,k,t,cid)=>{s.log.push({n:s.seq++,k,t,cid});if(s.log.length>SCREEN_LINES)s.log.splice(0,s.log.length-SCREEN_LINES);};
     /* the text block being streamed becomes finished lines (a tool, a new turn or a status ends it) */

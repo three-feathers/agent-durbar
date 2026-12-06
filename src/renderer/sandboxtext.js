@@ -5,6 +5,8 @@
   if(typeof module==='object'&&module.exports) module.exports=api; else root.DurbarSandboxText=api;
 })(typeof self!=='undefined'?self:this, (function(){
   'use strict';
+  const MDP=()=>{try{return (typeof module==='object'&&module.exports?require('./mdplain.js'):self.DurbarMdPlain)||null;}catch(e){return null;}}; /* read at call time (mdplain.js loads later in the page) */
+  const marked=t=>{const m=MDP();return m&&typeof m.markHidden==='function'?m.markHidden(t):String(t==null?'':t);}; /* FR-441: hidden characters as visible marks */
   const STATES=['on','off','unknown'], MECHS=['seatbelt','bubblewrap','processcontainer','vendor'], COVERS=['shell','mcp','files'];
   const NOT_VERIFIED='Requested; not verified on a real session.';
   /* a state the window may show, or null (own known fields only; anything malformed: nothing is shown, constitution II) */
@@ -44,12 +46,12 @@
   /* review round 4 on PR 733: the state names session folders the floor left out (credential folders): short in the tooltip, in full here */
   const leftOut=s=>{ /* review round 6: a bounded list field; a count for the rest */
     if(s.state==='off'||!s.leftOut.length)return '';
-    const names=s.leftOut.filter(Boolean);
+    const names=s.leftOut.filter(Boolean).map(marked);
     return names.length?'Left out of the sandbox: '+names.join('; ')+(s.leftOutMore?'; and '+s.leftOutMore+' more':'')+'.':'';};
   function details(s0,app){const s=clean(s0);if(!s)return '';const l=leftOut(s),t=tip(s0,app).replace('Some session folders are left out (the mode menu names them). ','');return (l?l+' ':'')+(s.state!=='off'&&s.covers.includes('mcp')?t+' Sandboxed commands can read your PATH folders, also those in your home folder.':t);}
   function tip(s0,app){
     const s=clean(s0); if(!s)return '';
-    const reason=s.reason;
+    const reason=marked(s.reason);
     if(s.state==='off')return (reason?reason.replace(/[.\s]+$/,'')+'.':'The OS sandbox is not in force.')+(/own checks still apply/.test(reason)?'':' Durbar’s own checks still apply.');
     const parts=[];
     if(s.state==='unknown')parts.push('Checked when '+(app||'the app')+' starts.');

@@ -445,8 +445,11 @@ const taskOf=a=>{const v=a.parent?null:VISITS.at(a.id),D=window.DurbarPlaces;if(
 /* spec 120 stage 2 (FR-441): agent text on the desks, cards, chips, notes and lists as the agent app sent it, with no masking. Where the window read it as
    Markdown it still does (mdplain.js): `deskText` undoes Markdown escapes (a network path keeps its lead, spec 012 FR-513), `plainExcerpt` also makes it plain
    (Markdown marks and `_` out, a code block as the word "code") and cuts it to n characters (no n: not cut); '' for no text. */
-const MDP=window.DurbarMdPlain||{unesc:t=>String(t==null?'':t),excerpt:t=>String(t==null?'':t),plainMarks:t=>String(t==null?'':t)};
-const deskText=t=>MDP.unesc(t);
+const MDP=window.DurbarMdPlain||{shown:t=>String(t==null?'':t),excerpt:t=>String(t==null?'':t),plainMarks:t=>String(t==null?'':t),markHidden:t=>String(t==null?'':t)};
+/* FR-441 (review of #2351, Ruben's side F1): every invisible, control or direction character is shown as a visible mark (⟦U+202E⟧), in the text, tooltips and
+   accessible names alike (mdplain.js markHidden, the shared HIDDEN_CHARS) */
+const deskText=t=>MDP.shown(t);
+const shownPath=p=>MDP.markHidden(showPath(p)); /* a folder path as written, hidden characters marked */
 const plainExcerpt=(t,n)=>{const p=MDP.excerpt(t);return n==null?p:DurbarCutText.cutText(p,n);};
 const deskTip=a=>{const full=a.name+' · '+(a.profile?a.profile.name+' · '+a.role:a.role)+kindTag(a)+remoteTag(a)+' · '+stWord(a)+': '+taskOf(a),m=deskText(full);
   return DurbarCutText.cutText(m||a.name,200);};
@@ -1489,7 +1492,7 @@ const heldClean=l=>{
   return o;
 };
 function heldLine(prompt){ /* the person's own prompt, its first line as written (spec 120 stage 2: no mask) */
-  return DurbarCutText.cutText(String(prompt==null?'':prompt).split(/\r?\n/).find(x=>x.trim())||'(empty)',90);
+  return DurbarCutText.cutText(MDP.markHidden(String(prompt==null?'':prompt)).split(/\r?\n/).find(x=>x.trim())||'(empty)',90);
 }
 /* the held runs per session (those whose session has gone together), in the order main lists them */
 function heldGroups(){
@@ -1562,7 +1565,7 @@ function roomSchedChip(r){
 /* spec 001 FR-270 (issue 1905): what the whole head says on hover and on focus: the folder's name, its path (as written, home as ~), the cost, the floor.
    FR-271: a long name is two parts, the start (cut with an ellipsis when the head is narrow) and a tail that stays, so the end of the name is always seen. */
 const pathTip=p=>{const a=Array.from(p||'');return a.length>200?'…'+a.slice(-199).join(''):a.join('');}; /* a tooltip stays within 300 characters (spec 052 FR-168); a long path loses its start, where the folder is its end */
-const headTip=r=>{const u=roomAiu(r),f=floorTagsOn()?floorById(r.floor):null; return [r.name,pathTip(showPath(r.path)),u?u.long:'',f?'Floor: '+f.name:''].filter(Boolean).join('\n');};
+const headTip=r=>{const u=roomAiu(r),f=floorTagsOn()?floorById(r.floor):null; return [r.name,pathTip(shownPath(r.path)),u?u.long:'',f?'Floor: '+f.name:''].filter(Boolean).join('\n');};
 const nameHTML=nm=>{const t=window.DurbarCutText.nameTail(nm); if(!t)return esc(nm); return `<span class="rn-h">${esc(nm.slice(0,nm.length-t.length))}</span><span class="rn-t">${esc(t)}</span>`;};
 function roomHTML({r,mains,all,rolled},d,aw,cap){
   const al=roomAlert(r), alAttr=(al.tone==='calm'?'':` data-alert="${al.tone}"`)+(al.siren?' data-siren="1"':''), alLabel=al.siren?'. '+ALERT_WORDS:'';
@@ -1570,20 +1573,20 @@ function roomHTML({r,mains,all,rolled},d,aw,cap){
   /* spec 052 FR-006: the counts in words too (screen readers, and a tooltip for colour-blind users) */
   const dotsLabel=['waiting','error','working','done','idle'].map(k=>{const n=all.filter(a=>{const s=vis(a);return k==='working'?(s==='working'||s==='thinking'):s===k}).length;return n?n+' '+LABELS[k].toLowerCase():'';}).filter(Boolean).join(', ');
   const nmHTML=nameHTML(r.name); /* escaped inside */
-  const head=`<div class="room-head" data-tip="${esc(headTip(r))}"><span class="room-name">${nmHTML}</span>${renFolderBtn(r,true)}${al.siren&&!SIM_QUIET_HEADS.has('siren')?SIREN():''}${floorTag(r)}<span class="room-path">${esc(showPath(r.path))}</span>${(()=>{const u=SIM_QUIET_HEADS.has('aiu')?null:roomAiu(r);return u?`<button class="room-aiu" type="button" data-costview="${esc(r.id)}" title="${esc(u.tip+'\nClick for the cost by folder.')}">${esc(u.long)}</button>`:'';})()}${dotsLabel?`<span class="room-dots" role="img" aria-label="${esc(dotsLabel)}" title="${esc(dotsLabel)}">${dots}</span>`:`<span class="room-dots" aria-hidden="true">${dots}</span>`}${bridge&&bridge.newSession&&anyKindReady()&&!demoOn?`<button class="room-new" type="button" data-newsess="${esc(r.id)}" title="New session in ${esc(r.name)}" aria-label="New session in ${esc(r.name)}">+</button>`:''}${bridge&&bridge.removeFolder&&!demoOn?`<button class="room-new room-more" type="button" data-foldermenu="${esc(r.id)}" title="Folder actions: new session, schedules, rename, hide, remove" aria-label="Folder actions for ${esc(r.name)}" aria-haspopup="menu">⋯</button>`:''}${roomSchedChip(r)}${bridge&&bridge.mcpFolderState&&agents.some(x=>x.room===r.id&&!x.parent&&x.info&&feat(x,'mcp'))&&!demoOn?`<button class="room-mcp" type="button" data-mcproom="${esc(r.id)}" title="MCP extras for ${esc(r.name)}: optional servers for this folder only" aria-label="MCP extras for ${esc(r.name)}">MCP</button>`:''}${PLANT()}</div>`;
+  const head=`<div class="room-head" data-tip="${esc(headTip(r))}"><span class="room-name">${nmHTML}</span>${renFolderBtn(r,true)}${al.siren&&!SIM_QUIET_HEADS.has('siren')?SIREN():''}${floorTag(r)}<span class="room-path">${esc(shownPath(r.path))}</span>${(()=>{const u=SIM_QUIET_HEADS.has('aiu')?null:roomAiu(r);return u?`<button class="room-aiu" type="button" data-costview="${esc(r.id)}" title="${esc(u.tip+'\nClick for the cost by folder.')}">${esc(u.long)}</button>`:'';})()}${dotsLabel?`<span class="room-dots" role="img" aria-label="${esc(dotsLabel)}" title="${esc(dotsLabel)}">${dots}</span>`:`<span class="room-dots" aria-hidden="true">${dots}</span>`}${bridge&&bridge.newSession&&anyKindReady()&&!demoOn?`<button class="room-new" type="button" data-newsess="${esc(r.id)}" title="New session in ${esc(r.name)}" aria-label="New session in ${esc(r.name)}">+</button>`:''}${bridge&&bridge.removeFolder&&!demoOn?`<button class="room-new room-more" type="button" data-foldermenu="${esc(r.id)}" title="Folder actions: new session, schedules, rename, hide, remove" aria-label="Folder actions for ${esc(r.name)}" aria-haspopup="menu">⋯</button>`:''}${roomSchedChip(r)}${bridge&&bridge.mcpFolderState&&agents.some(x=>x.room===r.id&&!x.parent&&x.info&&feat(x,'mcp'))&&!demoOn?`<button class="room-mcp" type="button" data-mcproom="${esc(r.id)}" title="MCP extras for ${esc(r.name)}: optional servers for this folder only" aria-label="MCP extras for ${esc(r.name)}">MCP</button>`:''}${PLANT()}</div>`;
   if(d==='full'){
     const gap=6, pad=12;
     const sw=shutW(r,rolled), widths=mains.map(a=>unitWidth(a,d)).concat(sw?[sw]:[]); /* FR-053: the squeezed group sits in the desks' row */
     const basis=Math.min(aw,widths.reduce((x,y)=>x+y,0)+gap*(widths.length-1)+2*pad+30);
     const min=Math.max(DENS.full.cw,...widths)+2*pad+30;
-    return `<section class="room" data-room="${esc(r.id)}" data-key="room:${esc(r.id)}" data-tint="${r.tint}"${alAttr}${freshRoom(r.id)?' data-new="1"':''} style="--w:${Math.round(basis)};--min:${Math.round(min)}px" aria-label="Folder ${esc(r.name)}${(()=>{const p=showPath(r.path);return p?', '+esc(p):'';})()}${alLabel}">${head}
+    return `<section class="room" data-room="${esc(r.id)}" data-key="room:${esc(r.id)}" data-tint="${r.tint}"${alAttr}${freshRoom(r.id)?' data-new="1"':''} style="--w:${Math.round(basis)};--min:${Math.round(min)}px" aria-label="Folder ${esc(r.name)}${(()=>{const p=shownPath(r.path);return p?', '+esc(p):'';})()}${alLabel}">${head}
       <div class="units">${roomArt()}${mains.map(a=>unitHTML(a,d)).join('')}${shuttersHTML(r,rolled)}</div></section>`;
   }
   /* compact: the room is a floor-plan zone with `cols` desk columns */
   const D=DENS[d], sw=shutW(r,rolled), over=2*D.rp+4+(sw?sw+D.gap:0); /* FR-053: the room's width counts the squeezed group */
   const cols=Math.max(1,Math.min(mains.length||1,cap,sw?Math.floor((aw-over+D.gap)/(D.cw+D.gap)):Infinity)); /* and its columns still get a whole cell each */
   const basis=cols*D.cw+(cols-1)*D.gap+over, min=D.cw+over;
-  return `<section class="room" data-room="${esc(r.id)}" data-key="room:${esc(r.id)}" data-tint="${r.tint}"${alAttr}${freshRoom(r.id)?' data-new="1"':''} style="--w:${Math.round(basis)};--min:${Math.round(min)}px" aria-label="Folder ${esc(r.name)}${(()=>{const p=showPath(r.path);return p?', '+esc(p):'';})()}${alLabel}">${head}
+  return `<section class="room" data-room="${esc(r.id)}" data-key="room:${esc(r.id)}" data-tint="${r.tint}"${alAttr}${freshRoom(r.id)?' data-new="1"':''} style="--w:${Math.round(basis)};--min:${Math.round(min)}px" aria-label="Folder ${esc(r.name)}${(()=>{const p=shownPath(r.path);return p?', '+esc(p):'';})()}${alLabel}">${head}
     ${sw?`<div class="units has-shut">${roomArt()}<div class="units-in" style="--cols:${cols}">${mains.map(a=>unitHTML(a,d)).join('')}</div>${shuttersHTML(r,rolled)}</div>`:`<div class="units" style="--cols:${cols}">${roomArt()}${mains.map(a=>unitHTML(a,d)).join('')}</div>`}</section>`;
 }
 /* ---- keyed DOM updates: patch only what changed, so desk animations keep running ---- */
@@ -1942,12 +1945,12 @@ function realModel(model){
     const list=m.mains.concat((m.rolled||[]).map(x=>x.a));
     const counts=['waiting','error','working','done','idle'].map(k=>{const n=m.all.filter(a=>!a.parent&&(k==='working'?(vis(a)==='working'||vis(a)==='thinking'):vis(a)===k)).length;return {state:k,n,word:LABELS[k].toLowerCase()};}).filter(c=>c.n);
     const u=SIM_QUIET_HEADS.has('aiu')?null:roomAiu(r);
-    return {id:r.id,floor:roFloor(r),keep:!!(ORDER.desks[r.path]&&ORDER.desks[r.path].length),name:r.name,path:showPath(r.path),tip:headTip(r),fresh:freshRoom(r.id),cost:u?u.long:'',counts,newSess:!!(bridge&&bridge.newSession&&anyKindReady()&&!demoOn),menu:!!(bridge&&bridge.removeFolder&&!demoOn),
+    return {id:r.id,floor:roFloor(r),keep:!!(ORDER.desks[r.path]&&ORDER.desks[r.path].length),name:r.name,path:shownPath(r.path),tip:headTip(r),fresh:freshRoom(r.id),cost:u?u.long:'',counts,newSess:!!(bridge&&bridge.newSession&&anyKindReady()&&!demoOn),menu:!!(bridge&&bridge.removeFolder&&!demoOn),
       agents:list.map(a=>{const v=VISITS.at(a.id),st=stOf(a,old.has(a.id)),task=deskText(taskOf(a)),place=v?placeLabel(v.place):'',needs=st==='waiting'||st==='limit';
         if(rolled.has(a.id)&&!v){ /* spec 097 FR-246, FR-120: in the lounge row, resting or asleep; the words of the flat lounge's peek card and label, the same reply (shutReply) */
           const asleep=old.has(a.id), ago=ACT.agoLong(sinceLast(a)), said=SHUT.spoken(ago), line=shutReply(a,140), who=a.profile?a.profile.name+' · '+a.role:a.role, word=asleep?'Asleep':stWord(a);
           return {id:a.id,name:a.name,role:a.role,state:st,word,task:ago?'finished '+ago:'',asleep,lounge:true,tip:word+(asleep?' · '+stWord(a):'')+(ago?' · finished '+ago:'')+(asleep?' · Lamp off':'')+'\n'+shutReply(a,300),selected:ui.selected===a.id,ren:canRenameSession(a),unread:isUnread(a),draft:hasDraft(a),away:null,awayLabel:'',
-            label:a.name+draftWords(a)+unreadWords(a)+', '+who+', folder '+showPath(r.path)+(asleep?', asleep in the lounge':', resting in the lounge')+(said?', finished '+said:'')+': '+line+(/[.!?…]$/.test(line)?'':'.')+' Open chat panel.',helpers:helpersOf(a).map(h=>stOf(h,false))};
+            label:a.name+draftWords(a)+unreadWords(a)+', '+who+', folder '+shownPath(r.path)+(asleep?', asleep in the lounge':', resting in the lounge')+(said?', finished '+said:'')+': '+line+(/[.!?…]$/.test(line)?'':'.')+' Open chat panel.',helpers:helpersOf(a).map(h=>stOf(h,false))};
         }
         const br=v&&v.place===D.COFFEE&&BREAKS.get(a.id)&&BREAKS.get(a.id).kind!=='cap'?coffeeUntilWords(a):''; /* owner 2026-11-02: the post-it of a coffee break says until when (an app's usage window), never of Durbar's cap at the Bank */
         const mo=moodFor(a); /* spec 097 FR-360: Open office's own decision (context window, ambulance, faint; none in Serious mode) */
@@ -6912,8 +6915,8 @@ function edDiff(c,sm){
   });
   if(ed&&ed.more)rows.push({t:'more',s:'… and '+ed.more+' more file'+(ed.more===1?'':'s')});
   const n=EV.shown(rows.length,c.all),pre=d.querySelector('pre'),frag=document.createDocumentFragment();
-  rows.slice(0,n).forEach(l=>{const sp=document.createElement('span');sp.className='dl '+(l.t==='more'?'dmore':l.t);sp.textContent=l.s||' ';
-    if(l.t==='file'&&l.f&&(l.f.added||l.f.removed||l.f.diff)){sp.textContent=l.s+'  ';sp.appendChild(edCount({added:l.f.added||0,removed:l.f.removed||0}));}
+  rows.slice(0,n).forEach(l=>{const sp=document.createElement('span');sp.className='dl '+(l.t==='more'?'dmore':l.t);sp.textContent=MDP.markHidden(l.s||' ');
+    if(l.t==='file'&&l.f&&(l.f.added||l.f.removed||l.f.diff)){sp.textContent=MDP.markHidden(l.s)+'  ';sp.appendChild(edCount({added:l.f.added||0,removed:l.f.removed||0}));}
     frag.appendChild(sp);});
   if(rows.length>n){const b=document.createElement('button');b.type='button';b.className='xall';b.textContent='Show all ('+rows.length.toLocaleString('en-US')+' lines)';frag.appendChild(b);}
   pre.replaceChildren(frag);
@@ -7267,7 +7270,7 @@ const STX=window.DurbarSafeText; /* slice 2a-2's chat, spoken and permission mas
 const SAFE=STX?STX.create({redact:RED?t=>RED.redact(t):null}):{ready:false,mask:()=>''}; /* spec 041 FR-065: the chat, spoken and permission surfaces' mask until spec 120 slice 2a-2; no redact module: '' */
 const safeMask=t=>SAFE.mask(t); /* spec 120: the chat, spoken and permission surfaces' mask until slice 2a-2 */
 /* the tool label of a task line: as sent (spec 120 stage 2), trimmed, then cut */
-const labelText=(l,n)=>{const s=String(l==null?'':l).trim();return s?SHORT(s,n):'';};
+const labelText=(l,n)=>{const s=MDP.markHidden(String(l==null?'':l).trim());return s?SHORT(s,n):'';}; /* hidden characters marked (FR-441) */
 /* spec 001 FR-089, FR-090: the text of an expanded helper card, through the same words as every other line of agent text (spec 120 stage 2: as sent) */
 const HXC=window.DurbarHelperCard?window.DurbarHelperCard.create({excerpt:(t,n)=>plainExcerpt(t,n),text:t=>deskText(t),toolLabel:(tool,l,n)=>labelText(l,n),toolName:t=>shownTool(t),cut:(t,n)=>SHORT(t,n),fmtTok:n=>fmtTok(n)}):null;
 /* setState's backstop (FR-065): a permission line's command or URL goes through the permission card's words (spec 097 FR-318: control characters shown; masked
@@ -7281,12 +7284,12 @@ const taskMask=t=>{
 /* a working or error intent: plain (a permission line is left to taskMask, which keeps its command's own characters) */
 const intentText=t=>typeof t!=='string'||!t||PERM_LINE.test(t)?t:plainExcerpt(t);
 const toolArg=args=>!args||typeof args!=='object'?'':String(args.path||args.pattern||args.command||args.url||args.query||args.file_path||Object.values(args).find(x=>typeof x==='string')||'');
-function toolLabel(args){return toolArg(args).replace(/\s+/g,' ').slice(0,400);}
+function toolLabel(args){return MDP.markHidden(toolArg(args)).replace(/\s+/g,' ').slice(0,400);} /* hidden characters marked before the blanks collapse (U+2028 and U+FEFF are blanks to \s; FR-441) */
 /* spec 005 FR-342 (issue 1974): what a tool chip shows of a call's argument (its line, its title, the open chip's command and what Copy copies): spec 120
    stage 2, the argument as sent: the line is its one-line form cut at 400, the open chip's command the text with its line breaks cut at OUT_SHOWN.
    Spec 005 FR-438: more = the one-line text past the line's 400 that the open box shows; cut = what OUT_SHOWN leaves out: counted, never dropped without a word */
 function chipArg(tool,raw){
-  const s=String(raw==null?'':raw);if(!s.trim())return {label:'',full:''};
+  const s=MDP.markHidden(String(raw==null?'':raw));if(!s.trim())return {label:'',full:''}; /* hidden characters marked (FR-441); Copy still copies main's real text */
   const flat=s.replace(/\s+/g,' ');
   return {label:flat.slice(0,400),full:s.slice(0,OUT_SHOWN),more:Math.max(0,Math.min(flat.length,OUT_SHOWN)-400),cut:Math.max(0,flat.length-OUT_SHOWN)};
 }
@@ -8676,7 +8679,7 @@ function railAge(x,now){
 function railAgeSaid(x,now){const t=NEED_SINCE.get(x.id);return vis(x)==='waiting'?(t==null?stWord(x,true):ATT.waitLabel(Math.max(0,now-t))):stWord(x,true)+(t==null?'':', '+ATT.waitLabel(Math.max(0,now-t)).replace(/^waiting /,'for '));}
 function railReq(x){const c=x.live||chats[x.id]?pendingCardOf(x):null;return c?requestText(c):taskText(x);} /* never builds a demo chat just to look (as attentionItems) */
 /* spec 005 FR-340 (issue 1905): a rail row's tooltip names the folder (its path as written, home as ~), on a second line; a group head's gives name and path */
-const railFolderLine=x=>{const r=roomOf(x),p=r?pathTip(showPath(r.path)):'';return p?'\n'+esc('Folder: '+p):'';};
+const railFolderLine=x=>{const r=roomOf(x),p=r?pathTip(shownPath(r.path)):'';return p?'\n'+esc('Folder: '+p):'';};
 function railRow(x,root,now,fav){
   const st=pillSt(x),attn=st==='waiting'||st==='error'||st==='failing'||st==='retrying', sel=x.id===root, tall=needsMe(x); /* spec 052 FR-092: Failing here too; spec 034 FR-018: Retrying */
   const head=`<span class="sav" data-face="${esc(faceKey(x))}">${avatar(x,undefined,undefined,22)}</span>`, name=`<b>${esc(x.name)}${draftHTML(x)}${unreadHTML(x)}${dialogHTML(x)}</b>`;
@@ -8710,7 +8713,7 @@ function renderStrip(){
     const r=ROOMS.find(x=>x.id===g.room); if(!r)return '';
     const shut=folds.has(r.path), n=g.ids.length, here=!!root&&g.ids.includes(root), par=pn.has(r.id)?deskText(pn.get(r.id)):'';
     const need=shut&&g.needN?`<span class="rg-need" title="${g.needN} ${g.needN===1?'needs':'need'} you">${ALERT_ICON}${g.needN}</span>`:'';
-    return `<div class="rgrp" data-key="rg:${esc(r.id)}"><h3 class="rg-hd"><button class="rg-h${shut&&here?' has-sel':''}" type="button" data-rgfold="${esc(r.id)}" aria-expanded="${!shut}" aria-controls="rgRows${gi}" data-tip="${esc([r.name,pathTip(showPath(r.path))].filter(Boolean).join('\n'))}" aria-label="${esc(r.name)}${par?' ('+esc(par)+')':''}: ${n} ${n===1?'session':'sessions'}${g.needN?', '+g.needN+(g.needN===1?' needs':' need')+' you':''}${shut&&here?', the open chat is here':''}">${ICON('chev')}<span class="rg-n">${esc(r.name)}</span>${par?`<span class="rg-p">${esc(par)}</span>`:''}${need}<span class="rg-c" aria-hidden="true">${n}</span></button></h3><div class="rg-rows" id="rgRows${gi}"${shut?' hidden':''}>${g.ids.map(id=>railRow(byId(id),root,now,false)).join('')}</div></div>`;
+    return `<div class="rgrp" data-key="rg:${esc(r.id)}"><h3 class="rg-hd"><button class="rg-h${shut&&here?' has-sel':''}" type="button" data-rgfold="${esc(r.id)}" aria-expanded="${!shut}" aria-controls="rgRows${gi}" data-tip="${esc([r.name,pathTip(shownPath(r.path))].filter(Boolean).join('\n'))}" aria-label="${esc(r.name)}${par?' ('+esc(par)+')':''}: ${n} ${n===1?'session':'sessions'}${g.needN?', '+g.needN+(g.needN===1?' needs':' need')+' you':''}${shut&&here?', the open chat is here':''}">${ICON('chev')}<span class="rg-n">${esc(r.name)}</span>${par?`<span class="rg-p">${esc(par)}</span>`:''}${need}<span class="rg-c" aria-hidden="true">${n}</span></button></h3><div class="rg-rows" id="rgRows${gi}"${shut?' hidden':''}>${g.ids.map(id=>railRow(byId(id),root,now,false)).join('')}</div></div>`;
   }).join(''));
   morphHTML(box,rows);
   if(fk&&!box.contains(document.activeElement)){const n=box.querySelector(fk);if(n&&n.getClientRects().length)n.focus({preventScroll:true});}

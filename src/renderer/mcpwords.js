@@ -17,9 +17,13 @@
   const NONE={word:'Not started yet',icon:'dash',cls:'none'};
   /* the token of an unknown state is shown, but only a short plain one: no control characters, cut at 40 */
   /* plain text for a title or a word: input cut first (a long runtime string costs nothing), control characters flattened, cut at n with an ellipsis */
-  /* control characters and the bidi/format marks (U+200E/F, U+202A-202E, U+2066-2069, U+FEFF) are flattened: a name can never reorder
-     the text around it (review on PR #630) */
-  const plain=(t,n)=>{const s=String(t==null?'':t).slice(0,n+160).replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g,' ').trim();return s.length>n?s.slice(0,n-1)+'\u2026':s;};
+  /* control characters and the bidi, zero-width and format marks are flattened: a name can never reorder or hide the text around it (review on PR #630).
+     Spec 120 (review of #2351, Ruben's side F2): the set is the one shared HIDDEN_CHARS of src/shared/redact.ts (read as `envVarName` is, below), plus tab and
+     line ends; without the shared module (never in the page or the built tree) every control or format character */
+  let HIDDEN_RUNS=null;
+  const hiddenRuns=()=>{if(HIDDEN_RUNS)return HIDDEN_RUNS;let m=SHARED;if(!m){try{m=typeof module==='object'&&module.exports?require('../shared/redact.js'):(typeof self!=='undefined'?self.exports:null);}catch(e){m=null;}}
+    const h=m&&m.HIDDEN_CHARS;return (HIDDEN_RUNS=h instanceof RegExp?new RegExp('(?:[\\t\\n\\r]|'+h.source+')+','gu'):/[\p{C}]+/gu);};
+  const plain=(t,n)=>{const s=String(t==null?'':t).slice(0,n+160).replace(hiddenRuns(),' ').trim();return s.length>n?s.slice(0,n-1)+'\u2026':s;};
   const tokenText=t=>plain(t,40);
   /* `status` is the runtime's token (missing/empty = no state yet). Returns {word, icon, cls}; an unknown token reads "Unknown state: <token>"
      (plain text, the caller escapes) and gets the neutral class. */
@@ -108,7 +112,7 @@
      src/shared/redact.ts: the page's `exports` (redact.js loads after this file, so it is read at call time), or redact.js beside the
      renderer folder in the built tree; tests of the source tree hand it in with `useShared`. No rule found: no name is shown (fail closed). */
   let SHARED=null;
-  const useShared=m=>{if(!m||typeof m.envVarName!=='function')return false;SHARED=m;return true;};
+  const useShared=m=>{if(!m||typeof m.envVarName!=='function')return false;SHARED=m;HIDDEN_RUNS=null;return true;};
   const varNameRule=()=>{
     if(SHARED)return SHARED.envVarName;
     try{const m=typeof module==='object'&&module.exports?require('../shared/redact.js'):(typeof self!=='undefined'?self.exports:null);if(m&&typeof m.envVarName==='function')return m.envVarName;}catch(e){}

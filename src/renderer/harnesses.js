@@ -496,7 +496,8 @@
     const v = SBXH && Object.prototype.hasOwnProperty.call(SBXH, id) ? SBXH[id] : null;
     const T = window.DurbarSandboxText;
     if (!v || !T) return '';
-    const m = (t) => (typeof t === 'string' && t ? t.slice(0, 400) : ''); /* main's reason and fix as sent, at most 400 characters (spec 120 stage 2: no mask) */
+    const M = window.DurbarMdPlain;
+    const m = (t) => (typeof t === 'string' && t ? (M && M.markHidden ? M.markHidden(t.slice(0, 400)) : t.slice(0, 400)) : ''); /* main's reason and fix as sent, at most 400 characters, hidden characters as visible marks (spec 120 FR-441) */
     const line = T.hostLine({ available: v.available === true, mechanism: v.mechanism, reason: m(v.reason) });
     return `<p class="scr-note small hs-sbx-line">${esc(line)}</p>${v.fix && m(v.fix) ? `<p class="scr-note small hs-sbx-fix">${esc(m(v.fix))}</p>` : ''}${v.alwaysContinue ? `<p class="scr-note small hs-sbx-always">Always continue without the OS sandbox on this computer is on. <button type="button" class="btn sm" data-hs="sbxundo" data-kind="${esc(id)}">Undo</button></p>` : ''}`;
   }

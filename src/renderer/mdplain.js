@@ -1,11 +1,26 @@
 /* Agent text made plain for display, with no masking (spec 120 stage 2, FR-441): Markdown escapes undone, links to their text, emphasis, code,
    strike, heading and list marks out. The window shows agent text as the agent app sent it; this is only how a Markdown text reads as plain words.
    Moved here from safetext.js (the masks there read the same Markdown helpers, `plainKeep` and `plainMarks`, from this file: one copy).
-   Pure: no DOM. In the page: window.DurbarMdPlain (loaded before safetext.js and liveact.js); in Node (tests, main's copy of liveact.js): module.exports. */
-(function(root, api){
-  if(typeof module==='object'&&module.exports) module.exports=api; else root.DurbarMdPlain=api;
-})(typeof self!=='undefined'?self:this, (function(){
+   Spec 120 FR-441 (review of #2351, Ruben's side F1): every invisible, control or direction character (the shared `HIDDEN_CHARS` of src/shared/redact.ts,
+   the one definition the masks also read; T563 moves it in stage 4) is shown as a visible mark, `⟦U+202E⟧`, `⟦ESC⟧` (`mark`, the permission card's own
+   marker shape, which liveact.js reads from here): `markHidden`. Tab and line ends are not in it and stay.
+   Pure: no DOM. In the page: window.DurbarMdPlain (loaded after the shared module and before safetext.js and liveact.js); in Node (tests, main's copy of liveact.js): module.exports. */
+(function(root, factory){
+  const node=typeof module==='object'&&module.exports;
+  /* the shared module, read at call time: the page's `exports` (redact.js loads first), or redact.js beside the renderer folder in the built tree */
+  const shared=()=>{try{return node?require('../shared/redact.js'):root.exports;}catch(e){return null;}};
+  const api=factory(shared);
+  if(node) module.exports=api; else root.DurbarMdPlain=api;
+})(typeof self!=='undefined'?self:this, (function(shared){
   'use strict';
+  const MARK_NAME={'\x1b':'ESC','\n':'LF','\r':'CR','\t':'TAB'};
+  /* one character as a visible mark: ⟦ESC⟧, ⟦U+202E⟧ (the permission card's marker, spec 097 FR-318) */
+  const mark=c=>'\u27e6'+(MARK_NAME[c]||'U+'+c.codePointAt(0).toString(16).toUpperCase().padStart(4,'0'))+'\u27e7';
+  /* the shared HIDDEN_CHARS, once; without the shared module (never in the page or the built tree) every control, format or unassigned-use character */
+  let HID=null;
+  const hidden=()=>{if(HID)return HID;const m=given||shared(),h=m&&m.HIDDEN_CHARS;HID=h instanceof RegExp?new RegExp(h.source,'gu'):/[^\S\t\n\r ]|[\p{C}]/gu;return HID;};
+  /* the text with each hidden character as its visible mark; tab, line ends and ordinary spaces stay */
+  const markHidden=t=>String(t==null?'':t).replace(hidden(),c=>c==='\t'||c==='\n'||c==='\r'||c===' '?c:mark(c));
   /* Markdown escapes undone (`release\_notes` reads `release_notes`). Spec 012 FR-513 (issue #2113, from PR #2141): `\\` is an escape too, but a doubled
      backslash that starts a word (at the start or after a blank, a quote, a bracket, `=`, `:`, `,`, `;`, `|` or `>`) and has a letter, a digit, `.`, `?` or a
      non-ASCII character after it (so no third backslash, no `$`, `_` or `*`) is the lead of a Windows network path and stays doubled: `\\srv\share` is not `\srv\share` */
@@ -24,7 +39,14 @@
   /* spec 097 FR-311: a name made plain for a tooltip or an accessible name: a link becomes its text and the emphasis, code and strike marks go; unlike plainKeep,
      a leading #, -, + or > and the blanks stay as written (`#1613 split tokens` keeps its #) */
   const plainMarks=t=>stripLinks(String(t==null?'':t)).replace(/[*`~]/g,'');
-  /* a reply or note as the desk shows it: escapes undone, plain words, a code block as the word "code"; '' for no text */
-  const excerpt=t=>t==null||t===''?'':plain(unesc(t),true);
-  return {unesc,plainKeep,plain,plainMarks,excerpt};
-})());
+  /* a reply or note as the desk shows it: escapes undone, hidden characters marked (before the blanks collapse, which would eat U+2028 or U+FEFF), plain
+     words, a code block as the word "code"; '' for no text */
+  const excerpt=t=>t==null||t===''?'':plain(markHidden(unesc(t)),true);
+  /* a line as the desk shows it: escapes undone, hidden characters marked */
+  const shown=t=>markHidden(unesc(t));
+  /* tests of the source tree hand the compiled shared module in once (scripts/safetext-shared.ts), as safetext.js takes it */
+  let given=null;
+  const useShared=m=>{if(given||!m||!(m.HIDDEN_CHARS instanceof RegExp))return false;given=m;HID=null;return true;};
+  const hasShared=()=>{const m=given||shared();return !!(m&&m.HIDDEN_CHARS instanceof RegExp);};
+  return {unesc,plainKeep,plain,plainMarks,excerpt,shown,markHidden,mark,useShared,hasShared};
+}));

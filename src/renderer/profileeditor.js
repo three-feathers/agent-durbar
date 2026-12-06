@@ -109,9 +109,11 @@
   function loadMode(store){try{const v=store&&store.getItem(MODE_KEY);return MODES.includes(v)?v:'split';}catch(e){return 'split';}}
   function saveMode(store,m){try{if(store&&MODES.includes(m))store.setItem(MODE_KEY,m);}catch(e){/* private window: not kept */}}
   /* spec 120 stage 2 (FR-441): a folder path is shown as written (spec 012 FR-199's screen mask, `maskPath`, went with the window's masks) */
-  const placeText=(f)=>f.scope==='user'?'your user folder':'this folder'+(f.folder?' ('+baseName(f.folder)+')':'');
-  const folderOption=(f)=>({text:'This folder: '+baseName(f.path),title:String(f.path==null?'':f.path)}); /* the new-profile dialog's folder choice: its text and its tooltip */
-  const headTitle=(f)=>String(f.path||''); /* the editor header's tooltip */
+  const MDP=()=>{try{return (win?win.DurbarMdPlain:require('./mdplain.js'))||null;}catch(e){return null;}};
+  const shownP=(p)=>{const t=String(p==null?'':p),m=MDP();return m&&typeof m.markHidden==='function'?m.markHidden(t):t;}; /* hidden characters as visible marks (FR-441) */
+  const placeText=(f)=>f.scope==='user'?'your user folder':'this folder'+(f.folder?' ('+baseName(shownP(f.folder))+')':'');
+  const folderOption=(f)=>({text:'This folder: '+baseName(shownP(f.path)),title:shownP(f.path)}); /* the new-profile dialog's folder choice: its text and its tooltip */
+  const headTitle=(f)=>shownP(f.path||''); /* the editor header's tooltip */
   function baseName(p){const s=String(p||'').replace(/[\\/]+$/,'');const i=Math.max(s.lastIndexOf('/'),s.lastIndexOf('\\'));return i>=0?s.slice(i+1):s;}
   /** The file a new profile gets (FR-013), for the form's hint; main decides the real one. */
   const newFileName=(app,name)=>app==='copilot'?name+'.agent.md':name+'.md';
