@@ -14,6 +14,7 @@
   const LIMITS={chars:4000,lines:80};
   const WORDS={
     note:'Sent to every agent, in front of the first message of each chat. These are instructions to the agent, not permissions: Durbar’s mode, limits and approvals still apply.',
+    more:'More: each agent app also loads the folder’s own instruction files, and they may disagree with these rules. Rules lower the risk; they are not a guarantee.',
     goes:'They go with a chat’s first typed message; the composer shows them before you send it.',
     floorNote:'Instructions to the agent, not permissions: Durbar’s mode, limits and approvals still apply. They go with a chat’s first typed message.',
     none:'No general rules.',
@@ -176,6 +177,7 @@
       const g=ST&&ST.general?ST.general:null, text=g&&g.text?g.text:'';
       box.appendChild(el('p','scr-note',WORDS.note));
       box.appendChild(el('p','scr-note small',WORDS.goes)).id='rlNotSent';
+      box.appendChild(el('p','scr-note small',WORDS.more)).id='rlMore';
       if(loadFailed){
         const f=el('p','scr-note warn',WORDS.loadFailed+' ');f.id='rlFailed';f.setAttribute('role','note');
         const b=el('button','btn sm','Try again');b.type='button';b.id='rlRetry';b.onclick=()=>{void refresh().then(()=>focusEl(box.querySelector(loadFailed?'#rlRetry':'#rlEdit')));};

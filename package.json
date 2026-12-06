@@ -169,6 +169,7 @@
     "test:marker-logs": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-marker-logs.js",
     "test:marker-mcp": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-marker-mcp.js",
     "test:marker-schedules": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-marker-schedules.js",
+    "test:marker-stores": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-marker-stores.js",
     "test:maskoutgoing": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-maskoutgoing.js",
     "test:maskoutgoing-fuzz": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-maskoutgoing-fuzz.js a",
     "test:maskoutgoing-fuzz-b": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-maskoutgoing-fuzz.js b",

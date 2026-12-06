@@ -38,7 +38,8 @@ const eq = <T>(a: T, b: T, m: string): void => { n++; assert.deepStrictEqual(JSO
 for (const eol of ['\n', '\r\n']) {
   EOL = eol;
   const mod: { exports: any } = { exports: {} };
-  vm.runInNewContext(src('src/renderer/rules.js'), { module: mod, self: {}, document: {}, window: {} });
+  const pageDoc: any = {};
+  vm.runInNewContext(src('src/renderer/rules.js'), { module: mod, self: {}, document: pageDoc, window: {} });
   const R = mod.exports;
 
   // the limits are the shared ones (limits)
@@ -68,6 +69,17 @@ for (const eol of ['\n', '\r\n']) {
   ok(/rules\.js/.test(read('scripts/copy-assets.js')) && /rules\.js/.test(read('src/renderer/index.html')), 'wired: copy-assets and index.html name rules.js');
   ok(EOL === '\n' || raw('src/renderer/app.js').includes('\r\n'), 'eol: the CRLF copy really has CRLF line ends');
   // the editor hint is the one sentence of WORDS.floorNote (FR-012), and the delete sentence follows what loaded (Q1)
+  {
+    // the line is built by mount(): a stub document, a section box, and the id the page looks for
+    const mk = (): any => { const e: any = { id: '', className: '', kids: [] as any[], textContent: '', setAttribute() {}, classList: { add() {} }, appendChild(k: any) { e.kids.push(k); return k; }, append(...ks: any[]) { e.kids.push(...ks); }, querySelector() { return null; }, contains() { return false; } }; return e; };
+    const doc = pageDoc; doc.createElement = mk; doc.activeElement = null;
+    const box = mk(); box.ownerDocument = doc;
+    R.init({ bridge: { rulesGet: () => new Promise(() => {}), rulesPut: () => new Promise(() => {}) } });
+    R.mount(box);
+    const more = box.kids.find((k: any) => k.id === 'rlMore');
+    ok(!!more && more.textContent === R.WORDS.more, 'mount: the section holds the rlMore line with the More words (FR-031, FR-042)');
+  }
+  ok(/instruction files/.test(R.WORDS.more) && /disagree/.test(R.WORDS.more) && /not a guarantee/.test(R.WORDS.more), 'words: the Settings note says the folder\'s own files may disagree and that rules are not a guarantee (FR-031, FR-042)');
   ok(/instructions to the agent, not permissions/i.test(R.WORDS.floorNote) && /first typed message/.test(R.WORDS.floorNote) && !/Nothing is sent yet/.test(R.WORDS.floorNote), 'words: floorNote says instructions, not permissions, and that they go with the first typed message');
   ok(src('src/renderer/rules.js').includes("'Plain text. '+WORDS.floorNote"), 'words: the editor hint is WORDS.floorNote, not a copy');
   eq(R.deleteNote('f1'), ' Any rules it has are deleted too.', 'delete: rules not loaded: the sentence is hedged');
