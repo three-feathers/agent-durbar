@@ -234,7 +234,7 @@
     const ps=Array.isArray(parts)?parts:[],names=[];
     if(ps.includes('updated'))names.push(BODY_WORD.updated);
     for(const k of PART_ORDER){if(!ps.includes(k))continue;names.push(k==='floor'?'the rules of the floor named in the text below':BODY_WORD[k]);}
-    return 'This is what the agent read first'+(names.length?': '+names.join(', '):'')+'. It stays as it was sent; changing the rules later does not change it.';
+    return 'This is what the agent read first'+(names.length?': '+names.join(', '):'')+'. It stays as it was sent'+(ps.some(k=>k==='general'||k==='floor'||k==='updated')?'; changing the rules later does not change it':'')+'.';
   }
   /* T009 US1.2 / T017: the line above the person's bubble; `text` is what main says it sent (live) or the history item's `first.text` (after a restart). A button that opens the exact text in a
      read-only DurbarDialog (the app's askDialog, `X.askDialog`); the text is set with textContent only. */
