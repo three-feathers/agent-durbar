@@ -4,7 +4,7 @@
 group: 046
 title: Remove masking as app functionality (proposal 2026-11-24, accepted 2026-12-01): the screen shows what the agent sent; Durbar keeps agent text out of its own logs, saved state and anything that leaves the machine by structure, not by masking; options A, B, C, inventory, the principle III clarification and a staged deletion plan
 status: building
-note: accepted; stage 0 merged; stage 1 building: slices A and B merged, slice C (T569, T570: stderr Durbar does not write) in review (see Changes)
+note: accepted; stage 0 merged; stage 1 building: slices A to C merged; slice D (MCP read tools) and E (remaining stores, tests only) in review (see Changes)
 -->
 
 **Feature Branch**: `120-remove-masking` (spec, plan and tasks only).
@@ -237,6 +237,38 @@ Q43 and Q45: option 1 by all three owners in writing. Q42 and Q44: option 1 by a
 The decision is made (option C, Q42 to Q45 option 1; `## Changes`, 2026-12-01 and 2026-12-05). The amendment wording (constitution III Amendment 4 at `f5690f2fa`) and the version (MAJOR 2.0.0) are approved by all three owners in writing; the amendment PR (T548, #2274) and the owners' rule line (T546, #2327) are merged (2026-12-05), so stage 1 may start.
 
 ## Changes
+
+### 2026-12-06: stage 1 slice E, the remaining saved-state sinks (T550 part)
+
+An audit of every place in `src/main` and `src/shared` (and the simulator's copies) that writes a file, the clipboard, a link or a request, beyond the sinks of slices A to D: each `writeFileSync`, `appendFileSync`, `atomicWriteSync` and `createWriteStream` caller (30 files in `src/main`, `src/shared` and `src/adapters`), the stores main opens in `userData`, and the window's `localStorage` writes, each read at the line. **No sink found that keeps or sends agent text without a user action**, so no `src/` line changes: planted-marker tests are added for the stores FR-450 names and the ones next to them, each with its mutants; they pass on the current code. No requirement changes.
+
+| Sink | What it holds | Covered by | Action |
+|---|---|---|---|
+| Tool usage, `durbar-tool-usage.json` (`UsageStore`, `toolusage.ts`) | tool, MCP server and MCP tool names, the agent label (`AgentInfo.name`, the folder's name, never the session title, and the folder's base name), counts | `test:marker-stores` (usage): every event type, the marker in every text field; the file is exactly names and counts | test added; see the question below |
+| Credit totals, `durbar-usage-totals.json` (`UsageTotalsStore`) | numbers, the folder's display name, a fingerprint of its path | `test:marker-stores` (totals) | test added |
+| Away summary, `durbar-summary-days.json` (`SummaryDays`, `dayNumbers`) | the day and counts | `test:marker-stores` (away summary): session summaries whose error and reported source carry the marker, and a caller that adds text fields | test added. The *Since you were away* card adds the scheduled runs it missed (the person's prompts, from `schedules.json`), in memory: not agent text |
+| Session names in `durbar-folders.json` (`FolderStore`, `titleSyncOf`) | the person's names for sessions; an agent-chosen title is never saved (spec 059 FR-011) | `test:marker-stores` (session names): each kind of saved entry meets a title carrying the marker | test added |
+| MCP figures, `durbar-mcp-costs.json` (`McpCostStore`) | server names (configured names, as FR-446 keeps), numbers, times | `test:marker-stores` (MCP figures) | test added |
+| Main's wiring of those five | `usageLabel` from `a.name`; totals from `folderNameOf(a)`; the title sync writes nothing or the entry's own name; End session adds `dayNumbers(fin)` | `test:marker-stores` (wiring): source pins, also on a Windows (CRLF) copy, 6 mutants | test added |
+| Crash marker | session and adapter ids | `test:marker-logs` (crash marker, slice B) | covered |
+| `activity.json`, `schedules.json` | FR-443, FR-453 | `test:marker-activity`, `test:marker-schedules` (slice A) | covered |
+| The other fields of `durbar-folders.json` | ids, adapter ids, modes, MCP server names, 16-hex digests, the person's floor, room and team names and briefs | `read:` | none |
+| `durbar-settings.json` | choices, two paths, the agent apps' version numbers seen | `read:` | none |
+| The person's own text: notes (N1), team templates, rules, held prompts (`doormigrate.ts`), scheduled prompts | what the person wrote or saved | `read:` (user action) | none |
+| Fingerprints and digests: agent trust, folder setup decisions, memory-note records (`notesent.ts`), the digest key | hashes, paths | `read:` | none |
+| Characters (`charstore.ts`), worlds, themes | images and names the person saves or imports; no prompt or description | `read:` (user action) | none |
+| Undo copies (`checkpoints/`) | copies of edited files | U1, the named exception | none |
+| Claude's `mcp-config.json`, Copilot's hook file | the person's MCP values for one session (the constitution's named exception), Durbar's own hook settings | `read:` | none |
+| Attachments, downloads (`attachments.ts`, `netget.ts`, `officialinstall.ts`) | the person's files, installers | `read:` | none |
+| The window's storage (24 `localStorage` writes in `src/renderer`, and the simulator's one `sessionStorage` write) | preferences, ids, people picked for desks | `read:` | none |
+| The office memory folder (spec 116) | written by the agents themselves; Durbar reads top-level names only | `read:` | none |
+| Clipboard (`toolArgCopies`), a link the agent wrote opened in the browser (`app:openExternal`) | what the person copies or clicks | `read:` (user action, FR-447) | none |
+
+Section 3.2's "usage stores hold numbers" left out the names the tool usage file keeps (tool, MCP server, folder); this table is the full list.
+
+- **Question for the owners (usage names; the sink is left as it is).** The tool usage file keeps a tool's name and an MCP server's and MCP tool's name as the agent app reports them, up to 120 characters of any kind (spec 020 FR-005); today a secret-shaped name is hidden by the usage mask (`maskNoteText`, spec 020 FR-033), which stage 3 removes. The activity log keeps a tool name only when it is name characters (letters, digits, `_`, `.`, `-`, at most 64; FR-443, slice A). Option 1: keep names in the usage file as they are, as FR-005 says (a name is not agent text). Option 2: before stage 3, keep only names of the activity log's shape and count any other under one fixed word, so both stores follow one rule. Until the owners answer, the usage test plants no marker in a tool or server name.
+- **`[KNOWN GAP]`** not read: what Electron and Chromium write into `userData` themselves (caches, the `Local Storage` database's own files, network state). Not checked: the app reviewer (spec 003 FR-124) sends a permission request's text to another agent app when the person turns it on, counted here as the person's switch (FR-442 (a)) without checking that its words say so. A planted value cannot show an encoded copy. Main's wiring is pinned by its source text, not run (main does not load in a unit test).
+- **Not changed:** no file under `src/`; the two advisory fixes (T547).
 
 ### 2026-12-06: stage 1 slice C, the stderr Durbar does not write (T569, T570)
 
