@@ -78,9 +78,19 @@ module.exports = async (ctx) => {
     // the first typed message: the sent line opens the text that was previewed
     await type('Please read the notes and tell me what you find');
     assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), `${w}: the sent line appears`);
-    await js(`document.querySelector('#chat .mem-note-sent button').click();true`);
     assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent button span:last-child').textContent`), 'Sent first: rules, memory note', 'the line above the bubble says what went');
-    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent pre').textContent`), text, 'what the simulator received is the text the preview held, byte for byte');
+    assert.ok(await js(`!document.querySelector('.dlg')`), 'collapsed: no dialog until the line is pressed');
+    await shotNow('sent');
+    // T017: the line opens the exact text in a read-only dialog (textContent), Esc closes it, the focus goes back to the line's button
+    await js(`document.querySelector('#chat .mem-note-sent button').focus();document.querySelector('#chat .mem-note-sent button').click();true`);
+    assert.ok(await until(`!!document.querySelector('.dlg .mem-note-text')`), `${w}: the dialog opens`);
+    assert.strictEqual(await js(`document.querySelector('.dlg .mem-note-text').textContent`), text, 'what the simulator received is the text the preview held, byte for byte');
+    assert.ok(await js(`document.querySelector('.dlg #mdT').textContent==='Sent first: rules, memory note'&&/general rules/.test(document.querySelector('.dlg #mdB').textContent)`), 'the dialog names the rules');
+    assert.strictEqual(await js(`[...document.querySelectorAll('.dlg .mem-note-text,.dlg #mdB,.dlg #mdT')].filter(e=>parseFloat(getComputedStyle(e).fontSize)<10.5).length`), 0, 'dialog text is at least 10.5px');
+    await H.shot(name('sent-dialog'), { prep: 'mouse', blur: false, delay: 400 }); // the dialog fades in: wait for it
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`);
+    assert.ok(await until(`!document.querySelector('.dlg')`), 'Esc closes the dialog');
+    assert.ok(await js(`document.activeElement===document.querySelector('#chat .mem-note-sent button')`), 'the focus is back on the line');
     assert.ok(await until(`document.getElementById('memNote').hidden===true&&document.getElementById('memNote').children.length===0`), 'the line is gone once the chain was sent');
     await shotNow('sent');
     await type('And one more thing');
@@ -105,7 +115,8 @@ module.exports = async (ctx) => {
     await js(`document.getElementById('sendBtn').click();true`);
     assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), 'pressing Send again sends');
     await js(`document.querySelector('#chat .mem-note-sent button').click();true`);
-    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent pre').textContent`), fresh, 'and what went is the refreshed preview');
+    assert.ok(await until(`!!document.querySelector('.dlg .mem-note-text')`), 'the line opens the dialog');
+    assert.strictEqual(await js(`document.querySelector('.dlg .mem-note-text').textContent`), fresh, 'and what went is the refreshed preview');
     assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the line is gone');
 
     // full-size rules (80 lines, under 4,000 characters), disclosure open: the text scrolls inside itself and the message box stays in the window
