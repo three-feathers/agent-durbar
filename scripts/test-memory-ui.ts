@@ -57,16 +57,25 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   noteFocusLost: ['memory', 'if(hadFocus){const sm=d.querySelector?d.querySelector(\'summary\'):d.children&&d.children[0];if(sm&&typeof sm.focus===\'function\')sm.focus({preventScroll:true});}', ''],
   noteFocusStolen: ['memory', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(doc0&&doc0.activeElement);'],
   timerNotClearedBeforeSet: ['app', 'if(M.paintNotePreview(host,r,said)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(', 'if(M.paintNotePreview(host,r,said)){memNoteFor=my;memNoteTimer=setTimeout('],
-  noteHtml: ['memory', 'pre.textContent=t;pre.tabIndex=0;', 'pre.innerHTML=t;pre.tabIndex=0;'],
+  noteHtml: ['memory', 'pre.textContent=t;pre.tabIndex=0; /* spec 114 T015', 'pre.innerHTML=t;pre.tabIndex=0; /* spec 114 T015'],
   partsNotInOrder: ['memory', 'const have=PART_ORDER.filter(k=>parts.includes(k)),names=[];', 'const have=parts.filter(k=>PART_ORDER.includes(k)),names=[];'],
   emptyPartsShown: ['memory', "&&p.text!==''&&partsLine(p.parts)!==''", "&&p.text!==''"],
   saidNotShown: ['memory', "q.textContent=sd;host.appendChild(q);", "q.textContent=sd;"],
   saidAsHtml: ['memory', "q.textContent=sd;", "q.innerHTML=sd;"],
   lineStaysAfterSend: ['app', 'if(noteId&&!(r&&r.refused))refreshMemNote(a);', ''],
   refusalNoSaid: ['app', "refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;}", 'refreshMemNote(a);return;}'],
-  sentLabelAlways: ['memory', "l===''||l==='memory note'?NOTE_WORDS.sent:'Sent first: '+l", 'NOTE_WORDS.sent'],
-  sentLinePartsDropped: ['app', 'sentLine(document,r.sentFirst.text,r.sentFirst.parts)', 'sentLine(document,r.sentFirst.text)'],
+  sentLabelAlways: ['memory', "return l===''?'Sent first':'Sent first: '+l;", "return l===''||l==='memory note'?'Memory note sent':'Sent first: '+l;"],
+  replayIgnoresFirst: ['memory', 'if(f&&typeof f===\'object\'&&Array.isArray(f.kinds)', 'if(false&&f&&typeof f===\'object\'&&Array.isArray(f.kinds)'],
+  sentTextHtml: ['memory', 'const pre=doc.createElement(\'pre\');pre.className=\'mem-note-text\';pre.textContent=t;pre.tabIndex=0;\n      /* one Close', 'const pre=doc.createElement(\'pre\');pre.className=\'mem-note-text\';pre.innerHTML=t;pre.tabIndex=0;\n      /* one Close'],
+  sentLinePartsDropped: ['app', 'sentLine(document,r.sentFirst.text,r.sentFirst.parts)', 'sentLine(document,r.sentFirst.text,undefined)'],
+  sentBodyNoRules: ['memory', "k==='floor'?'the rules of the floor named in the text below':BODY_WORD[k]", "k==='floor'?'':BODY_WORD[k]"],
   noteTextUncapped: ['styles', 'max-height:min(28vh,220px);overflow:auto', ''],
+  updatedLabelPlain: ['memory', "if(Array.isArray(parts)&&parts.includes('updated'))return 'Updated rules sent';", ''],
+  bareNoKinds: ['memory', "if(partsLine(f.kinds)!=='')return sentLineBare(doc,f.kinds);", ''],
+  viewerNoDescribe: ['memory', "role:'dialog',describe:true /*", "role:'dialog' /*"],
+  bodyAlwaysRulesLater: ['memory', "(ps.some(k=>k==='general'||k==='floor'||k==='updated')?'; changing the rules later does not change it':'')", "'; changing the rules later does not change it'"],
+  viewerAlert: ['memory', "role:'dialog',describe:true /* read-only: not an alert, and its body line stays its description */,", ''],
+  viewerNoName: ['memory', "pre.setAttribute('aria-label','Exact text sent');", ''],
   retroSwitch: ['css', '.swt:not(.on){border-color:var(--line-ctl)}', ''],
 };
 const mutant = process.env.MEMORY_UI_MUTANT || '';
@@ -388,8 +397,54 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     ok(sw.includes("refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;"), 'a refusal refreshes the line with the error text of main (rulesChanged: "The rules changed. Check what is sent and press Send again.")');
     ok(sw.includes('if(noteId&&!(r&&r.refused))refreshMemNote(a);'), 'a typed send that went refreshes the line, which then hides (nothing left)');
     // spec 114 T015 (R4): the words above the first bubble follow what went
-    eq(M.sentLabel(['memory']), 'Memory note sent', 'the memory note alone keeps its words'); eq(M.sentLabel(undefined), 'Memory note sent', 'no parts named: the memory note words');
-    eq(M.sentLabel(['general', 'memory']), 'Sent first: rules, memory note', 'rules and the memory note went'); eq(M.sentLabel(['floor']), 'Sent first: rules', 'rules alone: never "Memory note sent"');
+    // spec 114 T017 (FR-050): ONE label for every case; "Memory note sent" is gone
+    eq(M.sentLabel(['memory']), 'Sent first: memory note', 'the memory note alone: the one label'); eq(M.sentLabel(undefined), 'Sent first', 'no parts named: the label without a part');
+    eq(M.sentLabel(['general', 'memory']), 'Sent first: rules, memory note', 'rules and the memory note went'); eq(M.sentLabel(['floor']), 'Sent first: rules', 'rules alone');
+    eq(M.sentLabel(['memory', 'role', 'floor', 'general']), 'Sent first: rules, memory note, role brief', 'rules, memory note and role brief, in PART_ORDER');
+    ok(!('sent' in M.NOTE_WORDS) && !SRC.memory.includes("'Memory note sent'"), 'no separate Memory note sent words remain');
+    // the line opens the exact text in the app dialog (askDialog), with textContent; Esc and focus are the dialog's contract (`returnFocus` is the line's button)
+    {
+      class SEl { tag: string; children: SEl[] = []; className = ''; type = ''; tabIndex = -1; attrs: Record<string, string> = {}; handlers: Array<() => void> = []; private t = ''; innerHTMLSet = false; constructor(t: string) { this.tag = t; }
+        get textContent(): string { return this.t + this.children.map((c) => c.textContent).join(''); } set textContent(v: string) { this.t = v; this.children = []; } set innerHTML(v: string) { this.innerHTMLSet = true; this.t = v; }
+        appendChild(c: SEl): SEl { this.children.push(c); return c; } setAttribute(k: string, v: string): void { this.attrs[k] = v; } getAttribute(k: string): string | null { return k in this.attrs ? this.attrs[k] : null; }
+        addEventListener(_e: string, f: () => void): void { this.handlers.push(f); } click(): void { for (const f of this.handlers) f(); } }
+      const sdoc = { createElement: (t: string) => new SEl(t) };
+      const asked: Array<Record<string, any>> = []; // eslint-disable-line @typescript-eslint/no-explicit-any
+      M.init({ ...BASE, askDialog: (o: Record<string, unknown>) => { asked.push(o); return Promise.resolve(null); } });
+      const TXT = '[General rules 0123456789abcdef from Agent Durbar. x]\nbe <b>brief</b> & "kind"\n[End of general rules 0123456789abcdef]';
+      const open = (line: SEl): Record<string, any> => { const n = asked.length; line.children[0].click(); eq(asked.length, n + 1, 'pressing the line opens one dialog'); return asked[n]; }; // eslint-disable-line @typescript-eslint/no-explicit-any
+      const ln = M.sentLine(sdoc, TXT, ['general', 'floor', 'memory']) as SEl;
+      eq(ln.children[0].textContent, 'Sent first: rules, memory note', 'the line says what went'); eq(asked.length, 0, 'nothing opens until the line is pressed');
+      const dlg = open(ln);
+      eq(dlg.custom.node.textContent, TXT, 'the dialog holds the exact text'); ok(dlg.custom.node.innerHTMLSet === false && dlg.custom.node.tag === 'pre', 'an HTML-looking text stays literal: textContent, never innerHTML');
+      ok(dlg.returnFocus === ln.children[0], 'the focus goes back to the line\'s button when the dialog closes'); eq(dlg.buttons.map((b: { label: string }) => b.label), ['Close'], 'read-only: one Close button, no input');
+      ok(/general rules/.test(dlg.body) && /floor named in the text below/.test(dlg.body) && /memory note/.test(dlg.body), 'the dialog names the general rules, points to the floor named in the text, and the memory note');
+      ok(!/Client A|this chat is on/.test(dlg.body), 'no current-floor name is added to the dialog');
+      ok(!/floor/.test(open(M.sentLine(sdoc, TXT, ['memory']) as SEl).body), 'only the parts sent are mentioned: no floor when none went');
+      // after a restart: the history item's `first` gives the same line and dialog
+      const rp = M.sentLineFor(sdoc, { note: true, first: { kinds: ['general', 'memory'], text: TXT } }) as SEl;
+      eq(rp.children.length, 1, 'replay: the line has its button (the item\'s first was used)');
+      eq(rp.children[0].textContent, 'Sent first: rules, memory note', 'replay: the same label'); eq(open(rp).custom.node.textContent, TXT, 'replay: the same dialog, from first.text');
+      eq((M.sentLineFor(sdoc, { first: { kinds: ['general'], text: TXT } }) as SEl).children[0].textContent, 'Sent first: rules', 'replay: rules alone, no note flag');
+      eq(dlg.role, 'dialog', 'the viewer is a dialog, not an alertdialog'); eq(dlg.describe, true, 'and it is described by its body line (aria-describedby kept)'); eq(dlg.custom.node.attrs['aria-label'], 'Exact text sent', 'the scrollable text has a name');
+      // R3: rules stripped from the bubble but the text fails safeText: a plain line from the kinds, nothing to open
+      for (const [kinds, want] of [[['general'], 'Sent first: rules'], [['general', 'memory'], 'Sent first: rules, memory note']] as const) {
+        const b = M.sentLineFor(sdoc, { first: { kinds: [...kinds], text: 'a\u202eb' } }) as SEl;
+        ok(b && b.children.length === 0 && b.textContent === want && /bare/.test(b.className), 'rules with an unsafe text: the plain line ' + want);
+      }
+      eq(M.sentLineFor(sdoc, { first: { kinds: [], text: 'a\u202eb' } }), null, 'no known part and an unsafe text: no line');
+      // W1: "changing the rules later does not change it" only when a rules part went
+      ok(!/rules later/.test(open(M.sentLine(sdoc, TXT, ['memory']) as SEl).body), 'the memory note alone: no sentence about changing the rules'); ok(/changing the rules later does not change it/.test(open(M.sentLine(sdoc, TXT, ['floor', 'memory']) as SEl).body), 'with rules: the sentence stays');
+      // R5: the Updated rules frame keeps its words
+      eq(M.sentLabel(['updated']), 'Updated rules sent', 'updated rules: FR-050 words'); eq((M.sentLine(sdoc, TXT, ['updated']) as SEl).children[0].textContent, 'Updated rules sent', 'the line says it');
+      // an item with a note and no usable `first`: the plain line, no button; a malformed `first` never throws
+      for (const bad of [undefined, null, 5, 'x', {}, { kinds: 'memory', text: TXT }, { kinds: [1], text: TXT }, { kinds: ['memory'] }, { kinds: ['memory'], text: 7 }, { kinds: ['memory'], text: '' }, { kinds: ['memory'], text: 'a\u202eb' }]) {
+        const b = M.sentLineFor(sdoc, { note: true, first: bad }) as SEl;
+        ok(b && b.children.length === 0 && b.textContent === 'Sent first: memory note' && /bare/.test(b.className), 'the plain line for first = ' + JSON.stringify(bad));
+      }
+      eq(M.sentLineFor(sdoc, { first: { kinds: 'x', text: TXT } }), null, 'no note and no usable first: no line'); eq(M.sentLineFor(sdoc, null), null, 'no item: no line');
+      M.init({ ...BASE });
+    }
     ok(SRC.app.includes('sentLine(document,r.sentFirst.text,r.sentFirst.parts)'), 'the window gives the sent line the parts that went');
     // spec 114 T015 (R3): the open text is capped and scrolls inside itself, so the message box stays in the window
     ok(/\.mem-note-text\{[^}]*max-height:min\(28vh,220px\);overflow:auto/.test(SRC.styles), 'the open text is capped in height and scrolls');

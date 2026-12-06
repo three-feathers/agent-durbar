@@ -17,7 +17,7 @@
     intro:'A folder of your own notes that every agent can read. Durbar never runs git, pushes or pulls.',
   };
   /* T009 (FR-022): the two words of the memory note. The text itself is main's (`src/main/memorynote.ts`) and is shown exactly as it came, with textContent. */
-  const NOTE_WORDS={preview:'Sent with your next message: ',sent:'Memory note sent',lead:'This is what the agent reads first:'};
+  const NOTE_WORDS={preview:'Sent with your next message: ',lead:'This is what the agent reads first:'};
   /* spec 114 T015 (FR-024): the composer line names the parts of the first-message chain that will go, in the order they go. PART_ORDER is a copy of `PART_ORDER` in
      `src/shared/rulesframe.ts` (the window cannot import it; `test:firstchain` keeps the two equal); `updated` is the Updated rules frame, which goes alone and first. */
   const PART_ORDER=['general','floor','memory','role'];
@@ -225,28 +225,49 @@
     if(hadFocus){const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
     return p.id;
   }
-  /* spec 114 T015 (R4): the words above the first bubble follow what went. The memory note alone keeps spec 116's words; anything with rules or a role brief reads "Sent first: rules, memory note" (FR-050; T017 makes it the one line for every case). */
-  function sentLabel(parts){const l=partsLine(parts);return l===''||l==='memory note'?NOTE_WORDS.sent:'Sent first: '+l;}
-  /* T009 US1.2: the line above the person's bubble; `text` is what main says it sent */
+  /* spec 114 T017 (FR-050): ONE label above the person's first bubble for the whole chain: "Sent first: rules, memory note" (the parts sent, in PART_ORDER; "memory note" alone and "role brief" too).
+     The words "Memory note sent" (spec 116) are gone: the note is one part of this line. No known part: "Sent first". */
+  function sentLabel(parts){const l=partsLine(parts);if(Array.isArray(parts)&&parts.includes('updated'))return 'Updated rules sent'; /* FR-050, R5: the Updated rules frame (FR-026, T018) keeps its own words */return l===''?'Sent first':'Sent first: '+l;}
+  /* what the dialog says it holds; the floor is not named here: the chat's floor can differ from the floor at send time, and the sent text itself names it (`floorOpen`, src/shared/rulesframe.ts) */
+  const BODY_WORD={general:'the general rules',memory:'the memory note',role:'the role brief',updated:'the updated rules'};
+  function sentBody(parts){
+    const ps=Array.isArray(parts)?parts:[],names=[];
+    if(ps.includes('updated'))names.push(BODY_WORD.updated);
+    for(const k of PART_ORDER){if(!ps.includes(k))continue;names.push(k==='floor'?'the rules of the floor named in the text below':BODY_WORD[k]);}
+    return 'This is what the agent read first'+(names.length?': '+names.join(', '):'')+'. It stays as it was sent'+(ps.some(k=>k==='general'||k==='floor'||k==='updated')?'; changing the rules later does not change it':'')+'.';
+  }
+  /* T009 US1.2 / T017: the line above the person's bubble; `text` is what main says it sent (live) or the history item's `first.text` (after a restart). A button that opens the exact text in a
+     read-only DurbarDialog (the app's askDialog, `X.askDialog`); the text is set with textContent only. */
   function sentLine(doc,text,parts){
     if(!shown()||typeof text!=='string'||text==='')return null;
     const t=safeText(text);if(t===null)return null;
-    /* collapsed by default: one line, a button (Enter and Space work, aria-expanded says the state) that opens the exact text */
     const box=doc.createElement('div');box.className='note mem-note-sent';
-    const btn=doc.createElement('button');btn.type='button';btn.className='mem-note-toggle';btn.setAttribute('aria-expanded','false');
-    const chev=doc.createElement('span');chev.setAttribute('aria-hidden','true');chev.className='mem-note-chev';chev.textContent='\u25b8 '; /* decorative: the state is aria-expanded */
-    const lab=doc.createElement('span');lab.textContent=sentLabel(parts);btn.appendChild(chev);btn.appendChild(lab);
-    const body=doc.createElement('div');body.className='mem-note-body';body.hidden=true;
-    const p=doc.createElement('p');p.className='mem-note-lead';p.textContent=NOTE_WORDS.lead;
-    const pre=doc.createElement('pre');pre.className='mem-note-text';pre.textContent=t;
-    body.appendChild(p);body.appendChild(pre);
-    btn.addEventListener('click',()=>{const open=btn.getAttribute('aria-expanded')!=='true';btn.setAttribute('aria-expanded',String(open));body.hidden=!open;chev.textContent=open?'\u25be ':'\u25b8 ';});
-    box.appendChild(btn);box.appendChild(body);return box;
+    const btn=doc.createElement('button');btn.type='button';btn.className='mem-note-toggle';btn.setAttribute('aria-haspopup','dialog');
+    const lab=doc.createElement('span');lab.textContent=sentLabel(parts);btn.appendChild(lab);
+    btn.addEventListener('click',()=>{
+      if(!X||typeof X.askDialog!=='function')return;
+      const pre=doc.createElement('pre');pre.className='mem-note-text';pre.textContent=t;pre.tabIndex=0;
+      /* one Close button: Esc, a click outside and Close all dismiss it, and the focus goes back to this button (DurbarDialog's contract) */
+      pre.setAttribute('aria-label','Exact text sent'); /* the scrollable text is focusable: it needs a name */
+      X.askDialog({title:sentLabel(parts),body:sentBody(parts),role:'dialog',describe:true /* read-only: not an alert, and its body line stays its description */,custom:{node:pre,value:()=>null,valid:()=>true},size:'l',buttons:[{label:'Close',value:null,cls:'primary'}],returnFocus:btn});
+    });
+    box.appendChild(btn);return box;
   }
-  /* T009: a chat reloaded from the agent app's history: the note's text is not kept (the app stores it, Durbar shows only that it went) */
-  function sentLineBare(doc){
+  /* T009 / T017: the plain line with nothing to open: a note item with no `first`, or a `first` whose text fails safeText (R3: labelled from its kinds) */
+  function sentLineBare(doc,kinds){
     if(!shown())return null;
-    const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=NOTE_WORDS.sent;return d;
+    const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=sentLabel(Array.isArray(kinds)?kinds:['memory']);return d;
   }
-  return {WORDS,NOTE_WORDS,PART_ORDER,partsLine,sentLabel,paintNotePreview,sentLine,sentLineBare,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
+  /* T017 (FR-051): the line of a replayed history item: `first` is {kinds: string[], text: string} (from main, but treated as untrusted shape: never throws); a well-formed one that
+     passes safeText gets the same line as live; otherwise a memory note alone gets the bare line, and anything else gets none. */
+  function sentLineFor(doc,it){
+    if(!it||typeof it!=='object')return null;
+    const f=it.first;
+    if(f&&typeof f==='object'&&Array.isArray(f.kinds)&&f.kinds.every(k=>typeof k==='string')&&typeof f.text==='string'){
+      const ln=sentLine(doc,f.text,f.kinds);if(ln)return ln;
+      if(partsLine(f.kinds)!=='')return sentLineBare(doc,f.kinds); /* R3: the parts came off the bubble, so the line stays even when the text cannot be opened */
+    }
+    return it.note?sentLineBare(doc):null;
+  }
+  return {WORDS,NOTE_WORDS,PART_ORDER,partsLine,sentLabel,paintNotePreview,sentLine,sentLineBare,sentLineFor,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
 })());

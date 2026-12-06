@@ -66,10 +66,8 @@ const MUTANTS: Record<string, Mut> = {
   codexMessageKeepsNote: { kind: 'js', mod: 'adapters/codexHistory', from: 'const sp = (0, memorynote_1.splitMemoryNote)(text, ', to: 'const sp = { text, note: false, cutShort: false }; void (', section: 'strip' },
   codexTitleKeepsNote: { kind: 'js', mod: 'adapters/codexHistory', from: '(0, memorynote_1.userMessageText)(t.preview)', to: 't.preview', section: 'strip' },
   cutShortBlanked: { kind: 'js', mod: 'shared/memorynote', from: 'return { text: t, note: false, cutShort };', to: "return { text: cutShort ? '' : t, note: false, cutShort };", section: 'strip' },
-  chevronNotDecorative: { kind: 'src', file: 'src/renderer/memory.js', from: "chev.setAttribute('aria-hidden','true');", to: '', section: 'ui' },
   stripNeedsSameNonce: { kind: 'js', mod: 'shared/memorynote', from: 'const i = t.indexOf(close, pos);', to: "const i = ((x) => (x < 0 ? -1 : pos + x))(t.slice(pos).search(/\\n\\[End of memory note [0-9a-f]+\\]/));", section: 'strip' },
-  uiHtml: { kind: 'src', file: 'src/renderer/memory.js', from: 'pre.textContent=t;pre.tabIndex=0;', to: 'pre.innerHTML=t;pre.tabIndex=0;', section: 'ui' },
-  uiHtmlSent: { kind: 'src', file: 'src/renderer/memory.js', from: 'pre.textContent=t;\n    body.appendChild', to: 'pre.innerHTML=t;\n    body.appendChild', section: 'ui' },
+  uiHtml: { kind: 'src', file: 'src/renderer/memory.js', from: 'pre.textContent=t;pre.tabIndex=0; /* spec 114 T015', to: 'pre.innerHTML=t;pre.tabIndex=0; /* spec 114 T015', section: 'ui' },
 };
 const mutantName = process.env.MEMNOTE_MUTANT || '';
 const M = mutantName ? MUTANTS[mutantName] : undefined;
@@ -497,7 +495,7 @@ section('strip', () => {
   eq(codex.codexPreviousSessions(list(full), '/example.invalid/p')[0].title, 'please read the notes', 'codex: the thread preview is the person text');
   ok(/Memory note/.test(codex.codexPreviousSessions(list(cut), '/example.invalid/p')[0].title), 'codex: a preview cut inside the frame is shown as stored');
   const app = source('src/renderer/app.js');
-  ok(app.includes("if(it.note&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineBare(document)"), 'a reloaded chat shows the plain Memory note sent line');
+  ok(app.includes("if((it.note||it.first)&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineFor(document,it)"), 'a reloaded chat shows the one Sent first line (spec 114 T017)');
   ok(source('src/adapters/history.ts').includes('note?: true'), 'history items can say the note went');
   ok(source('src/adapters/history.ts').includes('first?: FirstRemoved'), 'and carry what was taken off (spec 114 T010)');
 });
@@ -641,11 +639,11 @@ class El {
 class Doc { createElement(t: string): El { return new El(t, this); } }
 section('ui', () => {
   const file = source('src/renderer/memory.js');
-  const make = (sim: boolean) => { const m = { exports: {} as unknown }; vm.runInNewContext(file, { module: m, self: {}, console }); const api = m.exports as { init(x: unknown): void; paintNotePreview(h: unknown, p: unknown): string | null; sentLine(d: unknown, t: unknown): El | null; sentLineBare(d: unknown): El | null; NOTE_WORDS: { preview: string; sent: string; lead: string } }; api.init({ bridge: {}, sim, esc: (s: string) => s, unhide: redact.unhide }); return api; };
+  const make = (sim: boolean) => { const m = { exports: {} as unknown }; vm.runInNewContext(file, { module: m, self: {}, console }); const api = m.exports as { init(x: unknown): void; paintNotePreview(h: unknown, p: unknown): string | null; sentLine(d: unknown, t: unknown): El | null; sentLineBare(d: unknown): El | null; NOTE_WORDS: { preview: string; lead: string } }; api.init({ bridge: {}, sim, esc: (s: string) => s, unhide: redact.unhide }); return api; };
   const doc = new Doc();
   const TEXT = '[Memory note 0123456789abcdef from Agent Durbar. x]\nMemory folder: /example.invalid/m\n<b>bold</b> & "q"\n[End of memory note 0123456789abcdef]';
   const on = make(true);
-  eq(JSON.parse(JSON.stringify(on.NOTE_WORDS)), { preview: 'Sent with your next message: ', sent: 'Memory note sent', lead: 'This is what the agent reads first:' }, 'the fixed words');
+  eq(JSON.parse(JSON.stringify(on.NOTE_WORDS)), { preview: 'Sent with your next message: ', lead: 'This is what the agent reads first:' }, 'the fixed words');
   const host = doc.createElement('div');
   eq(on.paintNotePreview(host, { id: 'abc', text: TEXT, parts: ['memory'] }), 'abc', 'a preview is painted and its id returned');
   eq(host.hidden, false, 'shown'); eq(host.dataset.noteId, 'abc', 'the id is kept for the send');
@@ -656,7 +654,7 @@ section('ui', () => {
   ok(!d.children[2].innerHTMLSet, 'never innerHTML');
   { const hh = doc.createElement('div'); const HOST = 'x\u202ey\u200bz\nline2'; eq(on.paintNotePreview(hh, { id: 'h', text: HOST, parts: ['memory'] }), null, 'a text that unhide would change is not shown at all (not shown cleaned)'); ok(hh.hidden === true && hh.children.length === 0, 'the box stays empty and hidden'); eq(on.sentLine(doc, HOST), null, 'and no sent line either'); const okText = 'line1\nline2 plain'; ok(on.paintNotePreview(hh, { id: 'h2', text: okText, parts: ['memory'] }) === 'h2' && hh.children[0].children[2].textContent === okText, 'a clean text with line breaks is shown as it is'); }
   { const hh = doc.createElement('div'); const bare = make(true); bare.init({ bridge: {}, sim: true, esc: (s: string) => s }); eq(bare.paintNotePreview(hh, { id: 'h', text: TEXT, parts: ['memory'] }), null, 'no unhide: nothing is shown (fails closed)'); eq(hh.hidden, true, 'and the box is hidden'); eq(bare.sentLine(doc, TEXT), null, 'and no sent line'); }
-  { const bl = on.sentLineBare(doc); ok(bl && bl.textContent === 'Memory note sent' && /bare/.test(bl.className), 'the plain line for a reloaded chat'); }
+  { const bl = on.sentLineBare(doc); ok(bl && bl.textContent === 'Sent first: memory note' && /bare/.test(bl.className) && bl.children.length === 0, 'the plain line for a reloaded chat: the one label, no button'); }
   for (const bad of [null, undefined, 5, {}, { id: 'a' }, { id: 'a', text: '' }, { id: 1, text: 'x' }, { ok: true, none: true }]) {
     on.paintNotePreview(host, bad);
     ok(host.hidden === true && host.children.length === 0 && host.dataset.noteId === undefined, 'nothing to send: the box is empty and hidden: ' + JSON.stringify(bad));
@@ -664,13 +662,9 @@ section('ui', () => {
   const line = on.sentLine(doc, TEXT);
   ok(line && /note/.test(line.className), 'a sent line');
   if (!line) throw new Error('no sent line');
-  const btn = line.children[0]; const body = line.children[1];
-  eq(btn.tag, 'button', 'the toggle is a button (keyboard and screen reader reachable)'); eq(btn.type, 'button', 'a plain button, never a submit');
-  eq(btn.children[1].textContent, 'Memory note sent', 'one line of words'); eq([btn.children[0].getAttribute('aria-hidden'), btn.children[0].textContent], ['true', '\u25b8 '], 'a decorative chevron points right while collapsed'); eq(btn.getAttribute('aria-expanded'), 'false', 'collapsed by default after the send'); eq(body.hidden, true, 'the text is not shown until it is opened');
-  eq(body.children[0].textContent, 'This is what the agent reads first:', 'the lead line is inside'); eq(body.children[1].textContent, TEXT, 'it holds the exact text, byte for byte');
-  ok(!body.children[1].innerHTMLSet, 'the sent text is set as text, never as HTML');
-  btn.click(); eq(btn.getAttribute('aria-expanded'), 'true', 'a click opens it'); eq(btn.children[0].textContent, '\u25be ', 'the chevron points down'); eq(body.hidden, false, 'and shows the text');
-  btn.click(); eq(btn.getAttribute('aria-expanded'), 'false', 'a second click closes it'); eq(body.hidden, true, 'and hides it');
+  const btn = line.children[0];
+  eq(btn.tag, 'button', 'the line is a button (keyboard and screen reader reachable)'); eq(btn.type, 'button', 'a plain button, never a submit'); eq(line.children.length, 1, 'one button, no inline body');
+  eq(btn.textContent, 'Sent first', 'no parts named: the one label, without a part'); eq(btn.getAttribute('aria-haspopup'), 'dialog', 'it says it opens a dialog');
   eq(on.sentLine(doc, ''), null, 'no text, no line'); eq(on.sentLine(doc, 5), null, 'not a string, no line');
   // T619: the gate is "after init", not "simulator": the same with sim false (the real window), and nothing before init
   const real = make(false);
