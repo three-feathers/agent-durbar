@@ -2,11 +2,20 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.38 tag)
+## Unreleased (on `main`, after the v0.1.39 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.39 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.39), 2026-12-06)
+
+- **A password in a network path is hidden** (spec 012, issue #2120): `\\user:password@host\share` (a lead of two to eight backslashes or slashes in any mix, also `\\?\UNC\` and `\\.\UNC\`, in the debug log too, an empty user, an `@` at the end) now shows `[redacted]` in place of the password, on screen and in outbound text; the server and folders stay readable. Folder names and tooltips in the profile editor, link text in the VS Code chat, the activity log and the MCP folder list mask the path before they cut it to a name. Plain words shaped like a credential (`//TODO:fix@later`) are hidden too. Not hidden: a password holding a quote, a slash, a backslash or a blank, a letter or digit right before the path, a user or password over 200 characters, a line break inside the credential, a zero-width character inside the lead or inside `UNC`, the device forms `\\?\GLOBALROOT\Device\Mup\`, `\\.\Mup\` and `\??\UNC\`, a percent-encoded lead, or a JSON-escaped quote or backslash in it (the whole password shows); a very long password cut at the size limit shows the part before the cut.
+- **The chat's Markdown sanitiser is updated** (spec 045): DOMPurify, which cleans agent replies before they are shown, moves from 3.4.17 to 3.5.0, a fixed version for two published advisories (one high, one medium). The new version only tightens what the chat lets through; links, tables and code blocks look as before. Checked with the Markdown tests and a static read of the change.
+- **Build tooling security** (spec 045): the dev-only `tar` package is pinned to a fixed 8.0.x, which closes fifteen Dependabot alerts; developers now need Node 22.12 or later. Nothing changes in the app or its packaging (no native rebuild).
+- **The activity log and saved loops keep no agent text** (spec 120): a permission row now records the kind of request (command, web address, file write, MCP tool, ...), an MCP or custom tool's name and the request's length, never the command, address or arguments; the chat still shows the request while the app runs. Loop rows and the saved loop keep the minutes and Durbar's own words, never the agent's pace reason. Older activity rows lose their stored request text the first time the log is read. Checked by planted-value tests on both files.
+- **Six UI drivers pass on a Retina Mac** (spec 080, T712): the native-view picture retries its first capture, the two zoom drivers expect the display scale times the zoom, and the arcade label driver scales its rim-row limit (found in a full macOS `check:ui`). Drivers only, no app change.
+- **Rules test suites no longer clash on their mutant files** (spec 114, T711): `test:rulesipc`, `test:rulesstore`, `test:rulestext`, `test:instructiontext` and `test:teamtemplate` name their temporary mutant files with their process id, so a parallel `npm test` cannot load another suite's mutant (found as one failed suite in a full macOS run). Tests only; checked by running the five together 45 rounds after the change (0 failures of 225 runs).
 
 ## v0.1.38 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.38), 2026-12-04)
 
