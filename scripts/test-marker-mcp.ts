@@ -142,8 +142,8 @@ async function readToolsSink(mod: RT, Store: StoreMod, root: string): Promise<vo
       { name: 'cli1', origin: 'copilot-config', transport: 'stdio', command: `node ${ws}/${MARKER}.js`, args: ['--dir', MARKER], enabled: true, env: { K: MARKER } },
       { name: 'cli2', origin: 'copilot-config', transport: 'http', url: `https://h.example.test/mcp?q=${MARKER}`, enabled: false },
       { name: 'github-mcp-server', origin: 'builtin', enabled: true },
-      { name: LONG_NAME, origin: 'copilot-config', transport: 'stdio', command: 'x', enabled: true },
-      { name: ASTRAL_NAME, origin: 'copilot-config', transport: 'stdio', enabled: true }, // 47 characters, then one outside the BMP (two UTF-16 units) // a name from the person's file, past the bound: the marker sits after 48 characters
+      { name: LONG_NAME, origin: 'copilot-config', transport: 'stdio', command: 'x', enabled: true }, // a name from the person's file, past the bound: the marker sits after 48 characters
+      { name: ASTRAL_NAME, origin: 'copilot-config', transport: 'stdio', enabled: true }, // 47 characters, then one outside the BMP (two UTF-16 units)
     ], file: { label: '~/.copilot/mcp-config.json', found: true, skipped: 0, error: `could not read /home/u/${MARKER}` }, secretsPersist: true }),
     mcpExtras: (k: string) => (k === ws ? [...store.list(ws), planted] : []),
     windowSim: () => false,
