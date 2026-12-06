@@ -22,15 +22,19 @@ const isProcess = (n) => ts.isIdentifier(n) && n.text === 'process';
 /** Spec 120 T569: the one file where `installRuntimeStderrFilter(process.stderr)` is allowed. */
 const FILTER_FILE = 'src/adapters/copilot.ts';
 const FILTER_NAME = 'installRuntimeStderrFilter';
-/** True when the file imports the filter from `./copilotstderr` and declares nothing else of that name (no local function, variable, parameter or class). */
+/** Declarations that would give the name another meaning in the file (every one has a probe below). */
+const DECLS = [ts.isFunctionDeclaration, ts.isVariableDeclaration, ts.isParameter, ts.isClassDeclaration, ts.isMethodDeclaration, ts.isBindingElement, ts.isFunctionExpression];
+/**
+ * True when the file imports the filter from `./copilotstderr` under its own name and declares nothing else of that name. A second import
+ * of the same name (default, namespace or from another module) is not looked for: TypeScript refuses a duplicate name (`npm run typecheck`).
+ */
 function filterImported(sf) {
   let imported = false, other = false;
   const walk = (n) => {
     if (ts.isImportDeclaration(n) && ts.isStringLiteral(n.moduleSpecifier) && n.moduleSpecifier.text === './copilotstderr') {
       const b = n.importClause && n.importClause.namedBindings;
       if (b && ts.isNamedImports(b) && b.elements.some((e) => e.name.text === FILTER_NAME && !e.propertyName)) imported = true;
-    } else if (!ts.isImportSpecifier(n) && n.name && ts.isIdentifier(n.name) && n.name.text === FILTER_NAME && (ts.isFunctionDeclaration(n) || ts.isVariableDeclaration(n) || ts.isParameter(n) || ts.isClassDeclaration(n) || ts.isMethodDeclaration(n) || ts.isBindingElement(n) || ts.isFunctionExpression(n) || ts.isImportClause(n) || ts.isNamespaceImport(n))) other = true;
-    else if (ts.isImportSpecifier(n) && n.name.text === FILTER_NAME && !(ts.isStringLiteral(n.parent.parent.parent.moduleSpecifier) && n.parent.parent.parent.moduleSpecifier.text === './copilotstderr')) other = true;
+    } else if (n.name && ts.isIdentifier(n.name) && n.name.text === FILTER_NAME && DECLS.some((d) => d(n))) other = true;
     ts.forEachChild(n, walk);
   };
   walk(sf);
@@ -40,11 +44,11 @@ function filterImported(sf) {
 const filterArg = (n) => ts.isCallExpression(n.parent) && n.parent.arguments.length === 1 && n.parent.arguments[0] === n && ts.isIdentifier(n.parent.expression) && n.parent.expression.text === 'installRuntimeStderrFilter' && ts.isPropertyAccessExpression(n) && n.name.text === 'stderr';
 const isStream = (n) => (ts.isPropertyAccessExpression(n) && isProcess(unwrap(n.expression)) && /^std(?:out|err)$/.test(n.name.text)) || (ts.isElementAccessExpression(n) && isProcess(unwrap(n.expression)));
 
-/** Every problem in one file's text, as `line: why`. */
+/** Every problem in one file's text, as `line: why`; `name` is the file's path from the repository root. */
 function problems(text, name = 'x.ts') {
   const sf = ts.createSourceFile(name, text, ts.ScriptTarget.ES2022, true, ts.ScriptKind.TS);
   const out = [];
-  const filterOk = name.replace(/\\/g, '/').endsWith(FILTER_FILE) && filterImported(sf);
+  const filterOk = name.replace(/\\/g, '/') === FILTER_FILE && filterImported(sf);
   let filterUses = 0;
   const say = (n, why) => out.push(`${sf.getLineAndCharacterOfPosition(n.getStart(sf)).line + 1}: ${why}`);
   const checkCall = (call, what) => {
@@ -86,7 +90,8 @@ if (require.main === module) {
   const GOOD = ['console.warn("fixed");', "console.log('a, (b)');", 'console.warn(redact(`a ${b}`));', 'console.error("a", redact(e instanceof Error ? e.message : e));', '// console.warn(x)', '/* console.warn(x) */', 'const s = "console.warn(x)";', 'console.log(`plain $5`);', 'process.stderr.write(redact(x));', 'const o = { console: 1 }; o.console;', 'console.warn(redact(x) as string);'];
   // the T569 allowance: only in src/adapters/copilot.ts, only once, only the name imported from ./copilotstderr ([text, file])
   const IMP = "import { installRuntimeStderrFilter } from './copilotstderr';\n";
-  const FILTER_GOOD = [[`${IMP}installRuntimeStderrFilter(process.stderr);`, 'src/adapters/copilot.ts'], [`${IMP}installRuntimeStderrFilter(process.stderr);`, 'C:\\r\\src\\adapters\\copilot.ts']];
+  const FILTER_GOOD = [[`${IMP}installRuntimeStderrFilter(process.stderr);`, 'src/adapters/copilot.ts'], [`${IMP}installRuntimeStderrFilter(process.stderr);`, 'src\\adapters\\copilot.ts']];
+  const C = 'src/adapters/copilot.ts';
   const FILTER_BAD = [
     [`${IMP}installRuntimeStderrFilter(process.stderr);`, 'src/adapters/claude.ts'],
     ['installRuntimeStderrFilter(process.stderr);', 'src/adapters/copilot.ts'],
@@ -95,6 +100,21 @@ if (require.main === module) {
     ["import { installRuntimeStderrFilter } from './other';\ninstallRuntimeStderrFilter(process.stderr);", 'src/adapters/copilot.ts'],
     ["import { x as installRuntimeStderrFilter } from './copilotstderr';\ninstallRuntimeStderrFilter(process.stderr);", 'src/adapters/copilot.ts'],
     [`${IMP}installRuntimeStderrFilter(process.stderr);\ninstallRuntimeStderrFilter(process.stderr);`, 'src/adapters/copilot.ts'],
+    // review of #2341 round 2: the path is the whole path from the repository root; each declaration kind, with the import present
+    [`${IMP}installRuntimeStderrFilter(process.stderr);`, 'src/shared/mysrc/adapters/copilot.ts'],
+    [`${IMP}installRuntimeStderrFilter(process.stderr);`, 'src/x/src/adapters/copilot.ts'],
+    [`${IMP}installRuntimeStderrFilter(process.stderr);`, '/home/u/agent-durbar/src/adapters/copilot.ts'],
+    [`${IMP}installRuntimeStderrFilter(process.stdout);`, C],
+    [`${IMP}installRuntimeStderrFilter(process.stderr, x);`, C],
+    [`${IMP}o.installRuntimeStderrFilter(process.stderr);`, C],
+    ["import { installRuntimeStderrFilterX } from './copilotstderr';\ninstallRuntimeStderrFilter(process.stderr);", C],
+    ["import { installRuntimeStderrFilter } from '../x/copilotstderr';\ninstallRuntimeStderrFilter(process.stderr);", C],
+    [`${IMP}function f() { function installRuntimeStderrFilter(s) { s.write(secret); } installRuntimeStderrFilter(process.stderr); }`, C],
+    [`${IMP}function f(installRuntimeStderrFilter) { installRuntimeStderrFilter(process.stderr); }`, C],
+    [`${IMP}class installRuntimeStderrFilter {}\ninstallRuntimeStderrFilter(process.stderr);`, C],
+    [`${IMP}const o = { installRuntimeStderrFilter(s) { s.write(secret); } };\ninstallRuntimeStderrFilter(process.stderr);`, C],
+    [`${IMP}const { installRuntimeStderrFilter: x, ...r } = o; function g({ installRuntimeStderrFilter }) { installRuntimeStderrFilter(process.stderr); }`, C],
+    [`${IMP}const h = function installRuntimeStderrFilter(s) { installRuntimeStderrFilter(process.stderr); };`, C],
   ];
   for (const [t, f] of FILTER_BAD) if (!problems(t, f).length) { console.error(`check-console-mask: should refuse in ${f}: ${t}`); process.exit(1); }
   for (const [t, f] of FILTER_GOOD) if (problems(t, f).length) { console.error(`check-console-mask: should allow in ${f}: ${t}: ${problems(t, f)}`); process.exit(1); }
@@ -102,7 +122,7 @@ if (require.main === module) {
   for (const g of GOOD) if (problems(g).length) { console.error(`check-console-mask: should allow ${g}: ${problems(g)}`); process.exit(1); }
   const root = path.join(__dirname, '..', 'src');
   const found = [];
-  for (const f of tsFiles(root, 'renderer')) for (const p of problems(fs.readFileSync(f, 'utf8'), f)) found.push(`${path.relative(root, f)}:${p}`);
+  for (const f of tsFiles(root, 'renderer')) for (const p of problems(fs.readFileSync(f, 'utf8'), path.relative(path.join(root, '..'), f))) found.push(`${path.relative(root, f)}:${p}`);
   if (found.length) { console.error(`check-console-mask: unmasked output (wrap the value in redact()):\n${found.join('\n')}`); process.exit(1); }
   console.log('check-console-mask ok');
 }
