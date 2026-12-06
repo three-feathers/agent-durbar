@@ -218,9 +218,9 @@ function wiring(files: WiredFiles): void {
   const once = (src: string, re: RegExp, what: string): void => assert.strictEqual((src.match(new RegExp(re.source, 'g')) ?? []).length, 1, say(what));
   once(m, /const usageLabel = \(a: AgentInfo\): string => agentLabel\(a\.name, a\.workspaceFile \? path\.basename\(a\.workspaceFile\)\.replace\([^\n]*\) : a\.cwd\);/, W.label);
   once(m, /usageStore\?\.record\(usageLabel\(a\), e\);/, W.usageLine);
-  assert.strictEqual(count(/\busageStore\s*(?:\?\.|\.)\s*record\s*\(/), 1, say(W.usageOne));
+  assert.strictEqual(count(/\b(?:usageStore|getUsageStore)\s*(?:\?\.)?\s*(?:\(\s*\)\s*)?(?:\?\.|\.)\s*record\s*\(/), 1, say(W.usageOne)); // also through the getter (`usageStore()`, `getUsageStore()`; review of #2345 round 2)
   once(m, /usageTotalsStore\?\.record\(folderKeyOf\(a\), folderNameOf\(a\), e\);/, W.totalsLine);
-  assert.strictEqual(count(/\busageTotalsStore\s*(?:\?\.|\.)\s*record\s*\(/), 1, say(W.totalsOne));
+  assert.strictEqual(count(/\b(?:usageTotalsStore|getUsageTotalsStore)\s*(?:\?\.)?\s*(?:\(\s*\)\s*)?(?:\?\.|\.)\s*record\s*\(/), 1, say(W.totalsOne));
   const sync = /function syncSessionName\(a: AgentInfo, title: string\): void \{\n([\s\S]*?)\n\}\n/.exec(m)?.[1] ?? '';
   assert.ok(/const r = titleSyncOf\(entry, title\);/.test(sync), say(W.syncVia));
   assert.ok(/setSessionName\(wsKey\(a\), src, rid, undefined\)/.test(sync) && /setSessionName\(wsKey\(a\), src, rid, r\.entry\.name, \{/.test(sync), say(W.syncOwn));
@@ -302,6 +302,9 @@ function main(): void {
     { what: 'setSessionName(a.title) outside syncSessionName', file: 'main/main.ts', from: '  a.alias = e.name;', to: '  a.alias = e.name;\n  if (a.title) folderStore?.setSessionName(wsKey(a), srcOf(a), rid, a.title);', says: W.namesThree },
     { what: 'a direct summaryDays.add from main', file: 'main/main.ts', from: '  summaryDays.load();', to: '  summaryDays.load();\n  summaryDays.add({ minutes: 1, note: String(process.title) } as never);', says: W.dayOne },
     { what: 'the pinned usage line commented out, a title-keyed one in its place', file: 'main/main.ts', from: 'if (a) usageStore?.record(usageLabel(a), e);', to: '// if (a) usageStore?.record(usageLabel(a), e);\n  if (a) usageStore?.record(usageLabel({ ...a, name: a.title ?? a.name }), e);', says: W.usageLine },
+    // review of #2345 round 2: a second writer through the getter in ipc/usage.ts
+    { what: 'a second usage writer through the getter (ipc/usage.ts)', file: 'main/ipc/usage.ts', from: '  const usageTotalsStore = deps.getUsageTotalsStore;', to: "  const usageTotalsStore = deps.getUsageTotalsStore;\n  for (const a of agents.values()) usageStore()?.record(String(a.title), { type: 'toolCall' });", says: W.usageOne },
+    { what: 'a second totals writer through the getter (ipc/usage.ts)', file: 'main/ipc/usage.ts', from: '  const usageTotalsStore = deps.getUsageTotalsStore;', to: "  const usageTotalsStore = deps.getUsageTotalsStore;\n  for (const a of agents.values()) deps.getUsageTotalsStore()?.record(a.cwd, String(a.title), { type: 'usage' });", says: W.totalsOne },
     { what: 'a second MCP figures writer', file: 'main/mcpipc.ts', from: '    persist: (id, servers, at) => {', to: '    persist: (id, servers, at) => {\n      deps.costs?.()?.set(String(deps.appOf?.(id)), live(id) as never, at);', says: W.costsOne },
   ];
   for (const w of wired) {
