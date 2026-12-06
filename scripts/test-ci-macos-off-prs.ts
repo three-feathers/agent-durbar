@@ -1,6 +1,6 @@
 /**
  * Guard (spec 008 delta 2026-11-23, spec 117 O1, T480): no workflow runs a job on a macOS runner for a `pull_request`,
- * `pull_request_target`, `pull_request_review`, `pull_request_review_comment` or `merge_group` event, or a `push` with no branch filter (it runs on every PR branch). macOS runs on `main` pushes, nightly and by hand only.
+ * `pull_request_target`, `pull_request_review`, `pull_request_review_comment`, `issue_comment`, `issues`, `discussion`, `discussion_comment` or `merge_group` event, a `push` not filtered to exactly `main` (or to tags alone), or a `workflow_run` not filtered to exactly `main`. macOS runs on `main` pushes, nightly and by hand only.
  * Every workflow is parsed (js-yaml, LF-normalised; the same run on a CRLF copy). For each PR-event job it works out the runner
  * labels: a literal `runs-on`, or `${{ matrix.os }}` with a literal list, `include:` entries, or an expression evaluated for that
  * event (scripts/test-ui-platforms-events.ts's evaluator, every unknown `needs.`/`inputs.`/`vars.` value tried as null, 'true' and
@@ -19,7 +19,9 @@ assert.ok(yaml, 'js-yaml is missing (a transitive dependency, as test:electronca
 const Y = yaml as { load: (s: string) => unknown };
 
 const WF = path.join(__dirname, '..', '..', '.github', 'workflows');
-const PR_EVENTS = ['pull_request', 'pull_request_target', 'pull_request_review', 'pull_request_review_comment', 'merge_group'];
+const PR_EVENTS = ['pull_request', 'pull_request_target', 'pull_request_review', 'pull_request_review_comment', 'merge_group',
+  // fire from a comment or issue event on a pull request, whatever the workflow does with it
+  'issue_comment', 'issues', 'discussion', 'discussion_comment'];
 type Job = { 'runs-on'?: unknown; if?: unknown; uses?: unknown; needs?: unknown; strategy?: { matrix?: unknown }; steps?: { id?: string; run?: string }[]; outputs?: Record<string, string> };
 type V = Parameters<typeof evaluate>[1][string];
 
@@ -33,16 +35,25 @@ function events(on: unknown): string[] {
   if (Array.isArray(on)) return on.map(String);
   return on && typeof on === 'object' ? Object.keys(on) : [];
 }
-/** The events of `on:` that can start a run for a pull request: PR_EVENTS, and `push` with no branch or tag filter (it runs on every PR branch;
- *  a `branches` list with a wildcard or a negation counts as no filter, a `tags`-only filter never runs for a branch). */
+/** The events of `on:` that can start a run for a pull request: PR_EVENTS; a `push` unless its filter is exactly `branches: [main]` (and no
+ *  `branches-ignore`) or tags alone with no branch key (anything else, a literal other branch, a wildcard, `branches-ignore`, runs on PR branches
+ *  too); a `workflow_run` unless `branches` is exactly [main] (it runs after every PR's CI, with the base branch's secrets). */
 function prEventsOf(on: unknown): string[] {
-  const out = events(on).filter((e) => PR_EVENTS.includes(e));
-  if (events(on).includes('push')) {
-    const cfg = on && typeof on === 'object' && !Array.isArray(on) ? (on as Record<string, unknown>).push : null;
-    const c = cfg && typeof cfg === 'object' ? (cfg as { branches?: unknown; tags?: unknown }) : {};
-    const b = Array.isArray(c.branches) ? c.branches.map(String) : typeof c.branches === 'string' ? [c.branches] : null;
-    const filtered = (b !== null && b.length > 0 && b.every((x) => !/[*!?\[]/.test(x))) || (b === null && c.tags !== undefined);
-    if (!filtered) out.push('push');
+  const evs = events(on);
+  const out = evs.filter((e) => PR_EVENTS.includes(e));
+  const cfgOf = (e: string): { branches?: unknown; 'branches-ignore'?: unknown; tags?: unknown } => {
+    const c = on && typeof on === 'object' && !Array.isArray(on) ? (on as Record<string, unknown>)[e] : null;
+    return c && typeof c === 'object' ? (c as never) : {};
+  };
+  const onlyMain = (b: unknown): boolean => (typeof b === 'string' ? b === 'main' : Array.isArray(b) && b.length === 1 && b[0] === 'main');
+  if (evs.includes('push')) {
+    const c = cfgOf('push');
+    const ok = c['branches-ignore'] === undefined && (c.branches !== undefined ? onlyMain(c.branches) : c.tags !== undefined);
+    if (!ok) out.push('push');
+  }
+  if (evs.includes('workflow_run')) {
+    const c = cfgOf('workflow_run');
+    if (!(c['branches-ignore'] === undefined && onlyMain(c.branches))) out.push('workflow_run');
   }
   return out;
 }
@@ -122,7 +133,7 @@ export function problems(file: string, raw: string): string[] {
 const files = fs.readdirSync(WF).filter((f) => /\.ya?ml$/.test(f)).sort();
 const live: Record<string, string> = Object.fromEntries(files.map((f) => [f, fs.readFileSync(path.join(WF, f), 'utf8').replace(/\r\n/g, '\n')]));
 const all = (set: Record<string, string>, crlf = false): string[] => Object.entries(set).flatMap(([f, t]) => problems(f, crlf ? t.replace(/\n/g, '\r\n') : t));
-assert.deepStrictEqual(all(live), [], 'no workflow runs a macOS job on pull_request or merge_group');
+assert.deepStrictEqual(all(live), [], 'no workflow runs a macOS job on a pull request event, a merge_group, an unfiltered push or workflow_run, or a comment event');
 assert.deepStrictEqual(all(live, true), [], 'the same on CRLF copies');
 // the guard sees the PR workflows it must (a parse that silently found nothing would pass the line above)
 const seen = files.filter((f) => prEventsOf((Y.load(live[f]) as { on?: unknown }).on).length > 0);
@@ -151,6 +162,11 @@ const mutants: [string, Record<string, string>, string[]][] = [
   ['a macOS job on pull_request_review_comment', { ...live, 'zz.yml': 'on: [pull_request_review_comment]\njobs:\n  m:\n    runs-on: macos-14\n' }, ['zz.yml m on pull_request_review_comment: runs on macOS (macos-14)']],
   ['a macOS job on an unfiltered push', { ...live, 'zz.yml': 'on:\n  push:\njobs:\n  m:\n    runs-on: macos-latest\n' }, ['zz.yml m on push: runs on macOS (macos-latest)']],
   ['a macOS job on a push filtered to a wildcard branch', { ...live, 'zz.yml': "on:\n  push:\n    branches: ['**']\njobs:\n  m:\n    runs-on: macos-latest\n" }, ['zz.yml m on push: runs on macOS (macos-latest)']],
+  ['a push with tags and branches-ignore', { ...live, 'zz.yml': 'on:\n  push:\n    tags: ["v*"]\n    branches-ignore: [main]\njobs:\n  m:\n    runs-on: macos-latest\n' }, ['zz.yml m on push: runs on macOS (macos-latest)']],
+  ['a push to a literal branch other than main', { ...live, 'zz.yml': 'on:\n  push:\n    branches: [117-macos-off-prs]\njobs:\n  m:\n    runs-on: macos-latest\n' }, ['zz.yml m on push: runs on macOS (macos-latest)']],
+  ['a workflow_run with no branches filter', { ...live, 'zz.yml': 'on:\n  workflow_run:\n    workflows: [CI]\n    types: [completed]\njobs:\n  m:\n    runs-on: macos-latest\n' }, ['zz.yml m on workflow_run: runs on macOS (macos-latest)']],
+  ['a macOS job on issue_comment', { ...live, 'zz.yml': 'on:\n  issue_comment:\njobs:\n  m:\n    runs-on: macos-latest\n' }, ['zz.yml m on issue_comment: runs on macOS (macos-latest)']],
+  ['a tags-only push and a workflow_run on main are fine', { ...live, 'zz.yml': 'on:\n  push:\n    tags: ["v*"]\n  workflow_run:\n    workflows: [CI]\n    branches: [main]\njobs:\n  m:\n    runs-on: macos-latest\n' }, []],
   ['a macOS job on a push to main only is fine', { ...live, 'zz.yml': 'on:\n  push:\n    branches: [main]\njobs:\n  m:\n    runs-on: macos-latest\n' }, []],
   ['a self-hosted Mac label list, on: as a string', { ...live, 'zz.yml': 'on: pull_request\njobs:\n  m:\n    runs-on: [self-hosted, macOS]\n' }, ['zz.yml m on pull_request: runs on macOS (macOS)']],
 ];
@@ -158,4 +174,4 @@ for (const [name, set, want] of mutants) {
   assert.deepStrictEqual(all(set), want, `mutant "${name}" dies at its own assert`);
   assert.deepStrictEqual(all(set, true), want, `mutant "${name}" dies the same on a CRLF copy`);
 }
-console.log(`[ci-macos-off-prs] ok: ${seen.length} PR-event workflows, no macOS runner on pull_request or merge_group; ${mutants.length} mutants caught (LF and CRLF)`);
+console.log(`[ci-macos-off-prs] ok: ${seen.length} PR-event workflows, no macOS runner on a pull request event, merge_group, unfiltered push or workflow_run, or comment event; ${mutants.length} mutants caught (LF and CRLF)`);
