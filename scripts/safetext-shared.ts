@@ -8,3 +8,5 @@ import * as shared from '../src/shared/redact';
 
 const ST = require(path.join(__dirname, '..', '..', 'src', 'renderer', 'safetext.js')) as { useShared(m: unknown): boolean };
 ST.useShared(shared);
+/* spec 120 (review of #2351): mdplain.js's visible marks read the same shared HIDDEN_CHARS */
+(require(path.join(__dirname, '..', '..', 'src', 'renderer', 'mdplain.js')) as { useShared(m: unknown): boolean }).useShared(shared);

@@ -20,6 +20,7 @@
  *     `homeMask`; the readout, the monitor and the phrase of liveact.js read no mask.
  * `npm run test:window-as-sent`. No credits.
  */
+import './safetext-shared'; // the compiled shared module for safetext.js and mdplain.js (HIDDEN_CHARS, the visible marks)
 import * as assert from 'assert';
 import { randomInt } from 'crypto';
 import * as fs from 'fs';
@@ -47,6 +48,17 @@ const UNC2113 = bs + bs + 'srv01' + bs + 'share' + bs + 'a.txt';
 const ALL = Object.values(V);
 /* the values a plain reading keeps whole (it drops `_` as Markdown emphasis, so the `ghp_` word is checked in its plain form) */
 const plainOf = (v: string): string => v.replace(/_/g, '');
+/* FR-441's visible marks (review of #2351, Ruben's side F1, F3): each surface gets the same text with these hidden, control and direction characters; the marks
+   must show and no raw character may stay. `flat` surfaces (Copy diagnostics) turn them into blanks instead: only the raw characters are checked there */
+const HID = ['\u202e', '\u200b', '\u200c', '\u200d', '\u2060', '\ufeff', '\x07', '\x00', '\u2028'];
+const CC = 'p' + HID.join('q') + 'r';
+const MARKS = HID.map((c) => '\u27e6U+' + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') + '\u27e7');
+const marksOk = (out: unknown, what: string, flat = false): void => {
+  const o = String(out);
+  const raw = HID.filter((c) => o.includes(c)).map((c) => 'U+' + c.codePointAt(0)!.toString(16));
+  eq(raw, [], `MARKS ${what}: no raw hidden character stays`);
+  if (!flat) { const miss = MARKS.filter((m) => !o.includes(m)); eq(miss, [], `MARKS ${what}: every hidden character shows as its mark`); }
+};
 
 // 1. mdplain.js
 const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string; plain(t: unknown, c?: boolean): string; plainKeep(t: unknown, c?: boolean): string; plainMarks(t: unknown): string; excerpt(t: unknown): string };
@@ -57,6 +69,10 @@ const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string; p
   }
   eq(MP.excerpt('**Done.** All `tests` pass.\n```\ncode\n```'), 'Done. All tests pass. code', 'mdplain excerpt: Markdown made plain, a code block as the word "code"');
   eq(MP.plainMarks('[a link](https://x.test) **b** #1613'), 'a link b #1613', 'mdplain plainMarks: a link to its text, marks out, # kept');
+  ok((MP as unknown as { hasShared(): boolean }).hasShared(), 'mdplain reads the shared HIDDEN_CHARS (handed in by safetext-shared.ts)');
+  marksOk((MP as unknown as { shown(t: string): string }).shown(CC), 'mdplain shown');
+  marksOk(MP.excerpt('**x** ' + CC), 'mdplain excerpt');
+  eq((MP as unknown as { shown(t: string): string }).shown('a\tb\nc'), 'a\tb\nc', 'mdplain shown: tab and line ends stay');
   // spec 012 FR-513 (issue #2113): the cases of PR #2141, on the display reading
   for (const [what, t] of [['at the start', UNC2113 + ' is open'], ['after a blank', 'open ' + UNC2113 + ' now'], ['in quotes', 'open "' + UNC2113 + '"'], ['in brackets', 'open (' + UNC2113 + ')'], ['after a colon', 'path:' + UNC2113]] as Array<[string, string]>) {
     eq(MP.unesc(t), t, '#2113 unesc keeps the lead of a network path ' + what);
@@ -91,8 +107,12 @@ const L = require(path.join(R, 'liveact.js')) as { create(o?: unknown): Feed; ph
   eq(L.toolName('mcp__' + V.tok), 'mcp__' + V.tok, 'tool name (no mask): a token-shaped name as sent');
   eq(L.toolName('\x1b[31mgrep\x1b[0m'), 'grep', 'tool name (no mask): control codes still stripped');
   eq(L.toolName(''), 'tool', 'tool name (no mask): an empty name is the word tool');
+  { const f = L.create(); f.onEvent('a', { type: 'thinking', reasoningId: 'r1', delta: 'Read ' + CC + ' now. ' }); marksOk(f.of('a')!.text, 'readout (thinking)');
+    f.onEvent('a', { type: 'output', delta: 'Wrote ' + CC + ' ok. ' }); marksOk(f.of('a')!.text, 'readout (reply)');
+    marksOk(f.block('see ' + CC + ' done.', 'reply').map((l) => l.t).join(' '), 'monitor block'); marksOk(f.strict('Allow ' + CC + '?', 'q').map((l) => l.t).join(' '), 'monitor strict line');
+    marksOk(L.phrase({ kind: 'run', tool: 'bash', label: 'echo ' + CC }), 'phrase'); marksOk(L.toolName('mcp_' + CC), 'tool name (no mask)'); }
   const g = L.create();
-  eq(all(g.block('see \x1b[31m' + V.key + '\x1b[0m\x07 done.', 'reply')), 'see ' + V.key + ' done.', 'monitor: control codes still stripped (spec 097 FR-031), the value shown');
+  eq(all(g.block('see \x1b[31m' + V.key + '\x1b[0m\x07 done.', 'reply')), 'see ' + V.key + '\u27e6U+0007\u27e7 done.', 'monitor: escape sequences still stripped (spec 097 FR-031), a stray control shown as its mark (FR-441), the value shown');
   ok(!/\x1b/.test(L.phrase({ kind: 'run', tool: 'bash', label: 'echo \x1b]0;t\x07' + V.key })), 'phrase: control codes still stripped');
   // spec 012 FR-513 (#2113): the readout and the monitor keep both lead separators
   eq(g.block('see ' + UNC2113 + ' done.', 'reply').map((l) => l.t).join('\n'), 'see ' + UNC2113 + ' done.', '#2113 monitor: a network path keeps both lead separators');
@@ -105,7 +125,7 @@ const L = require(path.join(R, 'liveact.js')) as { create(o?: unknown): Feed; ph
 const CT = require(path.join(R, 'cuttext.js')) as { cutText(t: string, n: number): string };
 {
   const HC = require(path.join(R, 'helpercard.js')) as { create(d: unknown): { view(h: unknown, level: number): unknown } };
-  const C = HC.create({ excerpt: (t: string, m: number) => CT.cutText(MP.excerpt(t), m), text: (t: string) => MP.unesc(t), toolLabel: (_t: string, l: string, m: number) => CT.cutText(String(l).trim(), m),
+  const C = HC.create({ excerpt: (t: string, m: number) => CT.cutText(MP.excerpt(t), m), text: (t: string) => (MP as unknown as { shown(t: string): string }).shown(t), toolLabel: (_t: string, l: string, m: number) => CT.cutText((MP as unknown as { markHidden(t: string): string }).markHidden(String(l).trim()), m), /* as app.js's HXC passes them (deskText, plainExcerpt, labelText; pinned below) */
     toolName: (t: string) => L.toolName(t), cut: (t: string, m: number) => CT.cutText(t, m), fmtTok: (k: number) => String(k) });
   const textOf = (v: unknown): string => JSON.stringify(v);
   for (const v of ALL) {
@@ -113,6 +133,9 @@ const CT = require(path.join(R, 'cuttext.js')) as { cutText(t: string, n: number
     const out = textOf(C.view(h, 2));
     ok(out.includes(JSON.stringify(plainOf(v)).slice(1, -1)), 'helper card shows the value (plain): ' + v.slice(0, 4) + ': ' + out.slice(0, 200));
   }
+  {
+    const all = (x: unknown): string => typeof x === 'string' ? x : x && typeof x === 'object' ? Object.values(x as object).map(all).join(' ') : '';
+    marksOk(all(C.view({ name: 'N' + CC, parent: 'Ada', status: 'done', word: 'Done', sub: { task: 'Read ' + CC, result: 'Wrote ' + CC + ' ok.' }, task: 'Read ' + CC }, 2)), 'helper card (lines, title, aria-label)'); }
   const out = textOf(C.view({ name: 'H', parent: 'Ada', status: 'done', word: 'Done', sub: { task: 'Read ' + UNC2113, result: 'Wrote ' + UNC2113 + ' ok.' }, task: 'Read ' + UNC2113 }, 2));
   ok(out.includes(JSON.stringify(UNC2113).slice(1, -1)), '#2113 helper card: a network path keeps both lead separators');
 }
@@ -121,7 +144,7 @@ const CT = require(path.join(R, 'cuttext.js')) as { cutText(t: string, n: number
 {
   const DN = require(path.join(R, 'notes.js')) as { rowView(nt: unknown, show: unknown, who?: string): { title: string; excerpt: string };
     search(g: unknown, q: string, rank: unknown, show?: unknown): { session: unknown[]; folder: unknown[] }; noMatch(q: string, x?: unknown): string };
-  const show = { text: (t: string) => MP.unesc(t), excerpt: (t: string, m: number) => CT.cutText(MP.excerpt(t), m) };
+  const show = { text: (t: string) => (MP as unknown as { shown(t: string): string }).shown(t), excerpt: (t: string, m: number) => CT.cutText(MP.excerpt(t), m) };
   for (const v of ALL) {
     const nt = { id: 'n1', rev: 1, title: 'T ' + v, text: 'Use ' + v + ' for the deploy.', createdAt: Date.now(), from: 'agent' };
     const rv = DN.rowView(nt, show, 'Ada');
@@ -132,6 +155,7 @@ const CT = require(path.join(R, 'cuttext.js')) as { cutText(t: string, n: number
     eq(g.session.length, 1, 'notes search finds the note by the value: ' + v.slice(0, 4));
     ok(DN.noMatch(v).includes(v.slice(0, 40)), 'notes no-match line names the typed words: ' + v.slice(0, 4));
   }
+  { const rv = DN.rowView({ id: 'n9', rev: 1, title: 'T ' + CC, text: 'Use ' + CC, createdAt: Date.now(), from: 'agent' }, show, 'Ada'); marksOk(rv.title, 'notes row title'); marksOk(rv.excerpt, 'notes row excerpt'); }
   const NS = require(path.join(R, 'notesscreen.js')) as { filter(g: unknown, q: string, s: unknown, r: unknown, show: unknown): { open: unknown[] } };
   const nt = { id: 'n2', rev: 1, title: 'x', text: 'key ' + V.key, createdAt: Date.now(), from: 'agent' };
   eq(NS.filter({ open: [nt], done: [] }, V.key.slice(0, 15), DN.search, null, (t: string) => MP.unesc(t)).open.length, 1, 'notes screen filter finds the note by the value');
@@ -146,6 +170,8 @@ const CT = require(path.join(R, 'cuttext.js')) as { cutText(t: string, n: number
     ok(SL.view(x).description.includes(v), '"/" list row with no reading given: as written: ' + v.slice(0, 4));
     ok(SL.tip(x, (t: string) => MP.unesc(t), (t: string, m: number) => CT.cutText(t, m)).includes(v.slice(0, 30)), '"/" list tooltip shows the value: ' + v.slice(0, 4));
   }
+  { const sh = (t: string): string => (MP as unknown as { shown(t: string): string }).shown(t), x = { name: 'n' + CC, description: 'd ' + CC, source: 'project', kind: 'command', where: 'w' };
+    const v = SL.view(x, sh); marksOk(v.name + ' ' + v.description, '"/" list row'); marksOk(SL.tip(x, sh, (t: string, m: number) => CT.cutText(t, m)), '"/" list tooltip'); }
 }
 
 // 6. sandboxtext.js
@@ -156,6 +182,8 @@ const CT = require(path.join(R, 'cuttext.js')) as { cutText(t: string, n: number
   const on = { state: 'on', covers: ['shell'], mechanism: 'bubblewrap', leftOut: [V.home, V.unc] };
   const d = SB.details(on, 'Claude Code');
   ok(d.includes(V.home) && d.includes(V.unc), 'sandbox details name the left-out folders as sent: ' + d.slice(0, 160));
+  marksOk(SB.tooltip({ state: 'off', covers: ['shell'], reason: 'Off ' + CC }, 'Claude Code'), 'sandbox tooltip');
+  marksOk(SB.details({ state: 'on', covers: ['shell'], mechanism: 'bubblewrap', leftOut: ['/w/' + CC] }, 'Claude Code'), 'sandbox details');
 }
 
 // 7. mcpwords.js: Copy diagnostics (Q43)
@@ -164,6 +192,8 @@ const CT = require(path.join(R, 'cuttext.js')) as { cutText(t: string, n: number
   const t = W.diagnostics({ server: 'github', entry: { status: 'failed', error: 'connect ' + V.url + ' refused', transport: 'http' }, app: 'Claude Code', appVersion: '2.1.0' });
   ok(t.includes(V.url), 'Copy diagnostics copies the error as the screen shows it (Q43): ' + t);
   ok(/\nError: /.test(t) && !/masked/i.test(t), 'Copy diagnostics labels it Error, not masked');
+  (W as unknown as { useShared(m: unknown): boolean }).useShared(require('../src/shared/redact'));
+  marksOk(W.diagnostics({ server: 's' + CC, entry: { status: 'failed', error: 'e ' + CC, transport: 't' + CC }, app: 'A' + CC, appVersion: '1' + CC }), 'Copy diagnostics (flattened)', true);
 }
 
 // 8. profileeditor.js
@@ -174,6 +204,7 @@ const CT = require(path.join(R, 'cuttext.js')) as { cutText(t: string, n: number
   eq(pure.headTitle({ path: p }), p, 'profile editor header tooltip: the path as written');
   eq(pure.folderOption({ path: p }).title, p, 'profile editor folder choice tooltip: the path as written');
   eq(pure.placeText({ scope: 'folder', folder: p }), 'this folder (proj)', 'profile editor place text: the folder\'s base name');
+  marksOk(pure.headTitle({ path: '/w/' + CC }), 'profile editor header tooltip'); marksOk(pure.folderOption({ path: '/w/' + CC }).title, 'profile editor folder choice'); marksOk(pure.placeText({ scope: 'folder', folder: '/w/' + CC }), 'profile editor place text');
 }
 
 // 9. app.js's own definitions, cut out of its source and run
@@ -182,7 +213,7 @@ const APP = APP_RAW.replace(/\r\n/g, '\n').split('\n');
 const one = (head: string): string => { const ls = APP.filter((l) => l.startsWith(head)); assert.strictEqual(ls.length, 1, `app.js has one line ${head}`); return ls[0]; };
 const upto = (head: string, end: (l: string) => boolean): string => { const i = APP.findIndex((l) => l.startsWith(head)); assert.ok(i >= 0, head); let j = i; while (!end(APP[j])) j++; return APP.slice(i, j + 1).join('\n'); };
 {
-  const PAGE = [one('const MDP='), one('const deskText='), one('const plainExcerpt='), one('const SHORT='), one('const labelText='), one('const toolArg='), one('function toolLabel('),
+  const PAGE = [one('const MDP='), one('const deskText='), one('const showPath='), one('const shownPath='), upto('const deskTip=', (l) => l.endsWith('};')), one('const plainExcerpt='), one('const SHORT='), one('const labelText='), one('const toolArg='), one('function toolLabel('),
     upto('const toolKind=', (l) => l.endsWith("return 'tool';};")), one('const OUT_SHOWN='), upto('function chipArg(', (l) => l === '}'), one('const editLabel='), one('const ARGS_MAX='), one('const chipArgs='),
     upto('function heldLine(', (l) => l === '}'), one('const shownTool='), one('const PERM_LINE='), one('const intentText='), one('function replyExcerpt('), one('function shutReply('), upto('function toolTask(', (l) => l.includes("return shownTool(e.tool)"))].join('\n');
   /* the masks of slice 2a-2, stubbed so a 2a-1 definition that reads one again shows the stub's word and fails at its own "shows the value" assert (not at a ReferenceError) */
@@ -190,8 +221,8 @@ const upto = (head: string, end: (l: string) => boolean): string => { const i = 
   const win = vm.createContext({ window: { DurbarMdPlain: MP, DurbarLiveAct: L }, DurbarCutText: CT, vis: (a: { st: string }) => a.st,
     safeMask: stub, homeMask: stub, SAFE: { mask: stub, ready: true }, STX: { maskRaw: stub, maskLabel: stub, unesc: stub }, RED: { redact: stub, maskSecretCommand: stub, maskSecretUrl: stub, maskHomePaths: stub },
     LIVE_MASK: { redact: stub, cmd: stub, url: stub, home: stub },
-    EV: { summary: () => ({ text: '' }), displayPath: (p: string) => ({ name: p }) } });
-  vm.runInContext(PAGE + '\nthis.P={deskText,plainExcerpt,labelText,chipArg,chipArgs,heldLine,shownTool,intentText,replyExcerpt,shutReply,toolTask};', win);
+    EV: { summary: () => ({ text: '' }), displayPath: (p: string) => ({ name: p }) }, kindTag: () => '', remoteTag: () => '', stWord: () => 'Working', taskOf: (a: { task: string }) => a.task });
+  vm.runInContext(PAGE + '\nthis.P={deskTip,shownPath,deskText,plainExcerpt,labelText,chipArg,chipArgs,heldLine,shownTool,intentText,replyExcerpt,shutReply,toolTask};', win);
   const P = (win as unknown as { P: Record<string, (...a: unknown[]) => unknown> }).P;
   for (const v of ALL) {
     eq(P.deskText('Task: ' + v), 'Task: ' + v, 'app deskText (desk title, tooltip, aria-label, Real office task) shows the value: ' + v.slice(0, 4));
@@ -210,6 +241,12 @@ const upto = (head: string, end: (l: string) => boolean): string => { const i = 
   eq((P.chipArgs({ tool: 'bash', args: { command: 'ls' }, argsMasked: true }) as { ask: boolean }).ask, true, 'app chipArgs: Copy still asks when main says its own mask changed the argument (stage 3)');
   eq(P.shownTool('mcp__' + V.tok), 'mcp__' + V.tok, 'app shownTool: a token-shaped tool name as sent');
   eq(P.deskText(UNC2113), UNC2113, '#2113 app deskText: a network path keeps both lead separators');
+  marksOk(P.deskTip({ name: 'Ada', role: 'Dev', task: 'Fix ' + CC }), 'app deskTip (desk title and tooltip)');
+  marksOk(P.shownPath('/w/' + CC), 'app shownPath (room heads, rail, folder tooltips)');
+  marksOk(P.deskText(CC), 'app deskText'); marksOk(P.plainExcerpt('**x** ' + CC, 600), 'app plainExcerpt'); marksOk(P.labelText(CC, 400), 'app labelText (task line label)');
+  { const c = P.chipArg('bash', 'echo ' + CC) as { label: string; full: string }; marksOk(c.label, 'app chipArg line'); marksOk(c.full, 'app chipArg open command'); }
+  marksOk(P.heldLine('run ' + CC), 'app heldLine (held prompts)'); marksOk(P.intentText('Working on ' + CC), 'app intentText'); marksOk(P.replyExcerpt({ lastOutput: 'Done ' + CC }), 'app replyExcerpt');
+  marksOk(P.shutReply({ lastOutput: 'Done ' + CC, st: 'done' }, 200), 'app shutReply'); marksOk(P.toolTask({ tool: 'bash', args: { command: 'echo ' + CC } }, '/w', 400), 'app toolTask'); marksOk(P.shownTool('t' + CC), 'app shownTool');
 }
 
 // 10. source checks: comments blanked; also on a copy with Windows line ends
@@ -230,7 +267,7 @@ function sourceChecks(nl: string, tag: string): void {
   const body = (head: string, end: string): string => { const i = la.indexOf(head); assert.ok(i >= 0, head); const j = la.indexOf(end, i); assert.ok(j > i, end); return la.slice(i, j); };
   for (const [what, b] of [['create', body('function create(', 'const KIND_WORD=')], ['phrase', body('function phrase(', 'const ANSI=')]] as Array<[string, string]>)
     ok(!/\bST\.|\bmask\b|redact/.test(b), `${tag}: liveact.js ${what} reads no mask`);
-  ok(/const toolName=\(raw,mask\)=>\{const m=mask\|\|\{\};try\{if\(typeof m\.redact!=='function'\)\{const n=stripAnsi\(/.test(la), `${tag}: liveact.js toolName with no mask shows the name (control codes out)`);
+  ok(/const toolName=\(raw,mask\)=>\{const m=mask\|\|\{\};try\{if\(typeof m\.redact!=='function'\)\{const n=clearShown\(raw\)/.test(la) && /const clearShown=t=>MP\.markHidden\(/.test(la), `${tag}: liveact.js toolName with no mask shows the name (escape sequences out, hidden characters marked)`);
   // app.js: the desk family's masks are gone, and the 2a-1 definitions read no mask
   const app = src('app.js');
   for (const gone of ['deskMask', 'helperMask', 'roHelperMask', 'safeExcerpt', 'safeToolLabel', 'TOOLMASK', 'edRed', 'noteBoxText', 'memoMask', 'CHIP_MASKS', 'cutLabel'])
@@ -248,6 +285,11 @@ function sourceChecks(nl: string, tag: string): void {
   ok(!/\bmask\s*:\s*safeMask\b/.test(app), `${tag}: app.js hands no safeMask to the Settings screens`);
   ok(!/DurbarHarnesses\.init\(\{[^}]*\bmask\s*:/.test(src('screens.js')), `${tag}: screens.js gives the agent apps' screen no mask`);
   ok(!/\bMASK\b/.test(src('harnesses.js')), `${tag}: harnesses.js keeps no mask of its own`);
+  /* FR-441's visible marks where no unit test reaches (review of #2351, Ruben's side F1): the agent apps' reasons, the edit rows, the helper cards' deps, mcpwords' set */
+  ok(/const m = \(t\) => \(typeof t === 'string' && t \? \(M && M\.markHidden \? M\.markHidden\(/.test(src('harnesses.js')), `${tag}: harnesses.js shows main's reasons with hidden characters marked`);
+  ok((app.match(/sp\.textContent=MDP\.markHidden\(l\.s/g) || []).length === 2, `${tag}: app.js edit rows show hidden characters marked`);
+  ok(/const HXC=window\.DurbarHelperCard\?window\.DurbarHelperCard\.create\(\{excerpt:\(t,n\)=>plainExcerpt\(t,n\),text:t=>deskText\(t\),toolLabel:\(tool,l,n\)=>labelText\(l,n\),toolName:t=>shownTool\(t\),/.test(app), `${tag}: app.js helper cards read deskText, plainExcerpt, labelText and shownTool`);
+  ok(/const plain=\(t,n\)=>\{const s=String\(t==null\?'':t\)\.slice\(0,n\+160\)\.replace\(hiddenRuns\(\),' '\)/.test(src('mcpwords.js')) && /h\.source/.test(src('mcpwords.js')), `${tag}: mcpwords.js flattens the shared HIDDEN_CHARS, no list of its own`);
   ok(!/\bmask\s*:/.test(src('helpercard.js')) && !/\bD\.mask\b/.test(src('helpercard.js')), `${tag}: helpercard.js reads no injected mask`);
   // the notes drawer, the "/" list and the answer bar no longer call safeMask; what still does is slice 2a-2's (counted, so a new caller fails)
   const safeMaskLines = app.split(nl === '\r\n' ? '\r\n' : '\n').filter((l) => /\bsafeMask\(/.test(l)).length;

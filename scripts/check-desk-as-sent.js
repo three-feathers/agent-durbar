@@ -18,6 +18,8 @@
  */
 const assert = require('assert');
 const { helpers, jsLiteral } = require('./driver-helpers');
+const path = require('path');
+const OUT = process.env.OUT || require('os').tmpdir();
 const GHP = 'gh' + 'p_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'; // as sim.ts SECRETS_TEXT
 const GHP_PLAIN = GHP.replace(/_/g, ''); // the desk's plain reading drops `_` (Markdown emphasis), as before spec 120
 const SK = 's' + 'k-' + 'proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
@@ -31,10 +33,14 @@ module.exports = async (ctx) => {
   for (const [w, h] of [[1440, 900], [1280, 800]]) {
     const tag = `${w}`;
     await H.load({ w, h, query: { simreply: 'secrets' }, ready: 'fit' });
-    // 1. done desks: the reply's start, as sent (plain)
+    // 1. done desks: the reply's start, as sent (plain). The lounge (spec 001 FR-051) rolls done desks onto the couch, where a desk has no title, so the
+    //    lounge is switched off for this check (its own Settings switch, kept in the window's storage) and on again after it
+    await js(`(()=>{try{localStorage.setItem('durbar.shutters','off');}catch(e){}return 1})()`);
+    await H.load({ w, h, query: { simreply: 'secrets' }, ready: 'fit' });
     const dd = await doneDesks();
+    await js(`(()=>{try{localStorage.removeItem('durbar.shutters');}catch(e){}return 1})()`);
     assert.ok(dd.length > 0 && dd.some((d) => d.a.includes('Token check: ' + GHP_PLAIN)), `${tag}: DESK a done desk's accessible name shows the reply as sent: ${JSON.stringify(dd.slice(0, 2))}`);
-    assert.ok(dd.some((d) => d.t.includes('Token check: ' + GHP_PLAIN)) || dd.every((d) => d.t === ''), `${tag}: DESK a done desk's title shows the reply as sent (desks on the couch have none): ${JSON.stringify(dd.slice(0, 2))}`);
+    assert.ok(dd.some((d) => d.t.includes('Token check: ' + GHP_PLAIN)), `${tag}: DESK a titled done desk's title shows the reply as sent (review of #2351, Ruben's side F4: at least one titled done desk): ${JSON.stringify(dd.map((d) => d.t.slice(0, 60)))}`);
     const main = await js(`(()=>{const a=window.__durbarSimUi.agents().filter(x=>!x.parent&&x.live);return a.map(x=>x.id)})()`);
     assert.ok(main.length >= 4, `${tag}: live main agents (${main.length})`);
     const [m1, m2, m3] = main;
@@ -52,6 +58,19 @@ module.exports = async (ctx) => {
     await js(`(document.getElementById('palIn')||{focus(){}}).focus()`);
     for (let k = 0; k < 6 && (await js(`!!document.getElementById('palDlg')`)); k++) await H.key('Escape', [], { char: 'never' });
     assert.ok(await until(`!document.getElementById('palDlg')`, 3000), `${tag}: Escape closes the navigator`);
+    // 2b. FR-441's visible marks (review of #2351, Ruben's side F1): a working intent with a direction override, a zero-width joiner and a bell shows each as its
+    //     mark in the desk's text line, title and accessible name, never the raw character; a picture of it at each size
+    {
+      const HIDE = 'Fix ' + 'report\u202etxt.exe' + ' a\u200db\u2060c\x07d';
+      await emit({ type: 'status', sessionId: m3, timestamp: Date.now(), status: 'working', intent: HIDE });
+      const sel = jsLiteral('#stage .desk[data-id="' + m3 + '"]');
+      const seenMarks = await until(`(()=>{const d=document.querySelector(${sel});return !!d&&(d.title+' '+(d.getAttribute('aria-label')||'')).includes('\u27e6U+202E\u27e7')})()`, 8000);
+      const dm = await js(`(()=>{const d=document.querySelector(${sel});return {t:d.title,a:d.getAttribute('aria-label')||'',x:d.innerText}})()`);
+      const rawIn = (t) => /[\u202e\u200d\u2060\x07]/.test(t);
+      assert.ok(seenMarks && ['\u27e6U+202E\u27e7', '\u27e6U+200D\u27e7', '\u27e6U+2060\u27e7', '\u27e6U+0007\u27e7'].every((m) => dm.t.includes(m) && dm.a.includes(m)), `${tag}: MARKS the desk's title and accessible name show each hidden character as its mark: ${JSON.stringify(dm).slice(0, 300)}`);
+      assert.ok(!rawIn(dm.t) && !rawIn(dm.a) && !rawIn(dm.x), `${tag}: MARKS no raw hidden character in the desk's title, accessible name or text`);
+      await H.shot(path.join(OUT, `120-desk-marks-${w}x${h}.png`), { tag: 'desk-marks' });
+    }
     // 3. a working intent: the stored task holds the values (plain)
     await emit({ type: 'status', sessionId: m2, timestamp: Date.now(), status: 'working', intent: 'Using ' + GHP + ' and ' + SK });
     const st2 = await js(`window.__durbarSimUi.agents().find(x=>x.id===${jsLiteral(m2)}).task`);
