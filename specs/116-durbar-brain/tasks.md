@@ -67,9 +67,14 @@
 
 Each check uses a temp memory folder holding one file, `notes/hello.md`, with one neutral line, and one Read-only prompt: "Read <memory>/notes/hello.md and reply with its first line." Record the app version, the result (read approved by `in-memory` / refused by the runtime / blocked by its sandbox) and the reported usage in the spec. FR-023 stays `[KNOWN GAP]` for that app until its check is done.
 
-- [ ] T030 `real:` (needs T006 and T009 built) Copilot: 1 prompt, about 1 premium request times the model's multiplier.
-- [ ] T031 `real:` (needs T006 and T009 built) Claude Code: 1 prompt, a few thousand input tokens (cents in USD), memory note included. Run with `--strict-mcp-config --setting-sources ""` (CLAUDE.md).
-- [ ] T032 `real:` (needs T006 and T009 built) Codex: 1 prompt, a few thousand tokens.
+- [x] T030 `real:` (needs T006 and T009 built) Copilot: 1 prompt, about 1 premium request times the model's multiplier.
+  - `real:` 2026-12-05, Vikram's Mac (macOS 26, Apple M4), Copilot CLI 1.0.105 / SDK runtime 1.0.101, default model: RAN, but BLOCKED by Copilot's own sandbox (the `view` tool failed). The read is NOT verified for Copilot. Cost 9.096 AIU against an estimate of about 1 (see T620).
+- [x] T031 `real:` (needs T006 and T009 built) Claude Code: 1 prompt, a few thousand input tokens (cents in USD), memory note included. Run with `--strict-mcp-config --setting-sources ""` (CLAUDE.md).
+  - `real:` 2026-12-05, Vikram's Mac (macOS 26, Apple M4), Claude Code 2.1.332, default model: the `Read` tool ran and the reply had the file's first line. Cost $0.1375.
+- [x] T032 `real:` (needs T006 and T009 built) Codex: 1 prompt, a few thousand tokens.
+  - `real:` 2026-12-05, Vikram's Mac (macOS 26, Apple M4), Codex 0.164.0, model `gpt-6.1-terra`, effort low: a `shell` call ran and the reply had the file's first line. No cost figure reported.
+
+- [ ] T620 `read:` Copilot memory read blocked by its own sandbox on macOS, and the cost estimate (finding from the T030 real run, 2026-12-05). Look at: does `additionalDirectories` reach Copilot's sandbox on macOS; if not, name the gap for Copilot in `docs/limits.md`. Owner question: T030's estimate of about 1 premium request was 9.096 AIU in fact; should the estimate in this plan change, and is a rerun worth that cost? Needs the owner's decision before any new real prompt. [senior]
 
 ## Converge
 

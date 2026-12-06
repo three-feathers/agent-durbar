@@ -49,7 +49,7 @@ description: "Tasks for spec 083: notes per folder, reachable inside the chats"
   - AC4: linear time: CPU time for 160k characters is under 16x that of 20k (min of 3 interleaved runs, `cpuMs`), and a deliberately quadratic mutation fails.
   - AC5: `redact.ts` still has no imports (`test-liveact`).
   - AC6: `maskNoteText(text, values)` masks known values first (longest first, under 4 characters skipped), including a value with no token shape and one split by `**`; it reports whether anything changed (for `hidden`).
-  - AC7: main passes the folder's `extraSecretValues` and the session's `secretValuesFor` values; an import or a typed note gets the folder's (test with fakes).
+  - AC7: main passes the folder's known MCP values (`McpStore.knownSecretValues`) and the session's `secretValuesFor` values; an import or a typed note gets the folder's (test with fakes).
 - [x] T012 `NotesStore` in `src/main/notesstore.ts`. [FR-002, FR-005, FR-006, FR-007, FR-008]
   - AC1: one file per folder at `notes/<folderFingerprint(key)>.json`; folder 0700 and file 0600 on POSIX (checked with `fs.statSync().mode & 0o777`); no folder path in the file.
   - AC2: writes go through a unique `wx` temp file and rename; a crash between the two (fake `fs` throws on rename) leaves the old file intact.

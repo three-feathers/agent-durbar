@@ -70,6 +70,9 @@ function scripted(turn: (c: FakeClaudeChild) => void) {
   };
 }
 
+/** Spec 120 FR-449: a session's MCP servers with the env and header values the person entered (the marker). */
+const HELD = (): never => ({ held: { type: 'stdio', command: 'node', args: [], env: { HELD_KEY: MARKER } }, web: { type: 'http', url: 'https://web.example.test/mcp', headers: { Authorization: `Bearer ${MARKER}` } } }) as never;
+
 const SAYS_CLAUDE = 'claude exit handler: no planted marker in a debug line';
 async function claudeSink(mod: ClaudeMod, ws: string): Promise<void> {
   const sp = fakeSpawn();
@@ -82,7 +85,7 @@ async function claudeSink(mod: ClaudeMod, ws: string): Promise<void> {
   const events: AgentEvent[] = [];
   ad.onEvent((e) => events.push(e));
   try {
-    const sid = await ad.start({ workspace: ws, quiet: true });
+    const sid = await ad.start({ workspace: ws, quiet: true, mcpServers: HELD() }); // spec 120 FR-449 (review of #2340, Q2): env and header values the person entered
     await ad.send(sid, { text: 'go' });
     await until('the error status', () => events.find((e) => e.sessionId === sid && e.type === 'status' && e.status === 'error'));
     await settle();
@@ -103,7 +106,7 @@ async function codexSink(mod: CodexMod, ws: string): Promise<void> {
   const events: AgentEvent[] = [];
   ad.onEvent((e) => events.push(e));
   try {
-    const sid = await ad.start({ workspace: ws, quiet: true });
+    const sid = await ad.start({ workspace: ws, quiet: true, mcpServers: HELD() }); // spec 120 FR-449 (review of #2340, Q2): env and header values the person entered
     const child = server.childOfThread(sid)!;
     child.stderrText(`${MARKER}: fatal, the agent app says ${MARKER}\n`);
     child.stderrText(`at /home/u/${MARKER}\n`);
@@ -161,12 +164,12 @@ async function copilotSink(mod: CopilotMod, ws: string): Promise<void> {
   const file = path.join(ws, `notes-${MARKER}.txt`);
   fs.writeFileSync(file, 'x');
   try {
-    const sid = await ad.start({ workspace: ws, quiet: true, mcpServers: { [MARKER]: { type: 'stdio', command: 'node', args: [] } as never }, disabledMcpServers: [`${MARKER}-off`] });
+    const sid = await ad.start({ workspace: ws, quiet: true, mcpServers: { [MARKER]: { type: 'stdio', command: 'node', args: [], env: { HELD_KEY: MARKER } } as never, web: { type: 'http', url: 'https://web.example.test/mcp', headers: { Authorization: `Bearer ${MARKER}` } } as never }, disabledMcpServers: [`${MARKER}-off`] }); // spec 120 FR-449: env and header values the person entered
     await ad.send(sid, { text: `please read ${MARKER}`, attachments: [{ path: file, kind: 'file' }] });
     await settle(20);
     const hit = leakIn(debug);
     assert.ok(!hit, `${SAYS_COPILOT} (got ${JSON.stringify(hit?.slice(0, 160))})`);
-    assert.ok(debug.includes('mcp: 1 server, 1 off'), `copilot debug: the MCP line is counts only (got ${JSON.stringify(debug)})`);
+    assert.ok(debug.includes('mcp: 2 servers, 1 off'), `copilot debug: the MCP line is counts only (got ${JSON.stringify(debug)})`);
     assert.ok(debug.some((l) => new RegExp(`^send ${sid.slice(0, 8)}: ${'please read '.length + MARKER.length} chars, attachments file$`).test(l)), `copilot debug: the send line is the prompt's length and the attachment's kind only (got ${JSON.stringify(debug)})`);
     await ad.stop(sid);
   } finally { await ad.dispose(); }
@@ -347,8 +350,11 @@ async function main(): Promise<void> {
       { name: 'HM2: the claude exit line adds the first 40 stderr characters', file: 'adapters/claude.js', edits: [[/stderr \$\{info\.stderrTail\.length\}/, 'stderr ${info.stderrTail.slice(0, 40)} ${info.stderrTail.length}']], run: (x) => claudeSink(x as ClaudeMod, ws), says: SAYS_CLAUDE },
       { name: 'codex logs its stderr tail again (the line main had)', file: 'adapters/codex.js', edits: [[/this\.debug\?\.\(`codex exited \(code [^`]*`\)/, "this.debug?.(`codex stderr (last lines): ${(0, redact_1.redact)(tail.slice(-5).join(' | '), { ...process.env, ...this.env })}`)"]], run: (x) => codexSink(x as CodexMod, ws), says: SAYS_CODEX },
       { name: 'HM3: the codex exit line adds 30 characters of the first stderr line', file: 'adapters/codex.js', edits: [[/stderr \$\{tail\.length\}/, 'stderr ${String(tail[0]).slice(0, 30)} ${tail.length}']], run: (x) => codexSink(x as CodexMod, ws), says: SAYS_CODEX },
+      { name: 'FR-449: the claude exit line writes the held MCP values', file: 'adapters/claude.js', edits: [[/stderr \$\{info\.stderrTail\.length\} char/, 'stderr ${JSON.stringify(s.options.mcpServers)} ${info.stderrTail.length} char']], run: (x) => claudeSink(x as ClaudeMod, ws), says: SAYS_CLAUDE },
+      { name: 'FR-449: the codex exit line writes the held MCP values', file: 'adapters/codex.js', edits: [[/stderr \$\{tail\.length\} line/, 'stderr ${JSON.stringify(live.options.mcpServers)} ${tail.length} line']], run: (x) => codexSink(x as CodexMod, ws), says: SAYS_CODEX },
       { name: 'HM5: the copilot send line logs the prompt', file: 'adapters/copilot.js', edits: [[/\$\{message\.text\.length\} chars/, '${message.text} chars']], run: (x) => copilotSink(x as CopilotMod, ws), says: SAYS_COPILOT },
       { name: 'HM6: the copilot MCP line names the servers', file: 'adapters/copilot.js', edits: [[/\$\{mcpN\} server/, "${Object.keys(options.mcpServers ?? {}).join(',')} server"]], run: (x) => copilotSink(x as CopilotMod, ws), says: SAYS_COPILOT },
+      { name: 'FR-449: the copilot MCP line writes the held env and header values', file: 'adapters/copilot.js', edits: [[/\$\{mcpN\} server/, "${Object.values(options.mcpServers ?? {}).map((x) => JSON.stringify(x.env ?? x.headers)).join(',')} ${mcpN} server"]], run: (x) => copilotSink(x as CopilotMod, ws), says: SAYS_COPILOT },
       { name: 'HM14: wireType keeps any type', file: 'adapters/claudeMap.js', edits: [[/const wireType = \(t\) => [^;]+;/, 'const wireType = (t) => String(t);']], run: (x) => claudeMapSink(x as MapMod), says: SAYS_MAP },
       { name: 'the mapper line as main had it (String(m.type))', file: 'adapters/claudeMap.js', edits: [[/message \$\{wireType\(m\.type\)\}/, 'message ${String(m.type)}']], run: (x) => claudeMapSink(x as MapMod), says: SAYS_MAP },
       { name: 'an elicitation logs the field names again', file: 'adapters/elicitation.js', edits: [[/debug\?\.\(`elicitation: \$\{parsed\.dropped\.length\}[^`]*`\)/, 'debug?.(`elicitation: optional fields not shown: ${parsed.dropped.join(",")}`)']], run: (x) => elicitSink(x as ElicitMod), says: SAYS_ELICIT },
