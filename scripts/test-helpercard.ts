@@ -263,8 +263,8 @@ eq(HC.HX_TIP, 200, 'the tooltip cut is the desk card\'s number');
   const tk = 'ghp_' + 'Zq9Xw8Vu7Ts6Rp5On4Ml3Kj2Ih1G';
   for (const [what, name] of [['plain', tk], ['ANSI', tk.slice(0, 9) + '\x1b[0m' + tk.slice(9)], ['OSC', tk.slice(0, 9) + '\x1b]0;t\x07' + tk.slice(9)], ['bidi', tk.slice(0, 9) + '\u202e' + tk.slice(9)]]) {
     const ex = C.view(helper({ task: 'T', now: { kind: 'tool', tool: name, label: '' } }), 1);
-    const want = what === 'OSC' ? tk.slice(0, 9) + tk.slice(9) : tk;
-    eq(textOf(ex, 'now'), cutText(want, 40), what + ': the helper card names the tool as sent, control codes out');
+    const want = what === 'bidi' ? tk.slice(0, 9) + '\u27e6U+202E\u27e7' + tk.slice(9) : tk;
+    eq(textOf(ex, 'now'), cutText(want, 40), what + ': the helper card names the tool as sent, escape sequences out, a direction override shown as its mark (spec 120 FR-441)');
   }
   eq(textOf(C.view(helper({ task: 'T', now: { kind: 'tool', tool: 'grep', label: '' } }), 1), 'now'), 'grep', 'a plain name stays');
   eq(textOf(card({ toolName: undefined }).view(helper({ task: 'T', now: { kind: 'tool', tool: 'grep', label: '' } }), 1), 'now'), 'tool', 'no tool-name function: tool');

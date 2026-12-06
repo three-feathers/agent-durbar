@@ -446,7 +446,7 @@ const taskOf=a=>{const v=a.parent?null:VISITS.at(a.id),D=window.DurbarPlaces;if(
    Markdown it still does (mdplain.js): `deskText` undoes Markdown escapes (a network path keeps its lead, spec 012 FR-513), `plainExcerpt` also makes it plain
    (Markdown marks and `_` out, a code block as the word "code") and cuts it to n characters (no n: not cut); '' for no text. */
 const MDP=window.DurbarMdPlain||{shown:t=>String(t==null?'':t),excerpt:t=>String(t==null?'':t),plainMarks:t=>String(t==null?'':t),markHidden:t=>String(t==null?'':t)};
-/* FR-441 (review of #2351, Ruben's side F1): every invisible, control or direction character is shown as a visible mark (⟦U+202E⟧), in the text, tooltips and
+/* FR-441 (review of PR 2351, Ruben's side F1): every invisible, control or direction character is shown as a visible mark (⟦U+202E⟧), in the text, tooltips and
    accessible names alike (mdplain.js markHidden, the shared HIDDEN_CHARS) */
 const deskText=t=>MDP.shown(t);
 const shownPath=p=>MDP.markHidden(showPath(p)); /* a folder path as written, hidden characters marked */
@@ -7284,7 +7284,7 @@ const taskMask=t=>{
 /* a working or error intent: plain (a permission line is left to taskMask, which keeps its command's own characters) */
 const intentText=t=>typeof t!=='string'||!t||PERM_LINE.test(t)?t:plainExcerpt(t);
 const toolArg=args=>!args||typeof args!=='object'?'':String(args.path||args.pattern||args.command||args.url||args.query||args.file_path||Object.values(args).find(x=>typeof x==='string')||'');
-function toolLabel(args){return MDP.markHidden(toolArg(args)).replace(/\s+/g,' ').slice(0,400);} /* hidden characters marked before the blanks collapse (U+2028 and U+FEFF are blanks to \s; FR-441) */
+function toolLabel(args){return toolArg(args).replace(/[^\S\u2028\u2029\ufeff]+/g,' ').slice(0,400);} /* blanks collapse, but not the hidden ones (U+2028, U+2029, U+FEFF are blanks to \s): the readers mark them, after any escape sequence is out (FR-441, spec 097 FR-031) */
 /* spec 005 FR-342 (issue 1974): what a tool chip shows of a call's argument (its line, its title, the open chip's command and what Copy copies): spec 120
    stage 2, the argument as sent: the line is its one-line form cut at 400, the open chip's command the text with its line breaks cut at OUT_SHOWN.
    Spec 005 FR-438: more = the one-line text past the line's 400 that the open box shows; cut = what OUT_SHOWN leaves out: counted, never dropped without a word */

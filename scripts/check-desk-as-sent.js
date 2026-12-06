@@ -63,9 +63,8 @@ module.exports = async (ctx) => {
     {
       const HIDE = 'Fix ' + 'report\u202etxt.exe' + ' a\u200db\u2060c\x07d';
       await emit({ type: 'status', sessionId: m3, timestamp: Date.now(), status: 'working', intent: HIDE });
-      const sel = jsLiteral('#stage .desk[data-id="' + m3 + '"]');
-      const seenMarks = await until(`(()=>{const d=document.querySelector(${sel});return !!d&&(d.title+' '+(d.getAttribute('aria-label')||'')).includes('\u27e6U+202E\u27e7')})()`, 8000);
-      const dm = await js(`(()=>{const d=document.querySelector(${sel});return {t:d.title,a:d.getAttribute('aria-label')||'',x:d.innerText}})()`);
+      const seenMarks = await until(`(()=>{const d=document.querySelector(${jsLiteral('#stage .desk[data-id="' + m3 + '"]')});return !!d&&(d.title+' '+(d.getAttribute('aria-label')||'')).includes('\u27e6U+202E\u27e7')})()`, 8000);
+      const dm = await js(`(()=>{const d=document.querySelector(${jsLiteral('#stage .desk[data-id="' + m3 + '"]')});return {t:d.title,a:d.getAttribute('aria-label')||'',x:d.innerText}})()`);
       const rawIn = (t) => /[\u202e\u200d\u2060\x07]/.test(t);
       assert.ok(seenMarks && ['\u27e6U+202E\u27e7', '\u27e6U+200D\u27e7', '\u27e6U+2060\u27e7', '\u27e6U+0007\u27e7'].every((m) => dm.t.includes(m) && dm.a.includes(m)), `${tag}: MARKS the desk's title and accessible name show each hidden character as its mark: ${JSON.stringify(dm).slice(0, 300)}`);
       assert.ok(!rawIn(dm.t) && !rawIn(dm.a) && !rawIn(dm.x), `${tag}: MARKS no raw hidden character in the desk's title, accessible name or text`);

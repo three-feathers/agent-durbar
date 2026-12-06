@@ -73,6 +73,10 @@ const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string; p
   marksOk((MP as unknown as { shown(t: string): string }).shown(CC), 'mdplain shown');
   marksOk(MP.excerpt('**x** ' + CC), 'mdplain excerpt');
   eq((MP as unknown as { shown(t: string): string }).shown('a\tb\nc'), 'a\tb\nc', 'mdplain shown: tab and line ends stay');
+  { const sh = (t: string): string => (MP as unknown as { shown(t: string): string }).shown(t);
+    for (const [what, t] of [['a Persian word with its non-joiner', 'می\u200cخواهم'], ['a Devanagari conjunct with its joiner', 'क\u094d\u200dष'], ['an emoji family', '\u{1F468}\u200d\u{1F469}\u200d\u{1F467}'], ['an emoji with its variation selector', '\u26a0\ufe0f ok'], ['a keycap', '1\ufe0f\u20e3']] as Array<[string, string]>)
+      eq(sh(t), t, 'JOINERS mdplain shown keeps the joiners ' + what + ' needs');
+    eq(sh('pay\u200dpal'), 'pay\u27e6U+200D\u27e7pal', 'JOINERS a joiner inside a Latin word is marked (it only hides something there)'); }
   // spec 012 FR-513 (issue #2113): the cases of PR #2141, on the display reading
   for (const [what, t] of [['at the start', UNC2113 + ' is open'], ['after a blank', 'open ' + UNC2113 + ' now'], ['in quotes', 'open "' + UNC2113 + '"'], ['in brackets', 'open (' + UNC2113 + ')'], ['after a colon', 'path:' + UNC2113]] as Array<[string, string]>) {
     eq(MP.unesc(t), t, '#2113 unesc keeps the lead of a network path ' + what);

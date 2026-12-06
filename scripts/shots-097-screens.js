@@ -150,11 +150,12 @@ module.exports = async (ctx) => {
     await emit({ type: 'toolCall', sessionId: victim, callId: 'drv-h', tool: 'bash', phase: 'start', args: { command: 'curl -H "Authorization: Bearer ' + TOKEN + '" /home/alice/x' } });
     await must(`window.__scr(${jsLiteral(victim)}).textContent.includes('curl')`, 'the hostile command on the screen', 10000);
     /* FR-317 (issue #1284): a token-shaped TOOL NAME (an MCP server chooses it), plain and split by an escape and U+202E; spec 120 stage 2 slice 2a-1: shown as sent
-       on the screen, the escape and the direction control stripped (spec 097 FR-031) */
+       on the screen, the escape sequence stripped (spec 097 FR-031) and the direction control shown as its mark ⟦U+202E⟧ (spec 120 FR-441) */
     const NAME = 'ghp_' + 'Zq9Xw8Vu7Ts6Rp5On4Ml3Kj2Ih1G';
-    for (const [n, tn] of [['plain', NAME], ['split', NAME.slice(0, 9) + '\u001b[0m' + NAME.slice(9, 15) + '\u202e' + NAME.slice(15)]]) {
+    const MARK = '\u27e6U+202E\u27e7';
+    for (const [n, tn, want] of [['plain', NAME, NAME], ['split', NAME.slice(0, 9) + '\u001b[0m' + NAME.slice(9, 15) + '\u202e' + NAME.slice(15), NAME.slice(0, 15) + MARK + NAME.slice(15)]]) {
       await emit({ type: 'toolCall', sessionId: victim, callId: 'drv-n-' + n, tool: tn, phase: 'start', args: {} });
-      await must(`window.__scr(${jsLiteral(victim)}).textContent.includes(${jsLiteral('Using ' + NAME)})`, 'AS-SENT the tool name (' + n + ') as sent on the screen, controls stripped', 10000);
+      await must(`window.__scr(${jsLiteral(victim)}).textContent.includes(${jsLiteral('Using ' + want)})`, 'AS-SENT the tool name (' + n + ') as sent on the screen, controls stripped', 10000);
     }
     /* review of PR 1272, FR-314: a token split by an escape and by U+202E, in a tool label, must be masked on the screen, in the zoom and on the flat desk alike (the tool fact is
        built from the cleared input); markup in it stays text; then the agent thinks, so the zoom names it "Last tool" */
@@ -162,7 +163,8 @@ module.exports = async (ctx) => {
     await must(`window.__scr(${jsLiteral(victim)}).textContent.includes('/tmp/')`, 'the split-token tool line on the screen', 10000);
     const evil = await js(`(()=>{const e=window.__scr(${jsLiteral(victim)});return {text:e.textContent,tags:e.querySelectorAll('a,img,script').length,pwned:!!window.__pwned};})()`);
     for (const bad of BAD) assert.ok(!evil.text.includes(bad), `the screen shows "${bad}": ${evil.text.slice(0, 200)}`);
-    assert.ok(evil.text.includes('/tmp/' + TOKEN), `AS-SENT the split token is shown whole on the screen, controls stripped: ${evil.text.slice(0, 200)}`);
+    const TOK_SHOWN = TOKEN.slice(0, 20) + '\u27e6U+202E\u27e7' + TOKEN.slice(20);
+    assert.ok(evil.text.includes('/tmp/' + TOK_SHOWN), `AS-SENT the split token is shown on the screen, the escape sequence stripped, the direction control as its mark: ${evil.text.slice(0, 200)}`);
     await emit({ type: 'thinking', sessionId: victim, reasoningId: 'drv-r', delta: 'Checking the result. Then the next step. ' });
     assert.strictEqual(evil.tags, 0, 'no element from the text');
     assert.ok(!evil.pwned, 'nothing ran');
@@ -214,7 +216,7 @@ module.exports = async (ctx) => {
       if (i === victim) {
         const lt = z.facts.find((f) => /^Last tool /.test(f));
         assert.ok(lt, 'the thinking victim names its Last tool: ' + JSON.stringify(z.facts));
-        assert.ok(lt.startsWith('Last tool Reading /tmp/' + TOKEN + ' '), 'AS-SENT the split token is shown in the zoom as on the screen: ' + lt);
+        assert.ok(lt.startsWith('Last tool Reading /tmp/' + TOKEN.slice(0, 20) + '\u27e6U+202E\u27e7' + TOKEN.slice(20) + ' '), 'AS-SENT the split token is shown in the zoom as on the screen: ' + lt);
         assert.ok(lt.includes('<img src=x onerror=window.__pwned=1>') && lt.includes('/Users/alice/x'), 'markup stays text, the home folder as sent: ' + lt);
         seen.victim = true;
       }

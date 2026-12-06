@@ -20,7 +20,18 @@
   let HID=null;
   const hidden=()=>{if(HID)return HID;const m=given||shared(),h=m&&m.HIDDEN_CHARS;HID=h instanceof RegExp?new RegExp(h.source,'gu'):/[^\S\t\n\r ]|[\p{C}]/gu;return HID;};
   /* the text with each hidden character as its visible mark; tab, line ends and ordinary spaces stay */
-  const markHidden=t=>String(t==null?'':t).replace(hidden(),c=>c==='\t'||c==='\n'||c==='\r'||c===' '?c:mark(c));
+  /* the joiners a script or an emoji needs stay as they are (they are part of how the text is written, not hidden text; spec 120 review of PR 2351):
+     U+200C and U+200D between two letters of a script that writes with them (not Latin, Greek or Cyrillic, where a joiner inside a word only hides
+     something), U+200D between two emoji (a family, a profession), and a variation selector (U+FE0E, U+FE0F) right after an emoji or a keycap digit */
+  const JOIN_SCRIPT=/[\p{L}\p{M}]/u, NOT_JOIN_SCRIPT=/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u, EMOJI=/\p{Extended_Pictographic}/u, KEYCAP=/[0-9#*]/;
+  const before=(s,i)=>{const c=s.codePointAt(i-1);if(c>=0xdc00&&c<=0xdfff&&i>1)return String.fromCodePoint(s.codePointAt(i-2));return i>0?s[i-1]:'';};
+  const after=(s,i,n)=>i+n<s.length?String.fromCodePoint(s.codePointAt(i+n)):'';
+  const needed=(c,i,s)=>{const b=before(s,i),a=after(s,i,c.length);
+    if((c==='\u200c'||c==='\u200d')&&JOIN_SCRIPT.test(b)&&JOIN_SCRIPT.test(a)&&!NOT_JOIN_SCRIPT.test(b)&&!NOT_JOIN_SCRIPT.test(a))return true;
+    if(c==='\u200d'&&(EMOJI.test(b)||/[\u{fe0f}\u{1f3fb}-\u{1f3ff}]/u.test(b))&&EMOJI.test(a))return true;
+    if((c==='\ufe0f'||c==='\ufe0e')&&(EMOJI.test(b)||KEYCAP.test(b)))return true;
+    return false;};
+  const markHidden=t=>String(t==null?'':t).replace(hidden(),(c,i,s)=>c==='\t'||c==='\n'||c==='\r'||c===' '||needed(c,i,s)?c:mark(c));
   /* Markdown escapes undone (`release\_notes` reads `release_notes`). Spec 012 FR-513 (issue #2113, from PR #2141): `\\` is an escape too, but a doubled
      backslash that starts a word (at the start or after a blank, a quote, a bracket, `=`, `:`, `,`, `;`, `|` or `>`) and has a letter, a digit, `.`, `?` or a
      non-ASCII character after it (so no third backslash, no `$`, `_` or `*`) is the lead of a Windows network path and stays doubled: `\\srv\share` is not `\srv\share` */

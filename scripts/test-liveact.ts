@@ -303,12 +303,12 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   f.onEvent('s', ev({ type: 'toolCall', phase: 'start', tool: 'bash', callId: 'c', args: {} }), { kind: 'run', label: 'curl -H "x: gh\x1b[0mp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4" /home/alice/y' });
   eq(all(f.screen('s')), 'Running curl -H "x: ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4" /home/alice/y', 'a tool label too, as sent, the escape stripped');
   // spec 097 FR-314 (review of PR 1272): the desk readout, the grown desk's last tool (`of().tool`, the zoom's fact) and the monitor line are ONE phrase:
-  // control codes cleared before the cut (spec 120 stage 2: no mask)
+  // escape sequences cleared and hidden characters marked before the cut (spec 120 stage 2: no mask; FR-441's marks)
   for (const [what, label] of [['ANSI', '/tmp/ghp_A1b2C3d4E5\x1b[0mf6G7h8I9j0K1l2M3n4 end'], ['bidi override', '/tmp/ghp_A1b2C3d4E5\u202ef6G7h8I9j0K1l2M3n4 end']]) {
     f = F();
     f.onEvent('s', ev({ type: 'toolCall', phase: 'start', tool: 'read', callId: 'c', args: {} }), { kind: 'read', label });
     const r = f.of('s') as NonNullable<Readout>, line = all(f.screen('s'));
-    eq(r.tool, 'Reading /tmp/ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4 end', what + ': the readout tool is the monitor line, cleared');
+    eq(r.tool, what === 'bidi override' ? 'Reading /tmp/ghp_A1b2C3d4E5\u27e6U+202E\u27e7f6G7h8I9j0K1l2M3n4 end' : 'Reading /tmp/ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4 end', what + ': the readout tool is the monitor line, the escape stripped, a direction override shown as its mark (spec 120 FR-441)');
     eq(r.text, r.tool, what + ': the desk line reads the same phrase');
     eq(line, r.tool, what + ': the monitor line is that phrase');
     ok(!/[\x00-\x1f\u202a-\u202e]/.test(r.tool), what + ': no control code in the tool fact');
@@ -385,7 +385,7 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   ok(u1.includes('code=zzz999'), 'a URL as sent: ' + u1);
   f = F();
   f.onEvent('s', ev({ type: 'output', delta: 'plain\u200b wo\u00adrd\u061c here. ' }));
-  eq(all(f.screen('s')), 'plain word here.', 'invisible characters do not reach a screen');
+  eq(all(f.screen('s')), 'plain\u27e6U+200B\u27e7 wo\u27e6U+00AD\u27e7rd\u27e6U+061C\u27e7 here.', 'invisible characters reach a screen only as visible marks (spec 120 FR-441)');
   eq((L.create() as unknown as { strict(r: string): unknown[] }).strict('words'), [{ k: 'plain', t: 'words' }], 'no mask: the line as sent');
   // helpers' events never reach their parent's screen; a dropped agent keeps nothing
   f = F();
@@ -416,7 +416,7 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   const hm = { ...mask, home: (s: string) => maskHomePaths(s, []) };
   for (const [what, name] of Object.entries(names)) {
     eq(L.toolName(name, hm), 'tool', what + ': toolName gives the generic word');
-    const clean = (L as unknown as { stripAnsi(t: string): string }).stripAnsi(name).trim();
+    const clean = what === 'bidi' ? name.replace('\u202e', '\u27e6U+202E\u27e7') : (L as unknown as { stripAnsi(t: string): string }).stripAnsi(name).trim(); /* spec 120 FR-441: a direction override is shown as its mark */
     for (const kind of ['tool', 'read', 'run']) {
       const p = L.phrase({ kind, tool: name, label: '' });
       ok(!/[\x00-\x1f\u202a-\u202e]/.test(p) && (kind !== 'tool' || p.includes(clean)), what + '/' + kind + ': phrase shows the name as sent, control codes out: ' + p);
