@@ -8,8 +8,8 @@ Measure first (`npm run ci:stats`), then cut the one big cost: the UI shards are
 
 ## Technical context
 
-- Workflows: `.github/workflows/ci.yml` (Build and test ×3, Office layout), `ui-platforms.yml` (UI shards: Linux 4, Windows 4 on PR and push; macOS 3 nightly), `macos-pr.yml` (path-filtered real macOS), `spec-kit.yml`, `pages.yml`, `world-matrix.yml`.
-- The one decider: `.github/scripts/ci-changes.js` (run as the base branch's copy, fail open toward running; outputs `code`, `ui`, `themes`, `macos`). New outputs go here: `drivers`, `os_sensitive`, `profile`.
+- Workflows: `.github/workflows/ci.yml` (Build and test ×3, Office layout), `ui-platforms.yml` (UI shards: Linux 4, Windows 4 on PR and push; macOS 3 nightly), `macos-pr.yml` (real macOS, by hand only since the 2026-11-23 delta), `spec-kit.yml`, `pages.yml`, `world-matrix.yml`.
+- The one decider: `.github/scripts/ci-changes.js` (run as the base branch's copy, fail open toward running; outputs `code`, `ui`, `themes`; its `macos` output was removed by the 2026-11-23 delta). New outputs go here: `drivers`, `os_sensitive`, `profile`.
 - UI suite: `scripts/ui-suite.js` (`DRIVERS`, 256 entries, 22 world-parameterised: 21 `retro`, 1 `cave`; `--shard i/n` time-balanced, FR-183).
 - Unit tests: `scripts/run-tests.js` (compiles once, runs suites in parallel), `scripts/test-suites.txt` (280 lines).
 - Packs: `src/shared/worldpack.ts` (manifest, caps), `worldmoments.ts`, `scripts/test-world-packs.ts`, `scripts/fixtures/worlds/`; `checkSet` is 102 T100 (not built, issue #1877).

@@ -201,7 +201,7 @@ jobs:
           esac
           if [ "$OS" = macos-latest ] && { [ "$EVENT_NAME" = pull_request ] || [ "$EVENT_NAME" = merge_group ]; }; then
             echo "macOS build and test does not run on pull requests or merge queue entries (spec 008 FR-106, owner decision 2026-10-22)." | tee -a "$GITHUB_STEP_SUMMARY"
-            echo "It runs on every push to main, nightly (a failure opens or updates an issue) and by hand: gh workflow run ci.yml --ref <branch>" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "It runs on every push to main, nightly (a failed nightly opens or updates an issue; a red main push does not) and by hand: gh workflow run ci.yml --ref <branch> (as on main: all three OSes), or gh workflow run macos-pr.yml --ref <branch> (the macOS build and test alone). Merge main into the branch first." | tee -a "$GITHUB_STEP_SUMMARY"
             if [ "$result" = skipped ]; then exit 0; fi
             echo "FAILED: the macOS parts should be skipped here, but their result is: $result" | tee -a "$GITHUB_STEP_SUMMARY"
             exit 1

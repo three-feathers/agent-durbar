@@ -147,6 +147,7 @@ test:rulesipc
 test:rules-ui
 test:rules-words
 test:workflowconcurrency
+test:ci-macos-off-prs
 test:fastlane
 test:pathdirs
 test:officialinstall
