@@ -94,6 +94,8 @@ export interface FirstSentLookup {
    */
   /** this session sent a part of this kind whose masked text has this digest */
   has(agentId: string, kind: Exclude<FrameKind, 'memory'>, digest: string): boolean;
+  /** this session was sent the memory note for this folder (`NoteSentStore.has(fingerprint(app, resumeId, folder))`, FR-051); absent means no record */
+  note?(agentId: string, folder: string): boolean;
 }
 /** No record: nothing was sent by Durbar as far as main knows. The default until T014 wires the store. */
 export const noFirstSent: FirstSentLookup = { has: () => false };
@@ -106,8 +108,8 @@ interface GateItem { type: string; text?: string; note?: true; first?: FirstRemo
  * Spec 114 T010 (FR-051, decided 2026-12-01 round 3): the history readers only MARK candidate parts at the start of a user item (`first.marks`); this is the
  * check, run by main's `maskHistory`. A rules part (general, floor, updated) is taken off, and labelled as the person's rules, only when this session's
  * `firstSent` has a part of the same kind and the same digest; the first part that does not match, and every part after it, stays in the text as written (a
- * schedule prompt or a remote send can carry a fake frame). The memory note part is not checked here: the strip of it is today's (the first user item only);
- * its `NoteSentStore.has` check is T014's. The marks never leave main.
+ * schedule prompt or a remote send can carry a fake frame). A memory note part is taken off only when `look.note` says the session was sent the note for the folder the note names
+ * (`noteFolderOf`); no `note`, a throw or no folder line is no record. The marks never leave main.
  */
 export function gateFirstParts<H extends { items: readonly { type: string }[] }>(agentId: string, h: H, look: FirstSentLookup = noFirstSent, maxText: number = MAX_VISIBLE_TEXT): H {
   const items = (h.items as readonly GateItem[]).map((it): GateItem => {
@@ -127,9 +129,17 @@ export function gateFirstParts<H extends { items: readonly { type: string }[] }>
   });
   return { ...h, items } as H;
 }
+/** The folder a memory note names: the first `Memory folder: <path>` line after the opening line (`noteBody`, `src/shared/memorynote.ts`). */
+export function noteFolderOf(part: string): string | undefined {
+  const m = /^\[[^\n]*\]\nMemory folder: ([^\n]+)\n/.exec(part);
+  return m ? m[1] : undefined;
+}
 function partMatches(agentId: string, removed: string, m: FirstMark, look: FirstSentLookup): boolean {
-  if (m.kind === 'memory') return true;
   try {
+    if (m.kind === 'memory') {
+      const folder = noteFolderOf(removed.slice(m.start, m.end));
+      return folder !== undefined && look.note?.(agentId, folder) === true;
+    }
     return look.has(agentId, m.kind, partDigest(removed.slice(m.start, m.end), m.nonce)) === true;
   } catch {
     return false; // a lookup that fails is no record: the text stays visible

@@ -227,7 +227,7 @@
   }
   /* spec 114 T017 (FR-050): ONE label above the person's first bubble for the whole chain: "Sent first: rules, memory note" (the parts sent, in PART_ORDER; "memory note" alone and "role brief" too).
      The words "Memory note sent" (spec 116) are gone: the note is one part of this line. No known part: "Sent first". */
-  function sentLabel(parts){const l=partsLine(parts);return l===''?'Sent first':'Sent first: '+l;}
+  function sentLabel(parts){const l=partsLine(parts);if(Array.isArray(parts)&&parts.includes('updated'))return 'Updated rules sent'; /* FR-050, R5: the Updated rules frame (FR-026, T018) keeps its own words */return l===''?'Sent first':'Sent first: '+l;}
   /* what the dialog says it holds; the floor is not named here: the chat's floor can differ from the floor at send time, and the sent text itself names it (`floorOpen`, src/shared/rulesframe.ts) */
   const BODY_WORD={general:'the general rules',memory:'the memory note',role:'the role brief',updated:'the updated rules'};
   function sentBody(parts){
@@ -248,14 +248,15 @@
       if(!X||typeof X.askDialog!=='function')return;
       const pre=doc.createElement('pre');pre.className='mem-note-text';pre.textContent=t;pre.tabIndex=0;
       /* one Close button: Esc, a click outside and Close all dismiss it, and the focus goes back to this button (DurbarDialog's contract) */
-      X.askDialog({title:sentLabel(parts),body:sentBody(parts),custom:{node:pre,value:()=>null,valid:()=>true},size:'l',buttons:[{label:'Close',value:null,cls:'primary'}],returnFocus:btn});
+      pre.setAttribute('aria-label','Exact text sent'); /* the scrollable text is focusable: it needs a name */
+      X.askDialog({title:sentLabel(parts),body:sentBody(parts),role:'dialog',describe:true /* read-only: not an alert, and its body line stays its description */,custom:{node:pre,value:()=>null,valid:()=>true},size:'l',buttons:[{label:'Close',value:null,cls:'primary'}],returnFocus:btn});
     });
     box.appendChild(btn);return box;
   }
-  /* T009 / T017: a reloaded chat whose item has a memory note but no usable `first` (an older chat, or a text that fails safeText): the plain line, no button */
-  function sentLineBare(doc){
+  /* T009 / T017: the plain line with nothing to open: a note item with no `first`, or a `first` whose text fails safeText (R3: labelled from its kinds) */
+  function sentLineBare(doc,kinds){
     if(!shown())return null;
-    const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=sentLabel(['memory']);return d;
+    const d=doc.createElement('div');d.className='note mem-note-sent bare';d.textContent=sentLabel(Array.isArray(kinds)?kinds:['memory']);return d;
   }
   /* T017 (FR-051): the line of a replayed history item: `first` is {kinds: string[], text: string} (from main, but treated as untrusted shape: never throws); a well-formed one that
      passes safeText gets the same line as live; otherwise a memory note alone gets the bare line, and anything else gets none. */
@@ -264,6 +265,7 @@
     const f=it.first;
     if(f&&typeof f==='object'&&Array.isArray(f.kinds)&&f.kinds.every(k=>typeof k==='string')&&typeof f.text==='string'){
       const ln=sentLine(doc,f.text,f.kinds);if(ln)return ln;
+      if(partsLine(f.kinds)!=='')return sentLineBare(doc,f.kinds); /* R3: the parts came off the bubble, so the line stays even when the text cannot be opened */
     }
     return it.note?sentLineBare(doc):null;
   }
