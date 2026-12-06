@@ -8,7 +8,8 @@
  *
  * Without `--spend` nothing is sent (the run stops before it contacts the app); with `CI` set it refuses. It prints the expected cost first. The 3-prompt budget
  * is the owner's: the run also refuses when 3 markers (`sent-*`, any app) already exist in `out/116-real/`. It keeps the markers and never removes the
- * `memory-<app>` and `work-<app>` folders (delete them by hand; never the markers).
+ * `memory-<app>` and `work-<app>` folders (delete them by hand; never the markers). Known limit: the Copilot "version" line prints empty (`detectCopilot`
+ * has no version; the Copilot version comes from the SDK and is recorded in the spec, not by this driver).
  *
  * The session goes through the real adapter with `startOptionsOf(..., readOnlyFolders = [real path of the memory folder])`, Read-only, in a temp working folder
  * (both under `out/116-real/`, not `/tmp`: the memory feature refuses system folders). The memory note (FR-022, fixed words, `src/shared/memorynote.ts`) goes
@@ -43,6 +44,12 @@ async function main(): Promise<void> {
   }
   const base = path.resolve(process.cwd(), 'out', '116-real');
   fs.mkdirSync(base, { recursive: true });
+  const sentTotal = fs.readdirSync(base).filter((f) => f.startsWith('sent-')).length;
+  if (!process.argv.includes('--list')) {
+    // every refusal comes before anything touches an app (detect, model list, start)
+    if (sentTotal >= PROMPT_CAP) throw new Error(`refused: ${sentTotal} prompts already sent (the owner's budget is ${PROMPT_CAP} over all apps)`);
+    if (fs.existsSync(path.join(base, `sent-${app}`))) throw new Error(`a prompt was already sent for ${app} (marker exists): never retried`);
+  }
   const memory = path.join(base, `memory-${app}`);
   const work = path.join(base, `work-${app}`);
   fs.mkdirSync(path.join(memory, 'notes'), { recursive: true });
@@ -73,8 +80,6 @@ async function main(): Promise<void> {
 
     const marker = path.join(base, `sent-${app}`);
     if (fs.existsSync(marker)) throw new Error(`a prompt was already sent for ${app} (marker exists): never retried`);
-    const sentTotal = fs.readdirSync(base).filter((f) => f.startsWith('sent-')).length;
-    if (sentTotal >= PROMPT_CAP) throw new Error(`refused: ${sentTotal} prompts already sent (the owner's budget is ${PROMPT_CAP} over all apps)`);
     console.log(`this sends ONE real prompt: ${COST_NOTE[app]} (measured on 2026-12-05); ${sentTotal} of ${PROMPT_CAP} prompts used so far`);
     const opts = startOptionsOf({ permMode: 'read-only', model: pick.model }, realWork, pick.model ?? 'default', pick.effort as never, [realMemory]);
     const sid = await ad.start({ ...opts, quiet: true });
