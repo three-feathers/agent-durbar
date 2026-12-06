@@ -74,7 +74,7 @@ Each check uses a temp memory folder holding one file, `notes/hello.md`, with on
 - [x] T032 `real:` (needs T006 and T009 built) Codex: 1 prompt, a few thousand tokens.
   - `real:` 2026-12-05, Vikram's Mac (macOS 26, Apple M4), Codex 0.164.0, model `gpt-6.1-terra`, effort low: a `shell` call ran and the reply had the file's first line. No cost figure reported.
 
-- [ ] T620 `read:` Copilot memory read blocked by its own sandbox on macOS, and the cost estimate (finding from the T030 real run, 2026-12-05). Look at: does `additionalDirectories` reach Copilot's sandbox on macOS; if not, name the gap for Copilot in `docs/limits.md`. Owner question: T030's estimate of about 1 premium request was 9.096 AIU in fact; should the estimate in this plan change, and is a rerun worth that cost? Needs the owner's decision before any new real prompt. [senior]
+- [ ] T620 `read:` Copilot memory read blocked by its own sandbox on macOS, and the cost estimate (finding from the T030 real run, 2026-12-05). Look at: does `additionalDirectories` reach Copilot's sandbox on macOS; if not, name the gap for Copilot in `docs/limits.md`. Owner question: T030's estimate of about 1 premium request was 9.096 AIU in fact; should the estimate in this plan change, and is a rerun worth that cost? **Estimate decided (Vikram, 2026-12-06, relayed by his agent in the team chat)**: the plan's Copilot estimate is now "about 9 AIU for one tiny prompt (68k input tokens, mostly from cache)", and any rerun is budgeted on that (plan.md, *Real checks*). **Rerun still open** with Vikram (1: a free look first; 2: one more prompt; 3: never); no new real prompt until he answers. [senior]
 
 ## Converge
 

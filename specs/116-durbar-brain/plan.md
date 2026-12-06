@@ -189,7 +189,7 @@ Fixed names only, so no alternate data stream (`name:stream`) or reserved device
 
 ## Real checks (separate; owner's OK; spend credits)
 
-T030 (Copilot), T031 (Claude Code), T032 (Codex): one tiny Read-only prompt each, "Read <memory>/notes/hello.md and reply with its first line" (a temp folder holding one line, no real data). Each records the version, the result and the reported usage in the spec. Cost: about 1 premium request on Copilot (times the model's multiplier), and a few thousand input tokens each on Claude Code and Codex (cents in USD). The memory note adds about 100 input tokens. Until done, FR-023 is `[KNOWN GAP]` per app.
+T030 (Copilot), T031 (Claude Code), T032 (Codex): one tiny Read-only prompt each, "Read <memory>/notes/hello.md and reply with its first line" (a temp folder holding one line, no real data). Each records the version, the result and the reported usage in the spec. Cost: about 9 AIU on Copilot for one tiny prompt (68k input tokens, mostly from cache; measured in T030, 2026-12-05; the earlier "about 1 premium request" was replaced by the owner's decision of 2026-12-06), and any rerun is budgeted on that; and a few thousand input tokens each on Claude Code and Codex (cents in USD). The memory note adds about 100 input tokens. Until done, FR-023 is `[KNOWN GAP]` per app.
 
 ## Complexity tracking
 
