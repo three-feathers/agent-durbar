@@ -68,6 +68,8 @@ export function callArgs(src: string, open: number, end: number): string[] {
   for (let i = open + 1; i < end; i++) {
     const c = src[i];
     if (quote) { if (c === '\\') i++; else if (c === quote) quote = ''; continue; }
+    if (c === '\\') { i++; continue; }
+    if (c === '/' && src[i + 1] !== '/' && src[i + 1] !== '*') { const r = regexEnd(src, i); if (r > 0) { i = r; continue; } } // a regex literal, as callEnd reads it
     if (c === "'" || c === '"' || c === '`') quote = c;
     else if (c === '(' || c === '[' || c === '{') depth++;
     else if (c === ')' || c === ']' || c === '}') depth--;
