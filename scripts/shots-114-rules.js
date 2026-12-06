@@ -54,7 +54,7 @@ module.exports = async (ctx) => {
       assert.ok(heads.indexOf('General rules') >= 0 && heads.indexOf('General rules') === heads.indexOf('Floors') - 1, `${tag}: General rules sits just above Floors: ${JSON.stringify(heads)}`);
       assert.ok(await js(`[...document.querySelectorAll('#scrNav a,#scrNav button')].some(x=>x.textContent==='General rules')`), `${tag}: the Settings list names General rules`);
       const box = await txt('#rulesBox');
-      for (const s of ['instructions to the agent, not permissions', 'first typed message', 'Answer in short plain sentences.', 'Edit…', 'Preview what an agent gets']) assert.ok(box.includes(s), `${tag}: the section says "${s}"`);
+      for (const s of ['instructions to the agent, not permissions', 'first typed message', 'instruction files', 'not a guarantee', 'Answer in short plain sentences.', 'Edit…', 'Preview what an agent gets']) assert.ok(box.includes(s), `${tag}: the section says "${s}"`);
       assert.ok(!/folder rules/i.test(box), `${tag}: never "folder rules"`);
       assert.ok(/of 4,000 characters, 2 of 80 lines/.test(await txt('#rlCountView')), `${tag}: the count is in words: ${await txt('#rlCountView')}`);
       assert.strictEqual(await js(`getComputedStyle(document.getElementById('rlView')).whiteSpace`), 'pre-wrap', `${tag}: the text is shown as text`);

@@ -132,7 +132,7 @@ Ana exports her setup (spec 109). The file holds her general and floor rules, ma
 #### D. Every agent app the same way
 
 - **FR-030** **Neutral path only**: the chain is message text given to `AgentAdapter.send` (`src/adapters/types.ts:699`) like the person's own text; no adapter change, no vendor type or event name outside `src/adapters`, no per-app system prompt option, no instruction file written into a folder (`AGENTS.md`, `CLAUDE.md`, `.github/copilot-instructions.md` stay the person's own). A test checks the rules modules import nothing from `src/adapters` (constitution II). `[IMPLEMENTED]` (T010: the rules modules import nothing from `src/adapters`) `test:firstchain` `[KNOWN GAP]` the send path is T013.
-- **FR-031** **The folder's own instruction files** are loaded by each app as today (spec 061); rules do not replace, read or merge them. When they disagree, the model decides. `[KNOWN GAP]`, said in the Settings note's *More*.
+- **FR-031** **The folder's own instruction files** are loaded by each app as today (spec 061); rules do not replace, read or merge them. When they disagree, the model decides. `[KNOWN GAP]`, said in the Settings note's *More* (`WORDS.more`, `src/renderer/rules.js`; test: `scripts/test-rules-words.ts`, sim: `scripts/shots-114-rules.js`; T016).
 
 #### E. Safety
 
@@ -160,13 +160,13 @@ Ana exports her setup (spec 109). The file holds her general and floor rules, ma
 #### I. Honest limits
 
 - **FR-080** `[KNOWN GAP]` `real:` that a framed rules chain steers a real agent in Copilot, Claude Code and Codex is not verified; one tiny read-only prompt per app (three in total) after the owner's OK, recorded here with the usage each app reports.
-- **FR-081** `[KNOWN GAP]` Cost: the chain adds input tokens to one message per session (two 4,000-character texts are about 2,000 tokens), which costs money where the app bills tokens (Claude Code, Codex); on Copilot it adds no request (as 111 Q1).
+- **FR-081** `[KNOWN GAP]` Cost: the chain adds input tokens to one message per session (two 4,000-character texts are about 2,000 tokens), which costs money where the app bills tokens (Claude Code, Codex); on Copilot it adds no request (as 111 Q1). Written in `docs/features.md` and `docs/limits.md` (T016); the cost on a real run is `real:` in T015's evidence.
 - **FR-082** `[KNOWN GAP]` Masking catches known token shapes only; host names, client names and paths written in rules are sent and exported as written; the editor's note says so. Fixtures use only `example.invalid` and fictional names ("Client A").
 - **FR-083** `[KNOWN GAP]` Rules are not enforcement: a model may ignore them, and a long session may drift from them; Durbar does not resend on its own.
 
 #### J. Other specs this one touches (each gets a dated pointer in its own *Changes*, in the build PR)
 
-- **FR-090** Spec 033 (FR-004's confirmation sentence; FR-015 stays true because rules live in their own file), spec 109 (FR-060, FR-061, the not-exported list of FR-025), spec 111 (FR-036: the chain holds rules first; the shared builder and the one *Sent first* line), spec 116 (Q10's "where spec 114 decides": Durbar's own store, FR-006), spec 112 (nothing: the new heading is found by the existing index). `[IMPLEMENTED]` in part (P1 slice B: the spec 033 pointer, `docs/features.md`, the inventory row); the other specs it names wait for P2 and P4 `read:`
+- **FR-090** Spec 033 (FR-004's confirmation sentence; FR-015 stays true because rules live in their own file), spec 109 (FR-060, FR-061, the not-exported list of FR-025), spec 111 (FR-036: the chain holds rules first; the shared builder and the one *Sent first* line), spec 116 (Q10's "where spec 114 decides": Durbar's own store, FR-006), spec 112 (nothing: the new heading is found by the existing index). `[IMPLEMENTED]` in part (P1 slice B: the spec 033 pointer, `docs/features.md`, the inventory row); the pointer deltas in specs 111 and 116 are written (T016, 2026-12-06; the code they point to is in part still plan, as each delta says); the rest wait for P2 and P4 `read:`
 
 ### Key Entities
 
@@ -208,6 +208,10 @@ Proposed by the analyst on 2026-11-20; all eight decided on 2026-11-21 (each que
 - **Q8 The line in the chat.** **Decided: (a)** by the coordinator under Ruben's delegation (2026-11-21); the owner may still change it. (a) **recommended**: one *Sent first* line for the whole chain (general, floor, memory note, role brief), opening the exact text; changes 111 FR-036's *Role brief sent* and 116 FR-022's *Memory note sent* into parts of that line; (b) one line per part.
 
 ## Changes
+
+### 2026-12-06: T016, the docs and pointers of P2 (junior; the coordinator decides)
+
+`docs/features.md`, `docs/limits.md` and `docs/safety.md` now say the token cost (FR-081), the masking coverage (FR-082), that the vendor's history holds the frame (FR-051), the residual risk (FR-031, FR-042) and `durbar-digest.key` with its three limits (T014 hand-over). The Settings note gains one line of *More* (`rlMore`): folder instruction files may disagree; rules are not a guarantee. Pointer deltas written in specs 111 and 116. No requirement changes. The *More* is a plain second line under the note, not a disclosure: the note is already short.
 
 ### 2026-11-20: first draft (analyst, for issue #1959)
 

@@ -451,3 +451,7 @@ Nine blocking findings and the minor ones were fixed before any build: hidden ch
 ### 2026-12-01: pointer from spec 114 (hidden characters; no requirement of this spec changes)
 
 Spec 114 decided (coordinator, under Ruben's delegation, review of PR #2264) that a part of the first-message chain must survive masking unchanged and always give a preview, so spec 114 refuses every `HIDDEN_CHARS` character in its rules text, with no ZWJ/ZWNJ exception (spec 114 FR-004). T013's role brief has the same conflict with FR-012's exception; when T013 adds its part to the chain, it decides there (a dated delta here) whether a brief with ZWJ/ZWNJ still gives a preview. Nothing is changed in 111 by this line.
+
+### 2026-12-06: pointer from spec 114 (T016; no requirement of this spec changes)
+
+Spec 114 owns the first message's chain. Read this spec's FR-036 and FR-040 as follows. FR-036's block becomes the `role` part of that chain (`PART_ORDER` already names it, `src/shared/rulesframe.ts:8`): `briefBlock(member)` is a part builder for that chain, and there is no second builder. FR-036's `briefSent` and FR-040's `briefSent` pointer: the per-session record is the folder entry's `firstSent` (`src/main/folders.ts:60`), as one part of it. Today the `role` part and `briefSent` are **not built** (`briefSent` is still the field at `src/main/folders.ts:75`; `briefBlock` does not exist): this is the plan, tracked in spec 114's tasks (T013 of this spec, then its move onto `firstSent`).
