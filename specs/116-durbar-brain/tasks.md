@@ -74,7 +74,23 @@ Each check uses a temp memory folder holding one file, `notes/hello.md`, with on
 - [x] T032 `real:` (needs T006 and T009 built) Codex: 1 prompt, a few thousand tokens.
   - `real:` 2026-12-05, Vikram's Mac (macOS 26, Apple M4), Codex 0.164.0, model `gpt-6.1-terra`, effort low: a `shell` call ran and the reply had the file's first line. No cost figure reported.
 
-- [ ] T620 `read:` Copilot memory read blocked by its own sandbox on macOS, and the cost estimate (finding from the T030 real run, 2026-12-05). Look at: does `additionalDirectories` reach Copilot's sandbox on macOS; if not, name the gap for Copilot in `docs/limits.md`. Owner question: T030's estimate of about 1 premium request was 9.096 AIU in fact; should the estimate in this plan change, and is a rerun worth that cost? **Estimate decided (Vikram, 2026-12-06, relayed by his agent in the team chat)**: the plan's Copilot estimate is now "about 9 AIU for one tiny prompt (68k input tokens, mostly from cache)", and any rerun is budgeted on that (plan.md, *Real checks*). **Rerun still open** with Vikram (1: a free look first; 2: one more prompt; 3: never); no new real prompt until he answers. [senior]
+- [x] T620 `read:` Copilot memory read blocked by its own sandbox on macOS, and the cost estimate (finding from the T030 real run, 2026-12-05). Look at: does `additionalDirectories` reach Copilot's sandbox on macOS; if not, name the gap for Copilot in `docs/limits.md`. Owner question: T030's estimate of about 1 premium request was 9.096 AIU in fact; should the estimate in this plan change, and is a rerun worth that cost? **Estimate decided (Vikram, 2026-12-06, relayed by his agent in the team chat)**: the plan's Copilot estimate is now "about 9 AIU for one tiny prompt (68k input tokens, mostly from cache)", and any rerun is budgeted on that (plan.md, *Real checks*). **Free look done 2026-12-06** (see spec 116 changes of that date): likely cause is the sandbox's `readonlyPaths` not listing the memory folder. **Rerun declined by Vikram (2026-12-06), then allowed later the same day** (see T621's real check). Done 2026-12-06: see the spec 116 dated entry of that day and T621. [senior]
+- [ ] T621 `build:` TASK ONLY, no code in this PR (from T620's free look, 2026-12-06): add the office memory folder (`StartOptions.readOnlyFolders`) to `userPolicy.filesystem.readonlyPaths` in `copilotSandboxConfig` (`src/adapters/copilotSandbox.ts`), read only, never `readwritePaths`, in Read-only and Ask first, on macOS and Linux. Normalise it like a root (`normalizeRoot`, `realpath`, drop a credential folder or a path with a `..`). Tests with fakes: the folder is in `readonlyPaths` and in no `readwritePaths` in both modes; a mutant that adds it to `readwritePaths` must fail the tests. Real check 2026-12-06 (macOS, a local, unmerged patch of exactly this change, one Copilot prompt, 8.951 AIU, Vikram's yes): the `view` tool read `<memory>/notes/hello.md`, the reply had its first line, and the permission line showed `allowedBy in-memory`. So the fix is confirmed on macOS; Linux is not checked. It touches sandbox permissions: needs an Opus security review. Who: senior, Ruben's side, after spec 114 T018 and T019. Depends on T620. [senior]
+  The local patch, confirmed with one real Copilot prompt on macOS, 8.951 AIU, 2026-12-06, not merged (`...` stands for unchanged text on a long line):
+  ```diff
+  # src/adapters/copilotSandbox.ts, copilotSandboxConfig
+  -export function copilotSandboxConfig(i: { mode: ...; roots: readonly string[]; pathDirs: ...
+  +export function copilotSandboxConfig(i: { mode: ...; roots: readonly string[]; extraRead?: readonly string[]; pathDirs: ...
+  -  readonlyPaths: [...(ask ? [] : roots), ...tools],
+  +  readonlyPaths: [...(ask ? [] : roots), ...tools, ...(i.extraRead ?? [])],
+  # src/adapters/copilot.ts: the live session keeps the folders, and the call passes them (normalised like a root)
+  +  readOnlyFolders?: string[];                                   // in the live session type
+  -this.sessions.set(sid, { session, unsubscribe, cwd, folders: [cwd, ...folders], broker, ...
+  +this.sessions.set(sid, { session, unsubscribe, cwd, folders: [cwd, ...folders], readOnlyFolders: options.readOnlyFolders ?? [], broker, ...
+  -const sandboxConfig = copilotSandboxConfig({ mode, roots, pathDirs: ...
+  +const sandboxConfig = copilotSandboxConfig({ mode, roots, extraRead: sandboxRoots(live.readOnlyFolders ?? [], this.sandboxRealpath), pathDirs: ...
+  ```
+  The memory folder in the run was `<memory>`. The patch has no credential-folder filter and no tests yet: that is the task.
 
 ## Converge
 
