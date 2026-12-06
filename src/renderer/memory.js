@@ -213,7 +213,7 @@
     if(!host)return null;
     /* the 5-minute refresh paints again: an open disclosure stays open, and focus inside it moves to the new summary, so a person reading the note is not interrupted */
     const prev=host.querySelector?host.querySelector('details'):null,doc0=host.ownerDocument;
-    const hadSw=!!(doc0&&doc0.activeElement&&doc0.activeElement.id==='memRulesSw'); /* T019: the switch is replaced by the plain line: focus moves on, never to the page start */
+    const hadSw=!!(doc0&&doc0.activeElement&&doc0.activeElement.id==='memRulesSw')||host.dataset&&host.dataset.swFocus==='1';if(host.dataset)delete host.dataset.swFocus; /* T019: the switch is replaced by the plain line: focus moves on, never to the page start */
     const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));
     host.textContent='';
     const ok=shown()&&p&&typeof p==='object'&&typeof p.id==='string'&&typeof p.text==='string'&&p.text!==''&&partsLine(p.parts)!=='';
@@ -233,7 +233,7 @@
       sw.appendChild(doc.createElement('i'));
       const state=doc.createElement('span');state.id='memRulesState';state.className='mem-rules-state';state.textContent=RULES_WORDS.on;
       let used=false;
-      sw.addEventListener('click',()=>{if(used)return;used=true;sw.disabled=true;sw.setAttribute('aria-checked','false');sw.className='swt';state.textContent=RULES_WORDS.wait;onSkip();}); /* once: the click records, the line is painted again from main */
+      sw.addEventListener('click',()=>{if(used)return;used=true;if(doc.activeElement===sw&&host.dataset)host.dataset.swFocus='1';sw.disabled=true;sw.setAttribute('aria-checked','false');sw.className='swt';state.textContent=RULES_WORDS.wait;onSkip();}); /* once: the click records, the line is painted again from main */
       row.appendChild(lab);row.appendChild(sw);row.appendChild(state);host.appendChild(row);
     }
     if(skippedLine){const q=doc.createElement('p');q.className='nt-notice mem-rules-off';q.textContent=RULES_WORDS.off;host.appendChild(q);}

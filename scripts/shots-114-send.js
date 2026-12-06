@@ -132,7 +132,7 @@ module.exports = async (ctx) => {
     assert.strictEqual(await js(`document.querySelector('#memNote .mem-rules-off').textContent`), 'Rules not sent in this chat. It stays off here; a new chat sends them.');
     assert.strictEqual(await js(summary), 'Sent with your next message: memory note', 'the memory note still goes');
     assert.ok(await js(`!document.getElementById('memRulesSw')&&!/General rules/.test(document.querySelector('#memNote pre').textContent)`), 'no switch and no rules in the preview any more');
-    assert.ok(await js(`document.activeElement&&document.activeElement.closest('#memNote')!==null`), 'the focus stays on the line (its summary), not lost');
+    assert.ok(await js(`document.activeElement===document.querySelector('#memNote summary')||document.activeElement===document.getElementById('msgInput')`), 'after Enter on the switch the focus is the summary or the message box, never lost to the page');
     assert.strictEqual(await js(`[...document.querySelectorAll('#memNote .mem-rules-off,#memNote summary')].filter(e=>parseFloat(getComputedStyle(e).fontSize)<10.5).length`), 0, 'text is at least 10.5px');
     await shot('switch-off');
     await type('Tell me about the notes');

@@ -59,6 +59,7 @@ const MUTANTS: Record<string, Mut> = {
   simRulesChangedWords: { kind: 'src', file: 'src/renderer/sim.ts', from: "const RULES_CHANGED = 'The rules changed.", to: "const RULES_CHANGED = 'The rules have changed.", section: 'resolve' },
   simTakeIgnoresUsable: { kind: 'src', file: 'src/renderer/sim.ts', from: "b[0] !== 'memory' || simNote.usable()", to: 'true', section: 'resolve' },
   skipInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'return { ok: st.skipFirstSent(t.ws, t.sid) === true };', to: "claimed.add(slot(t.ws, t.sid, 'general')); claimed.add(slot(t.ws, t.sid, 'floor')); return { ok: true };", section: 'skip' },
+  skipNotCarried: { kind: 'js', mod: 'main/rulessource', from: '|| st.firstSentOf(t.ws, t.sid))', to: '|| true)', section: 'skip' },
   skipDropsMemory: { kind: 'js', mod: 'main/firstmessage', from: 'skip = { rulesSkipped: true };', to: 'return { none: true, rulesSkipped: true };', section: 'skip' },
   sameKeyUnwired: { kind: 'src', file: 'src/main/main.ts', from: 'keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,', to: 'keyOf: firstSentRecord.keyOf,', section: 'resolve' },
   // spec 114 T014 (FR-025)
@@ -168,6 +169,7 @@ const EXPECT: Record<string, string> = {
   simRulesChangedWords: 'the simulator has the rulesChanged sentence of main word for word',
   simTakeIgnoresUsable: 'the simulator leaves a memory part out at send when the memory is off',
   skipInMemoryOnly: 'the skip is in durbar-folders.json',
+  skipNotCarried: 'the skip is found under the resume id',
   skipDropsMemory: 'after the skip the preview carries no rules part, but the memory note still goes',
   sameKeyUnwired: 'main gives the rules sources the key check',
 };
@@ -916,6 +918,30 @@ section('skip', async () => {
     ok(fresh.first.preview('b1') === undefined || fresh.first.preview('b1').rulesSkipped === true && fresh.first.preview('b1').none === true, 'then only the plain skipped line is left');
     // a new session of the same folder is not skipped
     eq(run({ c9: 'S9' }).first.preview('c9').parts, ['general', 'memory'], 'a new session of the same folder is not skipped: it gets the rules');
+
+    // spec 114 T019 (FR-023), Codex: skipped while the target is the chat id, then the adapter has its own resume id: the skip is carried over, also after a restart
+    const ids: Record<string, string> = { cx1: 'cx1' };
+    let cx = run(ids);
+    eq(cx.rec.skip('cx1'), { ok: true }, 'a chat skipped while its target is the chat id');
+    ids.cx1 = 'T501'; // the session started: the target is the resume id
+    cx = run(ids);
+    ok(cx.rec.skipped('cx1') === true, 'the skip is found under the resume id');
+    const cxp = cx.first.preview('cx1');
+    eq(cxp.parts, ['memory'], 'after the resume id appears the preview carries no rules part');
+    ok(cxp.rulesSkipped === true, 'and says the rules were skipped');
+    const cxs: Sent[] = [];
+    await ops.sendWithFirstMessage({ send: async (_i: string, m: Sent): Promise<void> => { cxs.push(m); } }, 'cx1', { text: 'hello' }, (n: number) => cx.first.take('cx1', cxp.id, n));
+    ok(cxs.length === 1 && !String(cxs[0].text).includes(TEXT), 'take gives no rules after the carry-over');
+    eq(run(ids).store.firstSentOf(ws, 'T501'), { id: 'T501', parts: [], skipped: true }, 'the resume id is recorded as skipped on disk');
+    { const rp = run(ids).first.preview('cx1'); ok(rp === undefined || (rp.rulesSkipped === true && !(rp.parts ?? []).includes('general')), 'after a restart still no rules'); }
+    // never over a sent record, never for an unrelated session
+    const ids2: Record<string, string> = { cx2: 'cx2', cx3: 'T503' };
+    const cy = run(ids2);
+    cy.rec.skip('cx2');
+    ids2.cx2 = 'T502';
+    ok(cy.store.recordFirstSent(ws, 'T502', 'general', '0123456789abcdef'), 'the resume id already holds a sent part');
+    ok(cy.rec.skipped('cx2') === false && cy.store.firstSentOf(ws, 'T502')?.skipped === undefined, 'a sent record is never turned into a skip');
+    ok(cy.rec.skipped('cx3') === false && cy.store.firstSentOf(ws, 'T503') === undefined, 'a chat that was never skipped carries nothing over');
 
     // harmless cases
     const h = run({ a3: 'S3' });

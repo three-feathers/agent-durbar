@@ -55,6 +55,7 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   noUnhideWired: ['app', 'unhide:t=>window.DurbarRedact.unhide(t),', ''],
   skipSwitchAlways: ['memory', "if(d&&typeof onSkip==='function'&&(p.parts.includes('general')||p.parts.includes('floor'))){", "if(d&&typeof onSkip==='function'){"],
   skipClickRepeats: ['memory', 'if(used)return;used=true;', ''],
+  swFocusNotNoted: ['memory', "if(doc.activeElement===sw&&host.dataset)host.dataset.swFocus='1';", ''],
   skipLineLost: ['memory', "if(skippedLine){const q=", "if(false){const q="],
   noteOpenLost: ['memory', 'if(wasOpen)d.open=true;', ''],
   noteFocusLost: ['memory', 'if(hadFocus){const sm=d.querySelector?d.querySelector(\'summary\'):d.children&&d.children[0];if(sm&&typeof sm.focus===\'function\')sm.focus({preventScroll:true});}', ''],
@@ -369,7 +370,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       appendChild(c: LEl): LEl { this.children.push(c); return c; }
       setAttribute(k: string, v: string): void { this.attrs[k] = v; }
       querySelector(sel: string): LEl | null { for (const c of this.children) { if (c.tag === sel) return c; const f = c.querySelector(sel); if (f) return f; } return null; }
-      contains(n: unknown): boolean { return n === this || this.children.some((c) => c.contains(n)); } focus(): void { /* no focus in this fake */ } }
+      contains(n: unknown): boolean { return n === this || this.children.some((c) => c.contains(n)); } focus(): void { this.ownerDocument.activeElement = this; } }
     class LDoc { activeElement: unknown = null; createElement(t: string): LEl { return new LEl(t, this); } }
     const doc = new LDoc(); const host = doc.createElement('div');
     const CHAIN = '[General rules 0123456789abcdef from Agent Durbar. x]\nbe <b>brief</b> & "kind"\n[End of general rules 0123456789abcdef]\n\n[Memory note fedcba9876543210 from Agent Durbar. y]\nMemory folder: /example.invalid/m\n[End of memory note fedcba9876543210]';
@@ -404,6 +405,12 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       const row = (host.children as Q[]).find((c) => /mem-rules-row/.test(c.className)) as Q;
       eq(row.children[0].textContent, 'Send rules', 'the switch is labelled Send rules'); ok(/^On: /.test(row.children[2].textContent), 'its state is in words');
       b!.click(); b!.click(); eq(skips, 1, 'a click records once, a second click does nothing'); ok(b!.attrs['aria-checked'] === 'false' && b!.disabled === true && /^Off: /.test(row.children[2].textContent), 'and the switch shows off, in words');
+      // finding 2: a disabled button may drop the page's focus; the click notes that the switch had it, so the repaint moves focus to the summary, not nowhere
+      { M.paintNotePreview(host, { id: 's1b', text: CHAIN, parts: ['general', 'memory'] }, undefined, sk); const b2 = sw()!; (b2 as unknown as { focus(): void }).focus(); b2.click(); doc.activeElement = null;
+        M.paintNotePreview(host, { id: 's1c', text: CHAIN, parts: ['memory'], rulesSkipped: true }, undefined, sk);
+        ok(doc.activeElement === host.children[0].children[0] && host.dataset.swFocus === undefined, 'the switch had focus when clicked: after the repaint the summary has it, though the disabled button dropped it');
+        M.paintNotePreview(host, { id: 's1d', text: CHAIN, parts: ['general', 'memory'] }, undefined, sk); const b3 = sw()!; doc.activeElement = null; b3.click(); doc.activeElement = null;
+        M.paintNotePreview(host, { id: 's1e', text: CHAIN, parts: ['memory'], rulesSkipped: true }, undefined, sk); ok(doc.activeElement === null, 'a switch clicked without focus does not take focus on the repaint'); }
       M.paintNotePreview(host, { id: 's2', text: CHAIN, parts: ['memory'] }, undefined, sk); ok(sw() === undefined, 'no rules part, no switch (the memory note has its own record)');
       M.paintNotePreview(host, { id: 's3', text: CHAIN, parts: ['floor'] }); ok(sw() === undefined, 'no way to record: no switch');
       M.paintNotePreview(host, { id: 's4', text: CHAIN, parts: ['memory'], rulesSkipped: true }, undefined, sk);

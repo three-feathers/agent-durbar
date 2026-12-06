@@ -101,6 +101,17 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
     const e = st.firstSentOf(ws, sid);
     return !!e && (e.skipped === true || e.parts.length > 0);
   };
+  /**
+   * Spec 114 T019 (FR-023): a chat skipped before its session started is recorded under the chat id; once the adapter has its own resume id (Codex's thread) the target is that id. Carry the skip
+   * over, only when the chat id itself is skipped and the new id has no record at all (never over a record that holds a sent part); `skipFirstSent` is idempotent.
+   */
+  const carry = (agentId: string, t: { ws: string; sid: string }): void => {
+    if (t.sid === agentId) return;
+    const st = d.store();
+    if (!st || !st.get(t.ws) || !SESSION_ID.test(t.sid)) return;
+    if (st.firstSentOf(t.ws, agentId)?.skipped !== true || st.firstSentOf(t.ws, t.sid)) return;
+    st.skipFirstSent(t.ws, t.sid);
+  };
   const sent: NonNullable<RulesSourceDeps['sent']> = {
     has(key) {
       const p = parse(key);
@@ -142,10 +153,10 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
       if (e && !e.skipped && e.parts.length > 0) return { ok: false };
       return { ok: st.skipFirstSent(t.ws, t.sid) === true };
     },
-    skipped: (agentId) => { const t = d.target(agentId); return !!t && d.store()?.firstSentOf(t.ws, t.sid)?.skipped === true; },
+    skipped: (agentId) => { const t = d.target(agentId); if (!t) return false; carry(agentId, t); return d.store()?.firstSentOf(t.ws, t.sid)?.skipped === true; },
     // spec 114 T015: a chat previewed before its session started has the chat id as `sid`; after `ensureLive` it is the adapter's resume id (Codex's thread id). That alone is not a changed key.
     sameKey: (agentId, previewed, now) => { const a = parse(previewed); const b = parse(now); return !!a && !!b && a.ws === b.ws && a.kind === b.kind && a.digest === b.digest && (a.sid === b.sid || a.sid === agentId); },
-    keyOf: (agentId, kind, digest) => { const t = d.target(agentId); return t ? JSON.stringify([t.ws, t.sid, kind, digest]) : undefined; },
+    keyOf: (agentId, kind, digest) => { const t = d.target(agentId); if (t) carry(agentId, t); return t ? JSON.stringify([t.ws, t.sid, kind, digest]) : undefined; },
     lookup: { has: (agentId, kind, digest) => { const t = d.target(agentId); return !!t && (d.store()?.firstSentOf(t.ws, t.sid)?.parts.some((x) => x.kind === kind && x.digest === digest) ?? false); } },
   };
 }
