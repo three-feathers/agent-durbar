@@ -380,6 +380,9 @@ section('gate', () => {
   entryKept('../secret/README.md', 'an entry holding a slash');
   entryKept('..', 'an entry of two dots');
   entryKept('a\\b', 'an entry holding a backslash');
+  entryKept('readme.md', 'a lower-case README.md (Durbar writes the exact name)');
+  entryKept('README.md ', 'README.md with a trailing space');
+  entryKept('\uFEFFREADME.md', 'README.md after a BOM (U+FEFF)');
   eq(fm.gateFirstParts('s1', items(real.replace('README.md', 'INDEX.md') + '\n\n' + body), rec).items[0].first?.kinds, ['memory'], 'R1c: INDEX.md is a name Durbar writes: it comes off');
   eq(fm.gateFirstParts('s1', items(real.replace('\nStart with: README.md', '') + '\n\n' + body), rec).items[0].first?.kinds, ['memory'], 'R1b: a note with no entry line is still Durbar\'s note');
   eq(fm.gateFirstParts('s1', items(real + '\n\n' + body), rec).items[0].first?.kinds, ['memory'], 'R1b: the exact note comes off');
