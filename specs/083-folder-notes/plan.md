@@ -89,7 +89,7 @@ Read: CRLF accepted and turned into LF; a section ends at the next `marker` line
 - `src/main/ipc/notes.ts`: `register({ agents, store, file, folders, resumeIdFor, adapterOf, showSaveDialog })`; `fromApp`; `import { register as registerNotes } from './ipc/notes'` (the `test:ipcchannels` rule).
 - `src/main/folders.ts`: `notesProject?: true | 'git'` and `notesIgnoreOwn?: true` on `SavedFolder` (parse and write), set through the notes IPC only; *Remove folder*'s path (`src/main/ipc/folders.ts`) takes `{deleteNotes}` and, after a native confirmation, has `NotesOps.forget` delete the folder's store file (FR-048, T034b).
 - `src/main/notesexport.ts` (T034b): `writeNotesExport` writes the chosen export file atomically (temp `O_EXCL | O_NOFOLLOW` in the chosen real folder, 0600, checks again, rename); `NotesOps.export` shows the save dialog through an injected function and masks like the mirror (`NotesFile.forFile`).
-- **Masking values:** `src/main/ipc/notes.ts` gets `extraSecretValues(folderKey)` (as `mcp/readtools.ts` deps) and `secretValuesFor(agentId)` (`mcpipc.ts`) and passes them to `maskNoteText(text, values)`.
+- **Masking values:** `src/main/ipc/notes.ts` gets `McpStore.knownSecretValues(folderKey)` (`src/main/mcpstore.ts`, passed as `folderValues`; the read tools no longer take held values, spec 120 FR-446) and `secretValuesFor(agentId)` (`mcpipc.ts`) and passes them to `maskNoteText(text, values)`.
 - `src/preload` + `src/shared/api.ts`: the FR-062 calls, typed.
 
 ### Window
