@@ -1056,14 +1056,13 @@ const getMemoryOps = (): MemoryOps | undefined => (SIMULATOR || !settingsStore ?
   })));
 // spec 116 T009 (FR-022), spec 114 T011: what goes in front of a session's first typed message is one chain of sources (`src/main/firstmessage.ts`): the
 // rules parts and the memory note; the memory note's sent-state is in userData (`memory-note-sent.json`). The chain does not depend on the memory being on.
-/** spec 114: the rules sources are built, wired to `firstSent` (T014) and tested, but NOT in the chain until T015 (composer line) flips this: nothing of the rules is previewed or sent */
-const SEND_RULES = false;
+// spec 114 T015: the rules sources are in the chain (the switch that kept them out until the composer line existed is gone): the composer line shows them before they go (FR-024)
 let firstMessage: FirstMessage | undefined;
 let noteSent: NoteSentStore | undefined;
 const getFirstMessage = (): FirstMessage | undefined => (SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([
-  ...(SEND_RULES && rulesStore ? rulesSources({
+  ...(rulesStore ? rulesSources({
     state: () => (rulesStore as RulesStore).state(),
-    sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,
+    sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,
     floorOf: (id) => { const a = agents.get(id); const f = a ? folderStore?.floorOfFolder(wsKey(a)) : undefined; const n = f ? folderStore?.floors().floors.find((x) => x.id === f)?.name : undefined; return f && n !== undefined ? { id: f, name: n } : undefined; },
   }) : []),
   memorySource({
