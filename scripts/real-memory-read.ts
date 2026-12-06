@@ -4,7 +4,11 @@
  * `out/116-real/sent-<app>` is written BEFORE the prompt goes, and an existing marker refuses the run (a prompt that was sent is never retried).
  *
  *   node dist-scripts/scripts/real-memory-read.js <app> --list            model ids only, no prompt
- *   node dist-scripts/scripts/real-memory-read.js <app> [--model <id>] [--effort <e>] [--cheap]    app = copilot | claude | codex
+ *   node dist-scripts/scripts/real-memory-read.js <app> --spend [--model <id>] [--effort <e>] [--cheap]    app = copilot | claude | codex
+ *
+ * Without `--spend` nothing is sent (the run stops before it contacts the app); with `CI` set it refuses. It prints the expected cost first. The 3-prompt budget
+ * is the owner's: the run also refuses when 3 markers (`sent-*`, any app) already exist in `out/116-real/`. It keeps the markers and never removes the
+ * `memory-<app>` and `work-<app>` folders (delete them by hand; never the markers).
  *
  * The session goes through the real adapter with `startOptionsOf(..., readOnlyFolders = [real path of the memory folder])`, Read-only, in a temp working folder
  * (both under `out/116-real/`, not `/tmp`: the memory feature refuses system folders). The memory note (FR-022, fixed words, `src/shared/memorynote.ts`) goes
@@ -25,12 +29,18 @@ import { redact } from '../src/shared/redact';
 import { cheapCodex } from './e2e-real';
 
 const APPS: Record<string, { create(): AgentAdapter }> = { copilot: COPILOT_DESCRIPTOR, claude: CLAUDE_DESCRIPTOR, codex: CODEX_DESCRIPTOR };
+const PROMPT_CAP = 3; // the owner's budget over all apps, counted by the sent-* markers
+const COST_NOTE: Record<string, string> = { claude: 'Claude Code about $0.14', codex: 'Codex about $0.00 (no cost reported)', copilot: 'Copilot about 9 AIU' };
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));
 
 async function main(): Promise<void> {
   const app = process.argv[2];
   const arg = (n: string): string | undefined => { const i = process.argv.indexOf(n); return i > 0 ? process.argv[i + 1] : undefined; };
   if (!app || !APPS[app]) throw new Error('usage: real-memory-read.js copilot|claude|codex [--list] [--model id] [--effort e] [--cheap]');
+  if (!process.argv.includes('--list')) {
+    if (process.env.CI) throw new Error('refused: this driver never runs under CI');
+    if (!process.argv.includes('--spend')) throw new Error('refused: --spend is required to send the one real prompt (uses AI credits, needs the owner\'s OK); --list is free');
+  }
   const base = path.resolve(process.cwd(), 'out', '116-real');
   fs.mkdirSync(base, { recursive: true });
   const memory = path.join(base, `memory-${app}`);
@@ -63,6 +73,9 @@ async function main(): Promise<void> {
 
     const marker = path.join(base, `sent-${app}`);
     if (fs.existsSync(marker)) throw new Error(`a prompt was already sent for ${app} (marker exists): never retried`);
+    const sentTotal = fs.readdirSync(base).filter((f) => f.startsWith('sent-')).length;
+    if (sentTotal >= PROMPT_CAP) throw new Error(`refused: ${sentTotal} prompts already sent (the owner's budget is ${PROMPT_CAP} over all apps)`);
+    console.log(`this sends ONE real prompt: ${COST_NOTE[app]} (measured on 2026-12-05); ${sentTotal} of ${PROMPT_CAP} prompts used so far`);
     const opts = startOptionsOf({ permMode: 'read-only', model: pick.model }, realWork, pick.model ?? 'default', pick.effort as never, [realMemory]);
     const sid = await ad.start({ ...opts, quiet: true });
     const nonce = 'a1b2c3d4e5f60718';
