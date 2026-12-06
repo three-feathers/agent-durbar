@@ -370,7 +370,8 @@ let digestKeyValue: Buffer | undefined;
 setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(path.join(app.getPath('userData'), 'durbar-digest.key')))); // spec 114 FR-025: the per-install key of the firstSent digests, read at the first use, never logged or sent
 /** spec 114 T014 (FR-025): the `firstSent` record on the folder entry, kept by the session's own id (`resumeIdFor`); the rules sources and the history gate's lookup (`firstSentLookup`) read the same record. */
 const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }) });
-const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;
+const noteSentStore = (): NoteSentStore => (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json')));
+const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup, note: (id, folder) => { const a = appIdOf(id); return !!a && noteSentStore().has(fingerprint(a, resumeIdFor(id), folder)); } }; // FR-051: the memory note comes off only when this session was sent it for this folder
 const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
 /** Open MCP elicitations (spec 012 FR-151): main checks each answer against the fields it was asked with. */
 const elicitTracker = createElicitTracker();
@@ -1070,7 +1071,7 @@ const getFirstMessage = (): FirstMessage | undefined => (SIMULATOR ? undefined :
     startRoots: (id) => noteStartRoots.of(id),
     names: (dir) => fs.readdirSync(dir), // ONE readdir of the top level: names only, no file is opened (FR-050)
     keyOf: (id, folder) => { const app = appIdOf(id); return app ? fingerprint(app, resumeIdFor(id), folder) : undefined; }, // the memory folder is part of the key
-    sent: (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json'))),
+    sent: noteSentStore(),
   }),
 ], { skipped: (id) => firstSentRecord.skipped(id) })));
 registerMemoryIpc({ getOps: getMemoryOps, firstMessagePreview: (id, opts) => (agents.has(id) ? getFirstMessage()?.preview(id, opts) : undefined), rulesSkip: (id) => (agents.has(id) ? firstSentRecord.skip(id) : { ok: false }) });

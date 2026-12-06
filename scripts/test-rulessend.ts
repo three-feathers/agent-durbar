@@ -96,7 +96,7 @@ const MUTANTS: Record<string, Mut> = {
   writeFailThrows: { kind: 'js', mod: 'main/digestkey', from: 'catch {\n        return key; /* kept in memory', to: 'catch (e) {\n        throw e; /* kept in memory', section: 'digestkey' },
   emptyKeyAccepted: { kind: 'js', mod: 'main/firstmessage', from: 'k.length >= 16', to: 'k.length >= 0', section: 'digestkey' },
   noReadBack: { kind: 'js', mod: 'main/digestkey', from: 'return back ?? key;', to: 'return key;', section: 'digestkey' },
-  gateLookupNone: { kind: 'src', file: 'src/main/main.ts', from: 'const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;', to: 'const firstSentLookup: FirstSentLookup = noFirstSent;', section: 'recordwiring' },
+  gateLookupNone: { kind: 'src', file: 'src/main/main.ts', from: 'const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup,', to: 'const firstSentLookup: FirstSentLookup = { ...noFirstSent,', section: 'recordwiring' },
   rulesSourceNoRecord: { kind: 'src', file: 'src/main/main.ts', from: 'sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,', to: '', section: 'recordwiring' },
 };
 const EXPECT: Record<string, string> = {
@@ -951,7 +951,7 @@ section('skipwiring', () => {
 
 section('recordwiring', () => {
   const m = source('src/main/main.ts');
-  ok(m.includes('const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;'), 'main reads the history gate from the firstSent record');
+  ok(m.includes('const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup,'), 'main reads the history gate from the firstSent record');
   ok(m.includes('target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) })'), 'main takes the record target from sessionTarget with resumeIdFor');
   ok(m.includes("setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(path.join(app.getPath('userData'), 'durbar-digest.key'))))"), 'main wires the digest key source to the per-install key file');
   ok(m.includes('sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf,'), 'main gives the rules sources the firstSent record');

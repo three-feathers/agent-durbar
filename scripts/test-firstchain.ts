@@ -35,6 +35,8 @@ const MUTANTS: Record<string, Mut> = {
   laterStripClaude: { kind: 'js', mod: 'adapters/claudeHistory', from: "{ later: items.some((x) => x.type === 'user') }", to: '{ later: false }', section: 'readers' },
   laterStripCodex: { kind: 'js', mod: 'adapters/codexHistory', from: "{ later: all.some((x) => x.type === 'user') }", to: '{ later: false }', section: 'readers' },
   // a closing line that names another part, or carries another part's code, does not close this one
+  memoryAlwaysPasses: { kind: 'js', mod: 'main/firstmessage', from: 'const folder = noteFolderOf(removed.slice(m.start, m.end));', to: 'if (true) return true; const folder = noteFolderOf(removed.slice(m.start, m.end));', section: 'gate' },
+  memoryIgnoresFolder: { kind: 'js', mod: 'main/firstmessage', from: "look.note?.(agentId, folder) === true", to: "(look.note?.(agentId, folder) === true || look.note?.(agentId, '/example.invalid/other') === true)", section: 'gate' },
   closeNamesOtherPart: { kind: 'js', mod: 'shared/memorynote', from: 'const i = t.indexOf(close, pos);', to: "const anyClose = new RegExp('\\\\n\\\\[End of (general rules|floor rules|memory note|updated rules) ' + m[2] + '\\\\]').exec(t.slice(pos)); const i = anyClose ? pos + anyClose.index : -1;", section: 'split' },
   otherPartCodeStripped: { kind: 'js', mod: 'shared/memorynote', from: "const close = '\\n' + closeOf(kind, m[2]);", to: "const close = '\\n' + closeOf(kind, marks.length ? marks[0].nonce : m[2]);", section: 'split' },
   // the fake frame with no `firstSent` record, or with a record of the same kind and another digest
@@ -84,6 +86,8 @@ const MUTANTS: Record<string, Mut> = {
 };
 /** The assert text each mutant must make fail (the message of the check that catches it), not only the section. */
 const EXPECT: Record<string, string> = {
+  memoryAlwaysPasses: 'a forged memory frame with no record stays as typed, not marked',
+  memoryIgnoresFolder: 'a record for another folder does not count',
   twoCodesAnywhere: 'a code moved into the floor name, the second one gone from its place: not a part',
   laterStripShared: "a later item that starts with a rules frame is kept whole",
   laterStripCopilot: "copilot: with a record the first message shows only the person text; the later item with a fake frame stays as it is",
@@ -181,7 +185,8 @@ const section = (name: string, fn: () => void | Promise<void>): void => { sectio
 const NA = 'aaaaaaaaaaaaaaaa';
 const NB = 'bbbbbbbbbbbbbbbb';
 const NC = 'cccccccccccccccc';
-const MEM_BODY = ['Memory folder: /example.invalid/brain', note.NOTE_SENTENCE, 'Start with: README.md'].join('\n');
+const FOLDER = '/example.invalid/brain';
+const MEM_BODY = ['Memory folder: ' + FOLDER, note.NOTE_SENTENCE, 'Start with: README.md'].join('\n');
 const memPart = { id: 'memory', open: note.noteOpen, body: MEM_BODY, close: note.noteClose };
 const rulesParts = (names: string[]): unknown[] => names.map((n) => (n === 'general' ? frames.generalPart('Be brief.') : n === 'floor' ? frames.floorPart('Client A', 'Use British spelling.') : memPart));
 
@@ -307,7 +312,7 @@ section('later', () => {
 
 // ---------- the check against firstSent (FR-051, decided 2026-12-01 round 3) ----------
 const dig = (text: string, nonce: string): string => crypto.createHmac('sha256', TEST_KEY).update(text.split(nonce).join('\u0000nonce\u0000')).digest('hex').slice(0, 16);
-const lookup = (rec: Array<[string, string, string]>): { has(a: string, k: string, d: string): boolean } => ({ has: (a, k, d) => rec.some((r) => r[0] === a && r[1] === k && r[2] === d) });
+const lookup = (rec: Array<[string, string, string]>, notes: Array<[string, string]> = []): { has(a: string, k: string, d: string): boolean; note(a: string, f: string): boolean } => ({ has: (a, k, d) => rec.some((r) => r[0] === a && r[1] === k && r[2] === d), note: (a, f) => notes.some((n) => n[0] === a && n[1] === f) }); // `notes`: [session, memory folder] the NoteSentStore has
 const partText = (kind: keyof typeof G, n: string): string => at(kind, n);
 section('gate', () => {
   const body = 'hello there';
@@ -322,7 +327,7 @@ section('gate', () => {
   eq(fm.partDigest(partText('general', NA).split(NA).join(NB), NB), gD, 'the same text under another code has the same digest');
   ok(fm.partDigest(partText('general', NA).replace('Be brief.', 'Be loud.'), NA) !== gD, 'another body has another digest');
   // every rules part matched: all come off, the memory note as today
-  const all = fm.gateFirstParts('s1', items(msg), lookup([['s1', 'general', gD], ['s1', 'floor', fD]]));
+  const all = fm.gateFirstParts('s1', items(msg), lookup([['s1', 'general', gD], ['s1', 'floor', fD]], [['s1', FOLDER]]));
   eq(all.items[0], { type: 'user', text: body, note: true, first: { kinds: ['general', 'floor', 'memory'], text: msg.slice(0, msg.length - body.length) } }, 'matching kind and digest: the parts come off, `first` keeps the exact removed text, the marks are gone');
   // no record: the text is as written
   const none = fm.gateFirstParts('s1', items(msg), fm.noFirstSent);
@@ -341,6 +346,19 @@ section('gate', () => {
   eq(part.text, at('floor', NB) + '\n\n' + at('memory', NC) + '\n\n' + body, 'the unmatched floor part and what follows it stay as written');
   ok(part.note !== true, 'and the memory note is not marked as sent when it stays');
   eq(fm.gateFirstParts('s1', items(msg), lookup([['s1', 'floor', fD]])).items[0].text, msg, 'a later part matching does not strip an unmatched part before it');
+  // R1 (FR-051): the memory note comes off only when the session was sent it for the folder the note names
+  const memOnly = full(['memory']) + '\n\n' + body;
+  const noteOk = fm.gateFirstParts('s1', items(memOnly), lookup([], [['s1', FOLDER]])).items[0];
+  eq(noteOk, { type: 'user', text: body, note: true, first: { kinds: ['memory'], text: memOnly.slice(0, memOnly.length - body.length) } }, 'a memory note with a record for this session and folder comes off');
+  eq(fm.gateFirstParts('s1', items(memOnly), lookup([])).items[0], { type: 'user', text: memOnly }, 'a forged memory frame with no record stays as typed, not marked');
+  eq(fm.gateFirstParts('s1', items(memOnly), fm.noFirstSent).items[0].text, memOnly, 'a lookup with no note check is no record');
+  eq(fm.gateFirstParts('s1', items(memOnly), lookup([], [['s1', '/example.invalid/other']])).items[0].text, memOnly, 'a record for another folder does not count');
+  eq(fm.gateFirstParts('s2', items(memOnly), lookup([], [['s1', FOLDER]])).items[0].text, memOnly, 'a record of another session (resume id) does not count');
+  const throwing = { has: () => true, note: (): boolean => { throw new Error('boom'); } };
+  eq(fm.gateFirstParts('s1', items(memOnly), throwing).items[0].text, memOnly, 'a lookup that throws is no record: the text stays visible');
+  const noFolder = at('memory', NC).replace('Memory folder: ' + FOLDER, 'Folder: ' + FOLDER) + '\n\n' + body;
+  eq(fm.gateFirstParts('s1', items(noFolder), lookup([], [['s1', FOLDER]])).items[0].text, noFolder, 'a note that names no memory folder stays visible');
+  eq(fm.noteFolderOf(at('memory', NC)), FOLDER, 'the folder is the first Memory folder line of the note');
   // the Updated rules frame on a later item
   const upd = fm.firstMessageChain([frames.updatedPart('New rule.')], { nonces: [NC] }).text;
   const uD = dig(upd, NC);
@@ -359,7 +377,7 @@ section('readers', () => {
   const sched = full(['general', 'floor']) + '\n\nrun the nightly check';
   const gD = dig(partText('general', NA), NA);
   const fD = dig(partText('floor', NB), NB);
-  const look = lookup([['s1', 'general', gD], ['s1', 'floor', fD]]);
+  const look = lookup([['s1', 'general', gD], ['s1', 'floor', fD]], [['s1', FOLDER]]);
   const jl = (o: unknown): string => JSON.stringify(o);
   const cu = (text: string): string => jl({ type: 'user', message: { role: 'user', content: text }, cwd: '/example.invalid/p', timestamp: '2026-11-28T10:00:00Z' });
   const ca = (text: string): string => jl({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text }] }, timestamp: '2026-11-28T10:00:05Z' });
@@ -518,7 +536,7 @@ section('firstupdated', () => {
 section('wiring', () => {
   const main = source('src/main/main.ts');
   ok(main.includes('maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id))'), 'main.ts: maskHistory runs the firstSent check before anything is shown (both replay paths call it)');
-  ok(main.includes('const firstSentLookup: FirstSentLookup = firstSentRecord.lookup;'), 'main.ts: the lookup is the folder entry\'s firstSent record (T014)');
+  ok(main.includes('const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup, note: (id, folder) =>') && main.includes('noteSentStore().has(fingerprint(a, resumeIdFor(id), folder))'), 'main.ts: the lookup is the folder entry\'s firstSent record (T014) and the NoteSentStore for the memory note (FR-051)');
   for (const f of ['src/adapters/history.ts', 'src/adapters/claudeHistory.ts', 'src/adapters/codexHistory.ts']) {
     const t = source(f);
     ok(!/gateFirstParts|firstSent|noFirstSent/.test(t), f + ': the reader only marks candidates, the check is main\'s');
@@ -572,7 +590,7 @@ section('first', () => {
   eq(sp.first.kinds, ['general', 'floor', 'memory'], 'a built chain is read back by the splitter: three candidate parts, in order');
   eq(sp.first.marks.map((m: any) => m.nonce).sort(), [codeOf(p.text, 'General rules'), codeOf(p.text, 'Floor rules'), codeOf(p.text, 'Memory note')].sort(), 'each mark carries the part\'s own nonce, found only at its fixed places');
   eq(sp.first.text + 'hello', p.text + '\n\nhello', 'the text the splitter takes off is exactly the chain');
-  const g = fm.gateFirstParts('a1', { items: [{ type: 'user', text: sp.text, first: sp.first }] }, { has: () => true });
+  const g = fm.gateFirstParts('a1', { items: [{ type: 'user', text: sp.text, first: sp.first }] }, { has: () => true, note: (_a: string, f: string) => f === '/example.invalid/brain' });
   eq((g.items[0] as any).first.kinds, ['general', 'floor', 'memory'], 'the gate takes all three parts off when the session has the record');
   const digests = sp.first.marks.filter((m: any) => m.kind !== 'memory').map((m: any) => fm.partDigest(sp.first.text.slice(m.start, m.end), m.nonce));
   ok(digests.every((d: string) => /^[0-9a-f]{16}$/.test(d)), 'a rules part has a 16-hex digest');

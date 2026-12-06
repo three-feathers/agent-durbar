@@ -73,6 +73,11 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   sentLinePartsDropped: ['app', 'sentLine(document,r.sentFirst.text,r.sentFirst.parts)', 'sentLine(document,r.sentFirst.text,undefined)'],
   sentBodyNoRules: ['memory', "k==='floor'?'the rules of the floor named in the text below':BODY_WORD[k]", "k==='floor'?'':BODY_WORD[k]"],
   noteTextUncapped: ['styles', 'max-height:min(28vh,220px);overflow:auto', ''],
+  updatedLabelPlain: ['memory', "if(Array.isArray(parts)&&parts.includes('updated'))return 'Updated rules sent';", ''],
+  bareNoKinds: ['memory', "if(partsLine(f.kinds)!=='')return sentLineBare(doc,f.kinds);", ''],
+  viewerNoDescribe: ['memory', "role:'dialog',describe:true /*", "role:'dialog' /*"],
+  viewerAlert: ['memory', "role:'dialog',describe:true /* read-only: not an alert, and its body line stays its description */,", ''],
+  viewerNoName: ['memory', "pre.setAttribute('aria-label','Exact text sent');", ''],
   retroSwitch: ['css', '.swt:not(.on){border-color:var(--line-ctl)}', ''],
 };
 const mutant = process.env.MEMORY_UI_MUTANT || '';
@@ -436,8 +441,18 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       ok(!/floor/.test(open(M.sentLine(sdoc, TXT, ['memory']) as SEl).body), 'only the parts sent are mentioned: no floor when none went');
       // after a restart: the history item's `first` gives the same line and dialog
       const rp = M.sentLineFor(sdoc, { note: true, first: { kinds: ['general', 'memory'], text: TXT } }) as SEl;
+      eq(rp.children.length, 1, 'replay: the line has its button (the item\'s first was used)');
       eq(rp.children[0].textContent, 'Sent first: rules, memory note', 'replay: the same label'); eq(open(rp).custom.node.textContent, TXT, 'replay: the same dialog, from first.text');
       eq((M.sentLineFor(sdoc, { first: { kinds: ['general'], text: TXT } }) as SEl).children[0].textContent, 'Sent first: rules', 'replay: rules alone, no note flag');
+      eq(dlg.role, 'dialog', 'the viewer is a dialog, not an alertdialog'); eq(dlg.describe, true, 'and it is described by its body line (aria-describedby kept)'); eq(dlg.custom.node.attrs['aria-label'], 'Exact text sent', 'the scrollable text has a name');
+      // R3: rules stripped from the bubble but the text fails safeText: a plain line from the kinds, nothing to open
+      for (const [kinds, want] of [[['general'], 'Sent first: rules'], [['general', 'memory'], 'Sent first: rules, memory note']] as const) {
+        const b = M.sentLineFor(sdoc, { first: { kinds: [...kinds], text: 'a\u202eb' } }) as SEl;
+        ok(b && b.children.length === 0 && b.textContent === want && /bare/.test(b.className), 'rules with an unsafe text: the plain line ' + want);
+      }
+      eq(M.sentLineFor(sdoc, { first: { kinds: [], text: 'a\u202eb' } }), null, 'no known part and an unsafe text: no line');
+      // R5: the Updated rules frame keeps its words
+      eq(M.sentLabel(['updated']), 'Updated rules sent', 'updated rules: FR-050 words'); eq((M.sentLine(sdoc, TXT, ['updated']) as SEl).children[0].textContent, 'Updated rules sent', 'the line says it');
       // an item with a note and no usable `first`: the plain line, no button; a malformed `first` never throws
       for (const bad of [undefined, null, 5, 'x', {}, { kinds: 'memory', text: TXT }, { kinds: [1], text: TXT }, { kinds: ['memory'] }, { kinds: ['memory'], text: 7 }, { kinds: ['memory'], text: '' }, { kinds: ['memory'], text: 'a\u202eb' }]) {
         const b = M.sentLineFor(sdoc, { note: true, first: bad }) as SEl;

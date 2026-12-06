@@ -273,6 +273,14 @@ const setup = () => {
     tm('mousedown', dov); tm('mouseup', dov); dov.dispatchEvent(stamp(new t.window.MouseEvent('click', { bubbles: true }), now + 5));
     assert.strictEqual(await p, null, 'a press and release on the backdrop closes it');
   }
+  // role 'dialog' with `describe: true` keeps aria-describedby (the read-only Sent first viewer, spec 114 T017); without it the description goes (above)
+  {
+    const t = setup();
+    const p = t.ask({ title: 'Sent first: rules', body: 'This is what the agent read first.', role: 'dialog', describe: true, buttons: [{ label: 'Close', value: null, cls: 'primary' }] });
+    const box = t.doc.querySelector('#modeDlg .dlg') as HTMLElement;
+    assert.strictEqual(box.getAttribute('role'), 'dialog', 'the viewer is a dialog'); assert.strictEqual(box.getAttribute('aria-describedby'), 'mdB mdL', 'and keeps its description'); assert.strictEqual(box.getAttribute('aria-labelledby'), 'mdT', 'named by its title');
+    t.btn('Close').click(); await p;
+  }
   // spec 052 FR-239, FR-240 (the Auto-follow notice): overlayClass, role 'dialog' with a label, and auto(close) for a dialog that closes by itself
   {
     const t = setup(); t.chip.focus();
