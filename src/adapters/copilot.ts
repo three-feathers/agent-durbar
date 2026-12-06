@@ -7,6 +7,7 @@ import type { OrgPolicy } from '../shared/orgpolicy';
 import { isAuthError, markAuthError, signInFromError } from './autherrors';
 import { randomUUID } from 'crypto';
 import { CopilotClient, RuntimeConnection, createAttributedPermissionResult } from '@github/copilot-sdk';
+import { installRuntimeStderrFilter } from './copilotstderr';
 import { MAX_ANSWER, parseQuestions, SkipNotes } from './questions';
 import type { SkipReason } from './questions';
 import { answerElicitation, cancelElicitations, declineElicitation, runElicitation, type ElicitWaiter } from './elicitation';
@@ -550,8 +551,12 @@ export class CopilotAdapter implements AgentAdapter {
     }
   }
 
-  /** Construct and start the SDK client (a test overrides this to see the options without a runtime). */
+  /**
+   * Construct and start the SDK client (a test overrides this to see the options without a runtime). Spec 120 T569: the runtime's stderr,
+   * which the SDK copies to Durbar's stderr, is filtered to facts first (`copilotstderr.ts`).
+   */
   protected async newClient(opts: ConstructorParameters<typeof CopilotClient>[0]): Promise<CopilotClient> {
+    installRuntimeStderrFilter(process.stderr);
     const c = new CopilotClient(opts);
     await c.start();
     return c;

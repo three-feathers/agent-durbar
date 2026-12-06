@@ -4,6 +4,8 @@
  * Read from the TypeScript syntax tree, so spacing, comments and `console["warn"]` make no difference. Every argument of a `console.*` call, or of `process.stdout.write` or
  * `process.stderr.write`, must be fixed text or one direct `redact(...)` call (`redact(a) + b` is refused). `console` and those streams may not be used any other way: no alias
  * (`const c = console`, `const { warn } = console`), no callback (`f(console.warn)`), no `console['warn']`.
+ * One use is allowed by name (spec 120 T569): `process.stderr` as the only argument of `installRuntimeStderrFilter(...)` (`src/adapters/copilotstderr.ts`), which puts a
+ * filter in front of the stream's `write` that turns the Copilot runtime's copied lines into their length (`test:marker-adapters` plants a marker through it).
  * Limits, not caught (this is a guard against slips, not against a determined author; a reviewer still reads the code): `globalThis.console.warn`, `const { stderr } = process`,
  * `const p = process; p.stderr.write`, `import c from "console"`, `require("console").warn`, `require("fs").writeSync(2, x)`, and a local function that happens to be named `redact`.
  */
@@ -15,6 +17,8 @@ const fixed = (n) => ts.isStringLiteral(n) || ts.isNoSubstitutionTemplateLiteral
 const masked = (n) => ts.isCallExpression(n) && ts.isIdentifier(n.expression) && n.expression.text === 'redact';
 const unwrap = (n) => { let x = n; while (ts.isParenthesizedExpression(x) || ts.isAsExpression(x) || ts.isNonNullExpression(x)) x = x.expression; return x; };
 const isProcess = (n) => ts.isIdentifier(n) && n.text === 'process';
+/** Spec 120 T569: `installRuntimeStderrFilter(process.stderr)`, the stream as the call's only argument. */
+const filterArg = (n) => ts.isCallExpression(n.parent) && n.parent.arguments.length === 1 && n.parent.arguments[0] === n && ts.isIdentifier(n.parent.expression) && n.parent.expression.text === 'installRuntimeStderrFilter' && ts.isPropertyAccessExpression(n) && n.name.text === 'stderr';
 const isStream = (n) => (ts.isPropertyAccessExpression(n) && isProcess(unwrap(n.expression)) && /^std(?:out|err)$/.test(n.name.text)) || (ts.isElementAccessExpression(n) && isProcess(unwrap(n.expression)));
 
 /** Every problem in one file's text, as `line: why`. */
@@ -39,7 +43,7 @@ function problems(text, name = 'x.ts') {
       const w = n.parent;
       const call = ts.isPropertyAccessExpression(w) && w.expression === n && w.name.text === 'write' && ts.isCallExpression(w.parent) && w.parent.expression === w ? w.parent : undefined;
       if (call) checkCall(call, 'a process stream');
-      else say(n, 'process.stdout or stderr used other than as .write(...)');
+      else if (!filterArg(n)) say(n, 'process.stdout or stderr used other than as .write(...)');
     }
     ts.forEachChild(n, visit);
   };
@@ -57,8 +61,8 @@ function tsFiles(dir, skip) {
 }
 
 if (require.main === module) {
-  const BAD = ['console.warn(x);', 'console.error("a", err);', 'console.log(`a ${b}`);', 'f(console.warn);', 'console.info(redact(a), b);', 'console.warn(err.message);', 'console.warn(redact(a)+b);', 'console.dir(x);', 'console.table(x);', 'console.assert(x);', 'console.group(x);', 'console.timeLog(x);', 'console["warn"](x);', 'console . warn ( x );', 'console\n  .warn(x);', 'console/* a */.warn(x);', 'const c = console;', 'const { warn } = console;', 'const w = console.warn; w(x);', '(console).warn(x);', 'console.warn(/* redact( */ x);', 'process.stderr.write(x);', 'process.stdout.write(`a${b}`);', 'const e = process.stderr;', 'process["stderr"].write(x);', 'const s = "x"; /* */ console.warn(s); // console.warn("a")'];
-  const GOOD = ['console.warn("fixed");', "console.log('a, (b)');", 'console.warn(redact(`a ${b}`));', 'console.error("a", redact(e instanceof Error ? e.message : e));', '// console.warn(x)', '/* console.warn(x) */', 'const s = "console.warn(x)";', 'console.log(`plain $5`);', 'process.stderr.write(redact(x));', 'const o = { console: 1 }; o.console;', 'console.warn(redact(x) as string);'];
+  const BAD = ['console.warn(x);', 'console.error("a", err);', 'console.log(`a ${b}`);', 'f(console.warn);', 'console.info(redact(a), b);', 'console.warn(err.message);', 'console.warn(redact(a)+b);', 'console.dir(x);', 'console.table(x);', 'console.assert(x);', 'console.group(x);', 'console.timeLog(x);', 'console["warn"](x);', 'console . warn ( x );', 'console\n  .warn(x);', 'console/* a */.warn(x);', 'const c = console;', 'const { warn } = console;', 'const w = console.warn; w(x);', '(console).warn(x);', 'console.warn(/* redact( */ x);', 'process.stderr.write(x);', 'process.stdout.write(`a${b}`);', 'const e = process.stderr;', 'process["stderr"].write(x);', 'other(process.stderr);', 'installRuntimeStderrFilter(process.stdout);', 'installRuntimeStderrFilter(process.stderr, x);', 'o.installRuntimeStderrFilter(process.stderr);', 'const s = "x"; /* */ console.warn(s); // console.warn("a")'];
+  const GOOD = ['console.warn("fixed");', "console.log('a, (b)');", 'console.warn(redact(`a ${b}`));', 'console.error("a", redact(e instanceof Error ? e.message : e));', '// console.warn(x)', '/* console.warn(x) */', 'const s = "console.warn(x)";', 'console.log(`plain $5`);', 'process.stderr.write(redact(x));', 'const o = { console: 1 }; o.console;', 'console.warn(redact(x) as string);', 'installRuntimeStderrFilter(process.stderr);'];
   for (const b of BAD) if (!problems(b).length) { console.error(`check-console-mask: should refuse ${b}`); process.exit(1); }
   for (const g of GOOD) if (problems(g).length) { console.error(`check-console-mask: should allow ${g}: ${problems(g)}`); process.exit(1); }
   const root = path.join(__dirname, '..', 'src');

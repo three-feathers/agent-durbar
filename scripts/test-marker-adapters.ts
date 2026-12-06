@@ -13,7 +13,12 @@
  *  6. a scan of `src/adapters`, one debug (or mapper `onDropped`) call at a time across lines: no message, stack, `String(e)`, `${e}`,
  *     stderr tail, `.text`, `JSON.stringify` or prompt, and no alias of the sink; its mutants are the lines `main` had before stage 1;
  *  7. one mutant per sink on a copy of its compiled file: each writes the marker (or a piece) back into its debug line and must fail at
- *     that sink's own assert text (a kill by a compile error, a missing file or another assert is not a kill).
+ *     that sink's own assert text (a kill by a compile error, a missing file or another assert is not a kill);
+ *  8. T569, Durbar's stderr: the real Copilot SDK starts a fake runtime (`scripts/fakes/copilot-runtime-stderr.js`, through
+ *     `COPILOT_CLI_PATH`) from the adapter's own `getClient`; the runtime writes the marker to its stderr, whole, cut across chunks and
+ *     with CRLF; the SDK copies each line to `process.stderr` (`[CLI subprocess] ...`), and what reaches the stream must be facts only
+ *     (`copilotstderr.ts`): no marker, no 8-letter piece, no `[CLI subprocess]` line; a bytes chunk and other lines are checked on a
+ *     fake stream. Its mutants: the filter not installed, a different prefix, the facts line keeping text, bytes not read.
  *
  * Not reached here: Copilot's `runtime:` line (its path exists only in a packaged build), read in the source.
  */
@@ -36,6 +41,7 @@ type CodexMod = typeof import('../src/adapters/codex');
 type ElicitMod = typeof import('../src/adapters/elicitation');
 type CopilotMod = typeof import('../src/adapters/copilot');
 type MapMod = typeof import('../src/adapters/claudeMap');
+type StderrMod = typeof import('../src/adapters/copilotstderr');
 
 /** Lower-case letters only, so an 8-letter piece cannot turn up by chance in a number or an id of a debug line. */
 const MARKER = 'mk' + Array.from({ length: 24 }, () => String.fromCharCode(97 + randomInt(26))).join(''); // unbiased (CodeQL js/biased-cryptographic-random)
@@ -165,6 +171,66 @@ async function copilotSink(mod: CopilotMod, ws: string): Promise<void> {
   } finally { await ad.dispose(); }
 }
 
+const SAYS_RUNTIME = 'stderr copilot runtime: no planted marker in the copied runtime stderr';
+const FAKE_RUNTIME = path.join(__dirname, '..', '..', 'scripts', 'fakes', 'copilot-runtime-stderr.js');
+const FACTS_LINE = /^\[copilot runtime\] a stderr line: \d+ characters?\n$/;
+/**
+ * T569: the adapter's real `getClient` and the real SDK on a fake runtime that writes the marker to its stderr; every write that reaches
+ * `process.stderr` is captured. `filter` is the filter module the adapter module uses (the real one, or a mutant copy).
+ */
+async function runtimeStderrSink(mod: CopilotMod, filter: StderrMod): Promise<void> {
+  const chunks = [`runtime said ${MARKER}\n`, `error: /home/u/${MARKER}/x\r\nsecond ${MARKER.slice(0, 12)}\n`, `half ${MARKER.slice(0, 14)}`, `${MARKER.slice(14)} end\n`];
+  const written: string[] = [];
+  const real = process.stderr.write;
+  const saved = { cli: process.env.COPILOT_CLI_PATH, text: process.env.DURBAR_FAKE_RUNTIME_STDERR };
+  process.stderr.write = ((c: unknown, a?: unknown, b?: unknown): boolean => {
+    written.push(typeof c === 'string' ? c : Buffer.from(c as Uint8Array).toString('utf8'));
+    const done = typeof a === 'function' ? a : b;
+    if (typeof done === 'function') (done as () => void)();
+    return true;
+  }) as typeof process.stderr.write;
+  process.env.COPILOT_CLI_PATH = FAKE_RUNTIME;
+  process.env.DURBAR_FAKE_RUNTIME_STDERR = JSON.stringify(chunks);
+  class RealClient extends mod.CopilotAdapter {
+    client$(): Promise<unknown> { return (this as unknown as { getClient(): Promise<unknown> }).getClient(); }
+  }
+  const ad = new RealClient();
+  let started = true;
+  try {
+    try { await ad.client$(); } catch { started = false; }
+    // each chunk's lines arrive as their own writes; wait for the five lines (the cut line may arrive as one or two)
+    await until('the runtime stderr lines', () => written.filter((l) => l.startsWith('[copilot runtime]') || l.startsWith('[CLI subprocess]')).length >= 4, 15000);
+    await settle(400);
+  } finally {
+    process.stderr.write = real;
+    for (const [k, v] of [['COPILOT_CLI_PATH', saved.cli], ['DURBAR_FAKE_RUNTIME_STDERR', saved.text]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v;
+    await ad.dispose().catch(() => undefined);
+  }
+  assert.strictEqual(started, false, 'copilot runtime: the fake runtime speaks no protocol, so the start fails');
+  const hit = leakIn(written);
+  assert.ok(!hit, `${SAYS_RUNTIME} (got ${JSON.stringify(hit?.slice(0, 160))})`);
+  assert.ok(!written.some((l) => l.includes('[CLI subprocess]')), `${SAYS_RUNTIME}: no copied line reaches the stream as it is`);
+  const facts = written.filter((l) => l.startsWith('[copilot runtime]'));
+  assert.ok(facts.every((l) => FACTS_LINE.test(l)), `copilot runtime: each copied line becomes its length only (got ${JSON.stringify(facts)})`);
+  assert.ok(facts.includes(`[copilot runtime] a stderr line: ${`runtime said ${MARKER}`.length} characters\n`), `copilot runtime: the first line's length (got ${JSON.stringify(facts)})`);
+  assert.ok(facts.includes(`[copilot runtime] a stderr line: ${`error: /home/u/${MARKER}/x`.length} characters\n`), `copilot runtime: a CRLF line's length leaves out the line break (got ${JSON.stringify(facts)})`);
+  // on a fake stream: a bytes chunk is read too, a write that is not the SDK's copy passes unchanged, a callback is kept, one filter only
+  const seen: unknown[] = [];
+  const stream = { write(c: unknown, a?: unknown) { seen.push(c); if (typeof a === 'function') (a as () => void)(); return true; } } as unknown as NodeJS.WriteStream;
+  const off = filter.installRuntimeStderrFilter(stream);
+  filter.installRuntimeStderrFilter(stream);
+  let called = 0;
+  stream.write(Buffer.from(`${filter.RUNTIME_STDERR_PREFIX}bytes ${MARKER}\n`), () => { called++; });
+  stream.write('[ipc] "x" failed: TypeError\n');
+  stream.write(`${filter.RUNTIME_STDERR_PREFIX}${MARKER}\n`, 'utf8', () => { called++; });
+  off();
+  const text = seen.map((c) => (typeof c === 'string' ? c : Buffer.from(c as Uint8Array).toString('utf8')));
+  assert.ok(!leakIn(text), `${SAYS_RUNTIME} (a bytes chunk on a fake stream: ${JSON.stringify(text)})`);
+  assert.deepStrictEqual(text, [`[copilot runtime] a stderr line: ${`bytes ${MARKER}`.length} characters\n`, '[ipc] "x" failed: TypeError\n', `[copilot runtime] a stderr line: ${MARKER.length} characters\n`], 'copilot runtime: facts for the copies, other lines unchanged, one filter');
+  assert.strictEqual(called, 2, 'copilot runtime: the write callback still runs');
+  assert.strictEqual(filter.runtimeStderrFacts(`${filter.RUNTIME_STDERR_PREFIX}x\r\n`), '[copilot runtime] a stderr line: 1 character\n', 'copilot runtime: one character');
+}
+
 /**
  * FR-445 by the source: a debug (or mapper `onDropped`) call is never built from an error's message or stack, `String(e)` or `${e}`, a
  * stderr tail, a text field, `JSON.stringify` or the prompt, and the sink is never aliased (a `d?.(...)` the scan could not see). Each
@@ -255,9 +321,21 @@ async function main(): Promise<void> {
     await copilotSink(require('../src/adapters/copilot') as CopilotMod, ws);
     await elicitSink(require('../src/adapters/elicitation') as ElicitMod);
     await claudeMapSink(require('../src/adapters/claudeMap') as MapMod);
+    await runtimeStderrSink(require('../src/adapters/copilot') as CopilotMod, require('../src/adapters/copilotstderr') as StderrMod);
     const calls = scan(adapterSources());
     assert.ok(calls >= 30, `adapter debug scan: it read ${calls} debug calls in src/adapters (at least 30 expected)`);
-    let n = 7;
+    let n = 8;
+    // a filter mutant is reached through a copy of copilot.js that requires the mutant copy (killed() writes copilotstderr.mutant.js)
+    const viaFilter: Mutant['run'] = async (f) => {
+      const csrc = path.join(__dirname, '..', 'src', 'adapters', 'copilot.js');
+      const cm = csrc.replace(/\.js$/, '.filtermutant.js');
+      const ctext = fs.readFileSync(csrc, 'utf8');
+      const patched = ctext.replace(/require\("\.\/copilotstderr"\)/, 'require("./copilotstderr.mutant")');
+      if (patched === ctext) throw new Error('mutation did not apply: copilot.js requires copilotstderr');
+      fs.writeFileSync(cm, patched);
+      try { delete require.cache[cm]; await runtimeStderrSink(require(cm) as CopilotMod, f as StderrMod); } finally { fs.rmSync(cm, { force: true }); delete require.cache[cm]; }
+    };
+    const realFilter = require('../src/adapters/copilotstderr') as StderrMod;
     const mutants: Mutant[] = [
       { name: 'claude logs its stderr tail again', file: 'adapters/claude.js', edits: [[/this\.debug\?\.\(`claude exited \(code [^`]*`\)/, 'this.debug?.(`claude stderr (exit ${String(info.code)}): ${info.stderrTail}`)']], run: (x) => claudeSink(x as ClaudeMod, ws), says: SAYS_CLAUDE },
       { name: 'HM2: the claude exit line adds the first 40 stderr characters', file: 'adapters/claude.js', edits: [[/stderr \$\{info\.stderrTail\.length\}/, 'stderr ${info.stderrTail.slice(0, 40)} ${info.stderrTail.length}']], run: (x) => claudeSink(x as ClaudeMod, ws), says: SAYS_CLAUDE },
@@ -268,6 +346,11 @@ async function main(): Promise<void> {
       { name: 'HM14: wireType keeps any type', file: 'adapters/claudeMap.js', edits: [[/const wireType = \(t\) => [^;]+;/, 'const wireType = (t) => String(t);']], run: (x) => claudeMapSink(x as MapMod), says: SAYS_MAP },
       { name: 'the mapper line as main had it (String(m.type))', file: 'adapters/claudeMap.js', edits: [[/message \$\{wireType\(m\.type\)\}/, 'message ${String(m.type)}']], run: (x) => claudeMapSink(x as MapMod), says: SAYS_MAP },
       { name: 'an elicitation logs the field names again', file: 'adapters/elicitation.js', edits: [[/debug\?\.\(`elicitation: \$\{parsed\.dropped\.length\}[^`]*`\)/, 'debug?.(`elicitation: optional fields not shown: ${parsed.dropped.join(",")}`)']], run: (x) => elicitSink(x as ElicitMod), says: SAYS_ELICIT },
+      { name: 'T569: the adapter does not install the filter (the SDK copies the line as it is)', file: 'adapters/copilot.js', edits: [[/\(0, copilotstderr_1\.installRuntimeStderrFilter\)\(process\.stderr\);/, '']], run: (x) => runtimeStderrSink(x as CopilotMod, realFilter), says: SAYS_RUNTIME },
+      { name: 'T569: the filter waits for another prefix (an SDK that changed its prefix)', file: 'adapters/copilotstderr.js', edits: [[/RUNTIME_STDERR_PREFIX = '\[CLI subprocess\] '/, "RUNTIME_STDERR_PREFIX = '[CLI process] '"]], run: viaFilter, says: SAYS_RUNTIME },
+      { name: 'T569: the facts line keeps the line', file: 'adapters/copilotstderr.js', edits: [[/a stderr line: \$\{n\}/, 'a stderr line: ${line} ${n}']], run: viaFilter, says: SAYS_RUNTIME },
+      { name: 'T569: the facts line keeps the last 10 characters', file: 'adapters/copilotstderr.js', edits: [[/a stderr line: \$\{n\}/, 'a stderr line: ${line.slice(-10)} ${n}']], run: viaFilter, says: SAYS_RUNTIME },
+      { name: 'T569: a bytes chunk is not read', file: 'adapters/copilotstderr.js', edits: [[/if \(chunk instanceof Uint8Array\)/, 'if (false)']], run: viaFilter, says: SAYS_RUNTIME },
       { name: 'an elicitation logs the decline reason again', file: 'adapters/elicitation.js', edits: [[/debug\?\.\(`elicitation declined: \$\{[^`]*`\)/, 'debug?.(`elicitation declined: ${parsed.reason}`)']], run: (x) => elicitSink(x as ElicitMod), says: SAYS_ELICIT },
     ];
     for (const m of mutants) { await killed(m); n++; }
