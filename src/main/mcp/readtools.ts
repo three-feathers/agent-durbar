@@ -72,11 +72,11 @@ export const MCP_LIST_NOTE = `list cut: only the first ${MCP_MAX_ENTRIES} server
 
 /**
  * Spec 120 FR-446 (review of #2340, Q1): a server's name is kept because it is the person's own configuration and bounded: at most
- * 48 characters, the length a folder extra's name may have (`NAME_RE`). A Copilot CLI name from the person's file is cut there (no
- * character change).
+ * 48 characters (code points), the length a folder extra's name may have (`NAME_RE`). A Copilot CLI name from the person's file is
+ * cut there (no character change). Two names with the same first 48 characters then read the same: accepted, the list is read-only.
  */
 const NAME_MAX = 48;
-const serverName = (n: string): string => String(n).slice(0, NAME_MAX);
+const serverName = (n: string): string => [...String(n)].slice(0, NAME_MAX).join(''); // by code point: a character outside the BMP is never split (review of #2340, R9)
 
 /**
  * Spec 120 FR-446: an MCP server is its name, transport, on/off and health, nothing else. Never its command, arguments, URL, working

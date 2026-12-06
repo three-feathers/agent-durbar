@@ -31,6 +31,11 @@ import { FakeAdapter } from '../src/adapters/fake';
 import { tmpDir } from './test-tmp';
 
 type RT = typeof import('../src/main/mcp/readtools');
+type ToolsMod = typeof import('../src/main/mcp/tools');
+/** The description check alone, for the description mutants (a copy of tools.js). */
+async function descOf(mod: ToolsMod): Promise<void> {
+  assert.strictEqual(mod.READ_TOOLS.find((t) => t.name === 'durbar_mcp_state')!.description, MCP_STATE_DESC, SAYS_DESC);
+}
 type StoreMod = typeof import('../src/main/mcpstore');
 type IpcMod = typeof import('../src/main/mcpipc');
 type GlobalIpcMod = typeof import('../src/main/ipc/mcpglobal');
@@ -45,6 +50,11 @@ const around = (text: string, hit: string): string => { const i = text.indexOf(h
 
 /** Review of #2340 (Q1): a Copilot CLI name is the person's own text, bounded to 48 characters like a folder extra's (`NAME_RE`). */
 const LONG_NAME = 'cli-long-' + 'n'.repeat(39) + MARKER;
+/** Review of #2340 (R1, R7): the description an MCP client reads, compared whole, so it can promise no field the answer lacks. */
+const MCP_STATE_DESC = 'MCP servers Durbar agents use: the Copilot CLI list and per-folder extras, each server\'s name, transport, on/off and health only.';
+const SAYS_DESC = 'Durbar MCP read tools: the durbar_mcp_state description names only the fields the answer has';
+/** Review of #2340 (R9): a name is cut by code point, so a character outside the BMP is never split. */
+const ASTRAL_NAME = 'cli-astral-' + 'a'.repeat(36) + '\u{1F600}' + 'tail';
 const SAYS_READ = 'Durbar MCP read tools: no planted marker';
 const SAYS_READ_SHAPE = 'Durbar MCP read tools: each server is its name, transport, on/off and health (FR-446)';
 const SAYS_WINDOW = 'window (MCP IPC replies): no held value';
@@ -132,7 +142,8 @@ async function readToolsSink(mod: RT, Store: StoreMod, root: string): Promise<vo
       { name: 'cli1', origin: 'copilot-config', transport: 'stdio', command: `node ${ws}/${MARKER}.js`, args: ['--dir', MARKER], enabled: true, env: { K: MARKER } },
       { name: 'cli2', origin: 'copilot-config', transport: 'http', url: `https://h.example.test/mcp?q=${MARKER}`, enabled: false },
       { name: 'github-mcp-server', origin: 'builtin', enabled: true },
-      { name: LONG_NAME, origin: 'copilot-config', transport: 'stdio', command: 'x', enabled: true }, // a name from the person's file, past the bound: the marker sits after 48 characters
+      { name: LONG_NAME, origin: 'copilot-config', transport: 'stdio', command: 'x', enabled: true },
+      { name: ASTRAL_NAME, origin: 'copilot-config', transport: 'stdio', enabled: true }, // 47 characters, then one outside the BMP (two UTF-16 units) // a name from the person's file, past the bound: the marker sits after 48 characters
     ], file: { label: '~/.copilot/mcp-config.json', found: true, skipped: 0, error: `could not read /home/u/${MARKER}` }, secretsPersist: true }),
     mcpExtras: (k: string) => (k === ws ? [...store.list(ws), planted] : []),
     windowSim: () => false,
@@ -155,11 +166,11 @@ async function readToolsSink(mod: RT, Store: StoreMod, root: string): Promise<vo
     { name: 'cli2', origin: 'copilot-config', transport: 'http', enabled: false },
     { name: 'github-mcp-server', origin: 'builtin', enabled: true },
     { name: LONG_NAME.slice(0, 48), origin: 'copilot-config', transport: 'stdio', enabled: true },
+    { name: 'cli-astral-' + 'a'.repeat(36) + '\u{1F600}', origin: 'copilot-config', transport: 'stdio', enabled: true },
   ], `${SAYS_READ_SHAPE}: the Copilot CLI list`);
   // review of #2340 (R1): the description an MCP client reads promises no field the answer lacks
   const desc = READ_TOOLS.find((t) => t.name === 'durbar_mcp_state')!.description;
-  assert.ok(!/key name|command|argument|\burl\b|address|\benv|header|value/i.test(desc), `Durbar MCP read tools: the description names only fields the answer has (got ${JSON.stringify(desc)})`);
-  assert.ok(/name/.test(desc) && /transport/.test(desc) && /on\/off/.test(desc) && /health/.test(desc), `Durbar MCP read tools: the description says name, transport, on/off and health (got ${JSON.stringify(desc)})`);
+  assert.strictEqual(desc, MCP_STATE_DESC, SAYS_DESC); // the whole text: a field word added anywhere fails here (review of #2340, R7)
   assert.deepStrictEqual(st.extras, [{ folder: ws, servers: [
     { name: 'srv', transport: 'stdio', enabled: false, trusted: false, needsSecrets: true },
     { name: 'web', transport: 'http', enabled: false, trusted: false, needsSecrets: false },
@@ -331,6 +342,8 @@ async function main(): Promise<void> {
     { name: 'the read tools give 12 characters of an extra\'s URL', file: 'main/mcp/readtools.js', edits: [[/needsSecrets: s\.needsSecrets/, 'needsSecrets: s.needsSecrets, url: s.url?.slice(-12)']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
     { name: 'the read tools give the env and header key names again', file: 'main/mcp/readtools.js', edits: [[/needsSecrets: s\.needsSecrets/, 'needsSecrets: s.needsSecrets, envKeys: (s.env ?? []).map((e) => e.key), headerKeys: (s.headers ?? []).map((e) => e.key)']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
     { name: 'the read tools give a CLI server\'s name unbounded', file: 'main/mcp/readtools.js', edits: [[/name: serverName\(s\.name\), origin/, 'name: s.name, origin']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
+    { name: 'R7: the description promises the working directory and tools', file: 'main/mcp/tools.js', edits: [[/on\/off and health only\./, 'on/off, health, working directory and tools.']], run: (x) => descOf(x as ToolsMod), says: SAYS_DESC },
+    { name: 'R7: the description promises a path', file: 'main/mcp/tools.js', edits: [[/per-folder extras, each/, 'per-folder extras with their path, each']], run: (x) => descOf(x as ToolsMod), says: SAYS_DESC },
     { name: 'the read tools pass the store\'s view through', file: 'main/mcp/readtools.js', edits: [[/servers\.push\(extraView\(x\)\)/, 'servers.push({ ...x, ...extraView(x) })']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
     // the window test makes its stores from the module it is given
     { name: 'the store\'s view keeps the value', file: 'main/mcpstore.js', edits: [[/\(\{ key: s\.key, set: this\.isSet\(s\) \}\)/, '({ key: s.key, set: this.isSet(s), value: s.value })']], run: async (x) => winRun({ store: x as StoreMod }), says: SAYS_WINDOW },
