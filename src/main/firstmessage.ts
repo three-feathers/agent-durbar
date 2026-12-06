@@ -8,6 +8,7 @@ import { createHmac, randomBytes } from 'crypto';
 import { maskOutgoing } from '../shared/redact';
 import { PART_ORDER } from '../shared/rulesframe';
 import type { PartKind } from '../shared/rulesframe';
+import { noteOpen, noteBody, noteClose, ENTRY_NAMES } from '../shared/memorynote';
 import type { FirstMark, FirstRemoved } from '../shared/memorynote';
 import type { FrameKind } from '../shared/rulesframe';
 export { PART_ORDER };
@@ -94,6 +95,8 @@ export interface FirstSentLookup {
    */
   /** this session sent a part of this kind whose masked text has this digest */
   has(agentId: string, kind: Exclude<FrameKind, 'memory'>, digest: string): boolean;
+  /** this session was sent the memory note for this folder (`NoteSentStore.has(fingerprint(app, resumeId, folder))`, FR-051); absent means no record */
+  note?(agentId: string, folder: string): boolean;
 }
 /** No record: nothing was sent by Durbar as far as main knows. The default until T014 wires the store. */
 export const noFirstSent: FirstSentLookup = { has: () => false };
@@ -106,8 +109,8 @@ interface GateItem { type: string; text?: string; note?: true; first?: FirstRemo
  * Spec 114 T010 (FR-051, decided 2026-12-01 round 3): the history readers only MARK candidate parts at the start of a user item (`first.marks`); this is the
  * check, run by main's `maskHistory`. A rules part (general, floor, updated) is taken off, and labelled as the person's rules, only when this session's
  * `firstSent` has a part of the same kind and the same digest; the first part that does not match, and every part after it, stays in the text as written (a
- * schedule prompt or a remote send can carry a fake frame). The memory note part is not checked here: the strip of it is today's (the first user item only);
- * its `NoteSentStore.has` check is T014's. The marks never leave main.
+ * schedule prompt or a remote send can carry a fake frame). A memory note part is taken off only when `look.note` says the session was sent the note for the folder the note names
+ * (`memoryNoteFolder`: the part must be exactly Durbar's note); no `note`, a throw or no folder line is no record. The marks never leave main.
  */
 export function gateFirstParts<H extends { items: readonly { type: string }[] }>(agentId: string, h: H, look: FirstSentLookup = noFirstSent, maxText: number = MAX_VISIBLE_TEXT): H {
   const items = (h.items as readonly GateItem[]).map((it): GateItem => {
@@ -127,9 +130,35 @@ export function gateFirstParts<H extends { items: readonly { type: string }[] }>
   });
   return { ...h, items } as H;
 }
+/** The folder a memory note names: the first `Memory folder: <path>` line after the opening line (`noteBody`, `src/shared/memorynote.ts`). */
+export function noteFolderOf(part: string): string | undefined {
+  const m = /^\[[^\n]*\]\nMemory folder: ([^\n]+)\n/.exec(part);
+  return m ? m[1] : undefined;
+}
+/** The entry file the note names: only a name Durbar writes (`ENTRY_NAMES`, the list `entryNameOf` picks from); the text is read back, so anything else is not the note. */
+const plainEntry = (e: string): boolean => ENTRY_NAMES.includes(e);
+/**
+ * R1b: the memory folder of a part that IS Durbar's note, byte for byte: `noteOpen(nonce)`, `noteBody(folder, entry)`, `noteClose(nonce)` (the shared builders) joined by one newline,
+ * the entry absent or one of `ENTRY_NAMES`. Anything else (extra text after the body, another sentence, any other entry text) is not the note: undefined.
+ */
+export function memoryNoteFolder(part: string, nonce: string): string | undefined {
+  const folder = noteFolderOf(part);
+  if (folder === undefined) return undefined;
+  const lines = part.split('\n');
+  let entry: string | undefined;
+  if (lines.length === 5) {
+    if (!lines[3].startsWith('Start with: ')) return undefined;
+    entry = lines[3].slice('Start with: '.length);
+    if (!plainEntry(entry)) return undefined;
+  } else if (lines.length !== 4) return undefined;
+  return part === [noteOpen(nonce), noteBody(folder, entry), noteClose(nonce)].join('\n') ? folder : undefined;
+}
 function partMatches(agentId: string, removed: string, m: FirstMark, look: FirstSentLookup): boolean {
-  if (m.kind === 'memory') return true;
   try {
+    if (m.kind === 'memory') {
+      const folder = memoryNoteFolder(removed.slice(m.start, m.end), m.nonce);
+      return folder !== undefined && look.note?.(agentId, folder) === true;
+    }
     return look.has(agentId, m.kind, partDigest(removed.slice(m.start, m.end), m.nonce)) === true;
   } catch {
     return false; // a lookup that fails is no record: the text stays visible

@@ -2,7 +2,7 @@
  * Spec 116 T009 (FR-022; US1.2): the memory note in the simulator (memory in RAM, example path, no AI credits, nothing written). At 1440x900 and 1280x800:
  *  - with the memory on (page address simmemory=on) an agent's composer shows "Sent with your next message: memory note" as a closed disclosure holding the
  *    exact text; with the memory off (default) it shows nothing;
- *  - the person's first typed message goes; a "Memory note sent" line sits right above the bubble and opens the same text, byte for byte;
+ *  - the person's first typed message goes; a "Sent first: memory note" line sits right above the bubble and opens the same text, byte for byte, in a read-only dialog (spec 114 T017);
  *  - the second message carries none, and no preview is shown again;
  *  - text >= 10.5px, no sideways overflow in the composer.
  * Worlds: Flat and Real office in one run; the Retro world with DRIVER_WORLD=retro (`officeview=real`). Shots: 116-note-[<world>-]<state>-<w>x<h>.png in OUT (Flat has no world word). Prints "[116] note PASS". Linux with xvfb-run (never display :99):
@@ -56,19 +56,21 @@ module.exports = async (ctx) => {
     assert.ok(await js(`(()=>{const c=document.querySelector('.composer');return c.scrollWidth<=c.clientWidth+1})()`), `${w}: no sideways overflow in the composer`);
     // the first typed message
     await type('Please read the notes and tell me what you find');
-    assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), `${w}: the Memory note sent line appears`);
-    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent button.mem-note-toggle span:last-child').textContent`), 'Memory note sent');
-    assert.ok(await js(`(()=>{const c=document.querySelector('#chat .mem-note-sent .mem-note-chev');return c.getAttribute('aria-hidden')==='true'&&c.textContent.trim()==='\u25b8'})()`), 'a decorative chevron points right while collapsed');
-    assert.ok(await js(`document.querySelector('#chat .mem-note-sent button').getAttribute('aria-expanded')==='false'&&document.querySelector('#chat .mem-note-sent .mem-note-body').hidden===true`), 'collapsed by default after the send: one line');
+    assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), `${w}: the Sent first line appears`);
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent button.mem-note-toggle span:last-child').textContent`), 'Sent first: memory note');
+    assert.ok(await js(`!document.querySelector('#chat .mem-note-sent .mem-note-chev')&&!document.querySelector('#chat .mem-note-sent .mem-note-body')&&!document.querySelector('.dlg')`), 'one line, no inline body, no dialog until it is pressed (spec 114 T017)');
     await shot('sent-collapsed');
     await js(`document.querySelector('#chat .mem-note-sent button').focus();true`);
-    await H.key('Enter'); // Enter on the focused button opens it (keyboard only)
-    assert.ok(await until(`document.querySelector('#chat .mem-note-sent button').getAttribute('aria-expanded')==='true'`), 'Enter opens the note');
-    assert.ok(await js(`document.querySelector('#chat .mem-note-sent .mem-note-chev').textContent.trim()==='\u25be'`), 'and the chevron points down');
-    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent pre').textContent`), text, 'the line opens the exact text that was previewed');
+    await H.key('Enter'); // Enter on the focused button opens the dialog (keyboard only)
+    assert.ok(await until(`!!document.querySelector('.dlg .mem-note-text')`), 'Enter opens the read-only dialog');
+    assert.strictEqual(await js(`document.querySelector('.dlg .mem-note-text').textContent`), text, 'the line opens the exact text that was previewed');
     assert.ok(await js(`document.querySelector('#chat .mem-note-sent').nextElementSibling.classList.contains('msg')&&document.querySelector('#chat .mem-note-sent').nextElementSibling.classList.contains('user')`), 'the line is right above the bubble');
     assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the preview is gone after the send');
-    await js(`${SCROLL_NOTE};true`); // the whole opened note, with the focus ring of its button (Enter was pressed on it), is in the picture
+    await H.shot(path.join(OUT, `116-note-${world === 'flat' ? '' : world + '-'}sent-dialog-${w}x${h}.png`), { prep: 'mouse', blur: false, delay: 400 }); // the dialog fades in: wait for it
+    await H.key('Escape');
+    assert.ok(await until(`!document.querySelector('.dlg')`), 'Esc closes the dialog');
+    assert.ok(await js(`document.activeElement===document.querySelector('#chat .mem-note-sent button')`), 'the focus is back on the line');
+    await js(`${SCROLL_NOTE};true`);
     await shotNow('sent');
     // the second message carries none
     await type('And one more thing');
@@ -81,14 +83,12 @@ module.exports = async (ctx) => {
       const want = 'Follow-up question number ' + (i + 1) + ':';
       assert.ok(await until(`[...document.querySelectorAll('#chat .msg.user .bubble')].some(b=>b.textContent.startsWith(${jsLiteral(want)}))`), 'follow-up ' + (i + 1) + ' is in the chat');
     }
-    await js(`(()=>{const n=document.querySelector('#chat .mem-note-sent');n.querySelector('button').setAttribute('aria-expanded','true');n.querySelector('.mem-note-body').hidden=false;n.querySelector('.mem-note-chev').textContent='\u25be ';n.scrollIntoView({block:'start'});document.getElementById('chat').scrollTop-=56;return true})()`);
     await H.settle();
     // the opened note sits at the top of a long chat: the person's first message must start inside the chat viewport, not below its edge. The opened note shows its whole text (no inner scroll);
     // the check is the bubble's TOP plus one line, not its bottom, because the chat height changes with the platform's fonts and DPI (Windows CI). The scroll to the note and the measure happen in ONE page call: the simulator's replies keep arriving and the chat sticks to the bottom, so a scroll made earlier can be undone before a slower machine measures (the Windows failure).
     const geo = await js(`(()=>{const e=document.querySelector('#chat .mem-note-sent');e.scrollIntoView({block:'start'});document.getElementById('chat').scrollTop-=56;const c=document.getElementById('chat').getBoundingClientRect();const er=e.getBoundingClientRect();const b=e.nextElementSibling.querySelector('.bubble').getBoundingClientRect();return {chatTop:c.top,chatBottom:c.bottom,noteTop:er.top,noteBottom:er.bottom,bubbleTop:b.top,bubbleBottom:b.bottom}})()`);
     console.log('[116] long chat geometry', world, w, JSON.stringify(geo));
     assert.ok(geo.noteTop >= geo.chatTop - 1 && geo.bubbleTop >= geo.chatTop && geo.bubbleTop + 24 <= geo.chatBottom, `${world} ${w}: with the note open at the top of a long chat, the person's first message is still in view (${JSON.stringify(geo)})`);
-    assert.ok(await js(`document.querySelector('#chat .mem-note-sent .mem-note-lead').textContent==='This is what the agent reads first:'`), 'the opened line says what it is');
     await js(`${SCROLL_NOTE};true`);
     await shotNow('long');
   }

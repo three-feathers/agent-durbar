@@ -70,16 +70,16 @@ const DURBAR_PRESS=(function(){
   'use strict';
   const focusIn=(el,o)=>{if(typeof window!=='undefined'&&window.DurbarScroll)window.DurbarScroll.focus(el,o);else if(el&&typeof el.focus==='function')el.focus({preventScroll:true});}; /* spec 052 FR-176: focus never scrolls the page (innerscroll.js, looked up at call time: this file may load first, or run in Node tests) */
   const FOCUSABLE='button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),a[href],[tabindex]:not([tabindex="-1"])';
-  return function askDialog({title,body,bodyPath,lines,input,buttons,check,picks,need,returnFocus,size,custom,overlayClass,role,label,auto}){
+  return function askDialog({title,body,bodyPath,lines,input,buttons,check,picks,need,returnFocus,size,custom,overlayClass,role,label,auto,describe}){
     return new Promise(resolve=>{
       const old=doc.getElementById('modeDlg');if(old)old.remove();
       const opener=returnFocus||(doc.activeElement&&doc.activeElement!==doc.body?doc.activeElement:null);
       const d=doc.createElement('div');d.id='modeDlg';d.className='dlg-ov';
       d.innerHTML=`<div class="dlg${size==='m'||size==='l'?' '+size:''}" role="alertdialog" aria-modal="true" aria-labelledby="mdT" aria-describedby="mdB mdL"><h3 id="mdT"></h3><p class="dsub" id="mdB"></p>${lines&&lines.length?'<ul class="dlist" id="mdL"></ul>':''}${input?'<label class="dinput"><span></span>'+(input.multiline?'<textarea id="mdIn" rows="4" spellcheck="true"></textarea>':'<input type="text" id="mdIn" autocomplete="off" spellcheck="false">')+'</label>'+(input.hint?'<small class="dhint" id="mdH"></small>':'')+'<p class="derr" id="mdErr" hidden></p>':''}${picks&&picks.length?'<fieldset class="dpicks" id="mdP"><legend class="sr-only">Choose</legend></fieldset>':''}${check?'<label class="chk"><input type="checkbox" id="mdChk"><span></span></label>':''}<div class="dbtn"></div></div>`;
       /* spec 052 FR-239, FR-240 (the Auto-follow notice): `overlayClass` adds classes to the backdrop; `role:'dialog'` with `label` names the dialog
-         by `label` and drops aria-describedby (the caller says the text once with announce(), so a screen reader does not read it again) */
+         by `label` and drops aria-describedby (the caller says the text once with announce(), so a screen reader does not read it again); `describe:true` keeps aria-describedby for a caller that does not announce it (the read-only Sent first viewer) */
       if(overlayClass)String(overlayClass).split(/\s+/).filter(Boolean).forEach(c=>d.classList.add(c));
-      if(role==='dialog'){const b=d.querySelector('.dlg');b.setAttribute('role','dialog');b.removeAttribute('aria-describedby');if(label){b.removeAttribute('aria-labelledby');b.setAttribute('aria-label',String(label));}}
+      if(role==='dialog'){const b=d.querySelector('.dlg');b.setAttribute('role','dialog');if(!describe)b.removeAttribute('aria-describedby');if(label){b.removeAttribute('aria-labelledby');b.setAttribute('aria-label',String(label));}}
       d.querySelector('#mdT').textContent=title;d.querySelector('#mdB').textContent=body;
       /* spec 116 T618: `bodyPath:{text,label}` shows a folder path as the body, read by `label` ("home folder > notes") instead of "tilde slash"; text and label set with textContent and setAttribute, never HTML; without it nothing changes */
       if(bodyPath&&typeof bodyPath==='object'){const sp=doc.createElement('span');sp.setAttribute('role','img');sp.setAttribute('aria-label',String(bodyPath.label==null?'':bodyPath.label));sp.textContent=String(bodyPath.text==null?'':bodyPath.text);const mb=d.querySelector('#mdB');mb.textContent='';mb.appendChild(sp);}
