@@ -18,7 +18,8 @@
  *     `COPILOT_CLI_PATH`) from the adapter's own `getClient`; the runtime writes the marker to its stderr, whole, cut across chunks and
  *     with CRLF; the SDK copies each line to `process.stderr` (`[CLI subprocess] ...`), and what reaches the stream must be facts only
  *     (`copilotstderr.ts`): no marker, no 8-letter piece, no `[CLI subprocess]` line; a bytes chunk and other lines are checked on a
- *     fake stream. Its mutants: the filter not installed, a different prefix, the facts line keeping text, bytes not read.
+ *     fake stream. Its mutants: the filter not installed, a different prefix, the facts line keeping text, bytes not read, a
+ *     filtered write that always answers true (the stream's own answer, false when its buffer is full, must pass on).
  *
  * Not reached here: Copilot's `runtime:` line (its path exists only in a packaged build), read in the source.
  */
@@ -172,6 +173,7 @@ async function copilotSink(mod: CopilotMod, ws: string): Promise<void> {
 }
 
 const SAYS_RUNTIME = 'stderr copilot runtime: no planted marker in the copied runtime stderr';
+const SAYS_RUNTIME_ANSWER = "copilot runtime: a filtered write returns the stream's own answer (false when its buffer is full)";
 const FAKE_RUNTIME = path.join(__dirname, '..', '..', 'scripts', 'fakes', 'copilot-runtime-stderr.js');
 const FACTS_LINE = /^\[copilot runtime\] a stderr line: \d+ characters?\n$/;
 /**
@@ -216,18 +218,22 @@ async function runtimeStderrSink(mod: CopilotMod, filter: StderrMod): Promise<vo
   assert.ok(facts.includes(`[copilot runtime] a stderr line: ${`error: /home/u/${MARKER}/x`.length} characters\n`), `copilot runtime: a CRLF line's length leaves out the line break (got ${JSON.stringify(facts)})`);
   // on a fake stream: a bytes chunk is read too, a write that is not the SDK's copy passes unchanged, a callback is kept, one filter only
   const seen: unknown[] = [];
-  const stream = { write(c: unknown, a?: unknown) { seen.push(c); if (typeof a === 'function') (a as () => void)(); return true; } } as unknown as NodeJS.WriteStream;
+  // the fake stream answers false (its buffer is full): a filtered write must pass that answer on, so a writer can wait for 'drain'
+  const stream = { write(c: unknown, a?: unknown, b?: unknown) { seen.push(c); const done = typeof a === 'function' ? a : b; if (typeof done === 'function') (done as () => void)(); return false; } } as unknown as NodeJS.WriteStream;
   const off = filter.installRuntimeStderrFilter(stream);
   filter.installRuntimeStderrFilter(stream);
   let called = 0;
-  stream.write(Buffer.from(`${filter.RUNTIME_STDERR_PREFIX}bytes ${MARKER}\n`), () => { called++; });
-  stream.write('[ipc] "x" failed: TypeError\n');
-  stream.write(`${filter.RUNTIME_STDERR_PREFIX}${MARKER}\n`, 'utf8', () => { called++; });
+  const answers = [
+    stream.write(Buffer.from(`${filter.RUNTIME_STDERR_PREFIX}bytes ${MARKER}\n`), () => { called++; }),
+    stream.write('[ipc] "x" failed: TypeError\n'),
+    stream.write(`${filter.RUNTIME_STDERR_PREFIX}${MARKER}\n`, 'utf8', () => { called++; }),
+  ];
   off();
   const text = seen.map((c) => (typeof c === 'string' ? c : Buffer.from(c as Uint8Array).toString('utf8')));
   assert.ok(!leakIn(text), `${SAYS_RUNTIME} (a bytes chunk on a fake stream: ${JSON.stringify(text)})`);
   assert.deepStrictEqual(text, [`[copilot runtime] a stderr line: ${`bytes ${MARKER}`.length} characters\n`, '[ipc] "x" failed: TypeError\n', `[copilot runtime] a stderr line: ${MARKER.length} characters\n`], 'copilot runtime: facts for the copies, other lines unchanged, one filter');
   assert.strictEqual(called, 2, 'copilot runtime: the write callback still runs');
+  assert.deepStrictEqual(answers, [false, false, false], SAYS_RUNTIME_ANSWER);
   assert.strictEqual(filter.runtimeStderrFacts(`${filter.RUNTIME_STDERR_PREFIX}x\r\n`), '[copilot runtime] a stderr line: 1 character\n', 'copilot runtime: one character');
 }
 
@@ -350,6 +356,7 @@ async function main(): Promise<void> {
       { name: 'T569: the filter waits for another prefix (an SDK that changed its prefix)', file: 'adapters/copilotstderr.js', edits: [[/RUNTIME_STDERR_PREFIX = '\[CLI subprocess\] '/, "RUNTIME_STDERR_PREFIX = '[CLI process] '"]], run: viaFilter, says: SAYS_RUNTIME },
       { name: 'T569: the facts line keeps the line', file: 'adapters/copilotstderr.js', edits: [[/a stderr line: \$\{n\}/, 'a stderr line: ${line} ${n}']], run: viaFilter, says: SAYS_RUNTIME },
       { name: 'T569: the facts line keeps the last 10 characters', file: 'adapters/copilotstderr.js', edits: [[/a stderr line: \$\{n\}/, 'a stderr line: ${line.slice(-10)} ${n}']], run: viaFilter, says: SAYS_RUNTIME },
+      { name: 'F6: a filtered write always answers true', file: 'adapters/copilotstderr.js', edits: [[/return before\.call\(this, runtimeStderrFacts\(text\), done\);/, 'before.call(this, runtimeStderrFacts(text), done); return true;']], run: viaFilter, says: SAYS_RUNTIME_ANSWER },
       { name: 'T569: a bytes chunk is not read', file: 'adapters/copilotstderr.js', edits: [[/if \(chunk instanceof Uint8Array\)/, 'if (false)']], run: viaFilter, says: SAYS_RUNTIME },
       { name: 'an elicitation logs the decline reason again', file: 'adapters/elicitation.js', edits: [[/debug\?\.\(`elicitation declined: \$\{[^`]*`\)/, 'debug?.(`elicitation declined: ${parsed.reason}`)']], run: (x) => elicitSink(x as ElicitMod), says: SAYS_ELICIT },
     ];
