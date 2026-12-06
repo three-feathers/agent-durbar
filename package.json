@@ -134,6 +134,7 @@
     "test:fastlane": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-fast-lane.js",
     "test:featureinventory": "node scripts/test-feature-inventory.js && node scripts/feature-inventory.js",
     "test:firstchain": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-firstchain.js",
+    "test:vendortitle": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-vendortitle.js",
     "test:floornav": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-floornav.js",
     "test:floors": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-floors.js",
     "test:folders": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-folders.js",

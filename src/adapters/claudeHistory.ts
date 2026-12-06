@@ -11,6 +11,7 @@ import { DEFAULT_HISTORY_LIMITS, TOOL_NAME_MAX, cleanSessionTitle, cut, sameDir,
 import type { HistoryItem, HistoryLimits, HistoryResult, PreviousSession } from './history';
 import { isObj } from '../shared/guards';
 import { userMessageText, splitMemoryNote } from '../shared/memorynote';
+import { vendorTitle } from '../shared/vendortitle'; // spec 114 T041
 import { isClaudeContinuation } from './autopilot';
 
 export const HEAD_BYTES = 256 * 1024;
@@ -62,7 +63,7 @@ export function parseSessionHead(text: string): ClaudeSessionHead {
     if (h.cwd === undefined && typeof o.cwd === 'string') h.cwd = o.cwd;
     if (h.startTime === undefined) h.startTime = tsOf(o);
     if (h.branch === undefined && typeof o.gitBranch === 'string' && o.gitBranch && o.gitBranch !== 'HEAD') h.branch = o.gitBranch; // `HEAD`: not a git folder (or detached)
-    if (h.title === undefined) h.title = userMessageText(typedPrompt(o)); // spec 116 T009: the first prompt, without the memory note
+    if (h.title === undefined) h.title = typedPrompt(o) === undefined ? undefined : vendorTitle(userMessageText(typedPrompt(o))); // spec 116 T009: the first prompt, without the memory note
   }
   const title = cleanSessionTitle(named, 120) ?? cleanSessionTitle(h.title, 120);
   return { ...h, title };

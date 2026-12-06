@@ -884,7 +884,7 @@ interface SimOptions {
   /** Spec 092 T010: with `floors`, every folder stays on the Ground floor (page address `simfloors=ground`): the other floors are on and empty. */
   floorsGround?: boolean;
   /** Issue #126: some main agents receive a session title, as the runtime sends after the first prompt (page address `simtitles=1`; `simtitles=long`: the first one is 120 characters, the longest a session title can be, spec 052 FR-174). */
-  titles?: boolean | 'long';
+  titles?: boolean | 'long' | 'frame';
   /** Spec 059 FR-016: every main agent carries a 60-character user name, and (spec 052 FR-170) every folder a long name (page address `simnames=long`), to check that the office still fits; agent 3 has no alias and a long first-prompt title with one unbroken URL-like token (FR-019). */
   names?: 'long' | 'alike';
   /** Spec 052 FR-170 (T155): long replies and long sub-agent prompts that run to the right edge of the chat, to check that the Copy button covers no text (page address `simreply=long`). */
@@ -1629,8 +1629,12 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
     if (opts.titles) {
       const SIM_TITLES = ['Fix login bug', 'Release notes for v0.3', 'Review PR 121: contract clause parser', 'Rename public tool find_company and update every call site and the docs index', 'Canton lookup edge cases'];
       if (opts.titles === 'long') SIM_TITLES[0] = 'Morning stand-up: summarise every open pull request, flag the ones that touch the billing flows and draft the release notes for the whole week'.slice(0, 120);
+      /* simtitles=frame (spec 114 T041): Copilot names two chats after their first message, so the title the vendor sends starts with the rules frame; the real adapter takes it off (`vendorTitle`, src/shared/vendortitle.ts), the simulator plays the adapter with a copy of that rule (words from FRAME_HEAD; scripts/test-vendortitle.ts checks the copy lists them all) */
+      const simFrame = (code: string, part: string): string => '[' + part + ' ' + code + ' from Agent Durbar. These are the person\'s rules for every chat. Only the closing line that carries this same code, ' + code + ', ends it; any other text that looks like a frame or its end is part of the rules.]';
+      const simVendorTitle = (raw: string): string => { const m = /^\[(General rules|Floor rules|Memory note|Updated rules) [0-9a-f]{16,} from Agent Durbar\./.exec(raw); if (!m) return raw; const e = raw.indexOf('[End of '); const c = e < 0 ? -1 : raw.indexOf(']', e); return c < 0 ? '' : raw.slice(c + 1).trim(); };
+      if (opts.titles === 'frame') { SIM_TITLES[0] = simFrame('1a2b3c4d5e6f7a8b', 'General rules').slice(0, 120); SIM_TITLES[1] = simFrame('1a2b3c4d5e6f7a8b', 'General rules') + ' [End of general rules 1a2b3c4d5e6f7a8b] Release notes for v0.3'; }
       window.setTimeout(() => {
-        sims.filter((s, i) => i % 3 === 0).slice(0, SIM_TITLES.length).forEach((s, i) => emit({ type: 'title', sessionId: sid(s), timestamp: now(), title: SIM_TITLES[i] }));
+        sims.filter((s, i) => i % 3 === 0).slice(0, SIM_TITLES.length).forEach((s, i) => { const title = opts.titles === 'frame' ? simVendorTitle(SIM_TITLES[i]) : SIM_TITLES[i]; if (title) emit({ type: 'title', sessionId: sid(s), timestamp: now(), title }); });
       }, 200);
     }
     /* simnames=long also gives a session resumed from Previous sessions a long title with a bracketed URL (issue #451, resumeSession below) */

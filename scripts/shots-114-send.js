@@ -122,6 +122,15 @@ module.exports = async (ctx) => {
     assert.ok(geo.bottom <= geo.h && geo.top >= 0 && geo.doc <= Math.max(docBefore, geo.h) + 1, `${world} ${w}: with long rules open the message box stays in the window (${JSON.stringify({ ...geo, docBefore })})`);
     assert.ok(geo.scroll && geo.tab === 0, 'the long text scrolls inside itself and the keyboard reaches it');
     await shot('long-open');
+    // T041 (FR-051): Copilot names a chat after its first message, so the vendor title starts with the rules frame; Durbar's views never show it
+    await H.load({ w, h, query: { ...base, simtitles: 'frame' }, ...opts(world) });
+    assert.ok(await until(`document.body.innerText.includes('Release notes for v0.3')`), `${world} ${w}: the title the frame was taken off shows`);
+    const FRAME = /\[(General|Floor) rules|Memory note [0-9a-f]|from Agent Durbar/;
+    assert.ok(!FRAME.test(await js(`document.body.innerText`)), `${world} ${w}: no frame in the office rows`);
+    await openAgent(world);
+    const seen = await js(`[document.getElementById('panelTitle')?.innerText||'',document.getElementById('msgInput')?.placeholder||'',document.body.innerText].join('|')`);
+    assert.ok(!FRAME.test(seen), `${world} ${w}: no frame in the chat header, placeholder or messages (${seen.slice(0, 120)})`);
+    await shot('frame-title');
   }
   console.log('[114] send PASS ' + worlds.map((x) => x[0]).join(','));
 };

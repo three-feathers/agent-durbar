@@ -10,6 +10,7 @@ import { isMcpAuthChallenge } from './mcpauth';
 import type { AgentEvent, CompactionEvent, ContextTier, McpServerStatus } from './types';
 import { appApprovedPermission } from './types';
 import { cleanSessionTitle } from './history';
+import { vendorTitle } from '../shared/vendortitle';
 import { isObj, nonEmptyStr as str } from '../shared/guards';
 import { parseAutoTier } from '../shared/modelswitch';
 import { EditStreams, editOf } from './edits';
@@ -384,7 +385,7 @@ export class EventMapper {
         return agentId ? undefined : this.emit({ type: 'agentProfile', profile: null });
       case 'session.title_changed': {
         // The main agent's display title (issue #126); a sub-agent's title is not shown.
-        const title = agentId ? undefined : cleanSessionTitle(d.title);
+        const title = agentId ? undefined : cleanSessionTitle(vendorTitle(d.title)); // spec 114 T041: the app names a chat after its first message: the rules frame is not a title (nothing left: no title event, the folder name shows)
         return title ? this.emit({ type: 'title', title }) : undefined;
       }
       case 'session.schedule_created': {
