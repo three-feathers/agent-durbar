@@ -495,7 +495,7 @@ section('strip', () => {
   eq(codex.codexPreviousSessions(list(full), '/example.invalid/p')[0].title, 'please read the notes', 'codex: the thread preview is the person text');
   ok(/Memory note/.test(codex.codexPreviousSessions(list(cut), '/example.invalid/p')[0].title), 'codex: a preview cut inside the frame is shown as stored');
   const app = source('src/renderer/app.js');
-  ok(app.includes("if((it.note||it.first)&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineFor(document,it,"), 'a reloaded chat shows the one Sent first line (spec 114 T017)');
+  ok(app.includes("if((it.note||it.first)&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineFor(document,it)"), 'a reloaded chat shows the one Sent first line (spec 114 T017)');
   ok(source('src/adapters/history.ts').includes('note?: true'), 'history items can say the note went');
   ok(source('src/adapters/history.ts').includes('first?: FirstRemoved'), 'and carry what was taken off (spec 114 T010)');
 });

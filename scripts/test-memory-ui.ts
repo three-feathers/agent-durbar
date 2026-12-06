@@ -67,7 +67,8 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   sentLabelAlways: ['memory', "return l===''?'Sent first':'Sent first: '+l;", "return l===''||l==='memory note'?'Memory note sent':'Sent first: '+l;"],
   replayIgnoresFirst: ['memory', 'if(f&&typeof f===\'object\'&&Array.isArray(f.kinds)', 'if(false&&f&&typeof f===\'object\'&&Array.isArray(f.kinds)'],
   sentTextHtml: ['memory', 'const pre=doc.createElement(\'pre\');pre.className=\'mem-note-text\';pre.textContent=t;pre.tabIndex=0;\n      /* one Close', 'const pre=doc.createElement(\'pre\');pre.className=\'mem-note-text\';pre.innerHTML=t;pre.tabIndex=0;\n      /* one Close'],
-  sentLinePartsDropped: ['app', 'sentLine(document,r.sentFirst.text,r.sentFirst.parts,{floorName:floorNameOf(a)})', 'sentLine(document,r.sentFirst.text,undefined,{floorName:floorNameOf(a)})'],
+  sentLinePartsDropped: ['app', 'sentLine(document,r.sentFirst.text,r.sentFirst.parts)', 'sentLine(document,r.sentFirst.text,undefined)'],
+  sentBodyNoRules: ['memory', "k==='floor'?'the rules of the floor named in the text below':BODY_WORD[k]", "k==='floor'?'':BODY_WORD[k]"],
   noteTextUncapped: ['styles', 'max-height:min(28vh,220px);overflow:auto', ''],
   retroSwitch: ['css', '.swt:not(.on){border-color:var(--line-ctl)}', ''],
 };
@@ -406,15 +407,16 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       M.init({ ...BASE, askDialog: (o: Record<string, unknown>) => { asked.push(o); return Promise.resolve(null); } });
       const TXT = '[General rules 0123456789abcdef from Agent Durbar. x]\nbe <b>brief</b> & "kind"\n[End of general rules 0123456789abcdef]';
       const open = (line: SEl): Record<string, any> => { const n = asked.length; line.children[0].click(); eq(asked.length, n + 1, 'pressing the line opens one dialog'); return asked[n]; }; // eslint-disable-line @typescript-eslint/no-explicit-any
-      const ln = M.sentLine(sdoc, TXT, ['general', 'floor', 'memory'], { floorName: 'Client A' }) as SEl;
+      const ln = M.sentLine(sdoc, TXT, ['general', 'floor', 'memory']) as SEl;
       eq(ln.children[0].textContent, 'Sent first: rules, memory note', 'the line says what went'); eq(asked.length, 0, 'nothing opens until the line is pressed');
       const dlg = open(ln);
       eq(dlg.custom.node.textContent, TXT, 'the dialog holds the exact text'); ok(dlg.custom.node.innerHTMLSet === false && dlg.custom.node.tag === 'pre', 'an HTML-looking text stays literal: textContent, never innerHTML');
       ok(dlg.returnFocus === ln.children[0], 'the focus goes back to the line\'s button when the dialog closes'); eq(dlg.buttons.map((b: { label: string }) => b.label), ['Close'], 'read-only: one Close button, no input');
-      ok(/general rules/.test(dlg.body) && /floor/.test(dlg.body) && dlg.body.includes('Client A') && /memory note/.test(dlg.body), 'the dialog names the general rules and the floor, by name when known');
-      ok(!M.sentLine(sdoc, TXT, ['floor']) || !/Client A/.test(open(M.sentLine(sdoc, TXT, ['floor']) as SEl).body), 'no floor name known: the dialog says the floor without a name');
+      ok(/general rules/.test(dlg.body) && /floor named in the text below/.test(dlg.body) && /memory note/.test(dlg.body), 'the dialog names the general rules, points to the floor named in the text, and the memory note');
+      ok(!/Client A|this chat is on/.test(dlg.body), 'no current-floor name is added to the dialog');
+      ok(!/floor/.test(open(M.sentLine(sdoc, TXT, ['memory']) as SEl).body), 'only the parts sent are mentioned: no floor when none went');
       // after a restart: the history item's `first` gives the same line and dialog
-      const rp = M.sentLineFor(sdoc, { note: true, first: { kinds: ['general', 'memory'], text: TXT } }, { floorName: 'Client A' }) as SEl;
+      const rp = M.sentLineFor(sdoc, { note: true, first: { kinds: ['general', 'memory'], text: TXT } }) as SEl;
       eq(rp.children[0].textContent, 'Sent first: rules, memory note', 'replay: the same label'); eq(open(rp).custom.node.textContent, TXT, 'replay: the same dialog, from first.text');
       eq((M.sentLineFor(sdoc, { first: { kinds: ['general'], text: TXT } }) as SEl).children[0].textContent, 'Sent first: rules', 'replay: rules alone, no note flag');
       // an item with a note and no usable `first`: the plain line, no button; a malformed `first` never throws
@@ -425,7 +427,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       eq(M.sentLineFor(sdoc, { first: { kinds: 'x', text: TXT } }), null, 'no note and no usable first: no line'); eq(M.sentLineFor(sdoc, null), null, 'no item: no line');
       M.init({ ...BASE });
     }
-    ok(SRC.app.includes('sentLine(document,r.sentFirst.text,r.sentFirst.parts,{floorName:floorNameOf(a)})'), 'the window gives the sent line the parts that went');
+    ok(SRC.app.includes('sentLine(document,r.sentFirst.text,r.sentFirst.parts)'), 'the window gives the sent line the parts that went');
     // spec 114 T015 (R3): the open text is capped and scrolls inside itself, so the message box stays in the window
     ok(/\.mem-note-text\{[^}]*max-height:min\(28vh,220px\);overflow:auto/.test(SRC.styles), 'the open text is capped in height and scrolls');
     // PART_ORDER here is the one of src/shared/rulesframe.ts

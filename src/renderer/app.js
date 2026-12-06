@@ -240,7 +240,6 @@ const floorRank=r=>{const f=floorById(r.floor);return f?FLOORS.floors.indexOf(f)
 const RO=window.DurbarReorder;
 let ORDER=RO.empty();
 const roomsInOrder=()=>{const rk=new Map(ORDER.rooms.map((k,i)=>[k,i])),at=r=>rk.has(r.path)?rk.get(r.path):1e9;return ROOMS.map((r,i)=>[r,i]).sort((x,y)=>floorRank(x[0])-floorRank(y[0])||at(x[0])-at(y[0])||x[1]-y[1]).map(p=>p[0]);};
-const floorNameOf=a=>{try{const r=a&&roomOf(a),f=r&&floorById(r.floor);return f&&typeof f.name==='string'?f.name:'';}catch(e){return '';}}; /* spec 114 T017: the floor the chat is on now, for the Sent first dialog (the rules went from the floor it was on then; the dialog says the rules of this floor only by name) */
 const floorTag=r=>{if(!floorTagsOn())return '';const f=floorById(r.floor);return f?`<span class="floor-tag">${esc(f.name)}</span>`:'';}; /* spec 001 FR-270: its full name is in the head's tooltip, not a native title */
 /* spec 092 (floors as places, phase 1): with two or more floors on, the office shows one floor at a time. The current floor is a display
    preference of this window (FR-022: its id in localStorage); the rules live in floornav.js (pure). */
@@ -8314,7 +8313,7 @@ async function sendLive(text,forId,opts){
   const afShown=opts&&opts.several&&'afShown' in opts?opts.afShown:afPanelId(); /* spec 052 FR-183: what you were looking at when you sent (a Send to several: before the first send) */
   const sendOpts=Object.assign({},planFirst?{plan:true}:null,noteId?{typed:true,noteId}:null);
   const r=await bridge.send(a.id,text||'Please look at the attached file(s).',atts.map(x=>({path:x.path,name:x.name,kind:x.kind})),Object.keys(sendOpts).length?sendOpts:undefined);
-  if(r&&r.ok&&r.sentFirst&&window.DurbarMemory){const ln=window.DurbarMemory.sentLine(document,r.sentFirst.text,r.sentFirst.parts,{floorName:floorNameOf(a)});if(ln&&userMsg&&userMsg.parentNode)userMsg.parentNode.insertBefore(ln,userMsg);} /* T009: the line above the bubble opens the exact text */
+  if(r&&r.ok&&r.sentFirst&&window.DurbarMemory){const ln=window.DurbarMemory.sentLine(document,r.sentFirst.text,r.sentFirst.parts);if(ln&&userMsg&&userMsg.parentNode)userMsg.parentNode.insertBefore(ln,userMsg);} /* T009: the line above the bubble opens the exact text */
   if(noteId&&!(r&&r.refused))refreshMemNote(a); /* a refusal refreshes once, below, with main's words on the line */
   if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,r.refused==='inFlight'); noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),(r.error&&safeMask(r.error))||'Not sent.'); refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;} /* spec 114 T012 (review of PR 2309): a refusal sent nothing: the text is back in the composer (if it is still empty), the words of main are a plain note, the line shows the new preview; no Error, no "Send failed" */
   if(r&&r.notSent){mcpNotSent(a,chat,text,fromComposer,undefined,atts);return;} /* spec 058 FR-208: Stop during the MCP sign-in wait: nothing was sent */
@@ -10727,7 +10726,7 @@ function replayHistory(a,h,title,lead){
   const agentMsg=()=>{if(!m){m=document.createElement('div');m.className='msg agent';m.innerHTML='<div class="meta">'+esc(a.name)+'</div>';chat.el.appendChild(m);}return m;};
   const chipBox=()=>{const mm=agentMsg();let l=mm.lastElementChild;if(!l||!l.classList.contains('chips')){l=document.createElement('div');l.className='chips';l.setAttribute('aria-label','Tool calls');mm.appendChild(l);}return l;};
   for(const it of ((h&&h.items)||[])){
-    if(it.type==='user'){m=null;const um=addUserMsg(chat,it.text||(it.note||it.first?'(first message)':''),(it.attachments||[]).map(x=>({name:x.name,img:x.kind==='image'})),it.ts);if((it.note||it.first)&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineFor(document,it,{floorName:floorNameOf(a)});if(nl&&um&&um.parentNode)um.parentNode.insertBefore(nl,um);}} /* spec 114 T017: a reloaded first message shows the person's own text and the one Sent first line, opening the stored text (a plain line when only the note is known) */
+    if(it.type==='user'){m=null;const um=addUserMsg(chat,it.text||(it.note||it.first?'(first message)':''),(it.attachments||[]).map(x=>({name:x.name,img:x.kind==='image'})),it.ts);if((it.note||it.first)&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineFor(document,it);if(nl&&um&&um.parentNode)um.parentNode.insertBefore(nl,um);}} /* spec 114 T017: a reloaded first message shows the person's own text and the one Sent first line, opening the stored text (a plain line when only the note is known) */
     else if(it.type==='output'){const b=document.createElement('div');b.className='bubble';agentMsg().appendChild(b);mdSet(b,it.text,true);}
     else{const full=it.output||'';addChip(chipBox(),makeChip({tool:it.tool,label:cutLabel(it.tool,it.label), /* spec 005 FR-342 */res:SHORT(full||(it.failed?'failed':'ok'),60),output:full,state:it.failed?'failed':'ok'}));}
   }
