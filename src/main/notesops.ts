@@ -24,7 +24,7 @@ export interface NotesOpsDeps {
   resumeIdFor(agentId: string): string;
   /** The agent app of an agent (`copilot`, `claude`, `codex`, ...). */
   adapterIdOf(agentId: string): string | undefined;
-  /** The secret values stored for the folder's MCP extras (`extraSecretValues`). */
+  /** The secret values stored for the folder's MCP extras (`McpStore.knownSecretValues`). */
   folderValues(folderKey: string): readonly string[];
   /** The secret values the session was given (`secretValuesFor`). */
   sessionValues(agentId: string): readonly string[];

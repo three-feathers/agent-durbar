@@ -159,6 +159,7 @@ test:ipcthrow
 test:marker-logs
 test:marker-adapters
 test:marker-stores
+test:marker-mcp
 test:planmode
 test:probe
 test:logo-assets

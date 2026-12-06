@@ -55,7 +55,7 @@ export const READ_TOOLS: readonly ToolDef[] = deepFreeze<ToolDef[]>([
   { kind: 'read', name: 'durbar_list_floors', description: 'List the floors of the office and which are on.', inputSchema: NO_ARGS },
   { kind: 'read', name: 'durbar_usage_totals', description: 'AI credit usage totals for the office and per folder: saved baseline plus this run, and since when.', inputSchema: NO_ARGS },
   { kind: 'read', name: 'durbar_settings', description: 'Durbar settings: default cap, serious mode, motion, still highlights, place map and custom places.', inputSchema: NO_ARGS },
-  { kind: 'read', name: 'durbar_mcp_state', description: 'MCP servers Durbar agents use: Copilot CLI list and per-folder extras (secret values are never shown, only key names).', inputSchema: NO_ARGS },
+  { kind: 'read', name: 'durbar_mcp_state', description: 'MCP servers Durbar agents use: the Copilot CLI list and per-folder extras, each server\'s name, transport, on/off and health only.', inputSchema: NO_ARGS },
   {
     kind: 'read',
     name: 'durbar_request_status',
