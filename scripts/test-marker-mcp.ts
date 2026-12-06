@@ -59,6 +59,7 @@ const SAYS_READ = 'Durbar MCP read tools: no planted marker';
 const SAYS_READ_SHAPE = 'Durbar MCP read tools: each server is its name, transport, on/off and health (FR-446)';
 const SAYS_WINDOW = 'window (MCP IPC replies): no held value';
 const SAYS_LOG = 'log (console lines of the MCP store and IPC): no held value';
+const SAYS_ACTIVITY = 'activity lines (mcp-restart rows main saves and shows): no held value';
 const SAYS_SIM = 'simulator window (MCP replies): no held value';
 
 // a stand-in for electron, before anything that imports it is loaded (as test-mcp-switchpersist does)
@@ -189,7 +190,8 @@ async function windowSink(mods: { store: StoreMod; ipc: IpcMod; gipc: GlobalIpcM
   const ad = new FakeAdapter({ displayName: 'Copilot', capabilities: { mcpRestart: true } as never });
   const sid = await ad.start({ workspace: ws, quiet: true });
   const agents = new Map([[sid, { id: sid, cwd: ws, name: 'Mia', permMode: 'read-only', adapterId: 'fake' } as never]]);
-  const router = { onEvent: () => () => undefined, forAgent: (id: string) => (agents.has(id) ? ad : undefined), adapterIdOf: () => 'fake' };
+  const listeners: Array<(e: unknown) => void> = [];
+  const router = { onEvent: (fn: (e: unknown) => void) => { listeners.push(fn); return () => undefined; }, forAgent: (id: string) => (agents.has(id) ? ad : undefined), adapterIdOf: () => 'fake' };
   const storeFile = path.join(root, 'durbar-mcp.json');
   let store = new mods.store.McpStore(storeFile, codec);
   const lists = new mods.gio.GlobalLists(() => files);
@@ -199,12 +201,15 @@ async function windowSink(mods: { store: StoreMod; ipc: IpcMod; gipc: GlobalIpcM
   const replies: Array<[string, unknown]> = [];
   let fst: any;
   const ask = async (ch: string, ...a: unknown[]): Promise<any> => { const r = await call(ch, ...a); replies.push([ch, r]); return r; };
+  /** A handler that may refuse: its error text is a reply to the window too. */
+  const tryAsk = async (ch: string, ...a: unknown[]): Promise<any> => { try { return await ask(ch, ...a); } catch (e) { replies.push([ch, String((e as Error)?.message ?? e)]); return undefined; } };
+  const activity: string[] = [];
   const lines = await captured(async () => {
     store.load();
     mods.ipc.registerMcpIpc({
       store: () => store, agents, router: router as never, dev: { DURBAR_COPILOT_DIR: copilotDir } as never, appOf: () => 'copilot',
       globalNames: () => Object.fromEntries(lists.state(() => []).apps.map((x) => [x.app, x.servers.map((v) => v.name)])),
-      log: () => undefined,
+      log: (_a, line) => { activity.push(line); }, // the activity rows (`mcp-restart`) main would save and show: recorded, then checked
     });
     mods.gipc.register({ lists: () => lists, offList: () => store.ambientDisabled(), setOff: (k, off) => store.setAmbientDisabled(k, off) });
     for (const x of EXTRAS) assert.strictEqual((await ask('mcp:upsert', ws, x)).ok, true, `window: the store takes ${x.name}`);
@@ -214,7 +219,7 @@ async function windowSink(mods: { store: StoreMod; ipc: IpcMod; gipc: GlobalIpcM
     await ask('mcp:setEnabled', ws, 'srv', true, false); // the trust review: what the person confirms
     await ask('mcp:setEnabled', ws, 'srv', true, true);
     await ask('mcp:upsert', ws, { name: 'srv', transport: 'stdio', command: 'srv-mcp', args: ['--port', '8080'], env: [{ key: 'SRV_KEY' }, { key: 'SRV_EMPTY', value: '' }], headers: [] }, 'srv'); // an edit that keeps the value
-    await ask('mcp:importPreview', ws);
+    const imp = await ask('mcp:importPreview', ws);
     await ask('agents:mcp', sid);
     await ask('mcp:globalState');
     await ask('mcp:globalDiff');
@@ -228,7 +233,30 @@ async function windowSink(mods: { store: StoreMod; ipc: IpcMod; gipc: GlobalIpcM
     await ask('mcp:globalState');
     await ask('mcp:globalCopyPreview', 'cl', 'claude', ['copilot', 'codex']);
     await ask('mcp:globalCopyPreview', 'cxh', 'codex', ['claude']);
-    await ask('mcp:globalRemovePreview', 'cl', ['claude']);
+    const rem = await ask('mcp:globalRemovePreview', 'cl', ['claude']);
+    // review of #2340 (Ruben's side, F1): every other MCP handler, on a session whose servers run (an `mcp` event as the adapter sends it)
+    for (const fn of listeners) fn({ type: 'mcp', sessionId: sid, servers: [{ name: 'srv', status: 'connected' }, { name: 'web', status: 'needs-auth' }, { name: 'wiki', status: 'connected' }] });
+    ad.toolsByServer = { srv: [{ name: 'lookup', description: 'Looks things up' }] };
+    await tryAsk('agents:mcp', sid);
+    await tryAsk('agents:mcpRestart', sid, 'srv');
+    await tryAsk('agents:mcpRefresh', sid, true);
+    await tryAsk('agents:mcpTools', sid, 'srv');
+    await tryAsk('agents:mcpContext', sid, true);
+    await tryAsk('agents:setMcpToolsOff', sid, 'srv', ['lookup']);
+    await tryAsk('agents:setMcp', sid, 'srv', false);
+    await tryAsk('agents:setMcp', sid, 'srv', true);
+    await tryAsk('agents:mcpSignIn', sid, 'web');
+    await tryAsk('agents:mcpOpenSignIn', sid, 'web', 'web.example.test');
+    await tryAsk('agents:mcpCancelSignIn', sid, 'web');
+    await tryAsk('mcp:importApply', ws, (imp?.items ?? []).map((x: { id: string }) => x.id), imp?.digest ?? '');
+    await tryAsk('mcp:folderState', ws);
+    await tryAsk('mcp:setCli', 'tool', false);
+    await tryAsk('mcp:state');
+    await tryAsk('mcp:costs');
+    if (rem?.token) await tryAsk('mcp:globalRemoveApply', rem.token);
+    await tryAsk('mcp:globalSetOff', 'claude', 'cl', true);
+    await tryAsk('mcp:remove', ws, 'web');
+    await tryAsk('mcp:folderState', ws);
     await ask('mcp:globalDiff');
     // a restart: a new store reads the saved (encrypted) file back
     store = new mods.store.McpStore(storeFile, codec);
@@ -238,14 +266,21 @@ async function windowSink(mods: { store: StoreMod; ipc: IpcMod; gipc: GlobalIpcM
   });
   await ad.dispose?.();
   assert.ok(!fs.readFileSync(storeFile, 'utf8').includes(MARKER), 'the store file holds the values encrypted only');
-  return { replies: JSON.stringify(replies), lines, env: fst.servers.find((x: { name: string }) => x.name === 'srv').env };
+  assert.ok(handlers.size > 0 && [...handlers.keys()].every((ch) => replies.some(([c]) => c === ch)), `window: every registered MCP handler was driven (not driven: ${[...handlers.keys()].filter((ch) => !replies.some(([c]) => c === ch)).join(', ')})`);
+  return { replies: JSON.stringify(replies), lines, activity, env: fst.servers.find((x: { name: string }) => x.name === 'srv').env };
 }
 
-type WinRun = { replies: string; lines: string[]; env: unknown };
+type WinRun = { replies: string; lines: string[]; activity: string[]; env: unknown };
 function checkWindow(r: WinRun): void {
   const hit = leak(r.replies);
   assert.ok(!hit, `${SAYS_WINDOW} (got ${hit ? around(r.replies, hit) : ''})`);
   assert.deepStrictEqual(r.env, [{ key: 'SRV_KEY', set: true }, { key: 'SRV_EMPTY', set: false }], 'window: a held value is "set", an empty one "not set" (FR-449)');
+}
+function checkActivity(r: WinRun): void {
+  const text = r.activity.join('\n');
+  const hit = leak(text);
+  assert.ok(!hit, `${SAYS_ACTIVITY} (got ${hit ? around(text, hit) : ''})`);
+  assert.ok(r.activity.some((l) => /^MCP server srv restarted$/.test(l)), `activity: the restart row was written (got ${JSON.stringify(r.activity)})`);
 }
 function checkLog(r: WinRun): void {
   const text = r.lines.join('\n');
@@ -333,10 +368,11 @@ async function main(): Promise<void> {
   await readToolsSink(rt(), storeMod(), root);
   const w = await windowSink(mods(), root);
   checkWindow(w);
+  checkActivity(w);
   checkLog(w);
   await simSink();
   let n = 4;
-  const winRun = async (over: Partial<ReturnType<typeof mods>>): Promise<void> => { const r = await windowSink({ ...mods(), ...over }, root); checkWindow(r); checkLog(r); };
+  const winRun = async (over: Partial<ReturnType<typeof mods>>): Promise<void> => { const r = await windowSink({ ...mods(), ...over }, root); checkWindow(r); checkActivity(r); checkLog(r); };
   const mutants: Mutant[] = [
     { name: 'the read tools give a CLI server\'s command and arguments again', file: 'main/mcp/readtools.js', edits: [[/origin: s\.origin, transport: s\.transport,/, 'origin: s.origin, transport: s.transport, command: s.command, args: s.args,']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
     { name: 'the read tools give 12 characters of an extra\'s URL', file: 'main/mcp/readtools.js', edits: [[/needsSecrets: s\.needsSecrets/, 'needsSecrets: s.needsSecrets, url: s.url?.slice(-12)']], run: (x) => readToolsSink(x as RT, storeMod(), root), says: SAYS_READ },
@@ -349,6 +385,8 @@ async function main(): Promise<void> {
     { name: 'the store\'s view keeps the value', file: 'main/mcpstore.js', edits: [[/\(\{ key: s\.key, set: this\.isSet\(s\) \}\)/, '({ key: s.key, set: this.isSet(s), value: s.value })']], run: async (x) => winRun({ store: x as StoreMod }), says: SAYS_WINDOW },
     { name: 'a review of the apps\' lists shows plain values', file: 'main/mcpglobal.js', edits: [[/masked && !refValue\(e\.value\) \? exports\.MASK : \(e\.value \?\? ''\)/, "(e.value ?? '')"]], run: async () => winRun({ gio: through('main/mcpglobalio.js', './mcpglobal', /require\("\.\/mcpglobal"\)/)() as GlobalIoMod }), says: SAYS_WINDOW },
     { name: 'the Copilot CLI view keeps env and header values', file: 'main/mcpfiles.js', edits: [[/url: c\.url, enabled: !disabled\.has\(c\.originalName\)/, 'url: c.url, env: c.env, headers: c.headers, enabled: !disabled.has(c.originalName)']], run: async () => winRun({ ipc: through('main/mcpipc.js', './mcpfiles', /require\("\.\/mcpfiles"\)/)() as IpcMod }), says: SAYS_WINDOW },
+    { name: 'F1: the importApply reply carries the folder\'s held values', file: 'main/mcpipc.js', edits: [[/return \(0, mcpimport_1\.applyFolderImport\)\(store\(\), key, dirsOf\(key\), ids, digest, cliNames\(\)\);/, 'return { ...(0, mcpimport_1.applyFolderImport)(store(), key, dirsOf(key), ids, digest, cliNames()), held: store().knownSecretValues(key) };']], run: async (x) => winRun({ ipc: x as IpcMod }), says: SAYS_WINDOW },
+    { name: 'F1: the restart activity row carries the folder\'s held values', file: 'main/mcpipc.js', edits: [[/secrets: secretValuesFor, log: deps\.log \}/, 'secrets: secretValuesFor, log: (a, l) => deps.log?.(a, l + " " + store().knownSecretValues(keyOf(a)).join(",")) }']], run: async (x) => { const r = await windowSink({ ...mods(), ipc: x as IpcMod }, root); checkActivity(r); }, says: SAYS_ACTIVITY },
     { name: 'the store logs what it saves', file: 'main/mcpstore.js', edits: [[/upsert\(key, input, originalName, reserved = \[\]\) \{/, 'upsert(key, input, originalName, reserved = []) { console.warn("MCP store: saving " + JSON.stringify(input));']], run: async (x) => { const r = await windowSink({ ...mods(), store: x as StoreMod }, root); checkLog(r); }, says: SAYS_LOG },
   ];
   for (const m of mutants) { await killed(m); n++; }
