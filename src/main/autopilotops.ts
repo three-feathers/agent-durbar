@@ -7,7 +7,7 @@
  */
 import { AUTOPILOT_ENDS, DEFAULT_HOURS, DEFAULT_LIMIT, hoursWarn, limitWarns, MAX_HOURS, MAX_LIMIT, MIN_HOURS, NO_PROGRESS_AFTER, validHours, validLimit } from '../adapters/autopilot';
 import { LINE_CLOSED, LINE_UNCONFIRMED } from '../adapters/autopilotHost';
-import { eventProblems } from '../adapters/eventguard';
+import { eventProblems, problemWords } from '../adapters/eventguard';
 import type { AdapterRouter } from '../adapters/router';
 import type { AgentEvent, AutopilotEnd, AutopilotEvent, AutopilotSettings } from '../adapters/types';
 import type { AgentInfo, PermMode } from '../shared/api';
@@ -170,8 +170,8 @@ interface Turning { stopped: boolean; release(): void; released: Promise<never> 
 const RELEASED = Symbol('released');
 interface Progress { runId: string; last?: string | null; have: boolean; unchanged: number; activity: boolean; chain: Promise<void> }
 
-/** FR-082: a masked, cut log line for a bad event; the event's text is never logged as it came. */
-const problemLine = (p: string[]): string => maskedLine(p.join('; '), 300);
+/** FR-082, spec 120 FR-444: a cut log line for a bad event: each problem as a field name and its kind (`problemWords`), each once. */
+const problemLine = (p: string[]): string => maskedLine([...new Set(p)].join('; '), 300);
 
 export function createAutopilotOps(d: AutopilotOpsDeps) {
   const turning = new Map<string, Turning>();
@@ -406,7 +406,7 @@ export function createAutopilotOps(d: AutopilotOpsDeps) {
       const auto = raw.type === 'autopilot';
       const q = raw.type === 'question' && 'autoAnswered' in raw;
       if (!auto && !q) return true;
-      const problems = eventProblems(e);
+      const problems = eventProblems(e).map(problemWords); // spec 120 FR-444: field names and kinds of problem, never a value (the shape gate's words)
       const a = typeof raw.sessionId === 'string' ? d.agents.get(raw.sessionId) : undefined;
       if (!problems.length && raw.agentId !== undefined) problems.push(`${String(raw.type)} from a helper`);
       if (!problems.length && !a) problems.push(`${String(raw.type)} for an unknown session`);

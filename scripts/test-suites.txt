@@ -155,6 +155,8 @@ test:platforms
 test:checkpoints
 test:ipcchannels
 test:ipcthrow
+test:marker-logs
+test:marker-adapters
 test:planmode
 test:probe
 test:logo-assets
