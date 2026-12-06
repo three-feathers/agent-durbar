@@ -369,7 +369,7 @@ router.onEvent((e) => {
 let digestKeyValue: Buffer | undefined;
 setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(path.join(app.getPath('userData'), 'durbar-digest.key')))); // spec 114 FR-025: the per-install key of the firstSent digests, read at the first use, never logged or sent
 /** spec 114 T014 (FR-025): the `firstSent` record on the folder entry, kept by the session's own id (`resumeIdFor`); the rules sources and the history gate's lookup (`firstSentLookup`) read the same record. */
-const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }) });
+const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }), hadHistory: (id) => continued.get(id)?.resumed === true });
 const noteSentStore = (): NoteSentStore => (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json')));
 const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup, note: (id, folder) => { const a = appIdOf(id); return !!a && noteSentStore().has(fingerprint(a, resumeIdFor(id), folder)); } }; // FR-051: the memory note comes off only when this session was sent it for this folder
 const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
@@ -711,6 +711,7 @@ async function sendOp(id: string, text: string, attachments: PickedFile[], ad: A
     if (refused) return { ok: false, error: refused.error, refused: refused.refused, ...(refused.refused === 'rulesChanged' ? { rulesChanged: true as const } : {}) }; // nothing reached the adapter; the attachments stay picked
     for (const a of safe) pickedFiles.delete(a.path); // spec 004 FR-015: a sent file must be picked again to be sent again
     noteLastSession(agents.get(id));
+    firstSentRecord.messageSent(id); // spec 114 T019: the first message has gone, the "rules not sent" line hides
     const mem = sentFirst ? { sentFirst } : {};
     return slash ? { ok: true, slash, ...(slashNote ? { slashNote } : {}), ...mem } : { ok: true, ...mem };
   } catch (err) {

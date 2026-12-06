@@ -60,6 +60,11 @@ const MUTANTS: Record<string, Mut> = {
   simTakeIgnoresUsable: { kind: 'src', file: 'src/renderer/sim.ts', from: "b[0] !== 'memory' || simNote.usable()", to: 'true', section: 'resolve' },
   skipInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'return { ok: st.skipFirstSent(t.ws, t.sid) === true };', to: "claimed.add(slot(t.ws, t.sid, 'general')); claimed.add(slot(t.ws, t.sid, 'floor')); return { ok: true };", section: 'skip' },
   skipNotCarried: { kind: 'js', mod: 'main/rulessource', from: '|| st.firstSentOf(t.ws, t.sid))', to: '|| true)', section: 'skip' },
+  keyOfNoCarry: { kind: 'js', mod: 'main/rulessource', from: 'carry(agentId, t); return t ? JSON.stringify([t.ws, t.sid, kind, digest])', to: 'return t ? JSON.stringify([t.ws, t.sid, kind, digest])', section: 'skip' },
+  carryForever: { kind: 'js', mod: 'main/rulessource', from: 'st.forgetSkippedFirstSent(t.ws, agentId);', to: '0;', section: 'skip' },
+  carryLostOnRestart: { kind: 'js', mod: 'main/folders', from: 'cur.firstSent = (cur.firstSent ?? []).filter((x) => x.id !== id);\n        this.save();', to: 'cur.firstSent = (cur.firstSent ?? []).filter((x) => x.id !== id);', section: 'skip' },
+  skipLineAfterRestart: { kind: 'js', mod: 'main/rulessource', from: ' && !(d.hadHistory?.(agentId) ?? false);', to: ';', section: 'skip' },
+  skipLineForever: { kind: 'js', mod: 'main/rulessource', from: ' && !gone.has(goneKey(t))', to: '', section: 'skip' },
   skipDropsMemory: { kind: 'js', mod: 'main/firstmessage', from: 'skip = { rulesSkipped: true };', to: 'return { none: true, rulesSkipped: true };', section: 'skip' },
   sameKeyUnwired: { kind: 'src', file: 'src/main/main.ts', from: 'keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,', to: 'keyOf: firstSentRecord.keyOf,', section: 'resolve' },
   // spec 114 T014 (FR-025)
@@ -170,6 +175,11 @@ const EXPECT: Record<string, string> = {
   simTakeIgnoresUsable: 'the simulator leaves a memory part out at send when the memory is off',
   skipInMemoryOnly: 'the skip is in durbar-folders.json',
   skipNotCarried: 'the skip is found under the resume id',
+  keyOfNoCarry: 'the skip was carried to the thread id',
+  carryForever: 'a new session in the same chat does not inherit it',
+  carryLostOnRestart: 'the chat id record is gone on disk and the first thread keeps the skip',
+  skipLineAfterRestart: 'after a restart a resumed chat (it has history) does not show the line',
+  skipLineForever: 'the first message has gone: the line is hidden',
   skipDropsMemory: 'after the skip the preview carries no rules part, but the memory note still goes',
   sameKeyUnwired: 'main gives the rules sources the key check',
 };
@@ -871,11 +881,11 @@ section('skip', async () => {
     const st = { general: { text: TEXT, from: 'own', send: true, chars: 1, lines: 1 }, floors: [] };
     const memDone = new Set<string>(); // the memory note's own record (outside the folder store), kept across "restarts" like its file
     /** one "run" of Durbar: a folder store read from the file, the rules sources and a memory test source on the real chain */
-    const run = (sids: Record<string, string>) => {
+    const run = (sids: Record<string, string>, hadHistory?: (id: string) => boolean) => {
       const store = new fstore.FolderStore(file);
       store.load();
       if (!store.get(ws)) store.upsert({ workspace: ws, permMode: 'read-only' });
-      const rec = rsrc.folderFirstSent({ store: () => store, target: (id: string) => (sids[id] ? { ws, sid: sids[id] } : undefined) });
+      const rec = rsrc.folderFirstSent({ store: () => store, target: (id: string) => (sids[id] ? { ws, sid: sids[id] } : undefined), ...(hadHistory ? { hadHistory } : {}) });
       const memory = {
         kind: 'memory', build: () => ({ id: 'memory', open: note.noteOpen, body: MEM_BODY, close: note.noteClose }), key: (id: string) => 'mem|' + (sids[id] ?? id),
         has: (k: string) => memDone.has(k), claim: (k: string) => !memDone.has(k), commit: (k: string) => { memDone.add(k); }, release: () => undefined,
@@ -906,6 +916,8 @@ section('skip', async () => {
     const sent: Sent[] = [];
     const res = await ops.sendWithFirstMessage({ send: async (_i: string, m: Sent): Promise<void> => { sent.push(m); } }, 'a2', { text: 'hello' }, (n: number) => old.first.take('a2', oldPreview.id, n));
     ok(!sent.some((m) => typeof m.text === 'string' && m.text.includes(TEXT)) && !JSON.stringify(res).includes(TEXT), 'an old preview id never brings rules to a skipped chat');
+    ok((res as { refused?: { refused?: string } }).refused?.refused === 'rulesChanged' && sent.length === 0, 'the old preview id is refused whole (rulesChanged), nothing is sent: the person presses Send again on the new preview');
+    eq((res as { refused?: { error?: string } }).refused?.error, 'The rules changed. Check what is sent and press Send again.', 'with main\'s words');
     ok(old.store.firstSentOf(ws, 'S2')?.skipped === true && old.store.firstSentOf(ws, 'S2')?.parts.length === 0, 'and the record still holds only the skip');
 
     // restart: a new store from the file, the same session id: still no rules, the memory note not yet sent still goes
@@ -942,6 +954,35 @@ section('skip', async () => {
     ok(cy.store.recordFirstSent(ws, 'T502', 'general', '0123456789abcdef'), 'the resume id already holds a sent part');
     ok(cy.rec.skipped('cx2') === false && cy.store.firstSentOf(ws, 'T502')?.skipped === undefined, 'a sent record is never turned into a skip');
     ok(cy.rec.skipped('cx3') === false && cy.store.firstSentOf(ws, 'T503') === undefined, 'a chat that was never skipped carries nothing over');
+
+    // R2 (review): previewed with the chat id, switched off, THEN the thread id appears, Send with the OLD preview id: refused, no rules text
+    { const idr: Record<string, string> = { cr: 'cr' }; let cr = run(idr);
+      const crp = cr.first.preview('cr'); eq(crp.parts, ['general', 'memory'], 'previewed with the chat id: the rules would go');
+      eq(cr.rec.skip('cr'), { ok: true }, 'switched off');
+      idr.cr = 'T701'; // the thread id appears
+      const out: Sent[] = [];
+      const rr = await ops.sendWithFirstMessage({ send: async (_i: string, m: Sent): Promise<void> => { out.push(m); } }, 'cr', { text: 'hello' }, (n: number) => cr.first.take('cr', crp.id, n));
+      ok(out.length === 0 && !JSON.stringify(rr).includes(TEXT), 'the old preview id: no rules text sent');
+      ok((rr as { refused?: { refused?: string } }).refused?.refused === 'rulesChanged', 'and the send is refused (rulesChanged), never sent without the rules the person was shown');
+      ok(cr.store.firstSentOf(ws, 'T701')?.skipped === true && cr.store.firstSentOf(ws, 'T701')?.parts.length === 0, 'the skip was carried to the thread id'); }
+    // D2: only the chat's FIRST thread inherits the skip; an End / new session in the same chat (a new thread id) gets the rules again
+    { const idd: Record<string, string> = { cd: 'cd' }; const cd = run(idd);
+      eq(cd.rec.skip('cd'), { ok: true }, 'a chat skipped before its session starts');
+      idd.cd = 'T801'; ok(cd.rec.skipped('cd') === true, 'the first thread inherits the skip');
+      idd.cd = 'T802'; ok(cd.rec.skipped('cd') === false && cd.store.firstSentOf(ws, 'T802') === undefined, 'a new session in the same chat does not inherit it');
+      eq(cd.first.preview('cd').parts, ['general', 'memory'], 'a new session gets the rules again');
+      idd.cd = 'T801'; ok(cd.rec.skipped('cd') === true, 'and the first thread is still skipped');
+      // after a restart (a new store from the file): the chat id's skip was consumed on disk, so a later new thread gets the rules
+      const cd2 = run({ cd: 'T803' }); ok(cd2.store.firstSentOf(ws, 'cd') === undefined && cd2.store.firstSentOf(ws, 'T801')?.skipped === true, 'the chat id record is gone on disk and the first thread keeps the skip');
+      ok(cd2.rec.skipped('cd') === false, 'after a restart a new thread in the same chat is not skipped'); eq(cd2.first.preview('cd').parts, ['general', 'memory'], 'and is offered the rules'); }
+    // D1: the "rules not sent" line shows only while something is left to send (FR-024): hidden once the chat's first message has gone
+    { const idl: Record<string, string> = { cl: 'L1', cm: 'L2' }; const cl = run(idl);
+      eq(cl.rec.skip('cl'), { ok: true }, 'skipped'); ok(cl.rec.skipped('cl') === true, 'the line shows before the first message');
+      cl.rec.messageSent('cl'); ok(cl.rec.skipped('cl') === false, 'the first message has gone: the line is hidden');
+      const pl = cl.first.preview('cl'); ok(pl === undefined || pl.rulesSkipped === undefined, 'and the preview does not say it');
+      // after a restart: a fresh record with no memory of the send, the chat was resumed from the agent app's history (`hadHistory`): the line stays hidden
+      eq(run({ cl: 'L1' }, () => true).rec.skipped('cl'), false, 'after a restart a resumed chat (it has history) does not show the line'); ok(run({ cl: 'L1' }, () => false).rec.skipped('cl') === true, 'a restored chat with no history still shows it');
+      eq(cl.rec.skip('cm'), { ok: true }, 'another chat skipped'); ok(cl.store.recordFirstSent(ws, 'L2', 'general', '0123456789abcdef') && cl.rec.skipped('cm') === false, 'a firstSent record with parts: the line is hidden'); }
 
     // harmless cases
     const h = run({ a3: 'S3' });

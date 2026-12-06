@@ -58,7 +58,8 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   swFocusNotNoted: ['memory', "if(doc.activeElement===sw&&host.dataset)host.dataset.swFocus='1';", ''],
   skipLineLost: ['memory', "if(skippedLine){const q=", "if(false){const q="],
   noteOpenLost: ['memory', 'if(wasOpen)d.open=true;', ''],
-  noteFocusLost: ['memory', 'if(hadFocus){const sm=d.querySelector?d.querySelector(\'summary\'):d.children&&d.children[0];if(sm&&typeof sm.focus===\'function\')sm.focus({preventScroll:true});}', ''],
+  noteFocusLost: ['memory', "if(hadFocus){const sm=d?(d.querySelector?d.querySelector('summary'):d.children&&d.children[0]):(doc.getElementById?doc.getElementById('msgInput'):null);if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}", ''],
+  noDisclosureCrash: ['memory', "const sm=d?(d.querySelector?d.querySelector('summary'):d.children&&d.children[0]):(doc.getElementById?doc.getElementById('msgInput'):null);", "const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];"],
   noteFocusStolen: ['memory', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(doc0&&doc0.activeElement);'],
   timerNotClearedBeforeSet: ['app', ')){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(', ')){memNoteFor=my;memNoteTimer=setTimeout('],
   noteHtml: ['memory', 'pre.textContent=t;pre.tabIndex=0; /* spec 114 T015', 'pre.innerHTML=t;pre.tabIndex=0; /* spec 114 T015'],
@@ -354,15 +355,18 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       querySelector(sel: string): FEl | null { for (const c of this.children) { if (c.tag === sel) return c; const f = c.querySelector(sel); if (f) return f; } return null; }
       contains(n: unknown): boolean { return n === this || this.children.some((c) => c.contains(n)); }
       focus(): void { this.ownerDocument.activeElement = this; } }
-    class FDoc { activeElement: unknown = null; createElement(t: string): FEl { return new FEl(t, this); } }
-    const doc = new FDoc(); const host = doc.createElement('div'); const outside = doc.createElement('input');
+    class FDoc { activeElement: unknown = null; box: FEl | null = null; createElement(t: string): FEl { return new FEl(t, this); } getElementById(id: string): FEl | null { return id === 'msgInput' ? this.box : null; } }
+    const doc = new FDoc(); const host = doc.createElement('div'); const outside = doc.createElement('input'); doc.box = doc.createElement('textarea');
     const T = '[Memory note 0123456789abcdef from Agent Durbar. x]\nMemory folder: /example.invalid/m\n[End of memory note 0123456789abcdef]';
     eq(M.paintNotePreview(host, { id: 'one', text: T, parts: ['memory'] }), 'one', 'the preview is painted');
     const d1 = host.children[0]; ok(d1.open === false, 'a new preview starts closed');
     M.paintNotePreview(host, { id: 'two', text: T, parts: ['memory'] }); ok(host.children[0] !== d1 && host.children[0].open === false, 'a closed disclosure stays closed after a repaint');
     host.children[0].open = true; M.paintNotePreview(host, { id: 'three', text: T, parts: ['memory'] }); ok(host.children[0].open === true && host.dataset.noteId === 'three', 'an open disclosure stays open after a repaint, with the new id');
     doc.activeElement = outside; M.paintNotePreview(host, { id: 'four', text: T, parts: ['memory'] }); ok(doc.activeElement === outside, 'a repaint does not take focus from elsewhere');
-    const sm = host.children[0].children[0]; sm.focus(); M.paintNotePreview(host, { id: 'five', text: T, parts: ['memory'] }); ok(doc.activeElement === host.children[0].children[0] && doc.activeElement !== sm, 'focus inside the note moves to the new summary after a repaint'); }
+    const sm = host.children[0].children[0]; sm.focus(); M.paintNotePreview(host, { id: 'five', text: T, parts: ['memory'] }); ok(doc.activeElement === host.children[0].children[0] && doc.activeElement !== sm, 'focus inside the note moves to the new summary after a repaint');
+    // spec 114 T019 (review R1): the focus was inside the disclosure and the repaint has none (the switch is off and nothing else goes): no throw, the message box gets the focus
+    { const sm2 = host.children[0].children[0]; sm2.focus(); let threw = false; try { M.paintNotePreview(host, { ok: true, none: true, rulesSkipped: true }); } catch { threw = true; }
+      ok(!threw && doc.activeElement === doc.box, 'no disclosure left: the repaint does not throw and the focus goes to the message box'); M.paintNotePreview(host, { ok: true, none: true }); } }
 
   // spec 114 T015 (FR-024): the composer line names the parts that will go, in PART_ORDER, holds the exact chain text as text, says main's words after a refused send, and hides when nothing is left
   { class LEl { tag: string; children: LEl[] = []; dataset: Record<string, string> = {}; hidden = false; open = false; className = ''; text = ''; innerHTML?: string; attrs: Record<string, string> = {}; id = ''; type = ''; disabled = false; tabIndex = 0; handlers: Array<() => void> = []; addEventListener(_e: string, f: () => void): void { this.handlers.push(f); } click(): void { for (const f of this.handlers) f(); } constructor(t: string, public ownerDocument: LDoc) { this.tag = t; }

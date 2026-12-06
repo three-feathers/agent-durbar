@@ -240,7 +240,8 @@
     /* spec 114 T015 (FR-024): after a refusal of a send (`rulesChanged`, `tooLong`) the line says why, in main's own words, as text; the chat note already carries it for a screen reader */
     if(typeof said==='string'&&said!==''){const sd=safeText(said);if(sd!==null){const q=host.ownerDocument.createElement('p');q.className='nt-notice mem-note-said'; /* the box's own look: no new raw sizes (test:theme-tokens) */q.textContent=sd;host.appendChild(q);}}
     if(hadSw){const sm=d&&d.querySelector?d.querySelector('summary'):null,mi=doc.getElementById?doc.getElementById('msgInput'):null,t=sm||mi;if(t&&typeof t.focus==='function')t.focus({preventScroll:true});}
-    if(hadFocus){const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
+    /* the disclosure may be gone (the switch is off and nothing else goes): focus then goes to the message box, never a throw */
+    if(hadFocus){const sm=d?(d.querySelector?d.querySelector('summary'):d.children&&d.children[0]):(doc.getElementById?doc.getElementById('msgInput'):null);if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
     return p.id;
   }
   /* spec 114 T017 (FR-050): ONE label above the person's first bubble for the whole chain: "Sent first: rules, memory note" (the parts sent, in PART_ORDER; "memory note" alone and "role brief" too).

@@ -71,9 +71,11 @@ export function rulesSources(d: RulesSourceDeps): FirstSource[] {
 
 export interface FolderFirstSentDeps {
   /** the folder store (a getter: main creates it after start-up); undefined while it is not there */
-  store(): { get(ws: string): unknown; firstSentOf(ws: string, id: string): FirstSentEntry | undefined; recordFirstSent(ws: string, id: string, kind: FirstSentKind, digest: string): boolean; skipFirstSent(ws: string, id: string): boolean } | undefined;
+  store(): { get(ws: string): unknown; firstSentOf(ws: string, id: string): FirstSentEntry | undefined; recordFirstSent(ws: string, id: string, kind: FirstSentKind, digest: string): boolean; skipFirstSent(ws: string, id: string): boolean; forgetSkippedFirstSent(ws: string, id: string): boolean } | undefined;
   /** the folder key and the session's own id (`resumeIdFor`, the id the memory record and `sessionModes` use) of a chat, or undefined */
   target(agentId: string): { ws: string; sid: string } | undefined;
+  /** spec 114 T019 (D1): the chat already has its history in the agent app (a restored, resumed session), read from what persists; absent = false */
+  hadHistory?(agentId: string): boolean;
 }
 /** The folder key and the session's own id of a chat (`resumeIdFor`: Codex's thread id, not Durbar's chat id), the `target` of `folderFirstSent`; one helper for main and the test. */
 export function sessionTarget<A>(d: { agent(id: string): A | undefined; wsKey(a: A): string; resumeIdFor(id: string): string }): (agentId: string) => { ws: string; sid: string } | undefined {
@@ -84,7 +86,7 @@ export function sessionTarget<A>(d: { agent(id: string): A | undefined; wsKey(a:
  * session id, kind, digest: never a text or a nonce); `lookup` is the one the history gate reads (`gateFirstParts`, FR-051). `has` is true once the session has any record
  * (a part went, or the person skipped), and for a folder with no saved entry (it cannot keep a record: nothing goes): a changed text is FR-026's note, never a second first message. Written only by `commit`, which the chain calls after `ad.send` resolved.
  */
-export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<RulesSourceDeps['sent']>; keyOf: NonNullable<RulesSourceDeps['keyOf']>; sameKey: NonNullable<RulesSourceDeps['sameKey']>; lookup: FirstSentLookup; skip(agentId: string): { ok: boolean }; skipped(agentId: string): boolean } {
+export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<RulesSourceDeps['sent']>; keyOf: NonNullable<RulesSourceDeps['keyOf']>; sameKey: NonNullable<RulesSourceDeps['sameKey']>; lookup: FirstSentLookup; skip(agentId: string): { ok: boolean }; skipped(agentId: string): boolean; messageSent(agentId: string): void } {
   const claimed = new Set<string>();
   const slot = (ws: string, sid: string, kind: string): string => JSON.stringify([ws, sid, kind]);
   const parse = (key: string): { ws: string; sid: string; kind: FirstSentKind; digest: string } | undefined => {
@@ -110,8 +112,11 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
     const st = d.store();
     if (!st || !st.get(t.ws) || !SESSION_ID.test(t.sid)) return;
     if (st.firstSentOf(t.ws, agentId)?.skipped !== true || st.firstSentOf(t.ws, t.sid)) return;
-    st.skipFirstSent(t.ws, t.sid);
+    // D2: the chat id's skip is consumed by the chat's first thread (written on disk), so a later new session in the same chat, also after a restart, finds none and gets the rules
+    if (st.skipFirstSent(t.ws, t.sid)) st.forgetSkippedFirstSent(t.ws, agentId);
   };
+  const gone = new Set<string>(); // sessions whose message went in this run; after a restart `hadHistory` (the session was resumed from the agent app's history) says the same: the "rules not sent" line is hidden (FR-024: nothing left to send)
+  const goneKey = (t: { ws: string; sid: string }): string => JSON.stringify([t.ws, t.sid]);
   const sent: NonNullable<RulesSourceDeps['sent']> = {
     has(key) {
       const p = parse(key);
@@ -153,7 +158,9 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
       if (e && !e.skipped && e.parts.length > 0) return { ok: false };
       return { ok: st.skipFirstSent(t.ws, t.sid) === true };
     },
-    skipped: (agentId) => { const t = d.target(agentId); if (!t) return false; carry(agentId, t); return d.store()?.firstSentOf(t.ws, t.sid)?.skipped === true; },
+    skipped: (agentId) => { const t = d.target(agentId); if (!t) return false; carry(agentId, t); const e = d.store()?.firstSentOf(t.ws, t.sid); return e?.skipped === true && e.parts.length === 0 && !gone.has(goneKey(t)) && !(d.hadHistory?.(agentId) ?? false); },
+    /** Spec 114 T019 (D1): a message went in this chat; the skipped line has nothing left to say. */
+    messageSent(agentId) { const t = d.target(agentId); if (t) gone.add(goneKey(t)); },
     // spec 114 T015: a chat previewed before its session started has the chat id as `sid`; after `ensureLive` it is the adapter's resume id (Codex's thread id). That alone is not a changed key.
     sameKey: (agentId, previewed, now) => { const a = parse(previewed); const b = parse(now); return !!a && !!b && a.ws === b.ws && a.kind === b.kind && a.digest === b.digest && (a.sid === b.sid || a.sid === agentId); },
     keyOf: (agentId, kind, digest) => { const t = d.target(agentId); if (t) carry(agentId, t); return t ? JSON.stringify([t.ws, t.sid, kind, digest]) : undefined; },
