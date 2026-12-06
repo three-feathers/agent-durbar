@@ -20,16 +20,20 @@
   let HID=null;
   const hidden=()=>{if(HID)return HID;const m=given||shared(),h=m&&m.HIDDEN_CHARS;HID=h instanceof RegExp?new RegExp(h.source,'gu'):/[^\S\t\n\r ]|[\p{C}]/gu;return HID;};
   /* the text with each hidden character as its visible mark; tab, line ends and ordinary spaces stay */
-  /* the joiners a script or an emoji needs stay as they are (they are part of how the text is written, not hidden text; spec 120 review of PR 2351):
-     U+200C and U+200D between two letters of a script that writes with them (not Latin, Greek or Cyrillic, where a joiner inside a word only hides
-     something), U+200D between two emoji (a family, a profession), and a variation selector (U+FE0E, U+FE0F) right after an emoji or a keycap digit */
-  const JOIN_SCRIPT=/[\p{L}\p{M}]/u, NOT_JOIN_SCRIPT=/[\p{Script=Latin}\p{Script=Greek}\p{Script=Cyrillic}]/u, EMOJI=/\p{Extended_Pictographic}/u, KEYCAP=/[0-9#*]/;
+  /* the joiners a script or an emoji needs stay as they are (they are how the text is written, not hidden text). Decided by Ruben's side (the coordinator under his
+     delegation, 2026-12-06; Vikram asked), the IDNA CONTEXTJ idea: U+200C and U+200D stay only when BOTH neighbours are letters or marks of ONE script that
+     writes with joiners (Arabic, Syriac, N'Ko, Mongolian or an Indic script; matched by Script_Extensions); U+200D stays between two emoji; U+FE0F stays after
+     an emoji, or after a digit only when the keycap sign U+20E3 follows. Everything else is marked: a joiner in Latin, Greek, Cyrillic, Han, Hangul, Hebrew or
+     Thai, between combining marks, across two scripts; U+FE0E; a variation selector inside a number; and bidi controls, U+200B, U+2060, U+FEFF and controls,
+     which are never exempt. The permission card (spec 097 FR-318) marks every joiner. */
+  const JOIN_SCRIPTS=['Arabic','Syriac','Nko','Mongolian','Devanagari','Bengali','Gurmukhi','Gujarati','Oriya','Tamil','Telugu','Kannada','Malayalam','Sinhala'].map(n=>new RegExp('^(?=[\\p{L}\\p{M}])\\p{Script_Extensions='+n+'}$','u'));
+  const EMOJI=/\p{Extended_Pictographic}/u, DIGIT=/^[0-9]$/;
   const before=(s,i)=>{const c=s.codePointAt(i-1);if(c>=0xdc00&&c<=0xdfff&&i>1)return String.fromCodePoint(s.codePointAt(i-2));return i>0?s[i-1]:'';};
   const after=(s,i,n)=>i+n<s.length?String.fromCodePoint(s.codePointAt(i+n)):'';
   const needed=(c,i,s)=>{const b=before(s,i),a=after(s,i,c.length);
-    if((c==='\u200c'||c==='\u200d')&&JOIN_SCRIPT.test(b)&&JOIN_SCRIPT.test(a)&&!NOT_JOIN_SCRIPT.test(b)&&!NOT_JOIN_SCRIPT.test(a))return true;
+    if((c==='\u200c'||c==='\u200d')&&b&&a&&JOIN_SCRIPTS.some(re=>re.test(b)&&re.test(a)))return true;
     if(c==='\u200d'&&(EMOJI.test(b)||/[\u{fe0f}\u{1f3fb}-\u{1f3ff}]/u.test(b))&&EMOJI.test(a))return true;
-    if((c==='\ufe0f'||c==='\ufe0e')&&(EMOJI.test(b)||KEYCAP.test(b)))return true;
+    if(c==='\ufe0f'&&(EMOJI.test(b)||(DIGIT.test(b)&&a==='\u20e3')))return true;
     return false;};
   const markHidden=t=>String(t==null?'':t).replace(hidden(),(c,i,s)=>c==='\t'||c==='\n'||c==='\r'||c===' '||needed(c,i,s)?c:mark(c));
   /* Markdown escapes undone (`release\_notes` reads `release_notes`). Spec 012 FR-513 (issue #2113, from PR #2141): `\\` is an escape too, but a doubled
