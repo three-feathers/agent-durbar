@@ -415,3 +415,7 @@ Groundwork only: `SEND_RULES` is still `false`, so nothing the person sees chang
 - Costs: Claude about $0.13 for prompt 1. Codex unknown. Copilot 0.093 AIU for prompt 1 (0.105 in all after prompt 2).
 - Not seen: End, then a new session, sends the rules again once. The driver clicked the wrong card. It stays `read:`.
 - Finding: Copilot takes its chat title from the first message, so the frame becomes the title in Durbar's agent list row, chat header, brain panel title, composer placeholder and reply label. Claude and Codex chats kept the folder name, but Claude's own *Previous sessions* list shows the chat as "Say hi in five words.". This is the known gap in FR-025 and FR-051, and it looks worst on Copilot. New task T041; the design is not decided (Vikram's side asked).
+
+### 2026-12-06: T041 decided, a vendor-derived title never shows the rules frame (owner decision)
+
+- Vikram decided (2026-12-06 18:17 UTC, by DM to his agent, relayed in the team chat), matching the coordinator's lean under Ruben's delegation: Durbar fixes the Copilot title on its own side. Wherever Durbar shows a title it took from the agent app (agent list row, chat header, brain panel title, composer placeholder, reply label, *Previous sessions*), a leading first-message frame line (FR-051's opening-line pattern, any part name) is taken off; when nothing is left, the folder name is shown. The vendor's own title, history and what the agents receive are unchanged (`[KNOWN GAP]` FR-051: the vendor's own app still shows it). T041 builds it.
