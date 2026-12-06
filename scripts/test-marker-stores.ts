@@ -14,8 +14,12 @@
  *     title for each kind of saved entry (none, Durbar only, pending, in the app); the person's name or nothing, never the title;
  *  5. the MCP figures (`durbar-mcp-costs.json`, `McpCostStore`): reported servers with the marker in every field but the name (a
  *     configured name, kept as FR-446 keeps names); names, numbers and times only;
- *  6. main's wiring, read from the source (CRLF-safe): the usage label is the folder name (`a.name`, never `a.title`), the totals get
- *     `folderNameOf(a)`, the title sync writes only the entry's own name, and End session adds `dayNumbers(fin)`; each pin has a mutant;
+ *  6. main's wiring, read from the source of `src/main` with comments blanked and line ends normalised (also run on a copy with Windows
+ *     line ends): the usage label is the folder name (`a.name`, never `a.title`), the totals get `folderNameOf(a)`, the title sync and the
+ *     rename op write nothing, the entry's own name or the person's name, End session adds `dayNumbers(fin)`, the MCP figures get a mark
+ *     from the person's own app list (`mcpipc.ts` `persist`); and every writer call into each of the five stores is counted (one usage,
+ *     one totals, three session-name, one away-summary and one MCP-figures writer), so a second writer fails; each check has its own
+ *     words and each wiring mutant must fail at its own check;
  *  7. one mutant per sink on a copy of its compiled file (or of the module it calls), each writing the marker or a piece of it into that
  *     sink, killed at that sink's own assert.
  * The crash marker (FR-450's other store) is `test:marker-logs`'. `npm run test:marker-stores`. No credits.
@@ -25,6 +29,7 @@ import { randomInt } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { tmpDir } from './test-tmp';
+import { withoutComments } from './marker-scan';
 import { EVENT_TYPES } from '../src/adapters/eventguard';
 import { agentLabel } from '../src/shared/toolusage';
 import type { SessionSummary } from '../src/main/sessionsummary';
@@ -155,28 +160,80 @@ function costsSink(api: Costs, dir: string): void {
     { name: 'github', tokens: 41_000, tools: 12, source: 'reported', error: MARKER, key: MARKER, note: MARKER, description: MARKER, list: MARKER },
     { name: 'docs', deferredTokens: 400, source: 'estimated', capped: true, error: `list failed: ${MARKER}` },
   ];
-  s.set('copilot', servers as never, NOW.getTime(), () => undefined);
+  // main's mark (mcpipc.ts `persist`, pinned in `wiring`): a name from the person's own app list, or nothing; the reported `list` field is never used
+  s.set('copilot', servers as never, NOW.getTime(), (x) => (x.name === 'github' ? 'github' : undefined));
   const text = read(file);
   assert.ok(!leak(text), `${SAYS_COSTS} (${leak(text)} in ${text})`);
-  assert.deepStrictEqual(JSON.parse(text), { copilot: { github: { tokens: 41_000, source: 'reported', at: NOW.getTime() }, docs: { deferredTokens: 400, source: 'estimated', capped: true, at: NOW.getTime() } } }, 'MCP figures file: names, numbers and times only (spec 100 FR-004)');
+  assert.deepStrictEqual(JSON.parse(text), { copilot: { github: { tokens: 41_000, source: 'reported', list: 'github', at: NOW.getTime() }, docs: { deferredTokens: 400, source: 'estimated', capped: true, at: NOW.getTime() } } }, 'MCP figures file: names, numbers and times only (spec 100 FR-004)');
 }
 
-/** Main's wiring of these stores, read from the source: the inputs main hands them are the ones the sinks above were fed. */
+/**
+ * Main's wiring of these stores, read from the source of `src/main` (comments blanked, line ends normalised): the inputs main hands them are
+ * the ones the sinks above were fed, and every writer call into each store is counted, so a second writer (or a pinned line that is only a
+ * comment) fails. Each check has its own words; each wiring mutant names the check that must kill it.
+ */
 const SAYS_WIRED = 'wiring: main hands these stores no agent text';
-function wiring(mainSrc: string, agentsSrc: string): void {
-  const m = mainSrc.replace(/\r\n/g, '\n'), g = agentsSrc.replace(/\r\n/g, '\n');
-  const once = (src: string, re: RegExp, what: string): void => assert.strictEqual((src.match(new RegExp(re.source, 'g')) ?? []).length, 1, `${SAYS_WIRED}: ${what}`);
-  once(m, /const usageLabel = \(a: AgentInfo\): string => agentLabel\(a\.name, a\.workspaceFile \? path\.basename\(a\.workspaceFile\)\.replace\([^\n]*\) : a\.cwd\);/, 'the usage label is the folder name and base name (agentLabel(a.name, ...))');
-  once(m, /usageStore\?\.record\(usageLabel\(a\), e\);/, 'usage counts a toolCall under usageLabel(a)');
-  once(m, /usageTotalsStore\?\.record\(folderKeyOf\(a\), folderNameOf\(a\), e\);/, 'the totals get folderKeyOf(a) and folderNameOf(a)');
+const W = {
+  label: 'the usage label is the folder name and base name (agentLabel(a.name, ...))',
+  usageLine: 'usage counts a toolCall under usageLabel(a)',
+  usageOne: 'one writer of the tool usage in src/main',
+  totalsLine: 'the totals get folderKeyOf(a) and folderNameOf(a)',
+  totalsOne: 'one writer of the credit totals in src/main',
+  syncVia: 'the title sync goes through titleSyncOf',
+  syncOwn: "the title sync writes nothing or the entry's own name",
+  syncTitle: "the title sync uses the runtime title only as titleSyncOf's input",
+  syncTwo: 'the title sync writes a drop and an update only',
+  namesThree: 'three session-name writers in src/main (the sync drop and update, the rename op)',
+  renameOwn: "the rename op saves the person's name",
+  dayLine: 'End session hands the rollup dayNumbers(fin) or minutes',
+  dayOne: 'one writer of the away summary in src/main',
+  costsLine: 'the MCP figures get the reported servers and a mark from the person\'s own list',
+  costsMark: "the MCP figures mark is a name from the person's own list, or nothing",
+  costsOne: 'one writer of the MCP figures in src/main',
+} as const;
+type WiredFiles = Map<string, string>;
+/** `src/main`'s .ts files by their path under `src` (`main/main.ts`). */
+function mainFiles(): WiredFiles {
+  const root = path.join(__dirname, '..', '..', 'src');
+  const out: WiredFiles = new Map();
+  const walk = (rel: string): void => {
+    for (const d of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
+      const r = `${rel}/${d.name}`;
+      if (d.isDirectory()) walk(r);
+      else if (d.name.endsWith('.ts')) out.set(r, read(path.join(root, r)));
+    }
+  };
+  walk('main');
+  return out;
+}
+function wiring(files: WiredFiles): void {
+  const code = new Map([...files].map(([k, v]) => [k, withoutComments(v.replace(/\r\n/g, '\n'))]));
+  const say = (what: string): string => `${SAYS_WIRED}: ${what}`;
+  const count = (re: RegExp, only?: string, except?: string): number => {
+    let n = 0;
+    for (const [k, v] of code) if ((!only || k === only) && k !== except) n += (v.match(new RegExp(re.source, 'g')) ?? []).length;
+    return n;
+  };
+  const m = code.get('main/main.ts') ?? '', g = code.get('main/ipc/agents.ts') ?? '', ipc = code.get('main/mcpipc.ts') ?? '';
+  const once = (src: string, re: RegExp, what: string): void => assert.strictEqual((src.match(new RegExp(re.source, 'g')) ?? []).length, 1, say(what));
+  once(m, /const usageLabel = \(a: AgentInfo\): string => agentLabel\(a\.name, a\.workspaceFile \? path\.basename\(a\.workspaceFile\)\.replace\([^\n]*\) : a\.cwd\);/, W.label);
+  once(m, /usageStore\?\.record\(usageLabel\(a\), e\);/, W.usageLine);
+  assert.strictEqual(count(/\busageStore\s*(?:\?\.|\.)\s*record\s*\(/), 1, say(W.usageOne));
+  once(m, /usageTotalsStore\?\.record\(folderKeyOf\(a\), folderNameOf\(a\), e\);/, W.totalsLine);
+  assert.strictEqual(count(/\busageTotalsStore\s*(?:\?\.|\.)\s*record\s*\(/), 1, say(W.totalsOne));
   const sync = /function syncSessionName\(a: AgentInfo, title: string\): void \{\n([\s\S]*?)\n\}\n/.exec(m)?.[1] ?? '';
-  assert.ok(/const r = titleSyncOf\(entry, title\);/.test(sync), `${SAYS_WIRED}: the title sync goes through titleSyncOf`);
-  assert.strictEqual((sync.match(/\btitle\b/g) ?? []).length, 1, `${SAYS_WIRED}: the title sync uses the runtime title only as titleSyncOf's input`);
-  assert.strictEqual((sync.match(/setSessionName\(/g) ?? []).length, 2, `${SAYS_WIRED}: the title sync writes a drop and an update only`);
-  assert.ok(/setSessionName\(wsKey\(a\), src, rid, undefined\)/.test(sync) && /setSessionName\(wsKey\(a\), src, rid, r\.entry\.name, \{/.test(sync), `${SAYS_WIRED}: the title sync writes nothing or the entry's own name`);
-  once(g, /const day = fin \? dayNumbers\(fin\) : elapsed !== undefined \? \{ minutes: Math\.floor\(elapsed \/ 60000\), uncounted: 1 \} : undefined;/, 'End session hands the rollup dayNumbers(fin) or minutes');
-  once(g, /deps\.getSummaryDays\?\.\(\)\?\.add\(day\);/, 'End session adds that day');
-  assert.strictEqual((g.match(/getSummaryDays\?\.\(\)\?\.add\(/g) ?? []).length, 1, `${SAYS_WIRED}: one add to the rollup`);
+  assert.ok(/const r = titleSyncOf\(entry, title\);/.test(sync), say(W.syncVia));
+  assert.ok(/setSessionName\(wsKey\(a\), src, rid, undefined\)/.test(sync) && /setSessionName\(wsKey\(a\), src, rid, r\.entry\.name, \{/.test(sync), say(W.syncOwn));
+  assert.strictEqual((sync.match(/setSessionName\(/g) ?? []).length, 2, say(W.syncTwo));
+  assert.strictEqual((sync.match(/\btitle\b/g) ?? []).length, 1, say(W.syncTitle));
+  once(m, /save: \(id, src, rid, name, flags\) => \{\n\s*const a = agents\.get\(id\);\n\s*return !!a && !!folderStore && folderStore\.setSessionName\(wsKey\(a\), src, rid, name, flags\);/, W.renameOwn);
+  assert.strictEqual(count(/\bsetSessionName\s*\(/, undefined, 'main/folders.ts'), 3, say(W.namesThree));
+  once(g, /const day = fin \? dayNumbers\(fin\) : elapsed !== undefined \? \{ minutes: Math\.floor\(elapsed \/ 60000\), uncounted: 1 \} : undefined;\n\s*if \(day\) deps\.getSummaryDays\?\.\(\)\?\.add\(day\);/, W.dayLine);
+  assert.strictEqual(count(/(?:\bsummaryDays\s*(?:\?\.|\.)|\bgetSummaryDays\s*(?:\?\.)?\s*\(\s*\)\s*(?:\?\.|\.))\s*add\s*\(/), 1, say(W.dayOne));
+  once(ipc, /deps\.costs\?\.\(\)\?\.set\(app, servers, at, \(s\) => \{/, W.costsLine);
+  const mark = /deps\.costs\?\.\(\)\?\.set\(app, servers, at, \(s\) => \{\n([\s\S]*?)\n\s*\}\);/.exec(ipc)?.[1] ?? '';
+  assert.ok(/if \(!list\) return null;/.test(mark) && /const raw = list\.find\(\(n\) => serverKey\(n\) === s\.key\);\n\s*if \(raw === undefined\) return undefined;/.test(mark) && (mark.match(/\breturn\b/g) ?? []).length === 3 && /return cleanName\(raw, secretValuesFor\(id\)\) === plain \? plain : undefined;/.test(mark), say(W.costsMark));
+  assert.strictEqual(count(/\b(?:mcpCostStore|costs\s*(?:\?\.)?\s*\(\s*\))\s*(?:\?\.|\.)\s*set\s*\(/), 1, say(W.costsOne));
 }
 
 /** A mutant: a copy of a compiled module with its sink changed; `via` also copies the store that requires it. `run` must fail with `says`. */
@@ -224,23 +281,36 @@ function main(): void {
   daysSink(days, summ, sub('days'));
   namesSink(folders, names, sub('names'));
   costsSink(require('../src/main/mcpcosts') as Costs, sub('costs'));
-  const srcDir = path.join(__dirname, '..', '..', 'src');
-  const mainSrc = read(path.join(srcDir, 'main', 'main.ts')), agentsSrc = read(path.join(srcDir, 'main', 'ipc', 'agents.ts'));
-  wiring(mainSrc, agentsSrc);
-  wiring(mainSrc.replace(/\r?\n/g, '\r\n'), agentsSrc.replace(/\r?\n/g, '\r\n')); // a Windows checkout
-  const wired: Array<[string, string, string]> = [
-    ['the usage label from the session title', mainSrc.replace('agentLabel(a.name, a.workspaceFile', 'agentLabel(a.title ?? a.name, a.workspaceFile'), agentsSrc],
-    ['usage counted under the title', mainSrc.replace('usageStore?.record(usageLabel(a), e);', 'usageStore?.record(usageLabel(a) + (a.title ?? \'\'), e);'), agentsSrc],
-    ['the totals named by the title', mainSrc.replace('folderKeyOf(a), folderNameOf(a), e)', 'folderKeyOf(a), a.title ?? folderNameOf(a), e)'), agentsSrc],
-    ['the title sync saves the runtime title', mainSrc.replace('rid, r.entry.name, {', 'rid, title, {'), agentsSrc],
-    ['the title sync saves a third time', mainSrc.replace('const r = titleSyncOf(entry, title);', 'const r = titleSyncOf(entry, title);\n  if (!entry) folderStore.setSessionName(wsKey(a), src, rid, title);'), agentsSrc],
-    ['End session adds the summary whole', mainSrc, agentsSrc.replace('const day = fin ? dayNumbers(fin) :', 'const day = fin ? (fin as never) :')],
+  const files = mainFiles();
+  wiring(files);
+  wiring(new Map([...files].map(([k, v]) => [k, v.replace(/\r?\n/g, '\r\n')]))); // a Windows checkout
+  // each wiring mutant: one file's text changed (review of #2345: the five regressions it found are the second half); it must fail at its own check
+  const wired: Array<{ what: string; file: string; from: string; to: string; says: string }> = [
+    { what: 'the usage label from the session title', file: 'main/main.ts', from: 'agentLabel(a.name, a.workspaceFile', to: 'agentLabel(a.title ?? a.name, a.workspaceFile', says: W.label },
+    { what: 'usage counted under the title', file: 'main/main.ts', from: 'usageStore?.record(usageLabel(a), e);', to: "usageStore?.record(usageLabel(a) + (a.title ?? ''), e);", says: W.usageLine },
+    { what: 'the totals named by the title', file: 'main/main.ts', from: 'folderKeyOf(a), folderNameOf(a), e)', to: 'folderKeyOf(a), a.title ?? folderNameOf(a), e)', says: W.totalsLine },
+    { what: 'the title sync saves the runtime title', file: 'main/main.ts', from: 'rid, r.entry.name, {', to: 'rid, title, {', says: W.syncOwn },
+    { what: 'the title sync saves a third time (no title word)', file: 'main/main.ts', from: 'const r = titleSyncOf(entry, title);', to: 'const r = titleSyncOf(entry, title);\n  if (!entry) folderStore.setSessionName(wsKey(a), src, rid, a.alias);', says: W.syncTwo },
+    { what: 'the title sync keeps the title elsewhere', file: 'main/main.ts', from: 'const r = titleSyncOf(entry, title);', to: 'const r = titleSyncOf(entry, title);\n  a.alias = a.alias ?? title;', says: W.syncTitle },
+    { what: 'the rename op saves the title', file: 'main/main.ts', from: 'folderStore.setSessionName(wsKey(a), src, rid, name, flags);', to: 'folderStore.setSessionName(wsKey(a), src, rid, a.title ?? name, flags);', says: W.renameOwn },
+    { what: 'End session adds the summary whole', file: 'main/ipc/agents.ts', from: 'const day = fin ? dayNumbers(fin) :', to: 'const day = fin ? (fin as never) :', says: W.dayLine },
+    { what: 'the MCP figures marked with the reported name', file: 'main/mcpipc.ts', from: 'if (raw === undefined) return undefined;', to: 'if (raw === undefined) return s.name;', says: W.costsMark },
+    { what: 'the MCP figures get other servers', file: 'main/mcpipc.ts', from: 'deps.costs?.()?.set(app, servers, at, (s) => {', to: 'deps.costs?.()?.set(app, [...servers, ...live(id)], at, (s) => {', says: W.costsLine },
+    // review of #2345: the five regressions the single-line pins let through
+    { what: 'a second usage record keyed by the title', file: 'main/main.ts', from: 'if (a) usageStore?.record(usageLabel(a), e);', to: 'if (a) usageStore?.record(usageLabel(a), e);\n  if (a && a.title) usageStore?.record(a.title, e);', says: W.usageOne },
+    { what: 'a second totals record named by the title', file: 'main/main.ts', from: 'if (a) usageTotalsStore?.record(folderKeyOf(a), folderNameOf(a), e);', to: 'if (a) usageTotalsStore?.record(folderKeyOf(a), folderNameOf(a), e);\n  if (a && a.title) usageTotalsStore?.record(folderKeyOf(a), a.title, e);', says: W.totalsOne },
+    { what: 'setSessionName(a.title) outside syncSessionName', file: 'main/main.ts', from: '  a.alias = e.name;', to: '  a.alias = e.name;\n  if (a.title) folderStore?.setSessionName(wsKey(a), srcOf(a), rid, a.title);', says: W.namesThree },
+    { what: 'a direct summaryDays.add from main', file: 'main/main.ts', from: '  summaryDays.load();', to: '  summaryDays.load();\n  summaryDays.add({ minutes: 1, note: String(process.title) } as never);', says: W.dayOne },
+    { what: 'the pinned usage line commented out, a title-keyed one in its place', file: 'main/main.ts', from: 'if (a) usageStore?.record(usageLabel(a), e);', to: '// if (a) usageStore?.record(usageLabel(a), e);\n  if (a) usageStore?.record(usageLabel({ ...a, name: a.title ?? a.name }), e);', says: W.usageLine },
+    { what: 'a second MCP figures writer', file: 'main/mcpipc.ts', from: '    persist: (id, servers, at) => {', to: '    persist: (id, servers, at) => {\n      deps.costs?.()?.set(String(deps.appOf?.(id)), live(id) as never, at);', says: W.costsOne },
   ];
-  for (const [what, ms, as] of wired) {
-    assert.ok(ms !== mainSrc || as !== agentsSrc, `wiring mutant does not apply: ${what}`);
+  for (const w of wired) {
+    const real = files.get(w.file) ?? '';
+    const n = real.replace(/\r\n/g, '\n').split(w.from).length - 1;
+    assert.strictEqual(n, 1, `wiring mutant does not apply once: ${w.what}`);
     let msg = '';
-    try { wiring(ms, as); } catch (e) { msg = (e as Error).message; }
-    assert.ok(msg.includes(SAYS_WIRED), `wiring mutant NOT killed: ${what} (got: ${msg || 'no failure'})`);
+    try { wiring(new Map([...files, [w.file, real.replace(/\r\n/g, '\n').replace(w.from, w.to)]])); } catch (e) { msg = (e as Error).message; }
+    assert.ok(msg.includes(`${SAYS_WIRED}: ${w.says}`), `wiring mutant NOT killed at its own check: ${w.what} (want: ${w.says}; got: ${msg || 'no failure'})`);
   }
   const mutants: Mutant[] = [
     { name: 'usage: a call is counted under its title too', file: 'main/usagestore.js', edits: [[/recordEvent\)\(this\.doc, label, ev\)/, 'recordEvent)(this.doc, ev && ev.title ? label + " " + ev.title : label, ev)']], run: (x) => usageSink(x as Usage, sub('m-usage')), says: SAYS_USAGE },
