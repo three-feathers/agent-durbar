@@ -197,9 +197,7 @@
       const r=await ask(draft,{notice:shown,focus:focusAfter});
       focusAfter=null;
       if(r&&r.value==='discard?'){ /* Esc, Cancel or the backdrop with unsaved changes: ask (the editor is closed meanwhile, the draft is kept) */
-        const ans=await env.askDialog({title:'Discard changes?',body:DISCARD_WORDS,
-          buttons:[{label:'Cancel',value:null},{label:'Discard',value:'discard',cls:'primary danger'}],returnFocus:opener}); /* danger: the focus starts on Cancel */
-        if(ans&&ans.value==='discard')return reload||saved;
+        if(await self.DurbarDialog.askDiscard(env.askDialog,DISCARD_WORDS,opener))return reload||saved; /* the shared question (dialog.js) */
         continue;
       }
       if(r&&typeof r.value==='string'&&r.value.indexOf('mark:')===0){

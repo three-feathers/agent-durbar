@@ -4,7 +4,7 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { MAX_FOLDER_LABEL } from '../src/shared/names';
-import { FolderStore, hasLegacyClosed, adapterOf, parseAdapterId, parseDefaultAgent, parseLabel, labelError, renameFolderOp, MAX_LABEL, parseLastSession, parseOpenSessions, parsePrevMarks, MAX_PREV_MARKS, parseSavedFloors, parseSavedFolders, restoreMode, sessionsToRestore, MAX_OPEN_SESSIONS, MAX_SESSION_NAMES, parseSessionNames, parseSessionModes, modeForSession, MAX_SESSION_MODES } from '../src/main/folders';
+import { FolderStore, hasLegacyClosed, adapterOf, parseAdapterId, parseDefaultAgent, parseLabel, labelError, renameFolderOp, MAX_LABEL, parseLastSession, parseOpenSessions, parsePrevMarks, MAX_PREV_MARKS, parseSavedFloors, parseSavedFolders, restoreMode, sessionsToRestore, MAX_OPEN_SESSIONS, MAX_SESSION_NAMES, parseSessionNames, parseSessionModes, modeForSession, MAX_SESSION_MODES, parseFirstSent, MAX_FIRST_SENT, FOLDER_KEY_EXPORTED } from '../src/main/folders';
 import { GROUND, GROUND_NAME } from '../src/shared/floors';
 
 const abs = (p: string): string => path.resolve('/', p);
@@ -722,5 +722,169 @@ function await_sync(): void {
   } finally {
     fs.rmSync(d8, { recursive: true, force: true });
   }
+}
+// ---- spec 059 FR-180: no session title is saved (constitution III; spec 120 FR-442); an old file's `sessionTitles` is dropped on the next write ----
+{
+  const dT = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-folders-titles-'));
+  try {
+    const fT = path.join(dT, 'f.json');
+    fs.writeFileSync(fT, JSON.stringify({ version: 1, folders: [{ workspace: abs('m'), permMode: 'ask', lastSession: { id: 's1' }, openSessions: [{ id: 's1' }], sessionTitles: [{ id: 's1', title: 'Old title' }] }] }));
+    const st = new FolderStore(fT);
+    const loaded = st.load();
+    assert.strictEqual(loaded.length, 1, 'a file with the old key still loads');
+    assert.strictEqual(loaded[0].permMode, 'ask');
+    assert.deepStrictEqual(sessionsToRestore(loaded[0]).map((x) => x.id), ['s1'], 'and its sessions still come back');
+    assert.ok(!('sessionTitles' in loaded[0]), 'the old key is not kept in memory');
+    assert.ok(fs.readFileSync(fT, 'utf8').includes('sessionTitles'), 'loading alone writes nothing');
+    // what noteLastSession writes for a session that runs (main.ts): none of it carries a title
+    st.setLastSession(abs('m'), 's2', undefined);
+    st.addOpenSession(abs('m'), 's2', undefined);
+    st.setSessionMode(abs('m'), 's2', 'allow');
+    const raw = fs.readFileSync(fT, 'utf8');
+    const keys = new Set<string>();
+    JSON.parse(raw, (k, v) => (keys.add(k), v));
+    assert.ok(![...keys].some((k) => /title/i.test(k)), 'no title key in the saved JSON: ' + [...keys].join(','));
+    assert.ok(!raw.includes('Old title'), 'the old title is gone from the file');
+  } finally {
+    fs.rmSync(dT, { recursive: true, force: true });
+  }
+}
+// ---- spec 059 FR-180: the main.ts wiring, checked as source text (Electron is not loadable here) ----
+{
+  const noComments = (t: string): string => t.split('\n').map((l) => l.replace(/(^|\s)\/\/.*$/, '')).join('\n');
+  const body = (src: string, head: string): string => {
+    const at = src.indexOf(head);
+    assert.ok(at >= 0, 'found ' + head);
+    const end = src.indexOf('\nfunction ', at + 1); // the function's own text, up to the next top-level function (no fixed window: it fits whatever the line endings)
+    return src.slice(at, end < 0 ? undefined : end);
+  };
+  const checkWiring = (raw: string): void => {
+    const src = noComments(raw);
+    // (a) nothing about titles goes to the folder store anywhere in main.ts
+    assert.ok(!/folderStore\??\.\w*[Tt]itle/.test(src), 'main.ts saves no title in the folder store');
+    // (b) restoreFolders collects only restored sessions (ls), after the alias, and hands them on after the loop; it lists nothing itself
+    const rf = body(src, 'function restoreFolders');
+    const al = rf.indexOf('applyStoredAlias(info);');
+    const col = rf.indexOf('if (ls) restored.push(info.id);');
+    const hand = rf.indexOf('titlesAfterLoad.push(...restored);');
+    const loopEnd = rf.lastIndexOf('/* folder gone or not a folder any more */');
+    assert.ok(al >= 0 && col > al && loopEnd > col && hand > loopEnd, 'restoreFolders collects restored desks and hands them on after the loop');
+    assert.ok(!rf.includes('restoredTitlesOp('), 'no listing during the restore (startup)');
+    // (c) the one call runs once the window has loaded, with the list emptied (a second window does not list again)
+    assert.strictEqual(src.split('restoredTitlesOp(').length - 1, 1, 'one call');
+    const cw = body(src, 'function createWindow');
+    const at = cw.indexOf("win.webContents.once('did-finish-load', () => { const ids = titlesAfterLoad.splice(0); if (ids.length) void restoredTitlesOp(");
+    assert.ok(at >= 0, 'the titles are read after the window loaded (did-finish-load), from the emptied list');
+    const args = cw.slice(at, cw.indexOf('\n', at));
+    assert.ok(args.includes(', ids).catch(() => undefined); });'), 'the restored ids, a failure swallowed');
+    assert.ok(!args.includes('folderStore'), 'the folder store is not given to it');
+    assert.ok(args.includes("push: (a) => toRenderer('agents:title', { id: a.id, title: a.title })"), 'the window is told on its own channel (not agent:event: no last activity)');
+    assert.ok(args.includes('held: (id) => !!updateBlocks(id, false)'), 'an app being updated is not asked');
+  };
+  const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8').replace(/\r\n/g, '\n'); // a Windows checkout has CRLF
+  checkWiring(mainSrc);
+  const mutate = (from: string, to: string): string => {
+    assert.strictEqual(mainSrc.split(from).length - 1, 1, 'the mutant anchor is found once: ' + from);
+    const m = mainSrc.replace(from, to);
+    assert.notStrictEqual(m, mainSrc, 'the mutant applied');
+    return m;
+  };
+  const dies = (m: string, what: string): void => assert.throws(() => checkWiring(m), assert.AssertionError, 'mutant survives: ' + what);
+  dies(mutate('        if (ls) restored.push(info.id);\n', ''), 'restored desks not collected');
+  dies(mutate('  titlesAfterLoad.push(...restored);', '  void restored;'), 'not handed on');
+  dies(mutate('  titlesAfterLoad.push(...restored);', '  void restoredTitlesOp({ agents, resumeIdFor, router, push: () => undefined }, restored);'), 'listed during the restore (no deferral)');
+  dies(mutate("win.webContents.once('did-finish-load', () => { const ids = titlesAfterLoad.splice(0);", "(() => { const ids = titlesAfterLoad.splice(0);"), 'not after the window load');
+  dies(mutate('const ids = titlesAfterLoad.splice(0);', 'const ids = [...titlesAfterLoad];'), 'list not emptied');
+  dies(mutate('if (ids.length) void restoredTitlesOp(', 'if (ids.length) void (async (..._x: unknown[]) => 0)('), 'titles never asked');
+  dies(mutate(', ids).catch(() => undefined); });', ', ids); });'), 'a failure not swallowed');
+  dies(mutate("push: (a) => toRenderer('agents:title',", "push: (a) => toRenderer('agent:event',"), 'pushed as an agent event');
+  dies(mutate('held: (id) => !!updateBlocks(id, false)', 'held: () => false'), 'update hold ignored');
+  dies(mutate('applyStoredAlias(info); // spec 059 FR-014\n        if (ls) restored.push(info.id);', 'if (ls) restored.push(info.id);\n        applyStoredAlias(info); // spec 059 FR-014'), 'collected before the alias');
+  dies(mutate('  syncSessionName(a, e.title); // spec 059 FR-011\n', '  syncSessionName(a, e.title); // spec 059 FR-011\n  folderStore?.setSessionTitle(wsKey(a), resumeIdFor(a.id), e.title);\n'), 'a title saved again');
+  dies(mutate('void restoredTitlesOp({ agents, resumeIdFor, router, held:', 'void restoredTitlesOp({ agents, resumeIdFor, router, folderStore, held:'), 'the store handed in');
+}
+// ---- spec 059 FR-180: the window side of `agents:title` (preload and app.js), source text ----
+{
+  const rd = (rel: string): string => fs.readFileSync(path.join(__dirname, '..', '..', rel), 'utf8').replace(/\r\n/g, '\n');
+  const check = (pre: string, app: string): void => {
+    assert.ok(pre.includes("onAgentTitle: (cb) => sub('agents:title', cb),"), 'preload subscribes agents:title');
+    const at = app.indexOf('if(bridge.onAgentTitle)bridge.onAgentTitle(');
+    assert.ok(at >= 0, 'app.js listens');
+    const line = app.slice(at, app.indexOf('\n', at));
+    assert.ok(line.includes('applyTitle(a,e.title)') && !line.includes('lastEventAt') && !line.includes('onLiveEvent'), 'the title is applied as a runtime title (alias still wins in repaintName), with no activity');
+  };
+  const pre = rd('src/preload/preload.ts'), app = rd('src/renderer/app.js');
+  check(pre, app);
+  const mut = (src: string, from: string, to: string): string => {
+    assert.strictEqual(src.split(from).length - 1, 1, 'the mutant anchor is found once: ' + from);
+    const m = src.replace(from, to);
+    assert.notStrictEqual(m, src, 'the mutant applied');
+    return m;
+  };
+  assert.throws(() => check(mut(pre, "sub('agents:title', cb)", "sub('agents:renamed', cb)"), app), assert.AssertionError, 'mutant survives: preload channel');
+  assert.throws(() => check(pre, mut(app, 'if(a)applyTitle(a,e.title);', 'if(a)onLiveEvent({type:\'title\',sessionId:a.id,title:e.title});')), assert.AssertionError, 'mutant survives: replayed as an event');
+  assert.throws(() => check(pre, mut(app, 'if(bridge.onAgentTitle)bridge.onAgentTitle(', 'if(bridge.onAgentTitleX)bridge.onAgentTitleX(')), assert.AssertionError, 'mutant survives: not listened');
+}
+// spec 114 T014 (FR-025): `firstSent` on the folder entry: the rules part kinds with 16-hex digests, or skipped, per session id
+{
+  const hex = (n: number): string => n.toString(16).padStart(16, '0');
+  assert.strictEqual(MAX_FIRST_SENT, 50);
+  assert.strictEqual(parseFirstSent('x'), undefined);
+  assert.strictEqual(parseFirstSent([]), undefined);
+  assert.deepStrictEqual(parseFirstSent([
+    { id: 'a', parts: [{ kind: 'general', digest: hex(1) }, { kind: 'memory', digest: hex(2) }, { kind: 'floor', digest: 'NOTHEX0123456789' }, { kind: 'floor', digest: hex(3) }, 7, { kind: 'general', digest: hex(4) }] },
+    { id: '../x', parts: [{ kind: 'general', digest: hex(1) }] },
+    { id: 'b', parts: [] },
+    { id: 'c', parts: [{ kind: 'role', digest: hex(1) }] },
+    { id: 'd', skipped: true },
+    { id: 'e', parts: [{ kind: 'general', digest: hex(5).toUpperCase().replace('0000', '000G') }] },
+    { id: 'f', parts: [{ kind: 'floor', digest: hex(6) + '0' }] },
+    { id: 'g', parts: [{ kind: 'general', digest: 'ABCDEF0123456789' }] },
+    null, 'x',
+  ]), [{ id: 'a', parts: [{ kind: 'floor', digest: hex(3) }, { kind: 'general', digest: hex(4) }] }, { id: 'd', parts: [], skipped: true }], 'bad ids, unknown kinds, non-hex or wrong-length digests, empty entries dropped; one part per kind, the later wins');
+  assert.strictEqual(parseFirstSent(Array.from({ length: 60 }, (_, i) => ({ id: 's' + i, parts: [{ kind: 'general', digest: hex(i) }] })))?.length, 50, 'the newest 50 kept');
+  const old = parseSavedFolders(JSON.stringify({ folders: [{ workspace: abs('o'), permMode: 'allow' }] }));
+  assert.ok(!('firstSent' in old[0]), 'an older file reads back unchanged');
+  assert.ok(parseSavedFolders(JSON.stringify({ folders: [{ workspace: abs('o'), permMode: 'allow', firstSent: [{ id: 'a', parts: [{ kind: 'general', digest: hex(9) }] }] }] }))[0].firstSent, 'the parser of the folder file keeps it');
+  const d9 = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-folders9-'));
+  try {
+    const f9 = path.join(d9, 'f.json');
+    const st = new FolderStore(f9);
+    st.upsert({ workspace: abs('m'), permMode: 'read-only' });
+    assert.strictEqual(st.recordFirstSent(abs('nope'), 'A', 'general', hex(1)), false, 'only saved folders');
+    assert.strictEqual(st.recordFirstSent(abs('m'), 'bad id', 'general', hex(1)), false, 'a bad id is refused');
+    assert.strictEqual(st.recordFirstSent(abs('m'), 'A', 'memory' as never, hex(1)), false, 'an unknown kind is refused');
+    assert.strictEqual(st.recordFirstSent(abs('m'), 'A', 'general', 'a rules text, not a digest'), false, 'a text is refused: only a 16-hex digest is kept');
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'general', hex(1)));
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(2)));
+    const mtime = fs.statSync(f9).mtimeMs;
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(2)));
+    assert.strictEqual(fs.statSync(f9).mtimeMs, mtime, 'unchanged: no write');
+    // the same kind with a new digest replaces the digest and writes (FR-026 relies on it); an identical record writes nothing
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(7)));
+    assert.deepStrictEqual(st.firstSentOf(abs('m'), 'A')?.parts, [{ kind: 'general', digest: hex(1) }, { kind: 'floor', digest: hex(7) }], 'a new digest for the same kind replaces it');
+    assert.ok(new FolderStore(f9).load()[0].firstSent?.[0].parts.some((x) => x.digest === hex(7)) && !fs.readFileSync(f9, 'utf8').includes(hex(2)), 'and it is written');
+    const mt2 = fs.statSync(f9).mtimeMs;
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 30);
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(7)));
+    assert.strictEqual(fs.statSync(f9).mtimeMs, mt2, 'an identical record does not write');
+    assert.ok(st.recordFirstSent(abs('m'), 'A', 'floor', hex(2)));
+    assert.ok(st.skipFirstSent(abs('m'), 'B'));
+    const back = new FolderStore(f9).load()[0];
+    assert.deepStrictEqual(back.firstSent, [{ id: 'A', parts: [{ kind: 'general', digest: hex(1) }, { kind: 'floor', digest: hex(2) }] }, { id: 'B', parts: [], skipped: true }], 'round trip after a restart');
+    assert.deepStrictEqual(new FolderStore(f9).firstSentOf(abs('m'), 'A') ?? null, null, 'an unloaded store knows nothing');
+    const st2 = new FolderStore(f9); st2.load();
+    assert.strictEqual(st2.firstSentOf(abs('m'), 'A')?.parts.length, 2);
+    assert.strictEqual(st2.firstSentOf(abs('m'), 'Z'), undefined);
+    for (let i = 0; i < 55; i++) st2.recordFirstSent(abs('m'), 'x' + i, 'general', hex(i));
+    assert.strictEqual(st2.get(abs('m'))?.firstSent?.length, 50, 'the live store itself holds at most 50 (not only the parser on re-read)');
+    assert.ok(!st2.get(abs('m'))?.firstSent?.some((x) => x.id === 'A' || x.id === 'x0'), 'the oldest are gone from the live store');
+    const capped = new FolderStore(f9).load()[0];
+    assert.strictEqual(capped.firstSent?.length, 50, 'capped at 50');
+    assert.ok(!fs.readFileSync(f9, 'utf8').includes('"A"') && fs.readFileSync(f9, 'utf8').includes('"x54"'), 'the oldest dropped, the newest kept');
+  } finally {
+    fs.rmSync(d9, { recursive: true, force: true });
+  }
+  assert.strictEqual(FOLDER_KEY_EXPORTED.firstSent, false, 'firstSent is not in the keys a setup export may carry (109 FR-019)');
 }
 console.log('folders tests passed');

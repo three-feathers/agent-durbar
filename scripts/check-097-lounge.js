@@ -6,6 +6,9 @@
  *   SHOTS_OUT=<dir>   where its pictures go (<world>-lounge-<w>x<h>.png; a temporary folder by default)
  *   romotion=1 is in its query: under simfreeze the people (and so the layout ease) stand still
  *   LOUNGE_MUTANT=unread|ease|still   an unread agent goes to the lounge / the move does not ease / reduced motion still eases (each must fail)
+ *   LOUNGE_MUTANT=noface              the card case forces a face that is not installed -> "the text is drawn in DejaVu Sans, not another face". It dies ONLY on macOS or Windows with
+ *                                     DRIVER_FONT_PLATFORM=linux (the default face there is a serif); it SURVIVES on Linux, where fontconfig answers a missing face with DejaVu Sans (`fc-match "No Such Face"`):
+ *                                     on Linux the proof is "the drawn face is DejaVu Sans", not "the CSS asked for DejaVu Sans" (#2296)
  *
  * In each world at 1440x900 and 1280x800 it fails (exit 1) when:
  *   - a finished agent with an unread reply (New reply) leaves its desk, or its screen is not green;
@@ -43,10 +46,12 @@ async function cardCheck(ctx, H, must, OUT) {
     await H.load({ w, h, query: { officeview: 'real', simfreeze: '1', romotion: '1', ...(world === 'cave' ? { worldflags: 'cave', world: 'cave' } : {}) }, ready: `!!document.querySelector('#stage .ro .ro-plate')&&document.getElementById('stage').dataset.d==='real'`, settle: false });
     await js(`(()=>{window.THEME.setCharacters(${jsLiteral(chars)});return 1})()`);
     await must(`${SIM}.visitsSettled()`, `${tag}: no visit about to start or end`);
-    await js(`(()=>{const s=document.createElement('style');s.textContent='#stage .ro,#stage .ro *{font-family:"DejaVu Sans"!important}';document.head.appendChild(s);return 1})()`);
+    const FACE_CSS = `#stage .ro,#stage .ro *{font-family:"${MUTANT === 'noface' ? 'No Such Face' : 'DejaVu Sans'}"!important}`; /* LOUNGE_MUTANT=noface: a face that is not installed */
+    await js(`(()=>{const s=document.createElement('style');s.textContent=${jsLiteral(FACE_CSS)};document.head.appendChild(s);return 1})()`);
     /* every main agent but one in each room (the room rule keeps one working, spec 001 FR-051) finished and read: they sit in the lounge row, the widest pairs among them */
     await js(`(()=>{const P=${jsLiteral(PAIRS)},keep=new Set();let i=0;for(const a of ${SIM}.agents().filter(x=>!x.parent)){if(!keep.has(a.room)){keep.add(a.room);a.state='working';continue;}a.state='done';a.paused=false;a.limit=false;a.lastEventAt=Date.now();if(i<P.length){a.name=P[i][0];a.role=P[i][1];i++;}${SIM}.unread.read(a.id);}${SIM}.crew.renderAll();return 1})()`);
     await must(`document.querySelectorAll('#stage .ro-plate.lounge').length>=${jsLiteral(PAIRS.length)}&&[...document.querySelectorAll('#stage .ro img')].every(i=>i.complete)`, `${tag}: the lounge row`);
+    await H.faceProof(tag, '#stage .ro-plate.lounge .ro-role', 'DejaVu Sans'); /* (#2296) the face really drawn: asserted on Linux, printed elsewhere */
     const m = await js(`(()=>{const L=${SIM}.realLayout(),P=${jsLiteral(PAIRS.map((x) => x[1]))},out=[];
       for(const p of document.querySelectorAll('#stage .ro-plate.lounge')){const r=p.querySelector('.ro-role'),n=p.querySelector('.ro-l1 b'),l=p.querySelector('.ro-l1'),b=p.getBoundingClientRect();
         out.push({role:r?r.textContent:'',shown:!!r&&!r.hidden&&r.getClientRects().length>0,rw:r?r.clientWidth:0,rs:r?r.scrollWidth:0,nameCut:!!n&&n.scrollWidth>n.clientWidth,lineCut:!!l&&l.scrollWidth>l.clientWidth,pencil:p.classList.contains('has-ren'),x:b.left,r:b.right,y:b.top,bt:b.bottom,fs:r?parseFloat(getComputedStyle(r).fontSize):0});}

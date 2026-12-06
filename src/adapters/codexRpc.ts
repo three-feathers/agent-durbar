@@ -9,6 +9,7 @@
  * Wire format: one JSON object per line, "jsonrpc" field optional (app-server omits it). Unknown or malformed input
  * is dropped, never fatal (FR-020).
  */
+import { errorFacts } from '../shared/errorfacts';
 import { spawn as nodeSpawn } from 'child_process';
 import { StringDecoder } from 'string_decoder';
 import { isObj } from '../shared/guards';
@@ -142,7 +143,7 @@ export function createCodexRpc(o: CodexRpcOptions): CodexRpc {
     try {
       o.onExit(code, signal);
     } catch (e) {
-      debug(`onExit threw: ${(e as Error).message}`);
+      debug(`onExit threw: ${errorFacts(e)}`); // spec 120 FR-445: class and code only
     }
   }
 
@@ -159,7 +160,7 @@ export function createCodexRpc(o: CodexRpcOptions): CodexRpc {
 
   function respond(id: unknown, outcome: RequestOutcome): void {
     const body = 'error' in outcome ? { id, error: outcome.error } : { id, result: outcome.result };
-    write(body).catch((e) => debug(`could not answer server request: ${(e as Error).message}`));
+    write(body).catch((e) => debug(`could not answer server request: ${errorFacts(e)}`));
   }
 
   function handleMessage(msg: Record<string, unknown>): void {
@@ -184,7 +185,7 @@ export function createCodexRpc(o: CodexRpcOptions): CodexRpc {
         try {
           o.onNotification(method, msg.params);
         } catch (e) {
-          debug(`onNotification threw: ${(e as Error).message}`);
+          debug(`onNotification threw: ${errorFacts(e)}`);
         }
       }
       return;
@@ -271,7 +272,7 @@ export function createCodexRpc(o: CodexRpcOptions): CodexRpc {
   // 'error' after a successful spawn (failed kill, failed write) is not an exit: keep the child killable.
   child?.on('error', (err) => {
     if (child && child.pid === undefined) handleExit(null, null, `codex app-server failed: ${err.message}`);
-    else debug(`child error: ${err.message}`); // FR-066: read, not shown (debug log)
+    else debug(`child error: ${errorFacts(err)}`); // FR-066: read, not shown (debug log); spec 120 FR-445: class and code only
   });
 
   return {

@@ -11,7 +11,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import type { AllowedBy, PermissionInfo, SessionGrant, StartOptions } from './types';
 import { ALLOWED_BY_KEYS_MAX } from './types';
-import { maskSecretCommand } from '../shared/redact';
+import { maskSecretCommand, redact } from '../shared/redact';
 
 /** The subset of the SDK's PermissionRequest the broker reads (all optional strings besides kind). */
 export interface PermissionLike {
@@ -73,8 +73,8 @@ export function summarize(req: PermissionLike): string {
 const SHELL_META = /[;&|`$<>\n\r(){}\\]/;
 
 function baseName(p: string): string {
-  const parts = p.split(/[\\/]/).filter(Boolean);
-  return parts.slice(-2).join('/') || p;
+  const parts = redact(p).split(/[\\/]/).filter(Boolean);
+  return parts.slice(-2).join('/') || redact(p);
 }
 
 /** Commands whose arguments are code or privilege: never offered an "any arguments" grant (spec 003 FR-022). */

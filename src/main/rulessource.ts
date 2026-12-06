@@ -1,0 +1,136 @@
+/**
+ * Spec 114 T011 (FR-020, FR-022): the general rules and the floor rules as two sources of the shared chain (`FirstMessage`, `src/main/firstmessage.ts`).
+ * Pure: `RulesStore.state()` and the folder's floor are injected. A floor that is off still counts (033 FR-009); an imported text goes only once the person
+ * turned it on (`send`); an empty text is no part. The floor name is masked like the rest (the chain's check drops a part whose name masking would rewrite).
+ * The record of what was sent is `firstSent` on the folder entry (`folderFirstSent` below, spec 114 T014); `MemoryRecord` is the default of tests that give none.
+ */
+import { floorPart, generalPart } from '../shared/rulesframe';
+import type { Author } from '../shared/rulesframe';
+import type { RulesEntryView, RulesState } from '../shared/rules';
+import type { ChainPart, FirstSentLookup, FirstSource } from './firstmessage';
+import { partDigestOf } from './firstmessage';
+import { SESSION_ID } from './folders';
+import type { FirstSentEntry, FirstSentKind } from './folders';
+
+export interface RulesSourceDeps {
+  /** `RulesStore.state()` (not `get()`: that one takes the one-time notices) */
+  state(): RulesState;
+  /** the floor of the agent's folder now (`FolderStore.floorOfFolder` and the floor's name), or undefined */
+  floorOf(agentId: string): { id: string; name: string } | undefined;
+  /** the record key of a part for a session; default `rules:<kind>:<agentId>`. `digest` is the 16-hex digest of the part (`partDigestOf`), for a record that keeps it (`folderFirstSent`). */
+  keyOf?(agentId: string, kind: 'general' | 'floor', digest: string): string | undefined;
+  /** true when `now` is `previewed` with only the session id resolved (see `FirstSource.same`) */
+  sameKey?(agentId: string, previewed: string, now: string): boolean;
+  sent?: { has(key: string): boolean; claim(key: string): boolean; commit(key: string): void; release(key: string): void };
+}
+
+const MAX_DONE = 1000;
+/** the stand-in for T014's record: claims and commits in memory only */
+export class MemoryRecord {
+  private readonly claimed = new Set<string>();
+  private readonly done = new Set<string>();
+  has(key: string): boolean { return this.claimed.has(key) || this.done.has(key); }
+  claim(key: string): boolean { if (this.has(key)) return false; this.claimed.add(key); return true; }
+  release(key: string): void { this.claimed.delete(key); }
+  commit(key: string): void {
+    this.claimed.delete(key);
+    this.done.add(key);
+    if (this.done.size > MAX_DONE) this.done.delete(this.done.values().next().value as string);
+  }
+}
+
+const authorOf = (e: RulesEntryView): Author | undefined => (e.from === 'file' ? (e.send ? 'imported' : undefined) : 'you');
+
+export function rulesSources(d: RulesSourceDeps): FirstSource[] {
+  const sent = d.sent ?? new MemoryRecord();
+  const keyOf = d.keyOf ?? ((id: string, kind: 'general' | 'floor') => `rules:${kind}:${id}`);
+  const entry = (kind: 'general' | 'floor', agentId: string): { e: RulesEntryView; name?: string } | undefined => {
+    const st = d.state();
+    if (kind === 'general') return { e: st.general };
+    const f = d.floorOf(agentId);
+    const e = f ? st.floors.find((x) => x.floor === f.id) : undefined;
+    return f && e ? { e, name: f.name } : undefined;
+  };
+  const source = (kind: 'general' | 'floor'): FirstSource => ({
+    kind,
+    build(agentId): ChainPart | undefined {
+      const x = entry(kind, agentId);
+      const author = x ? authorOf(x.e) : undefined;
+      if (!x || !author) return undefined;
+      return kind === 'general' ? generalPart(x.e.text, author) : floorPart(x.name ?? '', x.e.text, author);
+    },
+    key: (agentId, part) => keyOf(agentId, kind, partDigestOf(part)), // the key depends on the session, the kind and the digest of the built part
+    ...(d.sameKey ? { same: d.sameKey } : {}),
+    has: (key) => sent.has(key),
+    claim: (key) => sent.claim(key),
+    commit: (key) => sent.commit(key),
+    release: (key) => sent.release(key),
+  });
+  return [source('general'), source('floor')];
+}
+
+export interface FolderFirstSentDeps {
+  /** the folder store (a getter: main creates it after start-up); undefined while it is not there */
+  store(): { get(ws: string): unknown; firstSentOf(ws: string, id: string): FirstSentEntry | undefined; recordFirstSent(ws: string, id: string, kind: FirstSentKind, digest: string): boolean } | undefined;
+  /** the folder key and the session's own id (`resumeIdFor`, the id the memory record and `sessionModes` use) of a chat, or undefined */
+  target(agentId: string): { ws: string; sid: string } | undefined;
+}
+/** The folder key and the session's own id of a chat (`resumeIdFor`: Codex's thread id, not Durbar's chat id), the `target` of `folderFirstSent`; one helper for main and the test. */
+export function sessionTarget<A>(d: { agent(id: string): A | undefined; wsKey(a: A): string; resumeIdFor(id: string): string }): (agentId: string) => { ws: string; sid: string } | undefined {
+  return (id) => { const a = d.agent(id); return a ? { ws: d.wsKey(a), sid: d.resumeIdFor(id) } : undefined; };
+}
+/**
+ * Spec 114 T014 (FR-025): the rules record on the folder entry. `sent` is the one the rules sources take (`has`, `claim`, `commit`, `release`) and `keyOf` its key (folder,
+ * session id, kind, digest: never a text or a nonce); `lookup` is the one the history gate reads (`gateFirstParts`, FR-051). `has` is true once the session has any record
+ * (a part went, or the person skipped), and for a folder with no saved entry (it cannot keep a record: nothing goes): a changed text is FR-026's note, never a second first message. Written only by `commit`, which the chain calls after `ad.send` resolved.
+ */
+export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<RulesSourceDeps['sent']>; keyOf: NonNullable<RulesSourceDeps['keyOf']>; sameKey: NonNullable<RulesSourceDeps['sameKey']>; lookup: FirstSentLookup } {
+  const claimed = new Set<string>();
+  const slot = (ws: string, sid: string, kind: string): string => JSON.stringify([ws, sid, kind]);
+  const parse = (key: string): { ws: string; sid: string; kind: FirstSentKind; digest: string } | undefined => {
+    try {
+      const a: unknown = JSON.parse(key);
+      if (!Array.isArray(a) || a.length !== 4 || !a.every((x) => typeof x === 'string') || (a[2] !== 'general' && a[2] !== 'floor')) return undefined;
+      return { ws: a[0] as string, sid: a[1] as string, kind: a[2], digest: a[3] as string };
+    } catch { return undefined; }
+  };
+  /** A folder with no saved entry (or no store) cannot keep a record: it counts as recorded, so no rules part goes (fail closed; review round 2, Q3). */
+  const recorded = (ws: string, sid: string): boolean => {
+    const st = d.store();
+    if (!st || !st.get(ws) || !SESSION_ID.test(sid)) return true; // an id the store would refuse cannot be recorded: nothing goes (fail closed)
+    const e = st.firstSentOf(ws, sid);
+    return !!e && (e.skipped === true || e.parts.length > 0);
+  };
+  const sent: NonNullable<RulesSourceDeps['sent']> = {
+    has(key) {
+      const p = parse(key);
+      if (!p) return true; // an unreadable key is never sent
+      const s = slot(p.ws, p.sid, p.kind);
+      return claimed.has(s) || recorded(p.ws, p.sid);
+    },
+    claim(key) {
+      const p = parse(key);
+      if (!p || sent.has(key)) return false;
+      claimed.add(slot(p.ws, p.sid, p.kind));
+      return true;
+    },
+    commit(key) {
+      const p = parse(key);
+      if (!p) return;
+      const s = slot(p.ws, p.sid, p.kind);
+      claimed.delete(s);
+      d.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest);
+    },
+    release(key) {
+      const p = parse(key);
+      if (p) claimed.delete(slot(p.ws, p.sid, p.kind));
+    },
+  };
+  return {
+    sent,
+    // spec 114 T015: a chat previewed before its session started has the chat id as `sid`; after `ensureLive` it is the adapter's resume id (Codex's thread id). That alone is not a changed key.
+    sameKey: (agentId, previewed, now) => { const a = parse(previewed); const b = parse(now); return !!a && !!b && a.ws === b.ws && a.kind === b.kind && a.digest === b.digest && (a.sid === b.sid || a.sid === agentId); },
+    keyOf: (agentId, kind, digest) => { const t = d.target(agentId); return t ? JSON.stringify([t.ws, t.sid, kind, digest]) : undefined; },
+    lookup: { has: (agentId, kind, digest) => { const t = d.target(agentId); return !!t && (d.store()?.firstSentOf(t.ws, t.sid)?.parts.some((x) => x.kind === kind && x.digest === digest) ?? false); } },
+  };
+}

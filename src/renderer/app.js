@@ -489,7 +489,7 @@ function lobbyMeasure(){
   if(!LOBBY_M||!LOBBY_M.isConnected){ /* one hidden tile of the lobby's own markup: its computed type is the theme's (read by style, never by layout: a status update must not add layout reads, check-office-ops) */
     LOBBY_M=document.createElement('div');LOBBY_M.className='lobby';LOBBY_M.setAttribute('aria-hidden','true');
     LOBBY_M.style.cssText='position:fixed;left:-9999px;top:0;visibility:hidden;pointer-events:none;flex:none;width:auto';
-    LOBBY_M.innerHTML='<div class="place" data-chips="initials"><span class="plh"><span class="pn"></span><span class="pc"></span></span><span class="prow"><span class="pv"><span class="pv-t"><b class="pv-n pv-i"></b></span></span></span></div>';
+    LOBBY_M.innerHTML='<div class="place" data-chips="initials"><span class="plh"><span class="pn"></span><span class="bw"></span><span class="pc"></span></span><span class="prow"><span class="pv"><span class="pv-t"><b class="pv-n pv-i"></b></span></span></span></div>';
     document.body.appendChild(LOBBY_M);
   }
   if(!LOBBY_CTX)LOBBY_CTX=document.createElement('canvas').getContext('2d');
@@ -502,6 +502,17 @@ function lobbyInitW(){
   LOBBY_CTX.font=cs.fontStyle+' '+cs.fontWeight+' '+cs.fontSize+' '+cs.fontFamily;
   let m=0; for(const a of agents){const w=LOBBY_CTX.measureText(D.shortName(a.name)).width; if(w>m)m=w;}
   return Math.ceil(23+m+1);
+}
+/* issue 2229: the px a place's whole name (and its count, when people are there) needs in the lobby's own type: the same measure lobbyShares uses for the other tiles */
+function lobbyNeed(pid,count,wait){
+  if(!lobbyMeasure())return 0;
+  const pl=LOBBY_M.firstChild, pn=pl.querySelector('.pn'), pc=pl.querySelector('.pc'), cs=getComputedStyle(pn), cp=getComputedStyle(pc), cl=getComputedStyle(pl);
+  const frame=parseFloat(cl.paddingLeft)+parseFloat(cl.paddingRight)+parseFloat(cl.borderLeftWidth)+parseFloat(cl.borderRightWidth)+18+7;
+  const t=cs.textTransform==='uppercase'?placeLabel(pid).toUpperCase():placeLabel(pid), f=c=>c.fontStyle+' '+c.fontWeight+' '+c.fontSize+' '+c.fontFamily;
+  LOBBY_CTX.font=f(cs); let need=frame+LOBBY_CTX.measureText(t).width+(parseFloat(cs.letterSpacing)||0)*Array.from(t).length+1;
+  if(count>0){LOBBY_CTX.font=f(cp);need+=7+LOBBY_CTX.measureText(String(count)).width;}
+  if(wait){const bw=getComputedStyle(pl.querySelector('.bw')); LOBBY_CTX.font=f(bw);need+=7+LOBBY_CTX.measureText(wait).width;} /* issue 2233: the Boss's wait, in the header between the name and the count */
+  return Math.ceil(need);
 }
 function lobbyShares(all,fit,iw){
   const D=window.DurbarPlaces, rest=all.filter(p=>p.id!==D.BOSS&&p.id!==D.COFFEE&&p.id!==D.BANK&&p.id!==D.POSTBOX);
@@ -522,8 +533,16 @@ function lobbyShares(all,fit,iw){
 function lobbyHTML(aw){
   if(!lobbyOn())return '';
   const D=window.DurbarPlaces, all=lobbyPlaces(), add=canAddPlace(), iw=lobbyInitW(), np=D.allPlaces(CUSTOM).length, ps=postShown();
-  let fit=D.lobbyFit(aw,np,add,ps,iw), sh=fit.tileNamed?lobbyShares(all,fit,iw):null;
-  if(sh&&sh.short>0){const f2=D.lobbyFit(aw,np,add,ps,iw,sh.short), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums */
+  /* issue 2229: the Bank asks for the width its whole name needs (bn) only while no other place's name is left cut by it; else it keeps its own minimum and shows its icon only (the other names are the lobby's first claim, issue 2078) */
+  const bn=lobbyNeed(D.BANK,placeVisitors(D.BANK).length);
+  const bossIds=placeVisitors(D.BOSS), bh=lobbyNeed(D.BOSS,bossIds.length), bww=bossIds.length?lobbyNeed(D.BOSS,bossIds.length,bossWait(bossIds[0]))-bh:0; /* issue 2233: the Boss header's own width, and the wait's, for lobbyFit */
+  const solve=room=>{
+    let fit=D.lobbyFit(aw,np,add,ps,iw,0,bn,room,bh,bww), sh=fit.tileNamed?lobbyShares(all,fit,iw):null;
+    let ask=0; for(let i=0;i<3&&sh&&sh.short>0;i++){ask+=sh.short; const f2=D.lobbyFit(aw,np,add,ps,iw,ask,bn,room,bh,bww), s2=f2.tileNamed?lobbyShares(all,f2,iw):null; if(s2&&s2.short<sh.short){fit=f2;sh=s2;}else break;} /* issue 2078: a name still short of its width asks the fixed tiles to give, down to their minimums; issue 2233: asked again for what is still short (the share is measured on the tile the last ask gave, a px or two lost to rounding), at most three times */
+    return {fit,sh};
+  };
+  let {fit,sh}=solve(true);
+  if(bn>0&&((sh&&sh.short>0)||(fit.boss&&fit.boss.width<D.bossMin(iw)))){const b=solve(false), s0=sh?sh.short:0, s1=b.sh?b.sh.short:0; if(s1<s0||(s1===s0&&b.fit.boss.width>fit.boss.width)){fit=b.fit;sh=b.sh;}} /* issue 2233: the Bank's name never costs the Boss entries: the places' names are the first claim on the Boss's width */
   const share=sh&&sh.map;
   const own={[D.BOSS]:fit.boss,[D.COFFEE]:fit.coffee,[D.BANK]:fit.bank,[D.POSTBOX]:fit.post}; /* FR-039: the fixed tiles' own widths */
   return `<section class="lobby" data-key="lobby"${iw>54?` style="--iw:${iw}px"`:''} aria-label="${esc(wordOf('lobby-label'))}">${all.map(p=>{
@@ -2224,7 +2243,9 @@ function fitUsage(root,dirty){
     if(dirty&&!dirty.has(u))continue;
     u.classList.remove(...USE_STEPS);
     const cost=u.querySelector('.aiu');
-    const fits=()=>{if(!cost||!cost.getClientRects().length)return u.scrollWidth<=u.clientWidth+0.5;const c=cost.getBoundingClientRect(),b=u.getBoundingClientRect();return u.scrollWidth<=u.clientWidth+0.5&&c.right<=b.right+0.5&&c.left>=b.left-0.5;};
+    const tok=u.querySelector('.tok'); /* issue 2229: the token count is its own clipped box (min-width 0, ellipsis): a card whose pill is wide (a warning mark) cut it to "3…" while the line as a whole fitted, so it counts here */
+    const tokCut=()=>!!tok&&tok.getClientRects().length>0&&tok.scrollWidth>tok.clientWidth+0.5;
+    const fits=()=>{if(tokCut())return false;if(!cost||!cost.getClientRects().length)return u.scrollWidth<=u.clientWidth+0.5;const c=cost.getBoundingClientRect(),b=u.getBoundingClientRect();return u.scrollWidth<=u.clientWidth+0.5&&c.right<=b.right+0.5&&c.left>=b.left-0.5;};
     for(const st of USE_STEPS){if(fits())break;u.classList.add(st);}
   }
   /* the same for room headers: a name cut (even by a pixel, which shows an ellipsis) while its path still shows hides the path (also in the tooltip) */
@@ -2760,13 +2781,16 @@ const GENERIC_THINK=[
  'Reading the request and checking which files it touches. I will keep the change small and run the existing tests before reporting back.',
  'This is within the current scope. I will look at the related code first, then make the smallest edit that does what you asked.',
  'Understood. Before changing anything I want to see how this is used elsewhere in the project so I do not break a caller.'];
-/* spec 116 T009 (FR-022): the memory note for a session's first typed message. The preview comes from main (`memory:notePreview`) and its id goes back with the send, so main sends exactly what was shown. */
-let memNoteFor=null;
-function refreshMemNote(a){
+/* spec 116 T009 (FR-022), spec 114 T015 (FR-024): the line above the composer for a session's first typed message: the parts of the chain that will go (rules, memory note), with the exact text; `said` is main's words after a refused send, shown on the refreshed line. The preview comes from main (`firstmessage:preview`) and its id goes back with the send, so main sends exactly what was shown. */
+let memNoteFor=null,memNoteTimer=null;
+/* spec 114 T011 (F3): main's pending preview expires after 10 minutes (`PREVIEW_MS`, src/main/firstmessage.ts); while the line is on screen it is asked for again after 5. That keeps it from expiring in an open window, but it is not a promise: after sleep, a throttled hidden window or a send during a refresh the note may still not go. That fails closed: the message goes without it and nothing is recorded, and the note is offered again */
+const MEM_NOTE_REFRESH_MS=5*60*1000;
+function refreshMemNote(a,said){
   const M=window.DurbarMemory,host=$('memNote'); memNoteFor=null;
-  if(!host||!M||!M.shown()||!a||!a.live||!bridge.memoryNotePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
+  if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}
+  if(!host||!M||!M.shown()||!a||!a.live||!bridge.firstMessagePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
   const my=a.id;
-  Promise.resolve().then(()=>bridge.memoryNotePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r))memNoteFor=my;});
+  Promise.resolve().then(()=>bridge.firstMessagePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r,said)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
 }
 async function sendMessage(text,forId,typed){
   const a=byId(forId||ui.selected); if(!a)return;
@@ -3223,6 +3247,7 @@ function openPanel(id,focus){
     <div class="grants" id="grants" aria-label="Permissions allowed for this session" hidden></div></div>
    ${BP.available(a)?BP.tabsHTML():''}<!-- spec 080 T015 FR-002: Chat | Browser -->
    <div class="prev" id="prev" role="region" aria-label="Previous sessions" hidden>${a.live&&!a.parent?`<div class="prev-bar"><button class="prev-toggle" id="prevBtn" type="button" data-pv="toggle" aria-expanded="false" aria-controls="prevPanel" aria-keyshortcuts="${esc(ariaKeys(PREV_KEYS))}">${ICON('chev')}<span class="prev-l">Previous sessions</span><span class="prev-c" hidden></span><span class="prev-sub"></span></button></div><div class="prev-panel" id="prevPanel" hidden></div>`:''}</div>
+   <div class="subpin" id="subPin" role="region" aria-label="Sub-agents" data-surface="sub-pin" hidden></div><!-- spec 005 FR-504: the helpers of this session, pinned above the log -->
    <div id="chat" role="log" aria-live="off" aria-label="Chat with ${esc(nameShown(a))}" tabindex="0"></div>
    ${notesOn(a)?notesDrawerHTML():''}<!-- spec 083 FR-020: the Notes drawer covers the chat log only -->
    ${BP.available(a)?BP.paneHTML():''}
@@ -3243,6 +3268,7 @@ function openPanel(id,focus){
   renderStrip(); const sl=$('stripList'); if(sl)sl.scrollTop=stripScroll;
   brainRailSync(); /* spec 106 T006: the right rail with the dock (behind the preview flag) */
   const chat=getChat(a); $('chat').appendChild(chat.el);
+  subPinPaint();
   updatePanelHeader(); renderGrants();
   const chatEl=$('chat'); chatEl.dataset.pin='1'; chatEl._lastTop=undefined; chatEl.scrollTop=1e6;
   let rs=0; const restick=()=>{if(ui.selected!==a.id){chatEl._rsBusy=0;return;} const un=rs===0&&cvUnmarkIfResized(chat.el); /* marks dropped at this frame (another width or layout): the end moved by what that laid out, not by the person */ if(!un&&chatEl.scrollHeight-chatEl.scrollTop-chatEl.clientHeight>400){chatEl._rsBusy=0;return;} chatEl.scrollTop=chatEl.scrollHeight; if(++rs<4)requestAnimationFrame(restick); else{chatEl._rsBusy=0;chatEl.onscroll();}}; chatEl._rsBusy=0; if(chat.el.childElementCount>4){chatEl._rsBusy=1;requestAnimationFrame(restick);} /* spec 083 FR-046: _rsBusy is on while the re-stick runs, so Open source reveals after it */ /* spec 005 FR-210: the messages at the end get their real height a frame after the first layout, so the end moves; follow it for 4 frames, then read the pin again; a chat of 4 or fewer messages has no skipped one and is left alone */
@@ -4323,7 +4349,7 @@ function syncRunState(){
   /* spec 005 T074 (review on PR 498; FR-038 amended for issue 1917: a turn that ends in the error state says "Reply failed"): the spinner is decorative; a screen reader hears the change once through the shared live region.
      Only a change in the same chat speaks: opening a chat (or redrawing it) is not a turn starting or ending */
   const was=RUN_SAID.id===a.id?RUN_SAID.run:null; RUN_SAID.id=a.id; RUN_SAID.run=run;
-  if(was!==null&&was!==run){const said=!run&&UNREAD_SAID.delete(a.id);if(run)UNREAD_SAID.delete(a.id);if(!said)announce(run?'Working…':RUN_SAID.stopped?'Stopped':a.failedTurn?'Reply failed':'Reply finished');RUN_SAID.stopped=false;} /* a new turn forgets an earlier Stop; the failure flag is cleared elsewhere: by a working status and by the person's message (spec 005 FR-245), not by the end of a turn */
+  if(was!==null&&was!==run){const said=!run&&UNREAD_SAID.delete(a.id);if(run)UNREAD_SAID.delete(a.id);if(!said&&!(run&&a.state==='waiting'))announce(run?'Working…':RUN_SAID.stopped?'Stopped':a.failedTurn?'Reply failed':'Reply finished');RUN_SAID.stopped=false;} /* a new turn forgets an earlier Stop; the failure flag is cleared elsewhere: by a working status and by the person's message (spec 005 FR-245), not by the end of a turn */
 }
 /* the mode, model, profile and context menus: below their chip, or above it when the chip sits in the composer toolbar (FR-037); spec 073's "/" list too */
 function placeMenu(m,x,y,anchor){
@@ -4495,6 +4521,8 @@ document.addEventListener('click',e=>{
     const done=()=>copiedLabel(cp);
     if(navigator.clipboard&&navigator.clipboard.writeText)navigator.clipboard.writeText(txt).then(done,()=>toast('Could not copy.').classList.add('err'));else{const ta=document.createElement('textarea');ta.value=txt;document.body.appendChild(ta);ta.select();try{document.execCommand('copy');done();}catch(_){toast('Could not copy.').classList.add('err');}ta.remove();}
     return;}
+  const sp=e.target.closest('.subpin-list .sub-toggle[data-subpin]');
+  if(sp){const par=ui.selected&&byId(ui.selected),card=par&&liveById(par.id+':'+sp.dataset.subpin);if(card)openPanel(card.id,false);return;} /* spec 005 FR-504 */
   const so=e.target.closest('.sub-open');
   if(so){const blk=so.closest('.subblk'),id=blk&&blk.dataset.sub,par=ui.selected&&byId(ui.selected),card=par&&liveById(par.id+':'+id);if(card)openPanel(card.id,false);return;}
   const pc=e.target.closest('[data-parentchat]');
@@ -4512,6 +4540,7 @@ document.addEventListener('click',e=>{
   const cm=e.target.closest('.chips-more'); if(cm){const box=cm.parentNode;box.dataset.exp=box.dataset.exp==='1'?'0':'1';refreshChips(box);return;}
   const chip=e.target.closest('#chat .chip:not(.att-chip)'); if(chip){if(e.target.closest('.xbody'))return;const o=chip.classList.toggle('open');chip.setAttribute('aria-expanded',String(o));return;} /* spec 052 FR-063: the open body (Copy, Show all, selecting text) keeps it open */
   const rg=e.target.closest('[data-rgfold]'); if(rg){if(e.detail<2)toggleFold(rg.dataset.rgfold);return;} /* spec 005 FR-216: a click, Enter or Space toggles a folder; the second click of a double click is dropped, so a double click toggles it once and never opens a chat */
+  const stb=e.target.closest('[data-star]'); if(stb){railToggleFav(stb.dataset.star);return;} /* spec 005 FR-181: the star is its own button beside the row */
   const sw=e.target.closest('[data-sw]'); if(sw){if(e.detail>=2)return; /* spec 005 FR-216: the second click of a double click never opens a chat (a heading's first click can move another row under the pointer) */openPanel(sw.dataset.sw,true);return;} /* spec 074 FR-019: mouse or keyboard */
   if(e.target.closest('[data-costview]')){window.DurbarScreens.openTools(null,'cost');return;}
   const mr=e.target.closest('[data-mcproom]'); if(mr){const f=folderOfRoom(mr.dataset.mcproom);if(f)window.DurbarScreens.folderMcp(f.key,f.name);return;}
@@ -4985,6 +5014,8 @@ function annMask(t){try{let out='';for(const p of Array.isArray(t)?t:[t]){const 
 function liveText(s){try{const m=annPart(s);return typeof m==='string'&&(m||!s)?m:'[not checked]';}catch(e){return '[not checked]';}} /* FR-195: one text through annPart, '[not checked]' when it cannot be checked */
 function liveMask(root,blocks){const NC='[not checked]',one=liveText;if(!root)return root;const bl=(blocks||[]).filter(Boolean),orig=bl.map(b=>b.textContent||'');let ns=[];try{const w=(root.ownerDocument||document).createTreeWalker(root,4);while(w.nextNode())ns.push(w.currentNode);}catch(e){root.textContent=NC;return root;}for(const t of ns)if(t.nodeValue&&t.nodeValue.trim())t.nodeValue=one(t.nodeValue);for(const e of [root,...root.querySelectorAll('[title],[aria-label]')])for(const k of ['title','aria-label']){const v=e.getAttribute(k);if(v&&v.trim())e.setAttribute(k,one(v));}bl.forEach((b,i)=>{const j0=orig[i];if(!j0.trim())return;const jp=b.textContent,mJ=one(j0);if(mJ===NC){b.textContent=NC;return;}let f=one(jp);if(mJ!==j0){const R=window.DurbarRedact;try{f=R&&typeof R.keepShownBy==='function'?R.keepShownBy(f,mJ):'[redacted]';}catch(e){f='[redacted]';}if(typeof f!=='string'||!f)f='[redacted]';} /* a piece the joined reading of the text as built hides is never shown (the shared piece-level union, FR-182) */if(f!==jp)b.textContent=f;});return root;}
 function stripMask(el){return liveMask(el,[...el.querySelectorAll('.ns-t,.aw-w')]);} /* FR-195: a notice strip's text and list items */
+/* spec 114 T012 (review of PR 2309): a note that is the only reason a send did not go is brought into view (no smooth scroll) and read out through the one live region */
+function noteSeen(n,text){if(n&&window.DurbarScroll)DurbarScroll.reveal(n,{block:'nearest'});announce(text,1);}
 function announce(text,prio){const el=$('srAnnounce');if(!el||!text)return;const said=annMask(text);if(!said)return;const p=prio||0;if(announceT&&p<announceP)return;clearTimeout(announceT);announceP=p;el.textContent='';announceT=setTimeout(()=>{announceT=0;announceP=0;el.textContent=said.slice(0,300);},60);}
 
 /* ---- spec 052 FR-191..FR-196 (T196, T197): Your door, the Needs you queue as a panel beside the office. It reuses paintInbox() for the rows (the
@@ -5688,6 +5719,7 @@ function openKbdHelp(back){
     [keyLabels(NOTES_KEYS),'Show or hide the Notes drawer in a chat'], /* spec 083 FR-026 */
     [['←','→','↑','↓'],'Move between desks'],
     [['Alt','← →'],'Move the focused desk or place earlier or later; with Shift, its room (Option on a Mac)'], /* issue 677 */
+    ...(railManual()?[[['Alt','↑ ↓'],'Move the focused session inside its folder in the chat list (Option on a Mac)']]:[]), /* spec 005 FR-183 */
     [['F2'],'Rename the focused session or folder (Fn+F2 on a Mac)'], /* spec 059 FR-024: in place, on a desk, row, folder button or chat title */
     [['Esc'],'Back, or close'],
     [keyLabels(['mod',IS_MAC?'⌫':'Backspace']),'Back to the office from a chat, outside text (in a text box it deletes)'], /* spec 074 FR-020 */
@@ -6113,22 +6145,37 @@ function noWalkNow(){NO_WALK_ONCE=true;[...walkers.keys()].forEach(dropWalker);}
 /* spec 097 FR-125 (phase 5 of the plan, the part that needs no lift art): the ride covers only the desk area (never the lobby band) with two doors, 350 ms closing over
    the old floor, the new floor drawn behind them, 640 ms opening; a display says where, the target floor's button glows. aria-hidden and without a tab stop: the
    floor change is still announced once (announceFloor) and the lift button keeps focus. A second jump during a ride restarts it toward the new floor. */
+/* spec 097 FR-103 (issue 1892): where no ride plays (Flat office, reduced motion, Motion off, a hidden window) the same display (.rr-disp's look, class floor-disp) says where the lift went for 1 s: the
+   words of DurbarFloorNav.dispText, the target's needs-you words after the arrow. aria-hidden, no tab stop, no pointer; announceFloor is the accessible copy. A second change replaces it. */
+let FDISP_T=0;
+function hideFloorDisp(){clearTimeout(FDISP_T); document.querySelectorAll('.floor-disp').forEach(x=>x.remove());}
+function showFloorDisp(from,to,c){
+  hideFloorDisp();
+  const fl=$('floor'); if(!fl||!document.body||document.hidden||!fl.getClientRects().length)return false;
+  const FN=window.DurbarFloorNav, t=FN.dispText(FLOORS.floors,from,to,null,false); if(!t)return false;
+  const w=c&&c.n?FN.badgeText(c)+' here':'', d=document.createElement('div'); d.className='floor-disp'; d.dataset.surface='floor-indicator'; d.setAttribute('aria-hidden','true');
+  d.textContent=w?t+' \u00B7 '+w:t;
+  const r=fl.getBoundingClientRect(); d.style.left=Math.round(r.left+r.width/2)+'px'; d.style.top=Math.round(r.top+10)+'px';
+  document.body.appendChild(d);
+  FDISP_T=setTimeout(hideFloorDisp,1000);
+  return true;
+}
 let RIDE_T=0;
 function rideFloor(from,to,swap){
-  clearTimeout(RIDE_T); document.querySelectorAll('.ro-ride').forEach(x=>x.remove()); document.querySelectorAll('#lift .ride-to').forEach(x=>x.classList.remove('ride-to'));
+  hideFloorDisp(); clearTimeout(RIDE_T); document.querySelectorAll('.ro-ride').forEach(x=>x.remove()); document.querySelectorAll('#lift .ride-to').forEach(x=>x.classList.remove('ride-to'));
   const ro=document.querySelector('#stage .ro');
   if(officeView()!=='real'||REDUCED||!MOTION||reducedMotion()||!ro||!RO_LAST||!document.body||document.hidden)return false;
   const FN=window.DurbarFloorNav, list=floorsOnList(), i=list.findIndex(x=>x.id===from), j=list.findIndex(x=>x.id===to), f=floorById(to), c=LIFT_COUNTS&&LIFT_COUNTS[to];
   const r=document.createElement('div'); r.className='ro-ride closing'; r.dataset.surface='floor-jumps'; r.setAttribute('aria-hidden','true');
   r.style.top=RO_LAST.lobbyH+'px'; r.style.height=Math.max(0,RO_LAST.height-RO_LAST.lobbyH)+'px';
   r.innerHTML='<div class="rr-door l"></div><div class="rr-door r"></div><div class="rr-disp"></div>';
-  r.querySelector('.rr-disp').textContent=(j<i?'▲ ':'▼ ')+(j+1)+' · '+(f?f.name:'');
+  r.querySelector('.rr-disp').textContent=FN.dispText(FLOORS.floors,from,to,c,false);
   ro.appendChild(r);
   const b=document.querySelector('#lift [data-lift="'+CSS.escape(to)+'"]'); if(b)b.classList.add('ride-to');
   RIDE_T=setTimeout(()=>{
     swap();
     const r2=document.querySelector('#stage .ro-ride'); if(!r2)return; /* the floor was drawn again: the ride's cover went with the old picture */
-    const d=r2.querySelector('.rr-disp'); if(c&&FN&&FN.badgeText&&c.n)d.textContent=FN.badgeText(c)+' here';
+    const d=r2.querySelector('.rr-disp'); if(c&&c.n)d.textContent=FN.dispText(FLOORS.floors,from,to,c,true);
     r2.classList.remove('closing'); r2.classList.add('opening');
     RIDE_T=setTimeout(()=>{r2.remove(); if(b)b.classList.remove('ride-to');},1000);
   },350);
@@ -6138,10 +6185,10 @@ function goToFloor(id,o){
   o=o||{};
   const f=oneFloorView()&&floorsOnList().find(x=>x.id===id);
   if(!f||f.id===curFloorId())return false;
-  const from=curFloorId();
+  const from=curFloorId(), counts=LIFT_COUNTS&&LIFT_COUNTS[f.id]; /* the target's words are read before the floor is drawn (it is then the floor shown: no badge) */
   curFloor=f.id; saveCurFloor(); noWalkNow();
   const after=()=>{renderAll();const fl=$('floor'); if(fl)fl.scrollTop=o.edge==='bottom'?fl.scrollHeight:0;};
-  if(!rideFloor(from,f.id,after))after(); /* spec 097 FR-125: in Real office the jump rides the lift (the cover closes over the old floor, the new one is drawn behind it, the cover opens); instant under reduced motion, with Motion off and in the flat office */
+  if(!rideFloor(from,f.id,after)){after();showFloorDisp(from,f.id,counts);} /* issue 1892, spec 097 FR-103: no ride (Flat office, reduced motion, Motion off): the same display for 1 s */ /* spec 097 FR-125: in Real office the jump rides the lift (the cover closes over the old floor, the new one is drawn behind it, the cover opens); instant under reduced motion, with Motion off and in the flat office */
   if(o.announce!==false)announceFloor(f.id);
   return true;
 }
@@ -6204,7 +6251,8 @@ function renderLift(){
   }
   const counts=LIFT_COUNTS=liftCounts();
   const ab=el.querySelector('[data-lift="*all"]');
-  ab.setAttribute('aria-label','All floors, '+m+' floor'+(m===1?'':'s')); ab.title='Show all floors on one screen';
+  const PV=previewData(); if(ab.getAttribute('aria-label')!==PV.name)ab.setAttribute('aria-label',PV.name); ab.title='Show all floors on one screen'; /* FR-105: the counts are in the button's name */
+  if(document.querySelector('.lift-preview'))showLiftPreview();
   if(all)ab.setAttribute('aria-current','true'); else ab.removeAttribute('aria-current');
   on.forEach((f,i)=>{
     const b=el.querySelector(`[data-lift="${CSS.escape(f.id)}"]`); if(!b)return;
@@ -6226,6 +6274,37 @@ function renderLift(){
   if(el.dataset.shown!==shown){el.dataset.shown=shown;const cb=el.querySelector('.lift-b[aria-current="true"]');if(cb&&!focused)SCROLL.reveal(cb,{block:'nearest'});}
   updateLiftEdges();
 }
+/* spec 097 FR-105 (issue 1892): hovering or focusing All shows the building from the top down, one opaque chip per floor with its agent count and needs-you count as text. Text and CSS only (no picture), the same in
+   every world, in the page's tokens. aria-hidden, no tab stop, no pointer; the counts are also in All's name (renderLift). Closes on pointer leave, blur, Esc or a click. */
+function previewData(){
+  const per={}, FN=window.DurbarFloorNav;
+  for(const a of agents){if(a.parent)continue;const r=roomOf(a),f=r&&floorById(r.floor);if(!f)continue;const c=per[f.id]||(per[f.id]={agents:0,needs:0});c.agents++;const k=liftKind(a);if(k&&k!=='reply')c.needs++;}
+  return FN.previewRows(FLOORS.floors,per);
+}
+let PV_T=0;
+function hideLiftPreview(){clearTimeout(PV_T); document.querySelectorAll('.lift-preview').forEach(x=>x.remove());}
+/* WCAG 1.4.13 (hoverable, persistent, dismissable): the preview stays open while the pointer is on All or on the preview, closes about 150 ms after it leaves both (the gap between them), on blur, Esc or a click */
+function lingerLiftPreview(){
+  clearTimeout(PV_T);
+  PV_T=setTimeout(()=>{const a=document.querySelector('#lift .lift-all'); if(document.querySelector('.lift-preview:hover')||(a&&(a.matches(':hover')||a.matches(':focus-visible'))))return; hideLiftPreview();},150);
+}
+function showLiftPreview(){
+  clearTimeout(PV_T);
+  const el=$('lift'), ab=el&&el.querySelector('.lift-all'); if(!ab||el.hidden||!floorScreens()||!document.body){hideLiftPreview();return false;}
+  const P=previewData(), d=document.querySelector('.lift-preview')||document.createElement('div'); d.className='lift-preview'; d.dataset.surface='building-preview'; d.setAttribute('aria-hidden','true'); /* aria-hidden: the same counts are in All's name */
+  d.innerHTML=P.rows.map(r=>'<div class="lp-row"><span class="lp-n">'+r.n+'</span><span class="lp-name">'+esc(r.name)+'</span><span class="lp-c">'+esc(r.counts)+'</span></div>').join('')+(P.more?'<div class="lp-more">+'+P.more+' more floor'+(P.more===1?'':'s')+'</div>':'');
+  if(!d.parentNode)document.body.appendChild(d);
+  const lr=el.getBoundingClientRect(), br=ab.getBoundingClientRect(), h=d.offsetHeight;
+  d.style.right=Math.round(innerWidth-lr.left)+'px'; d.style.top=Math.round(Math.max(8,Math.min(br.top,innerHeight-h-8)))+'px';
+  return true;
+}
+const onPv=t=>t&&t.closest&&(t.closest('#lift .lift-all')||t.closest('.lift-preview'));
+document.addEventListener('mouseover',e=>{if(!onPv(e.target))return; if(e.target.closest('.lift-preview'))clearTimeout(PV_T); else showLiftPreview();});
+document.addEventListener('mouseout',e=>{if(!onPv(e.target)||onPv(e.relatedTarget))return; lingerLiftPreview();});
+document.addEventListener('focusin',e=>{const t=e.target&&e.target.closest&&e.target.closest('#lift .lift-all'); if(t&&t.matches(':focus-visible'))showLiftPreview();});
+document.addEventListener('focusout',e=>{const t=e.target&&e.target.closest&&e.target.closest('#lift .lift-all'); if(t)lingerLiftPreview();});
+document.addEventListener('click',e=>{if(e.target&&e.target.closest&&e.target.closest('#lift .lift-all'))hideLiftPreview();},true);
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&document.querySelector('.lift-preview'))hideLiftPreview();},true);
 /* FR-028: badged buttons scrolled out of the lift are summed at its top or bottom edge ("▲ 2", the words in its name and tooltip) */
 function updateLiftEdges(){
   const el=$('lift'); if(!el||el.hidden)return;
@@ -6284,6 +6363,8 @@ const FL_IC={focus:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" s
   up:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3.5 10l4.5-4.5L12.5 10"/></svg>',
   down:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg>',
   del:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M2.5 4.5h11M6.2 4.5V3h3.6v1.5M4 4.5l.6 8.5h6.8l.6-8.5M6.6 7v3.8M9.4 7v3.8"/></svg>',
+  rulesNone:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 2.5h5.5L12.5 5.5v8H4z"/><path d="M9.5 2.5v3h3"/></svg>',
+  rulesSet:'<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M4 2.5h5.5L12.5 5.5v8H4z"/><path d="M9.5 2.5v3h3M6 8.5h4.5M6 11h4.5"/></svg>',
   grip:'<svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true" focusable="false"><circle cx="6" cy="4" r="1.2"/><circle cx="10" cy="4" r="1.2"/><circle cx="6" cy="8" r="1.2"/><circle cx="10" cy="8" r="1.2"/><circle cx="6" cy="12" r="1.2"/><circle cx="10" cy="12" r="1.2"/></svg>'};
 function renderFloorsBtn(){
   const b=$('floorsBtn'); if(!b)return;
@@ -6329,6 +6410,12 @@ function offFloorAttention(fid){
 function updateFloorAttention(){
   document.querySelectorAll('.floors-ui [data-att]').forEach(el=>{const t=offFloorAttention(el.dataset.att);if(el.textContent!==t)el.textContent=t;el.hidden=!t;});
 }
+/* spec 114 T008 (FR-011): the Rules… control of a floor row, named with its state in words ("Rules of Client A: set" / "none"); a window without rules.js has none */
+function rulesBtn(f){
+  const R=window.DurbarRules; if(!R||!R.shown())return '';
+  const set=R.floorSet(f.id),lab=R.rulesLabel(f.name,set);
+  return `<button class="btn fl-ib" type="button" data-fl="rules" data-floor="${esc(f.id)}" title="${esc(lab)}" aria-label="${esc(lab)}">${set?FL_IC.rulesSet:FL_IC.rulesNone}</button>`;
+}
 /* The floors controls (FR-007, FR-023): one markup for the top-bar panel and the Settings section. `px` keeps ids unique per place. */
 function floorsBodyHTML(px){
   const last=FLOORS.floors.length-1;
@@ -6344,6 +6431,7 @@ function floorsBodyHTML(px){
         <button class="btn fl-ib" type="button" data-fl="up" data-floor="${esc(f.id)}" title="Move up" aria-label="Move ${esc(f.name)} up"${i===0?' disabled':''}>${FL_IC.up}</button>
         <button class="btn fl-ib" type="button" data-fl="down" data-floor="${esc(f.id)}" title="Move down" aria-label="Move ${esc(f.name)} down"${i===last?' disabled':''}>${FL_IC.down}</button>
         <button class="btn fl-ib" type="button" data-fl="rename" data-floor="${esc(f.id)}" title="Rename" aria-label="Rename ${esc(f.name)}">${ICON('rename')}</button>
+        ${rulesBtn(f)}
         ${f.ground?'<span class="fl-ib-gap" aria-hidden="true"></span>':`<button class="btn fl-ib danger" type="button" data-fl="del" data-floor="${esc(f.id)}" title="Delete" aria-label="Delete ${esc(f.name)}">${FL_IC.del}</button>`}</div>
         ${rooms.map(r=>`<div class="fl-folder"><span class="fl-fn" title="${esc(r.path)}">${esc(r.name)}</span>${r.hidden?'<span class="tag">hidden</span>':''}<label class="sr-only" for="${px}m-${esc(r.id)}">Floor of ${esc(r.name)}</label><select id="${px}m-${esc(r.id)}" data-fl="move" data-room="${esc(r.id)}" title="Move ${esc(r.name)} to another floor">${opts(f.id)}</select></div>`).join('')}</div>`;}).join('')+
     `<div class="fl-new"><label class="sr-only" for="${px}New">New floor name</label><input id="${px}New" type="text" maxlength="40" placeholder="New floor name" autocomplete="off" spellcheck="false"><button class="btn" type="button" data-fl="create">Create</button></div>`+
@@ -6385,7 +6473,7 @@ async function floorCall(p){
   if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#stage .room[data-room]',except:FLOOR_OWN,at:'pointer',text:el=>floorHintOf(ROOMS.find(x=>x.id===el.dataset.room)||null)});
   if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#floor',except:FLOOR_OWN,at:'pointer',text:()=>floorHintOf(null)});
   if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#stage .ro-stag',text:el=>el.dataset.tip||''});
-  if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#stripList .rg-h, #stripList .sitem',text:el=>el.dataset.tip||''}); /* spec 005 FR-340: the rail's group heads and rows give their folder on hover and on focus */
+  if(window.DurbarTip)window.DurbarTip.bind(document.body,{selector:'#stripList .rg-h, #stripList .sitem, #stripList .sstar',text:el=>el.dataset.tip||''}); /* spec 005 FR-340: the rail's group heads and rows give their folder on hover and on focus */
   if(!RO||!RO.attach)return;
   RO.attach(document.body,[{kind:'floor',
     item:t=>{const h=t.closest('.floors-ui .fl-grip');return h?h.closest('.fl-floor'):null;},
@@ -6414,9 +6502,12 @@ async function floorAction(el){
     if(r&&typeof r.text==='string'&&r.text.trim()!==f.name)return floorCall(bridge.renameFloor(id,r.text));
     return;
   }
+  if(fl==='rules'&&f&&window.DurbarRules){
+    return window.DurbarRules.openEditor({scope:id,name:f.name,opener:()=>(el.isConnected?el:document.querySelector('.floors-ui [data-fl="rules"][data-floor="'+CSS.escape(id)+'"]'))});
+  }
   if(fl==='del'&&f){
     const n=roomsOnFloor(id).length;
-    const r=await askDialog({title:'Delete floor '+f.name+'?',body:(n?(n===1?'Its folder moves':'Its '+n+' folders move')+' to '+((FLOORS.floors.find(x=>x.ground)||{}).name||'the ground floor')+'. ':'')+'No folder is removed and no session is ended.',returnFocus:()=>{const b=el.closest('.floors-ui');return (b&&b.querySelector(`[data-fl="del"][data-floor="${CSS.escape(id)}"]`))||$('floorsBtn');},
+    const r=await askDialog({title:'Delete floor '+f.name+'?',body:(n?(n===1?'Its folder moves':'Its '+n+' folders move')+' to '+((FLOORS.floors.find(x=>x.ground)||{}).name||'the ground floor')+'. ':'')+'No folder is removed and no session is ended.'+(window.DurbarRules?window.DurbarRules.deleteNote(id):''),returnFocus:()=>{const b=el.closest('.floors-ui');return (b&&b.querySelector(`[data-fl="del"][data-floor="${CSS.escape(id)}"]`))||$('floorsBtn');},
       buttons:[{label:'Cancel',value:null},{label:'Delete floor',value:'ok',cls:'primary danger'}]});
     if(r)return floorCall(bridge.deleteFloor(id));
     return;
@@ -6704,14 +6795,15 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
   /* FR-229 (issue 1229): the press starts the row's own Sign in, as Settings' button does (FR-195); the row says why when it offers none */
   Promise.resolve().then(()=>window.DurbarScreens.agentMcp(r,{...mcpOpts(r),focusServer:{name:nm},signIn:{name:nm,again:false}})).catch(err=>say(String(err&&err.message||err))).finally(()=>refreshMcpCount(r));});
 /* FR-208: Stop during the wait: the message is marked Not sent and its text goes back to the composer (when it is empty) */
-function mcpNotSent(a,chat,text,fromComposer){
-  closeTurn(a);
+function mcpNotSent(a,chat,text,fromComposer,why,atts,keepState){
+  if(!keepState)closeTurn(a); /* spec 114 T012: an inFlight refusal leaves the turn of the message that IS being sent as it is */
   if(a.mcpReNote){a.mcpReNote.remove();a.mcpReNote=null;}
   const last=[...chat.el.querySelectorAll('.msg.user')].pop();
   if(last&&!last.querySelector('.unsent')){last.classList.add('not-sent');const u=document.createElement('div');u.className='unsent';u.textContent='Not sent';last.appendChild(u);}
   const input=$('msgInput');
   if(fromComposer&&input&&ui.selected&&liveRoot(byId(ui.selected)||a)===a&&!input.value.trim()){input.value=text;autoGrow();}
-  setState(a,'idle',null,'Not sent: stopped while MCP sign-ins were reconnecting');
+  if(fromComposer&&ui.selected&&liveRoot(byId(ui.selected)||a)===a&&atts&&atts.length&&!attached.length){attached=atts.slice();renderAttached();} /* the files stay picked in main: the composer shows them again (spec 114 T012, round 3; also the MCP not-sent path) */
+  if(!keepState)setState(a,'idle',null,why||'Not sent: stopped while MCP sign-ins were reconnecting');
   scheduleRender();
 }
 function chipRepaint(c){
@@ -6930,7 +7022,42 @@ function subPaintView(v){
   v.foot.textContent=subFoot(s);
   if(v.paint)v.paint();
 }
-function subPaint(s){s.views.forEach(subPaintView);}
+function subPaint(s){s.views.forEach(subPaintView);subPinPaint();}
+/* spec 005 FR-504 (issue 1143): the session's helpers in one panel just above the chat log, collapsed or expanded as one control. One row per
+   helper (name, task, Running / Done / Failed in words), a click opens its transcript; hidden with none; rows are kept and updated in place,
+   so a focused row stays focused while the status changes. Same masks as the block (helperMask, homeMask, safeExcerpt). */
+function subPinPaint(){
+  const el=document.getElementById('subPin');if(!el)return;
+  const a=ui.selected?byId(ui.selected):null;
+  const list=a&&a.live&&!a.parent&&a.subs?[...a.subs.values()].filter(s=>s.card):[];
+  if(!list.length){el.hidden=true;el._for=null;return;}
+  if(el._for!==a.id){
+    el._for=a.id;el._rows=new Map();
+    el.innerHTML='<div class="prev-bar"><button class="prev-toggle" type="button" aria-controls="subPinList">'+ICON('chev')+'<span class="sub-ic">'+SUBIC+'</span><b class="subpin-sum"></b></button></div><ul class="subpin-list" id="subPinList" aria-label="Sub-agents of this chat"></ul>';
+    const tg=el.querySelector('.prev-toggle');
+    tg.onclick=()=>{a.subPinOpen=a.subPinOpen===false;subPinPaint();};
+  }
+  const ul=el.querySelector('.subpin-list'),tg=el.querySelector('.prev-toggle'),open=a.subPinOpen!==false;
+  tg.setAttribute('aria-expanded',String(open));ul.hidden=!open;
+  const n={running:0,done:0,failed:0};
+  for(const s of list){n[s.status]=(n[s.status]||0)+1;}
+  const sum='Sub-agents'+[['running','running'],['done','done'],['failed','failed']].filter(k=>n[k[0]]).map(k=>' · '+n[k[0]]+' '+k[1]).join('');
+  const sumEl=el.querySelector('.subpin-sum');if(sumEl.textContent!==sum)sumEl.textContent=sum;
+  const rows=el._rows,seen=new Set();let prev=null;
+  for(const s of list){
+    seen.add(s.id);let li=rows.get(s.id);
+    if(!li){li=document.createElement('li');li.innerHTML='<button class="sub-toggle" type="button"><span class="sub-ic">'+SUBIC+'</span><b class="sub-name"></b><span class="sub-task"></span><span class="sub-st"></span></button>';li.dataset.sub=s.id;rows.set(s.id,li);}
+    const b=li.firstChild,nm=helperMask(s.name)||'Sub-agent',st=subStatusText(s);
+    const tk=s.status==='running'?safeExcerpt(homeMask(s.task||s.prompt),90):safeExcerpt(homeMask(s.result||s.lastFinal||s.error||s.task),110);
+    const set=(q,t)=>{const x=b.querySelector(q);if(x.textContent!==t)x.textContent=t;};
+    set('.sub-name',nm);set('.sub-task',tk);set('.sub-st',st);
+    li.className='subpin-item '+s.status;b.dataset.subpin=s.id;b.setAttribute('aria-label','Open '+nm+', '+st);b.title="Open this sub-agent's full activity (read-only)";
+    if(li.parentNode!==ul||(prev?prev.nextSibling!==li:ul.firstChild!==li))ul.insertBefore(li,prev?prev.nextSibling:ul.firstChild);
+    prev=li;
+  }
+  for(const [id,li] of rows)if(!seen.has(id)){li.remove();rows.delete(id);}
+  el.hidden=false;
+}
 function subBlock(s,T){
   const el=document.createElement('div');el.className='subblk running';el.dataset.sub=s.id;
   el.innerHTML=`<div class="sub-head"><button class="sub-toggle" type="button" aria-expanded="true">${ICON('chev')}<span class="sub-ic">${SUBIC}</span><b class="sub-name"></b><span class="sub-task"></span><span class="sub-st"></span></button><button class="sub-open" type="button" title="Open this sub-agent's full activity (read-only)">Open</button></div><div class="sub-in"></div>`;
@@ -7059,7 +7186,7 @@ function subRetireCheck(a){
   if(nd<=SUB_KEEP.done&&nf<=SUB_KEEP.failed)return 0; /* under both limits: nothing to plan (counts only) */
   const ids=SR.plan({subs:a.subs.values(),keep:SUB_KEEP,held:subHeld(a)});
   for(const id of ids)subRetire(a,a.subs.get(id));
-  if(ids.length)scheduleRender();
+  if(ids.length){scheduleRender();subPinPaint();}
   return ids.length;
 }
 /* One helper retired (FR-240): its card and own chat go (with the per-id state a removed agent's helpers lose), its record leaves the
@@ -8186,11 +8313,12 @@ async function sendLive(text,forId,opts){
   const afShown=opts&&opts.several&&'afShown' in opts?opts.afShown:afPanelId(); /* spec 052 FR-183: what you were looking at when you sent (a Send to several: before the first send) */
   const sendOpts=Object.assign({},planFirst?{plan:true}:null,noteId?{typed:true,noteId}:null);
   const r=await bridge.send(a.id,text||'Please look at the attached file(s).',atts.map(x=>({path:x.path,name:x.name,kind:x.kind})),Object.keys(sendOpts).length?sendOpts:undefined);
-  if(r&&r.ok&&r.memoryNote&&window.DurbarMemory){const ln=window.DurbarMemory.sentLine(document,r.memoryNote);if(ln&&userMsg&&userMsg.parentNode)userMsg.parentNode.insertBefore(ln,userMsg);} /* T009: the line above the bubble opens the exact text */
-  if(noteId)refreshMemNote(a);
-  if(r&&r.notSent){mcpNotSent(a,chat,text,fromComposer);return;} /* spec 058 FR-208: Stop during the MCP sign-in wait: nothing was sent */
+  if(r&&r.ok&&r.sentFirst&&window.DurbarMemory){const ln=window.DurbarMemory.sentLine(document,r.sentFirst.text,r.sentFirst.parts);if(ln&&userMsg&&userMsg.parentNode)userMsg.parentNode.insertBefore(ln,userMsg);} /* T009: the line above the bubble opens the exact text */
+  if(noteId&&!(r&&r.refused))refreshMemNote(a); /* a refusal refreshes once, below, with main's words on the line */
+  if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,r.refused==='inFlight'); noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),(r.error&&safeMask(r.error))||'Not sent.'); refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;} /* spec 114 T012 (review of PR 2309): a refusal sent nothing: the text is back in the composer (if it is still empty), the words of main are a plain note, the line shows the new preview; no Error, no "Send failed" */
+  if(r&&r.notSent){mcpNotSent(a,chat,text,fromComposer,undefined,atts);return;} /* spec 058 FR-208: Stop during the MCP sign-in wait: nothing was sent */
   if(r.ok&&!(opts&&opts.coffee))afOnAccepted(a,afShown,!!(opts&&opts.several)); /* spec 052 FR-183: accepted by the agent app; a break resuming by itself is not the person's send */
-  if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '+esc((r.error&&safeMask(r.error))||'unknown error'),true); /* spec 041 FR-065 (delta 2026-10-23): the app's error is masked (shown whole, not cut); no mask: a neutral word */modeRefusalAction(a,n,r.error);setState(a,'error',null,'Send failed: '+safeExcerpt(r.error,100,'unknown error'));}
+  if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '+esc((r.error&&safeMask(r.error))||'unknown error'),true); /* spec 041 FR-065 (delta 2026-10-23): the app's error is masked (shown whole, not cut); no mask: a neutral word */modeRefusalAction(a,n,r.error);noteSeen(n,'Send failed: '+((r.error&&safeMask(r.error))||'unknown error'));setState(a,'error',null,'Send failed: '+safeExcerpt(r.error,100,'unknown error'));}
   else if(r.slash)addNote(chat,'Sent the text of <code>'+esc(DurbarCutText.cutText(safeMask(r.slash),160))+'</code> (the agent app does not load it in Durbar’s sessions).'+(r.slashNote?' '+esc(DurbarCutText.cutText(safeMask(r.slashNote),200)):'')); /* spec 073 FR-005; slashNote: masked, then cut (FR-013) */
   else if(r.slashNote)addNote(chat,esc(DurbarCutText.cutText(safeMask(r.slashNote),240))); /* spec 073 (review on PR 615): over the size cap, sent as typed; masked, then cut (FR-013) */
 }
@@ -8462,12 +8590,104 @@ function openRailSortMenu(){
     else if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();e.stopPropagation();closeRailSortMenu(true);}});
   focusIn(m.querySelector('[aria-checked="true"]')||m.querySelector('button'));
 }
+/* spec 005 FR-178..FR-189, FR-505 (issue 880): favourites (always) and the order inside folders (only with the setting), saved as the sort choice is
+   (railRemember(); never the demo). The pure rules are DurbarRail.arrange / applyMove; this holds the page state. */
+let RAIL_PLACE=null, RAIL_MANUAL=null, RAIL_PLACE_DIRTY=false, RAIL_PLACE_SAVED;
+function railManual(){
+  if(RAIL_MANUAL===null){RAIL_MANUAL=false;if(railRemember()){try{RAIL_MANUAL=localStorage.getItem(RAIL.MANUAL_KEY)==='1';}catch(e){RAIL_MANUAL=false;}}}
+  return RAIL_MANUAL;
+}
+function setRailManual(on){
+  RAIL_MANUAL=!!on;
+  if(railRemember()){try{if(RAIL_MANUAL)localStorage.setItem(RAIL.MANUAL_KEY,'1');else localStorage.removeItem(RAIL.MANUAL_KEY);}catch(e){/* storage off: kept for this run */}}
+  renderStrip();
+}
+function railPlace(){
+  if(!RAIL_PLACE){RAIL_PLACE={favs:[],order:[]};if(!demoOn&&railRemember()){try{RAIL_PLACE=RAIL.loadPlace(localStorage.getItem(RAIL.PLACE_KEY));}catch(e){RAIL_PLACE={favs:[],order:[]};}}}
+  return RAIL_PLACE;
+}
+function setRailPlace(p){RAIL_PLACE=p;RAIL_PLACE_DIRTY=true;savePlace();}
+/* pruned by every main session (hidden floors keep theirs); written only when the value differs from the last one written */
+function savePlace(){
+  if(!RAIL_PLACE_DIRTY||demoOn||!railRemember())return;
+  RAIL_PLACE_DIRTY=false;
+  try{const v=RAIL.placeJSON(railPlace(),agents.filter(x=>!x.parent).map(x=>x.id),agentsListed);
+    if(v!==RAIL_PLACE_SAVED){RAIL_PLACE_SAVED=v;if(v===null)localStorage.removeItem(RAIL.PLACE_KEY);else localStorage.setItem(RAIL.PLACE_KEY,v);}}catch(e){/* storage off: kept for this run */}
+}
+const railIsFav=id=>railPlace().favs.includes(id);
+function railToggleFav(id){
+  const x=byId(id);if(!x)return;
+  const p=railPlace(),was=railIsFav(id);
+  setRailPlace({favs:RAIL.toggleFav(p.favs,id),order:p.order});
+  announce(x.name+(was?' is no longer a favourite':' is now a favourite'));
+  renderStrip();
+}
+/* one place up (-1) or down (+1) inside the row's folder or the Favourites group, as shown (the DOM order is the displayed order) */
+function railMove(id,dir){
+  const x=byId(id),row=document.querySelector('#stripList .sitem[data-sw="'+CSS.escape(id)+'"]');
+  if(!x||!row||!railManual())return;
+  const box=row.closest('.rg-rows'),shown=[...box.querySelectorAll('.sitem[data-sw]')].map(r=>r.dataset.sw);
+  const r=RAIL.applyMove(railPlace(),box.closest('.rgfav')?'fav':'folder',shown,id,dir);
+  if(r.res.moved)setRailPlace(r.place);
+  announce(RAIL.moveSaid(x.name,r.res));
+  if(r.res.moved)renderStrip();
+  const now=document.querySelector('#stripList .sitem[data-sw="'+CSS.escape(id)+'"]');
+  if(now){focusIn(now);SCROLL.reveal(now,{block:'nearest'});}
+}
+function closeRailRowMenu(back){
+  const m=document.getElementById('railRowMenu');if(!m)return;
+  const id=m.dataset.row;m.remove();document.removeEventListener('mousedown',railRowMenuOutside,true);
+  if(back){const r=document.querySelector('#stripList .sitem[data-sw="'+CSS.escape(id)+'"]');if(r)focusIn(r);}
+}
+function railRowMenuOutside(e){const m=document.getElementById('railRowMenu');if(m&&!m.contains(e.target))closeRailRowMenu(false);}
+/* the row menu (right-click, Shift+F10, the Menu key): the sort menu's popup pattern */
+function openRailRowMenu(id,x,y,anchor){
+  const a=byId(id);if(!a)return;
+  closeRailSortMenu(false);closeRailRowMenu(false);closeCtxMenu();closeModeMenu();closeModelMenu();closeAgentMenu();
+  const fav=railIsFav(id),items=[[fav?'Remove from favourites':'Add to favourites','fav']];
+  if(railManual())items.push(['Move up','up'],['Move down','down']);
+  const m=document.createElement('div');m.id='railRowMenu';m.dataset.row=id;m.className='mode-menu model-menu';m.setAttribute('role','menu');m.setAttribute('aria-label',menuLabel('Actions for ',a));
+  m.innerHTML=items.map(([t,k])=>`<button type="button" role="menuitem" data-rract="${k}"><span class="mt"><b>${esc(t)}</b></span></button>`).join('');
+  document.body.appendChild(m);placeMenu(m,x,y,anchor);document.addEventListener('mousedown',railRowMenuOutside,true);
+  m.addEventListener('click',e=>{const b=e.target.closest('[data-rract]');if(!b)return;closeRailRowMenu(true);const k=b.dataset.rract;if(k==='fav')railToggleFav(id);else railMove(id,k==='up'?-1:1);});
+  m.addEventListener('keydown',e=>{const it=[...m.querySelectorAll('button')],i=it.indexOf(document.activeElement);
+    if(e.key==='ArrowDown'){e.preventDefault();focusIn(it[(i+1)%it.length]);}else if(e.key==='ArrowUp'){e.preventDefault();focusIn(it[(i+it.length-1)%it.length]);}
+    else if(e.key==='Escape'||e.key==='Tab'){e.preventDefault();e.stopPropagation();closeRailRowMenu(true);}});
+  focusIn(m.querySelector('button'));
+}
+document.addEventListener('contextmenu',e=>{
+  const row=e.target.closest&&e.target.closest('#stripList .sitem[data-sw]');if(!row)return;
+  e.preventDefault();const r=row.getBoundingClientRect();
+  if(e.clientX||e.clientY)openRailRowMenu(row.dataset.sw,e.clientX,e.clientY,row);else openRailRowMenu(row.dataset.sw,r.left+8,r.bottom,row);
+});
+document.addEventListener('keydown',e=>{
+  const row=e.target.closest&&e.target.closest('#stripList .srow');if(!row||e.isComposing)return;
+  const it=row.querySelector('.sitem[data-sw]');if(!it)return;
+  if((e.key==='F10'&&e.shiftKey&&!e.altKey&&!e.ctrlKey&&!e.metaKey)||(e.key==='ContextMenu'&&!e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey)){
+    e.preventDefault();const r=it.getBoundingClientRect();openRailRowMenu(it.dataset.sw,r.left+8,r.bottom,it);return;
+  }
+  /* FR-182: Alt+Up / Alt+Down only (no Ctrl, Cmd or Shift; AltGr reports Ctrl+Alt on Windows and AltGraph elsewhere) */
+  if((e.key==='ArrowUp'||e.key==='ArrowDown')&&e.altKey&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!(e.getModifierState&&e.getModifierState('AltGraph'))&&railManual()){
+    e.preventDefault();railMove(it.dataset.sw,e.key==='ArrowUp'?-1:1);
+  }
+});
 function railGroups(){
   needsMeOrder(); /* NEED_SINCE for whoever needs you now */
   const rank=new Map(roomsInOrder().map((r,i)=>[r.id,i]));
   const list=agents.filter(x=>!x.parent&&roomShown(roomOf(x)));
   railBornSync(list);
-  return RAIL.group(list.map((x,i)=>({id:x.id,room:x.room,rank:rank.get(x.room),needs:needsMe(x),working:isWorkingVis(x),since:NEED_SINCE.get(x.id),created:railCreated(x),prio:prio(x),i})),railSort());
+  let place=railPlace();
+  if(agentsListed||demoOn){ /* FR-185: an ended session leaves the favourites and the order (hidden floors keep theirs) */
+    const p=RAIL.prunePlace(place,agents.filter(x=>!x.parent).map(x=>x.id));
+    if(p.favs.length!==place.favs.length||p.order.length!==place.order.length){place=p;setRailPlace(p);}
+  }
+  const manual=railManual();
+  const res=RAIL.arrange(list.map((x,i)=>({id:x.id,room:x.room,rank:rank.get(x.room),needs:needsMe(x),working:isWorkingVis(x),since:NEED_SINCE.get(x.id),created:railCreated(x),prio:prio(x),i})),railSort(),{favs:place.favs,order:place.order,manual});
+  if(manual){ /* every shown row has a saved place: a session that starts waiting keeps it, a new one goes last */
+    const next=RAIL.stampOrder(place.order,res.groups.flatMap(g=>g.ids));
+    if(next.length!==place.order.length)setRailPlace({favs:place.favs,order:next});
+  }
+  return res;
 }
 function railHTML(){
   const ib=$('inboxBtn');
@@ -8484,10 +8704,15 @@ function railAgeSaid(x,now){const t=NEED_SINCE.get(x.id);return vis(x)==='waitin
 function railReq(x){const c=x.live||chats[x.id]?pendingCardOf(x):null;return c?requestText(c):taskText(x);} /* never builds a demo chat just to look (as attentionItems) */
 /* spec 005 FR-340 (issue 1905): a rail row's tooltip names the folder (its path masked, home as ~), on a second line; a group head's gives name and path */
 const railFolderLine=x=>{const r=roomOf(x),p=r?pathTip(deskMask(showPath(r.path))):'';return p?'\n'+esc('Folder: '+p):'';};
-function railRow(x,root,now){
+function railRow(x,root,now,fav){
   const st=pillSt(x),attn=st==='waiting'||st==='error'||st==='failing'||st==='retrying', sel=x.id===root, tall=needsMe(x); /* spec 052 FR-092: Failing here too; spec 034 FR-018: Retrying */
   const head=`<span class="sav" data-face="${esc(faceKey(x))}">${avatar(x,undefined,undefined,22)}</span>`, name=`<b>${esc(x.name)}${draftHTML(x)}${unreadHTML(x)}${dialogHTML(x)}</b>`;
   const cls=`sitem st-${st}${attn?' attn':''}${tall?' tall':''}${sel?' sel':''}`, key=`data-sw="${esc(x.id)}" data-key="sw:${esc(x.id)}" aria-current="${sel}"`, who=`${esc(x.name)}${chatNoWords(x)}${draftWords(x)}${unreadWords(x)}`, no=chatNoOf(x)?'C'+chatNoOf(x)+' · ':'';
+  const row=railRowButton(x,cls,key,who,no,head,name,tall,now,st);
+  return `<div class="srow" data-key="sr:${esc(x.id)}">${row}<button class="sstar${fav?' on':''}" type="button" data-star="${esc(x.id)}" aria-pressed="${!!fav}" aria-label="Favourite: ${esc(x.name)}" data-tip="${fav?'Remove from favourites':'Add to favourites'}">${STAR_SVG}</button></div>`;
+}
+const STAR_SVG='<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 1.6l1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11.4l-4 2.3.9-4.4L1.6 6.2l4.5-.5z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+function railRowButton(x,cls,key,who,no,head,name,tall,now,st){
   if(!tall)return `<button class="${cls}" type="button" ${key} data-tip="${no}${esc(x.name)} · ${esc(stWord(x,true))}: ${esc(taskText(x))}${railFolderLine(x)}" aria-label="${who}, ${esc(stWord(x,true))}. Open chat.">${head}<span class="stx">${name}</span><span class="sst"><span class="dot ${st}"></span><span class="sw">${esc(stWord(x,true))}</span></span></button>`;
   const req=SHORT(railReq(x),200); /* masked first (requestText), then cut: tooltips stay within 300 characters (spec 052 FR-171) */
   return `<button class="${cls}" type="button" ${key} data-tip="${no}${esc(x.name)} · ${esc(railAge(x,now))}: ${esc(req)}${railFolderLine(x)}" aria-label="${who}, ${esc(railAgeSaid(x,now))}: ${esc(req)}. Open chat.">${head}<span class="stx"><span class="stop">${name}<span class="sage">${esc(railAge(x,now))}</span></span><span class="sreq">${esc(req)}</span></span></button>`;
@@ -8505,13 +8730,14 @@ function renderStrip(){
   const cur=byId(ui.selected), root=cur?(cur.parent||cur.id):null, folds=railFolds(), now=Date.now();
   renderRailDoor();
   /* spec 005 FR-216: a moved folder is re-inserted by morphHTML, which drops the focus; the focused row or heading gets it back by key */
-  const fa=document.activeElement, fk=fa&&box.contains(fa)?(fa.dataset.sw!=null?'[data-sw="'+CSS.escape(fa.dataset.sw)+'"]':fa.dataset.rgfold!=null?'[data-rgfold="'+CSS.escape(fa.dataset.rgfold)+'"]':null):null;
-  const groups=railGroups(), pn=RAIL.parentNames(groups.map(g=>ROOMS.find(x=>x.id===g.room)).filter(Boolean)); /* FR-340: equal names told apart */
-  const rows=withFaceMemo(()=>groups.map((g,gi)=>{
+  const fa=document.activeElement, fk=fa&&box.contains(fa)?(fa.dataset.sw!=null?'[data-sw="'+CSS.escape(fa.dataset.sw)+'"]':fa.dataset.rgfold!=null?'[data-rgfold="'+CSS.escape(fa.dataset.rgfold)+'"]':fa.dataset.star!=null?'[data-star="'+CSS.escape(fa.dataset.star)+'"]':null):null;
+  const arr=railGroups(), groups=arr.groups, favs=arr.favs, pn=RAIL.parentNames(groups.map(g=>ROOMS.find(x=>x.id===g.room)).filter(Boolean)); /* FR-340: equal names told apart */
+  const favHTML=!favs.ids.length?'':`<div class="rgrp rgfav" data-key="rgfav"><h3 class="rg-hd"><span class="rg-h rg-fh">${STAR_SVG}<span class="rg-n">Favourites</span>${favs.needN?`<span class="rg-need" title="${favs.needN} ${favs.needN===1?'needs':'need'} you">${ALERT_ICON}${favs.needN}</span>`:''}<span class="rg-c" aria-hidden="true">${favs.ids.length}</span></span></h3><div class="rg-rows" id="rgFavRows">${favs.ids.map(id=>railRow(byId(id),root,now,true)).join('')}</div></div>`;
+  const rows=withFaceMemo(()=>favHTML+groups.map((g,gi)=>{
     const r=ROOMS.find(x=>x.id===g.room); if(!r)return '';
     const shut=folds.has(r.path), n=g.ids.length, here=!!root&&g.ids.includes(root), par=pn.has(r.id)?deskMask(pn.get(r.id)):'';
     const need=shut&&g.needN?`<span class="rg-need" title="${g.needN} ${g.needN===1?'needs':'need'} you">${ALERT_ICON}${g.needN}</span>`:'';
-    return `<div class="rgrp" data-key="rg:${esc(r.id)}"><h3 class="rg-hd"><button class="rg-h${shut&&here?' has-sel':''}" type="button" data-rgfold="${esc(r.id)}" aria-expanded="${!shut}" aria-controls="rgRows${gi}" data-tip="${esc([r.name,pathTip(deskMask(showPath(r.path)))].filter(Boolean).join('\n'))}" aria-label="${esc(r.name)}${par?' ('+esc(par)+')':''}: ${n} ${n===1?'session':'sessions'}${g.needN?', '+g.needN+(g.needN===1?' needs':' need')+' you':''}${shut&&here?', the open chat is here':''}">${ICON('chev')}<span class="rg-n">${esc(r.name)}</span>${par?`<span class="rg-p">${esc(par)}</span>`:''}${need}<span class="rg-c" aria-hidden="true">${n}</span></button></h3><div class="rg-rows" id="rgRows${gi}"${shut?' hidden':''}>${g.ids.map(id=>railRow(byId(id),root,now)).join('')}</div></div>`;
+    return `<div class="rgrp" data-key="rg:${esc(r.id)}"><h3 class="rg-hd"><button class="rg-h${shut&&here?' has-sel':''}" type="button" data-rgfold="${esc(r.id)}" aria-expanded="${!shut}" aria-controls="rgRows${gi}" data-tip="${esc([r.name,pathTip(deskMask(showPath(r.path)))].filter(Boolean).join('\n'))}" aria-label="${esc(r.name)}${par?' ('+esc(par)+')':''}: ${n} ${n===1?'session':'sessions'}${g.needN?', '+g.needN+(g.needN===1?' needs':' need')+' you':''}${shut&&here?', the open chat is here':''}">${ICON('chev')}<span class="rg-n">${esc(r.name)}</span>${par?`<span class="rg-p">${esc(par)}</span>`:''}${need}<span class="rg-c" aria-hidden="true">${n}</span></button></h3><div class="rg-rows" id="rgRows${gi}"${shut?' hidden':''}>${g.ids.map(id=>railRow(byId(id),root,now,false)).join('')}</div></div>`;
   }).join(''));
   morphHTML(box,rows);
   if(fk&&!box.contains(document.activeElement)){const n=box.querySelector(fk);if(n&&n.getClientRects().length)n.focus({preventScroll:true});}
@@ -8719,6 +8945,8 @@ if(window.DurbarProfileEditor)window.DurbarProfileEditor.init({bridge,askDialog,
 /* spec 111 T009: the member editor reads the page's own app, model, permission and character helpers, at the time it opens (KINDS and the model lists load later than this line) */
 if(window.DurbarMemory)window.DurbarMemory.init({bridge,sim:!!SIM,askDialog,esc:s=>esc(s),unhide:t=>window.DurbarRedact.unhide(t),announce:(t)=>announce(t)}); /* spec 116 T007 */
 if(window.DurbarMemory&&bridge.onMemoryChanged)bridge.onMemoryChanged(()=>{const a=byId(ui.selected);if(a)refreshMemNote(a);}); /* spec 116 T009: a changed memory changes the note */
+/* spec 114 T007, T008: general and floor rules (rules.js): the editor, Settings > General rules and the Rules… control of a floor row; a change repaints the floor rows */
+if(window.DurbarRules){window.DurbarRules.init({bridge,askDialog,announce:(t)=>announce(t),floors:()=>FLOORS?FLOORS.floors:[],onChange:()=>{renderFloorsPanel();renderFloorsSettings();}});void window.DurbarRules.start();}
 if(window.DurbarTeams)window.DurbarTeams.init({bridge,sim:!!SIM,askDialog,toast:(...x)=>toast(...x),esc:s=>esc(s),announce:(t)=>announce(t),
   editorEnv:()=>({kinds:()=>KINDS?DMK().kindChoices(KINDS):[],kindCaps:id=>kindCaps(id),shows:(c,f)=>DMK().shows(c,f),ensureModels:k=>ensureModels(k),modelsFor:k=>modelsFor(k),
     fillModelSelect:(sel,cur,k)=>fillModelSelect(sel,cur,k),fillEffortSelect:(sel,m,cur,off,k)=>fillEffortSelect(sel,m,cur,off,k),fillPerm:(sel,c,k)=>fillPermSelect(sel,c,k),
@@ -10498,7 +10726,7 @@ function replayHistory(a,h,title,lead){
   const agentMsg=()=>{if(!m){m=document.createElement('div');m.className='msg agent';m.innerHTML='<div class="meta">'+esc(a.name)+'</div>';chat.el.appendChild(m);}return m;};
   const chipBox=()=>{const mm=agentMsg();let l=mm.lastElementChild;if(!l||!l.classList.contains('chips')){l=document.createElement('div');l.className='chips';l.setAttribute('aria-label','Tool calls');mm.appendChild(l);}return l;};
   for(const it of ((h&&h.items)||[])){
-    if(it.type==='user'){m=null;const um=addUserMsg(chat,it.text||(it.note?'(first message)':''),(it.attachments||[]).map(x=>({name:x.name,img:x.kind==='image'})),it.ts);if(it.note&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineBare(document);if(nl&&um&&um.parentNode)um.parentNode.insertBefore(nl,um);}} /* spec 116 T009: a reloaded first message shows the person's own text and a plain Memory note sent line */
+    if(it.type==='user'){m=null;const um=addUserMsg(chat,it.text||(it.note||it.first?'(first message)':''),(it.attachments||[]).map(x=>({name:x.name,img:x.kind==='image'})),it.ts);if(it.note&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineBare(document);if(nl&&um&&um.parentNode)um.parentNode.insertBefore(nl,um);}} /* spec 116 T009: a reloaded first message shows the person's own text and a plain Memory note sent line */
     else if(it.type==='output'){const b=document.createElement('div');b.className='bubble';agentMsg().appendChild(b);mdSet(b,it.text,true);}
     else{const full=it.output||'';addChip(chipBox(),makeChip({tool:it.tool,label:cutLabel(it.tool,it.label), /* spec 005 FR-342 */res:SHORT(full||(it.failed?'failed':'ok'),60),output:full,state:it.failed?'failed':'ok'}));}
   }
@@ -10798,7 +11026,7 @@ if(bridge){
   window.DurbarScreens.init({afterClose:officeOwed,handover:{ /* spec 011 FR-088: a near-limit card offers the existing dialog for a live session; found again by id at the click */
     sessions:(kind)=>agents.filter(a=>a.live&&!a.parent&&(a.info&&a.info.adapterId||'copilot')===kind&&canHandover(a)).slice(0,3).map(a=>({id:a.id,name:a.name})),
     open:(id,to)=>{const a=byId(id);if(!a||!a.live||!canHandover(a))return false;newSession(a,{summary:true,handover:true,to});return true;}
-  },autoFollow:{get:()=>AF_ON,set:v=>setAutoFollowOn(v)},shutters:{get:()=>SHUT_PREF,set:setShutOn,usable:()=>!!SHUT},view:{get:officeView,set:setOfficeView,note:()=>roPeople().note&&officeView()==='real'?roPeople().note:'',world:{get:()=>roPeople().world,set:setRoWorld,list:roWorlds,defaultSet:()=>roPeople().setName}},navKey:{text:navKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.DEFAULT_COMBO)),isDefault:()=>NAV.sameCombo(NAV_KEY,NAV.DEFAULT_COMBO),set:setNavKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.sameCombo(c,SEARCH_KEY)&&!NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO)?'Already used for Search conversations.':NAV.clashOf(c,IS_MAC)},searchKey:bridge&&bridge.convSearchStart?{text:searchKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.SEARCH_COMBO)),isDefault:()=>NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO),bound:searchKeyBound,set:setSearchKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.searchClashOf(c,IS_MAC,NAV_KEY)}:null,roomName:id=>{const r=ROOMS.find(x=>x.id===id);return r?r.name:String(id||'');},refreshKinds:()=>loadKinds(true),setAccounts,density:{get:()=>DENSITY,set:setDensity},liveAct:{get:()=>LIVE_PREF,set:setLiveOn,usable:()=>!!LIVEACT},bridge,stats:STATS,esc,mask:safeMask,toast,announce,floors:{on:()=>floorsLive(),render:()=>renderFloorsSettings()},sched:{on:()=>!!bridge.listSchedules&&!demoOn,render:()=>renderSchedSettings()},onSettings:v=>{APP_SETTINGS=v||{};},onUsageReset,isSerious:()=>SERIOUS,isNotify:()=>NOTIFY,setNotify:on=>{NOTIFY=!!on;},breakResume:()=>BREAK_RESUME,setBreakResume:v=>{BREAK_RESUME=v==='ask'?'ask':'auto';},chatLinksIn:()=>CHAT_LINKS,setChatLinksIn:v=>{CHAT_LINKS=v==='system'?'system':'session';},setSerious:on=>{SERIOUS=!!on;markSerious();scheduleRender();},isMotion:()=>MOTION,setMotion:on=>{MOTION=!!on;markMotion();scheduleRender();},brainView:{on:()=>BRAIN_SET,override:()=>BRAIN_OVERRIDE,set:on=>{BRAIN_SET=!!on;brainRailSync();},motion:()=>BRAIN_MOTION_SET,setMotion:m=>{BRAIN_MOTION_SET=m==='calm'||m==='still'?m:'full';brainMotionSync();},forced:()=>{const sys=window.matchMedia&&(matchMedia('(prefers-reduced-motion: reduce)').matches||matchMedia('(forced-colors: active)').matches);return sys?'your system (reduced motion or forced colours)':STILL_HL?'Still highlights':!MOTION?'Motion off':BRAIN_LOWPOWER?'a low battery':'';}}, /* spec 106 T426: Settings > Brain view */isStillHl:()=>STILL_HL,setStillHl:on=>{STILL_HL=!!on;markStillHl();scheduleRender();},usageSince:()=>LEDGER.since(),usageOffice:()=>LEDGER.office(),costData,usageError:()=>usageSaveError,
+  },autoFollow:{get:()=>AF_ON,set:v=>setAutoFollowOn(v)},railManual:{get:railManual,set:setRailManual},shutters:{get:()=>SHUT_PREF,set:setShutOn,usable:()=>!!SHUT},view:{get:officeView,set:setOfficeView,note:()=>roPeople().note&&officeView()==='real'?roPeople().note:'',world:{get:()=>roPeople().world,set:setRoWorld,list:roWorlds,defaultSet:()=>roPeople().setName}},navKey:{text:navKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.DEFAULT_COMBO)),isDefault:()=>NAV.sameCombo(NAV_KEY,NAV.DEFAULT_COMBO),set:setNavKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.sameCombo(c,SEARCH_KEY)&&!NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO)?'Already used for Search conversations.':NAV.clashOf(c,IS_MAC)},searchKey:bridge&&bridge.convSearchStart?{text:searchKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.SEARCH_COMBO)),isDefault:()=>NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO),bound:searchKeyBound,set:setSearchKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.searchClashOf(c,IS_MAC,NAV_KEY)}:null,roomName:id=>{const r=ROOMS.find(x=>x.id===id);return r?r.name:String(id||'');},refreshKinds:()=>loadKinds(true),setAccounts,density:{get:()=>DENSITY,set:setDensity},liveAct:{get:()=>LIVE_PREF,set:setLiveOn,usable:()=>!!LIVEACT},bridge,stats:STATS,esc,mask:safeMask,toast,announce,floors:{on:()=>floorsLive(),render:()=>renderFloorsSettings()},sched:{on:()=>!!bridge.listSchedules&&!demoOn,render:()=>renderSchedSettings()},onSettings:v=>{APP_SETTINGS=v||{};},onUsageReset,isSerious:()=>SERIOUS,isNotify:()=>NOTIFY,setNotify:on=>{NOTIFY=!!on;},breakResume:()=>BREAK_RESUME,setBreakResume:v=>{BREAK_RESUME=v==='ask'?'ask':'auto';},chatLinksIn:()=>CHAT_LINKS,setChatLinksIn:v=>{CHAT_LINKS=v==='system'?'system':'session';},setSerious:on=>{SERIOUS=!!on;markSerious();scheduleRender();},isMotion:()=>MOTION,setMotion:on=>{MOTION=!!on;markMotion();scheduleRender();},brainView:{on:()=>BRAIN_SET,override:()=>BRAIN_OVERRIDE,set:on=>{BRAIN_SET=!!on;brainRailSync();},motion:()=>BRAIN_MOTION_SET,setMotion:m=>{BRAIN_MOTION_SET=m==='calm'||m==='still'?m:'full';brainMotionSync();},forced:()=>{const sys=window.matchMedia&&(matchMedia('(prefers-reduced-motion: reduce)').matches||matchMedia('(forced-colors: active)').matches);return sys?'your system (reduced motion or forced colours)':STILL_HL?'Still highlights':!MOTION?'Motion off':BRAIN_LOWPOWER?'a low battery':'';}}, /* spec 106 T426: Settings > Brain view */isStillHl:()=>STILL_HL,setStillHl:on=>{STILL_HL=!!on;markStillHl();scheduleRender();},usageSince:()=>LEDGER.since(),usageOffice:()=>LEDGER.office(),costData,usageError:()=>usageSaveError,
     places:window.DurbarPlaces,customPlaces:()=>CUSTOM,placeMap:()=>PLACE_MAP,placeLabel,setCustomPlaces,placeServers:()=>[...SEEN_SERVERS],setPlaceMap:m=>{PLACE_MAP=(m&&typeof m==='object')?m:{};scheduleRender();},
     applyTheme,
     applyCharacters,charPreview, /* spec 077 FR-068 */
@@ -10850,6 +11078,7 @@ if(bridge){
   if(bridge.onConvSearch)bridge.onConvSearch(onConvSearchEvent); /* spec 095 */
   csWire();
   if(bridge.onAgentRenamed)bridge.onAgentRenamed(onAgentRenamed);
+  if(bridge.onAgentTitle)bridge.onAgentTitle(e=>{const a=liveById(e&&e.id);if(a)applyTitle(a,e.title);}); /* spec 059 FR-180: a restored desk's title from the app's listing; not an event, so no last activity */
   /* spec 061: a folder's own agent setup is shown when its agent joins the office (once per folder in this run) */
   if(window.DurbarFolderSetup){window.DurbarFolderSetup.init({bridge,esc,toast:(t,ms)=>toast(esc(t),ms),onRules:map=>{for(const id of Object.keys(map)){const a=liveById(id);if(!a||!a.info)continue;a.info.folderRules=map[id]||undefined;const c=$('modeChip'),sel=ui.selected&&liveRoot(byId(ui.selected)||a);if(c&&sel&&sel.id===a.id)setModeChip(c,a);}}});}
   bridge.listAgents().then(l=>{l.forEach(addLiveAgent);agentsListed=true;renderFilter();if(bridge.floorsState)bridge.floorsState().then(applyFloors).catch(()=>{});renderRestoreStrip();

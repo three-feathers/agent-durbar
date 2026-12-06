@@ -70,8 +70,8 @@ assert.strictEqual(maskMcpError(undefined), undefined);
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
   const sends = main.split('\n').filter((l) => l.includes('router.onEvent') && l.includes("'agent:event'")); // router events only (the window's own synthesized events carry no MCP text)
   assert.ok(sends.length >= 1 && sends.every((x) => x.includes('outward(') || x.includes('toWindowEvent(e, outward)')), `agent:event to the window goes through outward(): ${sends.join(' | ')}`);
-  const sink = main.match(/write\(\{ t: Date\.now\(\), event: [^}]*\}/g) ?? [];
-  assert.ok(sink.length === 1 && sink[0].includes('outward('), `the DURBAR_LOG sink writes outward(e): ${sink.join(' | ')}`);
+  const sink = main.match(/\blog\.event\([^\n]*/g) ?? []; // spec 120 FR-445: `createDurbarLog` then keeps only the facts (`test:marker-logs`)
+  assert.ok(sink.length === 1 && sink[0].startsWith('log.event(outward('), `the DURBAR_LOG sink writes outward(e): ${sink.join(' | ')}`);
 }
 // spec 058 FR-067: a failed MCP tool card is masked (session values, token shapes, URL keys), with no 300-character cut
 {

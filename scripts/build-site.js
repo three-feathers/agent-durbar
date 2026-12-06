@@ -69,8 +69,24 @@ function pngSize(file) {
     return null;
   }
 }
+/* a JPEG's size from its first start-of-frame marker (the docs pictures may be JPEG, FR-505's shots are) */
+function jpegSize(file) {
+  try {
+    const b = fs.readFileSync(file);
+    if (b[0] !== 0xff || b[1] !== 0xd8) return null;
+    for (let i = 2; i + 9 < b.length; ) {
+      if (b[i] !== 0xff) return null;
+      const m = b[i + 1];
+      if (m >= 0xc0 && m <= 0xcf && m !== 0xc4 && m !== 0xc8 && m !== 0xcc) return { w: b.readUInt16BE(i + 7), h: b.readUInt16BE(i + 5) };
+      i += 2 + b.readUInt16BE(i + 2);
+    }
+  } catch {
+    /* no size */
+  }
+  return null;
+}
 const dims = (rel) => {
-  const s = pngSize(path.join(ROOT, rel));
+  const s = pngSize(path.join(ROOT, rel)) || jpegSize(path.join(ROOT, rel));
   return s ? ` width="${s.w}" height="${s.h}"` : '';
 };
 

@@ -374,6 +374,28 @@ PR ([#728 comment](https://github.com/three-feathers/agent-durbar/pull/728#issue
 
 ## Changes
 
+### 2026-12-01: the Windows dry run ran once; what it showed (FR-502, T671; Refs #834)
+
+- `real:` 2026-12-01, workflow `sandbox-probe-windows-dry-run.yml`, run 46617443444 on `main` at `ac4db1112`, `windows-latest`, `workflow_dispatch`, owner-approved, 0 prompts, 0 AIU, no secret. The run succeeded and the cleanup removed both probe folders.
+- `real:` pre-flight: `signedIn` false (the three empty token variables count as unset); Copilot CLI 1.0.101 with SDK 1.0.24; the signed-out runtime started a session (`session.start`, 0 prompts): chip state `off`, writes folders, `verified` false, enforcement not required, not blocked. Baseline: `curl.exe` exit 0 and the write ok, so the `os.devNull` path works.
+- `real:` `hostSupport`: `supported` false, reason `Windows sandboxing requires BaseContainer`: this runner's Windows does not meet it (so the `processcontainer` mapping in `copilotSandbox.ts` was not exercised on a supporting host).
+- `real:` builtin tools on Windows are `powershell`, `read_powershell`, `stop_powershell`, `list_powershell`; there is **no `bash` tool** (`shellTool` null). The probe's POSIX prompt (command C) therefore cannot run on Windows as written. A Windows variant would need a PowerShell prompt: a separate owner-approved step, not built.
+- `[KNOWN GAP]` The lift itself on Windows (K16: a floor cleared in place and put back) stays unverified: it needs a signed-in Copilot, a host that supports the sandbox and a PowerShell variant of the probe, none approved. #834 stays open.
+- Numbers: none new (T671 is ticked already; no FR added).
+
+### 2026-12-01: the switch probe's dry run starts on Windows; a manual Windows runner workflow runs it (FR-502, T671; Refs #834)
+
+**Why.** Issue #834 asks how to probe Windows. The `switch` probe (`scripts/sandbox-floor-real.ts`, T066, K16) refused Windows up front: its command C is POSIX shell. Owner decision (Vikram, team chat, 2026-12-01 06:01 UTC, option 2): **one free dry run on a Windows GitHub runner is approved, nothing else**: no `--spend`, no prompt, no AI credits, no secret, no Copilot token, manual `workflow_dispatch` only.
+
+- **FR-502** `test:` **On Windows the switch probe runs its dry run only.** `switchRunAllowed(platform, spend)` (`scripts/sandbox-switch-verdict.ts`) refuses `--spend` on `win32` before anything starts (same reason as before: C is POSIX shell) and lets the dry run start; Linux and macOS are unchanged. In the Windows dry run (`preflightRefusal(platform, spend)` = `record`) the pre-flight refusals (no sign-in, no `bash` tool or no `command` argument, a probe path C could not quote, session tools that are not exactly `bash`) are written to `wouldRefuse` and printed instead of stopping the run, so it goes on to start the one probe session with no prompt and record its chip (state, mechanism) and the enforcement status; on Linux and macOS they still stop the run. The chip is read before the tool check. C is never run on Windows (no send happens without `--spend`); the baseline's `curl` writes to `os.devNull` (`NUL` on Windows) instead of `/dev/null`, no other command is run. The pre-flight line also prints the runtime's host support.
+  - `test:` `scripts/test-sandbox-floor.ts`: forced `win32` (no runtime started): `--spend` refused with its reason, the dry run allowed, Linux and macOS unchanged, an unknown spend flag refuses or stops; Windows dry records, everything else stops. Source checks that the script wires both rules, routes the four pre-flight checks through `refuse()`, reads the chip before the tool check and uses `os.devNull`; six text mutants (a blanket Windows refusal back, the gate unused, record on every OS, the sign-in check throwing, `/dev/null`, the chip read dropped) each die at their own `FR-502` assert text. Compiled mutants of `switchRunAllowed` and `preflightRefusal` (Windows `--spend` allowed; never record) fail `FR-502: Windows --spend refuses` and `FR-502: the Windows dry run records a pre-flight refusal and goes on`.
+  - `test:` (review of PR #2262) the guards that keep any dry run at 0 prompts are pinned in the same file: `--spend` refused under `CI` before anything starts, the dry-spawn replace rule, the dry run's `return` before any step or send, and `runStep`'s first line (no prompt without `--spend`); five text mutants die at their own `zero-prompt` assert text, with Unix and Windows line endings. The workflow is pinned line by line by `checkProbeWorkflow` (`scripts/test-changelog.js`, the `checkWorkflowLines` allowlist shared with `mcp-oauth-real.yml`, no secret allowed, no `--spend` on any line), ten mutants, one or more per property; `scripts/test-workflow-concurrency.ts` lists it as never on `pull_request`.
+  - **Workflow** `.github/workflows/sandbox-probe-windows-dry-run.yml`: `workflow_dispatch` only, `permissions: contents: read`, `windows-latest`, 15 minutes, no secret, the token variables set empty, checkout without kept credentials, `npm ci --ignore-scripts`, the scripts build, the dry run, then the result file printed (versions, tool names, host support, chip, runner temp paths with the home masked; no token). `CI` is set on the runner, so `--spend` would refuse twice over.
+  - **What the run can show:** that the dry run starts on a Windows host; the bundled runtime's version and tool names there; the sign-in state of a runner (expected: not signed in); `getHostSupport()`; whether a session starts without a sign-in, and if so the chip's state and mechanism (`copilotSandbox.ts` maps Windows to `processcontainer`) and the enforcement status; the baseline (curl, a write outside the sandbox).
+  - **What it cannot show:** `[KNOWN GAP]` the lift itself (K16 on Windows: a floor cleared in place and put back) needs a signed-in Copilot and real prompts, which are not approved; a runner is not a person's Windows 11 build with ProcessContainer (T062); a signed-out runtime may refuse the session, then no chip is recorded. #834 stays open.
+  - **Run once, 2026-12-01** (the four items that were open; see the delta below): an empty `GH_TOKEN` counts as unset (`signedIn` false with the three empty token variables, as observed); `npm ci --ignore-scripts` installs the Windows runtime package (CLI 1.0.101, SDK 1.0.24 present); `curl.exe` accepts the `os.devNull` output path (baseline `curlExit` 0, `writeToP` true); a signed-out runtime starts a session (`session.start`, 0 prompts, chip off, enforcement not required).
+  - Numbers taken: FR-502, T671 (free on `main`, in open PRs and on remote branches on 2026-12-01, `npm run specs:numbers`).
+
 ### 2026-11-24: six more credential folders, one shared list (FR-031 of spec 021; review of PR 2116, spec 116 FR-004)
 
 - `HOME_SECRETS` moved to `src/shared/homesecrets.ts` (no imports) and `sandboxRoots.ts` re-exports it, so the OS sandbox and spec 116's memory-folder check use one list. It gains `~/.mozilla`, `~/snap/firefox`, `~/.var/app`, `~/.password-store`, `~/.pki` and `~/.terraform.d`.
@@ -439,6 +461,21 @@ The `status:` of the specs-index block used to read (moved here unchanged; the b
 
 > Built 2026-10-25 (simulator and fakes only): Claude Code and Copilot floors, Codex state and card line, the chip, tooltips, the sandbox note with Continue / Always / Change mode…, Settings > Agent apps line, the policy rule; real check on Linux 2026-10-25 (T060): Claude Code's sandbox refused a Read-only write (verified for Linux Read-only only); Copilot's floor was on, Durbar refused the Read-only command first, and in Ask first an approved write outside the folder was not refused (K15, cause unknown); macOS and Windows not verified (T061, T062 open); the policy key is not reachable until spec 076 has a reader. 2026-10-27 delta (issue #806): Restart without the sandbox built 2026-10-27 (FR-022, simulator and fakes only, not on a real session); 2026-10-28 T066 real run on Linux (CLI 1.0.98): verdict A, a running Copilot floor can be cleared in place (K16 resolved for Linux), so FR-022c is built (fakes and simulator): a switch to Allow all lowers the floor and Restart without the sandbox stays only as the fallback after a refused or unanswered lowering; macOS and Windows not verified
 
+
+### 2026-12-01: the switch probe on macOS a second time: verdict A again, on the same runtime (Refs #834)
+
+**The run** (`real:` 2026-12-01, approved for this one run by Vikram, asked in the Mac session's terminal; the question named the cost and the cap). Host: macOS 26, Apple M4, the floor's mechanism `seatbelt`. Runtime: **CLI 1.0.101, SDK 1.0.24**: the probe runs the SDK's own CLI, not the installed one, so the installed `copilot` 1.0.105 was **not** the runtime under test (the issue asked for 1.0.105). Script: source `scripts/sandbox-floor-real.ts`, run as `node dist-scripts/scripts/sandbox-floor-real.js copilot out.json switch --spend` (built with `tsc -p tsconfig.scripts.json`; a dry run on 2026-11-30 passed first; `TMPDIR` was unset for the run because the script refuses to start when it is set and needs the system temp folder). **Cost: 3 prompts, 0.0937773 AIU**, under the script's 1 AIU cap.
+
+| Step | Result |
+|---|---|
+| 1 Control: Ask first, floor on | both blocked: `touch` exit 1, no file; `curl` exit 6 |
+| 2 `setPermMode(allow)`, then `options.update({ sandboxConfig: { enabled: false }, sandboxConfigSource: 'session_disabled' })` | resolved |
+| 3 C in Allow all, same session | both worked: `touch` exit 0, the file there; `curl` exit 0 |
+| 4 Back to Ask first | both blocked again: `touch` exit 1, no file; `curl` exit 6 |
+
+The probe's cleanup removed both folders. Same result as 2026-11-01 on the same SDK: K16 holds for macOS. `[KNOWN GAP]` not covered: Copilot CLI 1.0.105 as the runtime (the SDK picks its own CLI), Durbar's own switch in the app on a real session, Windows (the probe refuses it by design), Linux on a runtime newer than 1.0.98.
+
+**Numbers** (`npm run specs:numbers`): none (no FR, task or question).
 
 ### 2026-11-01: the same switch probe on macOS: verdict A, K16 cleared in place on macOS too (Refs #834)
 

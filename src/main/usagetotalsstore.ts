@@ -10,6 +10,7 @@
 import * as crypto from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteSync } from './atomicwrite';
 import { emptyUsageDoc, normaliseFolderKey, officeTotals, recordUsage, sanitizeUsageDoc } from '../shared/usagedoc';
 import type { UsageNumbers, UsageTotalsDoc } from '../shared/usagedoc';
 import { failText } from './ipcerror';
@@ -85,9 +86,7 @@ export class UsageTotalsStore {
     if (!this.dirty) return;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify(this.doc), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify(this.doc));
       this.dirty = false;
       this.lastError = undefined;
     } catch (err) {

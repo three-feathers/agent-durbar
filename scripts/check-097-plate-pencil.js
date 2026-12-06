@@ -9,6 +9,7 @@
  *   PENCIL_MUTANT=cap12                   the cap keeps 12 px, not 22 (must fail "a name ends at least 22 px before its plate's end")
  *   PENCIL_MUTANT=paint                   the pencil 2 px lower: its icon clear, its painted chip on the status line (must fail "the pencil's painted box")
  *   PENCIL_MUTANT=shown                   every pencil always shown (must fail "the pencils are hidden until a plate is hovered or focused")
+ *   PENCIL_MUTANT=noesc                   Esc never reaches the name field (issue #2167: must fail "Esc closes it" and the message must end with "; held: {winFocused, pageFocus, active, field, fieldActive, fieldValue}")
  *   SHOTS_OUT=<dir>                        also saves 097-plate-pencil-<world>-<w>x<h>.png with every pencil shown (before the geometry asserts, so a failing build has its picture)
  *   UI_SUITE_DESKTOP=1 locally: a desktop without a pointer reports hover:none, which shows every pencil; the suite's default on Linux is xvfb (spec 008 FR-465)
  *
@@ -45,7 +46,9 @@ module.exports = async (ctx) => {
   const H = helpers(ctx);
   const { js } = H;
   const { until } = waits(ctx);
-  const must = async (expr, what, ms = 8000) => assert.ok(await until(expr, ms), 'timed out waiting for ' + what);
+  /* issue #2167: a wait that times out says what the page held at that moment (the OS focus of the window, the page's own focus, the active element, the name field), so a Windows failure of "Esc closes it" shows whether it was the blur or not */
+  const heldState = () => js(`(()=>{const f=window.__pp&&window.__pp.field&&window.__pp.field(),a=document.activeElement;return {pageFocus:document.hasFocus(),active:a?a.tagName+'.'+String(a.className).slice(0,24):null,field:!!f,fieldActive:!!f&&a===f,fieldValue:f?String(f.value).slice(0,24):null}})()`).then((v) => ({ winFocused: ctx.win.isFocused(), ...v }), () => null);
+  const must = async (expr, what, ms = 8000) => { if (!(await until(expr, ms))) assert.fail('timed out waiting for ' + what + '; held: ' + JSON.stringify(await heldState())); };
   const wc = () => ctx.win.webContents;
   const only = (process.env.PENCIL_WORLDS || '').split(',').filter(Boolean); /* PENCIL_WORLDS=cave,arcade: only those worlds (repeat runs of one step) */
   for (const [world, wq] of WORLDS.filter(([n]) => !only.length || only.includes(n))) for (const [state, sq] of STATES) for (const [w, h] of SIZES) {
@@ -109,6 +112,7 @@ module.exports = async (ctx) => {
     wc().sendInputEvent({ type: 'mouseDown', x: pc.x, y: pc.y, button: 'left', clickCount: 1 });
     wc().sendInputEvent({ type: 'mouseUp', x: pc.x, y: pc.y, button: 'left', clickCount: 1 });
     await must(`!!window.__pp.field()`, `${tag}: a real click on the hovered pencil opens the name field`);
+    if (MUTANT === 'noesc') await js(`(()=>{window.addEventListener('keydown',(e)=>{if(e.key==='Escape')e.stopImmediatePropagation()},true);return 1})()`); /* Esc never reaches the field (the wait below must time out and print the held state) */
     await H.key('Escape');
     await must(`!window.__pp.field()`, `${tag}: Esc closes it`);
     wc().sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });

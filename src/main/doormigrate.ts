@@ -8,6 +8,8 @@
  * update lock still apply. Nothing in here sends by itself: a Send in progress lives in memory only and is gone after a restart.
  */
 import * as fs from 'fs';
+import { atomicWriteSync, unlinkFile } from './atomicwrite';
+import { logFailed } from './ipcerror';
 import { MAX_PROMPT } from './schedules';
 
 /** One prompt held behind a door before the update. */
@@ -126,7 +128,7 @@ export function discardAside(file: string): boolean {
   let ok = true;
   for (const f of asideNames(file)) {
     try {
-      fs.rmSync(f, { force: true });
+      unlinkFile(fs, process.platform, f);
     } catch {
       ok = false;
     }
@@ -182,9 +184,12 @@ function removeFile(file: string): void {
 /** Atomic (a temp file, then a rename), mode 0600 on POSIX. An empty queue removes the file. */
 export function saveHeld(file: string, doc: HeldDoc): void {
   if (!Object.keys(doc.held).some((k) => doc.held[k].length)) return removeFile(file);
-  const tmp = `${file}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, heldText(doc), { mode: 0o600 });
-  fs.renameSync(tmp, file);
+  atomicWriteSync(file, heldText(doc));
+}
+
+/** main's `persist`: a save that fails is logged by class and code only (spec 120 FR-444); the queue stays in memory. `save` is injected for the tests. */
+export function persistHeld(file: string, doc: HeldDoc, save: (file: string, doc: HeldDoc) => void = saveHeld): void {
+  try { save(file, doc); } catch (err) { logFailed('[held] could not save', err); }
 }
 
 /** One run as the window sees it. */

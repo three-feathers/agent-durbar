@@ -4,6 +4,7 @@
  * token). Tolerant read, atomic write, failures swallowed (like FolderStore).
  */
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { randomInt } from 'crypto';
 import { parseNewFolderParent } from '../shared/newfolder';
@@ -581,19 +582,13 @@ export class SettingsStore {
   }
 
   private save(): boolean {
-    let tmp: string | undefined;
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, ...this.s }, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
-      tmp = undefined; // renamed: nothing left to remove
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, ...this.s }, null, 2)); // a partial write or a failed rename leaves no temp file (issue #1047)
       return true;
     } catch {
       /* read-only profile, disk full, ...: keep working without persistence */
       return false;
-    } finally {
-      if (tmp) { try { fs.rmSync(tmp, { force: true }); } catch { /* best effort (issue #1047) */ } } // a partial write or a failed rename leaves no .tmp
     }
   }
 }

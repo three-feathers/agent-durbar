@@ -6,10 +6,12 @@
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
-import { pidAlive } from './crashmarker';
+import { atomicWriteSync, nodeAtomicIo, pauseSync, pidAlive, unlinkFile } from './atomicwrite';
+import type { UnlinkFs } from './atomicwrite';
 import { localTime, nextRuleRun, parseRule } from '../shared/schedrules';
 import type { CalendarRule } from '../shared/schedrules';
-import { LOOP_MAX_DELAY, LOOP_MAX_HOURS, LOOP_MAX_PASSES, LOOP_MIN_DELAY, clampPace, cleanReason, oneLine, parsePace } from '../shared/looppace';
+import { LOOP_END_WORDS, LOOP_MAX_DELAY, LOOP_MAX_HOURS, LOOP_MAX_PASSES, LOOP_MIN_DELAY, clampPace, isLoopDefaultWhy, parsePace } from '../shared/looppace';
+import type { LoopDefaultWhy } from '../shared/looppace';
 
 export type Outcome = 'sent' | 'skipped-busy' | 'skipped-paused' | 'skipped-cap' | 'skipped-ended' | 'missed' | 'failed' | 'held' | 'ended' | 'skipped-door-full' | 'skipped-review'; // spec 044 FR-127: 'skipped-door-full' is only read from old logs, never written again
 export type CapUnit = 'aiu' | 'usd';
@@ -24,7 +26,7 @@ export interface ScheduleCap {
   amount: number;
   unit: CapUnit;
 }
-/** Spec 072 FR-002: why a loop ended. The text is what the row shows (it holds the agent's cleaned reason for `agent`). */
+/** Spec 072 FR-002: why a loop ended. The text is what the row shows: Durbar's fixed words of `LOOP_END_WORDS`, never the agent's reason (spec 120 FR-453). */
 export type LoopEndReason = 'user' | 'agent' | 'session' | 'limit' | 'passes' | 'time' | 'no-pace' | 'errors' | 'app-closed';
 export interface LoopEnd {
   at: number;
@@ -47,7 +49,8 @@ export interface LoopSpec {
   passes?: number;
   /** A pass was sent and its turn has not ended. Not saved. */
   inPass?: boolean;
-  lastAsk?: { minutes: number; reason: string; source: 'agent' | 'default' | 'clamped'; asked?: number };
+  /** The pace of the last pass: its minutes and source; `reason` only for Durbar's own words of a default wait. Never the agent's reason (spec 120 FR-453: that stays in memory). */
+  lastAsk?: { minutes: number; source: 'agent' | 'default' | 'clamped'; asked?: number; reason?: LoopDefaultWhy };
   /** Passes in a row with no pace request (Q3), and failed passes in a row (FR-013). */
   noPaceStreak?: number;
   errorStreak?: number;
@@ -208,15 +211,16 @@ function cleanLoop(v: unknown): LoopSpec | undefined {
   l.passes = Math.min(count(r.passes) ?? 0, l.maxPasses);
   const a = r.lastAsk as Record<string, unknown> | undefined;
   if (a && typeof a === 'object' && num(a.minutes) !== undefined && LASTASK_SOURCES.includes(a.source as string)) {
-    l.lastAsk = { minutes: Math.min(l.maxDelay, Math.max(l.minDelay, Math.round(a.minutes as number))), reason: cleanReason(a.reason) ?? '', source: a.source as 'agent' | 'default' | 'clamped' };
+    l.lastAsk = { minutes: Math.min(l.maxDelay, Math.max(l.minDelay, Math.round(a.minutes as number))), source: a.source as 'agent' | 'default' | 'clamped' };
     if (num(a.asked) !== undefined) l.lastAsk.asked = a.asked as number;
+    if (a.source === 'default' && isLoopDefaultWhy(a.reason)) l.lastAsk.reason = a.reason; // spec 120 FR-453: an older file's agent reason is dropped here
   }
   if (count(r.noPaceStreak)) l.noPaceStreak = r.noPaceStreak as number;
   if (count(r.errorStreak)) l.errorStreak = r.errorStreak as number;
   const e = r.ended as Record<string, unknown> | undefined;
   if (e && typeof e === 'object' && num(e.at) !== undefined && END_REASONS.includes(e.reason as LoopEndReason)) {
-    const text = typeof e.text === 'string' ? oneLine(e.text).slice(0, 200) : '';
-    l.ended = { at: e.at as number, reason: e.reason as LoopEndReason, text };
+    const reason = e.reason as LoopEndReason;
+    l.ended = { at: e.at as number, reason, text: LOOP_END_WORDS[reason] }; // spec 120 FR-453: the fixed words; an older file's stored text (the agent's reason) is not read
   }
   return l;
 }
@@ -430,7 +434,8 @@ export interface SchedulerDeps {
 
 /**
  * Spec 072 FR-024: one thing a loop did, for the activity log and the window's chat note. Numbers, closed words and the end text
- * (which holds only the agent's cleaned reason); never the prompt or the reply.
+ * (Durbar's fixed words, `LOOP_END_WORDS`); the agent's own reason only in a pass's `reason` and an end's `said`, which reach the
+ * window's push and never the activity row or the file (spec 120 FR-453); never the prompt or the reply.
  */
 export type LoopNote =
   | { kind: 'start' }
@@ -438,7 +443,7 @@ export type LoopNote =
   | { kind: 'pass'; pass: number; failed?: boolean; ended?: boolean; next?: number; minutes?: number; reason?: string; source?: 'agent' | 'default' | 'clamped'; asked?: number }
   | { kind: 'skip'; why: 'busy' | 'review' }
   | { kind: 'hold'; why: LoopHold | 'cap' }
-  | { kind: 'end'; reason: LoopEndReason; text: string };
+  | { kind: 'end'; reason: LoopEndReason; text: string; said?: string }; // `said`: the agent's own stop reason, for the window's push only (spec 120 FR-453)
 
 /** How a loop pass ended (main's `turnEnded`, or the scheduler itself): `stopped` = the user's Stop; `sessionEnded` = the session stopped. */
 interface PassEnd {
@@ -471,6 +476,8 @@ export class Scheduler {
   private sendingOut = new Map<string, boolean>();
   /** Spec 072 FR-017: loops whose pass met Durbar's cap (a `limit` request) while it ran; paused at the pass's end even if the request has cleared. Memory only. */
   private capInPass = new Set<string>();
+  /** Spec 120 FR-453: a loop's last agent-given pace reason (schedule id -> reason), this run only: the window's push reads it; never saved. */
+  private paceReason = new Map<string, string>();
   /** Spec 072 FR-024: loop notes waiting for the next commit, so a pass row comes before the end row it caused. */
   private notes: { s: Schedule; n: LoopNote }[] = [];
   constructor(public doc: SchedulesDoc, private readonly deps: SchedulerDeps) {}
@@ -638,20 +645,10 @@ export class Scheduler {
     return Math.min(l.maxDelay, Math.max(l.minDelay, l.lastAsk?.minutes ?? l.defaultDelay)); // the limits may have been edited since the ask
   }
 
-  private endLoop(s: Schedule, reason: LoopEndReason, now: number, detail?: string): void {
+  private endLoop(s: Schedule, reason: LoopEndReason, now: number, said?: string): void {
     const l = s.loop as LoopSpec;
-    const text: Record<LoopEndReason, string> = {
-      user: 'Stopped by you',
-      agent: 'Stopped by the agent' + (detail ? `: ${detail}` : ''),
-      session: 'Stopped: the session has ended',
-      limit: 'Stopped: reached its limit',
-      passes: 'Stopped: reached its last pass',
-      time: 'Stopped: reached its end time',
-      'no-pace': 'Stopped: the agent did not pace the loop',
-      errors: 'Stopped after two failed passes',
-      'app-closed': 'Ended when Durbar closed',
-    };
-    l.ended = { at: now, reason, text: text[reason] };
+    l.ended = { at: now, reason, text: LOOP_END_WORDS[reason] }; // spec 120 FR-453: fixed words; the agent's own reason (`said`) goes to the window only
+    this.paceReason.delete(s.id);
     l.inPass = false;
     delete l.hold;
     delete s.next;
@@ -659,7 +656,7 @@ export class Scheduler {
     if (s.target && this.attrib.get(s.target.session) === s.id) this.attrib.delete(s.target.session);
     if (s.target) this.finalText.delete(s.target.session);
     this.capInPass.delete(s.id);
-    this.note(s, { kind: 'end', reason, text: l.ended.text });
+    this.note(s, { kind: 'end', reason, text: l.ended.text, ...(said ? { said } : {}) });
   }
 
   private note(s: Schedule, n: LoopNote): void {
@@ -731,7 +728,7 @@ export class Scheduler {
     this.note(s, n);
     this.passEndedInner(s, end, now);
     if (l.ended) n.ended = true;
-    else if (s.next !== undefined && l.lastAsk) Object.assign(n, { next: s.next, minutes: l.lastAsk.minutes, reason: l.lastAsk.reason, source: l.lastAsk.source }, l.lastAsk.asked !== undefined ? { asked: l.lastAsk.asked } : {});
+    else if (s.next !== undefined && l.lastAsk) Object.assign(n, { next: s.next, minutes: l.lastAsk.minutes, reason: l.lastAsk.source === 'default' ? l.lastAsk.reason : this.paceReason.get(s.id), source: l.lastAsk.source }, l.lastAsk.asked !== undefined ? { asked: l.lastAsk.asked } : {});
   }
 
   private passEndedInner(s: Schedule, end: PassEnd, now: number): void {
@@ -745,6 +742,7 @@ export class Scheduler {
     if (end.error) {
       l.errorStreak = (l.errorStreak ?? 0) + 1; // an error pass neither adds to nor resets the no-line streak (FR-012)
       l.lastAsk = { minutes: delay, reason: 'the pass failed', source: 'default' };
+      this.paceReason.delete(s.id);
       if (l.errorStreak >= 2) return this.endLoop(s, 'errors', now);
     } else {
       l.errorStreak = 0;
@@ -754,11 +752,14 @@ export class Scheduler {
         l.noPaceStreak = 0;
         const c = clampPace(p.minutes, l);
         delay = c.minutes;
-        l.lastAsk = { minutes: delay, reason: p.reason ?? '', source: c.source };
+        l.lastAsk = { minutes: delay, source: c.source };
         if (c.source === 'clamped') l.lastAsk.asked = p.minutes;
+        if (p.reason) this.paceReason.set(s.id, p.reason); // spec 120 FR-453: memory only, for the window
+        else this.paceReason.delete(s.id);
       } else {
         l.noPaceStreak = (l.noPaceStreak ?? 0) + 1;
         l.lastAsk = { minutes: delay, reason: 'the agent did not say', source: 'default' };
+        this.paceReason.delete(s.id);
         if (l.noPaceStreak >= 2) return this.endLoop(s, 'no-pace', now);
       }
     }
@@ -903,6 +904,7 @@ export class Scheduler {
     delete l.lastAsk;
     delete l.ended;
     delete l.hold;
+    this.paceReason.delete(s.id);
     l.inPass = false;
     this.lastSent.delete(s.id);
     delete s.spent;
@@ -1238,6 +1240,7 @@ export class Scheduler {
   }
 
   private dropRuns(ids: string[]): void {
+    for (const id of ids) this.paceReason.delete(id); // spec 120 FR-453 (review of #2332): a removed loop's reason leaves memory with it
     if (!this.doc.runs) return;
     for (const id of ids) delete this.doc.runs[id];
     if (!Object.keys(this.doc.runs).length) delete this.doc.runs;
@@ -1266,12 +1269,11 @@ export class Scheduler {
 
 /** What `loadSchedules` needs from the system; tests inject failures. */
 export interface LoadIo {
-  fs: Pick<typeof fs, 'readFileSync' | 'renameSync' | 'existsSync' | 'readdirSync' | 'rmSync'>;
+  fs: Pick<typeof fs, 'readFileSync' | 'renameSync' | 'existsSync' | 'readdirSync' | 'unlinkSync'>;
   pause(ms: number): void;
   alive(pid: number): boolean;
   pid: number;
 }
-const pauseSync = (ms: number): void => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
 const realLoadIo: LoadIo = { fs, pause: pauseSync, alive: pidAlive, pid: process.pid };
 /** Files whose move to `.bad-<time>` failed: `saveSchedules` retries the move first and never writes over them (FR-038). */
 const pendingAside = new Set<string>();
@@ -1325,14 +1327,14 @@ function setAside(file: string, now: number, io: { fs: Pick<typeof fs, 'existsSy
 }
 
 /** Temp files of a process that died mid-save may hold prompt text: removed at load. Exact name `<file>.<pid>.tmp`, never our own pid, never a running process. */
-export function removeStaleTemps(file: string, io: Pick<LoadIo, 'pid' | 'alive'> & { fs: { readdirSync(dir: string): string[]; rmSync(p: string, o: { force: true }): void } }): void {
+export function removeStaleTemps(file: string, io: Pick<LoadIo, 'pid' | 'alive'> & { fs: { readdirSync(dir: string): string[] } & UnlinkFs }): void {
   try {
     const dir = path.dirname(file), base = path.basename(file);
     for (const name of io.fs.readdirSync(dir)) {
       const m = name.startsWith(base + '.') && name.endsWith('.tmp') ? /^(\d{1,10})$/.exec(name.slice(base.length + 1, -4)) : null;
       const pid = m ? Number(m[1]) : 0;
       if (!m || pid <= 0 || pid === io.pid || io.alive(pid)) continue;
-      try { io.fs.rmSync(path.join(dir, name), { force: true }); } catch { /* next start */ }
+      try { unlinkFile(io.fs, process.platform, path.join(dir, name)); } catch { /* next start */ }
     }
   } catch { /* no folder yet */ }
 }
@@ -1344,7 +1346,7 @@ export interface SaveIo {
   /** A short blocking pause (win32 retry). */
   pause(ms: number): void;
 }
-const realIo: SaveIo = { fs, platform: process.platform, pause: (ms) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } };
+const realIo: SaveIo = { fs, platform: process.platform, pause: pauseSync };
 
 /** Writes the file; true when it is on disk. A failure is reported, not thrown (the caller keeps the change and retries, FR-037). */
 export function saveSchedules(file: string, doc: SchedulesDoc, io: SaveIo = realIo): boolean {
@@ -1353,30 +1355,12 @@ export function saveSchedules(file: string, doc: SchedulesDoc, io: SaveIo = real
   // the process id is in the name: two instances never share a temp file (there is no single-instance lock)
   // a file that could not be set aside is still there: try the move again first, and never write over it
   if (pendingAside.has(file) && !setAside(file, Date.now(), { fs: { existsSync: io.fs.existsSync, renameSync: io.fs.renameSync } })) return false;
-  const tmp = `${file}.${process.pid}.tmp`;
   try {
-    const buf = Buffer.from(JSON.stringify(doc, (k, v: unknown) => (k === 'hold' || k === 'inPass' ? undefined : v), 2), 'utf8');
-    const fd = io.fs.openSync(tmp, 'w', 0o600);
-    try {
-      let off = 0;
-      while (off < buf.length) off += io.fs.writeSync(fd, buf, off, buf.length - off);
-      try { io.fs.fsyncSync(fd); } catch { /* best effort */ }
-    } finally {
-      io.fs.closeSync(fd);
-    }
-    try {
-      io.fs.renameSync(tmp, file);
-    } catch (e) {
-      // Windows: an antivirus or indexer may hold the file for a moment (as notesstore.ts)
-      const code = (e as { code?: string }).code ?? '';
-      if (io.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
-        io.pause(200);
-        io.fs.renameSync(tmp, file);
-      } else throw e;
-    }
+    const text = JSON.stringify(doc, (k, v: unknown) => (k === 'hold' || k === 'inPass' ? undefined : v), 2);
+    // the temp name keeps `<file>.<pid>.tmp`: `removeStaleTemps` reads it (spec 060 FR-482: the write itself is the shared helper)
+    atomicWriteSync(file, text, nodeAtomicIo(io.fs, io.platform, io.pause), { tmp: `${file}.${process.pid}.tmp` });
     return true;
   } catch {
-    try { io.fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
-    return false; // not saved
+    return false; // not saved (the helper removed its temp file)
   }
 }

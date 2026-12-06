@@ -68,7 +68,7 @@ export function codexHistory(thread: unknown, limits: Partial<HistoryLimits> = {
       if (!isObj(it)) continue;
       if (it.type === 'userMessage') {
         const text = textOf(it.content);
-        if (text) { const sp = splitMemoryNote(text); all.push({ type: 'user', text: cap(sp.text, maxText), ...(sp.note ? { note: true as const } : {}) }); } // spec 116 T009
+        if (text) { const sp = splitMemoryNote(text, { later: all.some((x) => x.type === 'user') }); all.push({ type: 'user', text: cap(sp.text, maxText), ...(sp.note ? { note: true as const } : {}), ...(sp.first ? { first: sp.first } : {}) }); } // spec 116 T009, spec 114 T010 (FR-051): first user item only
       } else if (it.type === 'agentMessage') {
         const text = typeof it.text === 'string' ? it.text.trim() : '';
         if (text) all.push({ type: 'output', text: cap(text, maxText) });

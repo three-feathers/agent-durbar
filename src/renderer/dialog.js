@@ -15,6 +15,13 @@
 function endAllBody(n,busyN){
   return (n===1?'1 session ends':n+' sessions end')+' and frees '+(n===1?'its place':'their places')+(busyN?' ('+busyN+' still working: '+(busyN===1?'its reply stops':'their replies stop')+')':'')+'. The chats stay; send a message to pick up where you left off.';
 }
+/* Spec 114 FR-031: the one "Discard changes?" question of the editors (member editor, rules editor): Cancel keeps editing (the focus starts there, the other button is
+   danger), Discard drops the draft. `ask` is the page's askDialog; resolves true when the person chose Discard. */
+async function askDiscard(ask,words,opener){
+  const ans=await ask({title:'Discard changes?',body:words,
+    buttons:[{label:'Cancel',value:null},{label:'Discard',value:'discard',cls:'primary danger'}],returnFocus:opener});
+  return !!(ans&&ans.value==='discard');
+}
 /* Spec 052 FR-237 (owner bug report 2026-11-03): a press that starts in a text field and ends outside its popup (a drag that selects
    the text and overshoots, a triple-click that moves) must not close the popup. The browser sends that click to the nearest element that
    holds both ends, so a backdrop or a click-outside listener used to read it as a click outside. The one place that knows where the press
@@ -55,6 +62,7 @@ const DURBAR_PRESS=(function(){
 })();
 (function(root,factory){
   factory.endAllBody=endAllBody;
+  factory.askDiscard=askDiscard;
   Object.assign(factory,DURBAR_PRESS);
   if(typeof module==='object'&&module.exports) module.exports=factory;
   else root.DurbarDialog=factory;

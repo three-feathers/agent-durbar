@@ -506,6 +506,8 @@ function worldCssProblems(cssIn: string): string[] {
         if (pid === 'retro') assert.notStrictEqual(nrm(before.get('--c-working')), nrm(m.get('--c-working')), 'Retro Pixel\'s own status colour does not show in a world (measured, FR-350)');
         // shadows, UI style, dark flag
         for (const k of ['--shadow-card', '--shadow-pop']) { assert.ok(WANT[wid].shadow.test(String(m.get(k))), `${label}: ${k} is the world's (${m.get(k)})`); if (!wShadow[wid]) wShadow[wid] = {}; if (!wShadow[wid][k]) wShadow[wid][k] = nrm(m.get(k)); assert.strictEqual(nrm(m.get(k)), wShadow[wid][k], `${label}: ${k} equals the world's value under the first theme (a theme's shadow does not reach it)`); }
+        // spec 097 FR-231 (T666): the Photo office and the cave take the room's corners, the arcade keeps the theme's
+        for (const [k, v] of [['--r-sm', '3px'], ['--r-md', '4px'], ['--r-lg', '6px'], ['--r-xl', '8px']]) assert.strictEqual(nrm(m.get(k)), wid === 'retro' ? nrm(before.get(k)) : v, `${label}: ${k} is ${wid === 'retro' ? 'the theme\'s' : 'the room\'s ' + v}`);
         assert.strictEqual(ds.world, wid, `${label}: data-world`);
         assert.strictEqual(ds.ui, WANT[wid].ui, `${label}: the world's own UI style`);
         assert.strictEqual('dark' in ds, WANT[wid].dark, `${label}: the dark flag is the world's`);
@@ -728,6 +730,11 @@ console.log('toggle switch: on track, both knobs pass 3:1 in Clean Office and th
   const page = flat('page'), page2 = flat('page-2'), acc = flat('accent'), hov = flat('accent-hover'), ctl = flat('line-ctl');
   const ink = '#2c3733', ink2 = '#56605b', muted = '#535a55';
   for (const [fg, bg, min, what] of [[ink, page, 4.5, 'ink on page'], [ink2, page, 4.5, 'ink-2 on page'], [muted, page, 4.5, 'muted on page'], [ink, page2, 4.5, 'ink on surface-2'], [ink2, page2, 4.5, 'ink-2 on surface-2'], [muted, page2, 4.5, 'muted on surface-2'], [page, acc, 4.5, 'primary text on accent'], [page, hov, 4.5, 'primary text on hover'], [ctl, page, 3, 'control edge on page'], [ctl, page2, 3, 'control edge on surface-2']] as Array<[string, string, number, string]>) assert.ok(contrast(fg, bg) >= min, `flat look: ${what} ${contrast(fg, bg).toFixed(2)} < ${min}`);
+  // T695 (spec 070 delta 2026-12-03): the look is on by default and both ways back work: localStorage durbar.flatLook = '0' and ?flatlook=0 (the query over the storage)
+  const fl = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'flatlook.js'), 'utf8');
+  assert.ok(/FLAT_LOOK_DEFAULT\s*=\s*true/.test(fl), 'flat look: FLAT_LOOK_DEFAULT is true');
+  assert.ok(/getItem\('durbar\.flatLook'\)/.test(fl) && /v==='0'\)on=false/.test(fl), "flat look: durbar.flatLook = '0' turns it off");
+  assert.ok(/\[\?&\]flatlook=0\(&\|\$\)/.test(fl) && /flatlook=0\(&\|\$\)\/\.test\(location\.search\)\)\{on=false/.test(fl), 'flat look: ?flatlook=0 turns it off');
   console.log('flat look: gated to Flat, off values kept in :root, 24 px floor, FR-061 pairs pass');
 }
 

@@ -48,7 +48,8 @@ const DRIVERS = [
   { name: 'shots-034-list' },
   { name: 'shots-015-compact' }, // spec 015 FR-014: Compacting on the desk, list, header, strip and ring (simcompact=1 in its own query)
   { name: 'check-015-bg-helper' }, // spec 015 FR-018 (issue #1141): a background helper stays Running after its call returns, until its own end or its session stops (simbghelper=1)
-  { name: 'shots-034-retry' }, // spec 034 FR-021: Retrying and Gave up (simretry=1 in its own query)
+  { name: 'check-005-subpin' }, // spec 005 FR-504 (issue #1143): the sub-agents panel pinned above the chat
+ { name: 'shots-034-retry' }, // spec 034 FR-021: Retrying and Gave up (simretry=1 in its own query)
   { name: 'check-serious-motion' }, // spec 052 FR-069 (issue #1182): Serious mode hides only the moods; Motion is its own switch; reduced motion still stops it; Flat and Real office, both sizes
   { name: 'check-settings-worlds' }, // spec 102 FR-301 (T266): Settings > World: picture cards in one radio group, a closed flag unlisted, keys, focus against choice, the zoom, reduced motion, forced colours
   { name: 'check-settings-nav' }, // spec 052 FR-226 (T219): the Settings section list: built from the headings, jump, aria-current follows the scroll, keys, every world, reduced motion, narrow row
@@ -71,6 +72,7 @@ const DRIVERS = [
   { name: 'check-001-room-heads', focus: true }, // spec 001 FR-270, FR-271 (issue #1905): 16 folders whose names start alike: a cut name keeps its end, the whole head (and the Real office sign) says its folder on hover and on keyboard focus, masked
   { name: 'check-001-room-heads', label: 'check-001-room-heads retro', env: { DRIVER_WORLD: 'retro' } }, // spec 001 FR-270..FR-272 (issue #1905): the same checks in the Retro arcade (its signs have more room: see the driver's note)
   { name: 'check-005-rail-sort' }, // spec 005 FR-341 (issue #1961): the rail's Sort menu: five choices, order inside folders, keyboard, remembered, heights unchanged, 180 px
+  { name: 'check-005-rail-fav' }, // spec 005 FR-178..FR-189, FR-505 (issue #880): favourites group, star button, Alt+Up/Down with the setting, status order with it off, persistence, 15 agents with 4 favourites at both sizes
   { name: 'check-005-long-args' }, // spec 005 FR-438 (issue #2060 item 3): a long tool argument's chip says how many more characters (masked, cut after the mask), an over-limit one names its length; keyboard, both sizes
   { name: 'check-005-rail-folder' }, // spec 005 FR-340 (issue #1905): the rail's group heads and rows give their folder (masked) on hover and focus; equal names show their parent; 220 and 180 px
   { name: 'check-001-add-go' }, // spec 001 FR-272 (issue #1905): after an add the office goes to the new room and marks it for 3 s; Show; still under reduced motion; another floor; the Real office sign
@@ -128,7 +130,12 @@ const DRIVERS = [
   { name: 'shots-007-autotier' }, // spec 007 FR-013..FR-018 (#607): the Auto routing tier in the model menu, confirm, Undo, the organization lock
   { name: 'shots-111-templates' }, // spec 111 T008 (FR-020, FR-021, FR-131): Settings > Team templates: starter and own rows, keyboard only, Delete asks, Export disabled, blocked/changed/failed seeds
   { name: 'shots-116-note' }, // spec 116 T009 (FR-022): the memory note preview and the Memory note sent line, once per session, a long chat (Flat and Real; DRIVER_WORLD=retro for the arcade)
+  { name: 'shots-114-send' }, // spec 114 T015 (FR-024): the composer line for the first-message chain, the sent line, the refusal after changed rules, a long rules text (Open office and Real office; DRIVER_WORLD=retro for the arcade)
   { name: 'shots-116-settings' }, // spec 116 T007 (FR-002, FR-003, FR-054, FR-070): Settings > Office memory: every element, seeded on/notfound/refused states, the confirmation with Cancel focused, keyboard only (Flat and Real; DRIVER_WORLD=retro for the arcade)
+  { name: 'shots-114-rules' }, // spec 114 T007 (FR-010, FR-012, FR-013): Settings > General rules and the editor: keyboard only, Esc and focus, errors on the field, the masked-text hold, Remove rules, the preview, three worlds (Flat and Real; DRIVER_WORLD=retro for the arcade)
+  { name: 'shots-114-rules', label: 'shots-114-rules retro', env: { DRIVER_WORLD: 'retro' } }, // spec 114 T007: the same in the Retro arcade
+  { name: 'shots-114-floors' }, // spec 114 T005, T008 (FR-011): the Rules… control of a floor row fits the panel and Settings > Floors (DejaVu Sans, both sizes), the 12-character name uncut, the delete sentence, one floor (Flat and Real)
+  { name: 'shots-114-floors', label: 'shots-114-floors retro', env: { DRIVER_WORLD: 'retro' } }, // spec 114 T008: the same in the Retro arcade
   { name: 'shots-111-editor' }, // spec 111 T009 (FR-022, FR-023, FR-131, FR-132): the member editor: keyboard only, errors with aria-describedby, limit cleared with the app, the limit of 8, Mark as mine asks, three worlds at both sizes
   { name: 'shots-043-editor' }, // spec 043 FR-014: the profile file editor (modes, split widths, save round trip, unsaved guard)
   { name: 'shots-043-ai' }, // spec 043 FR-026..FR-039: Create with AI (canned generation, Extra tools, Stop waiting, Cancel and reopen)
@@ -220,19 +227,23 @@ const DRIVERS = [
   { name: 'check-office-ops-real' }, // spec 097 FR-186: operation counts of Real office, never times (renders, layout reads, nodes, attribute writes, elements recalculated, animations, picture area)
   { name: 'shots-097-realoffice' }, // spec 097 P1: Real office mode (the switch, the scene, the lights, flat loads none of it)
   { name: 'check-097-crews' }, // spec 097 FR-335, FR-336 (issue #1154): Real office with each Characters value draws its set or the Office people, no crew picture, the true note
+  { name: 'check-097-stagger-layouts' }, // spec 097 (issue #2242, T663): 40 agents and a crowd of lobby name chips: the page's layouts are counted (not timed) and stay under 130: the chips are measured once, not after each write
   { name: 'check-097-lobby-facing' }, // spec 097 FR-191, FR-194 (#1743): every lobby visitor faces the fixture it stands at (the picture's drawn side, mirrored or not, against the fixture's side) in the Photo office, the arcade and the cave, both sizes
   { name: 'shots-readme-real' }, // spec 008 delta 2026-11-08 (issue #1256): the README's lead pictures, Real office and its Needs you inbox
   { name: 'shots-070-flat-look' }, // spec 070 A14: Flat's modern look behind html[data-flat-look] (24 px controls on, today's off; Retro and Real office equal with it on)
+  { name: 'check-070-flat-look-align' }, // spec 070 FR-075 (T694): Flat's look: every select as high as the control, every select-wrap chevron centred in its select (relative, mutants chevtop and selheight)
+  { name: 'check-070-flat-look-switch' }, // spec 070 FR-061 (T696): Settings > Modern look flips the look at once, the choice survives a reload, keyboard reachable (mutants nostore, noapply)
   { name: 'check-102-welcome' }, // spec 102 FR-352 (T206): the arcade's first-run card stands in the drawn hall: the picture loads, shows beside the card, the card is opaque and its text is 4.5:1, both sizes; four mutants (WELCOME_MUTANT)
   { name: 'shots-102-previews' }, // spec 102 T265a (FR-302): one preview per built-in world in simscene=preview, 640 px WebP under 48 KB, with its zoom origin
   { name: 'measure-102-dpr' }, // spec 102 T204: the arcade floor's art scale in device pixels at the ratio UI_SUITE_DPR gives
-  { name: 'shots-102-arcade' }, // spec 102 RA3: the Retro arcade behind its flag: only its files, cabinets, marquee, no overlap at 3, 4, 8 and 15 at both sizes
-  { name: 'shots-102-arcade', label: 'shots-102-arcade wide font', env: { ARCADE_FONT: 'wide', ARCADE_CASES: 'narrow' } }, // spec 102 FR-312 (round 5 of #1599, issue #1574): the narrow plate's cases alone (ARCADE_CASES=narrow) in a font wider than macOS's (Verdana, else DejaVu Sans; the run fails if neither is installed), so the geometry is not tuned to one font
+  { name: 'shots-102-arcade', timeoutMs: 900_000 }, // spec 102 T647 (issue 2206): the word rooms (16 words, five scenes, both sizes) made the entry about 190 s on this Linux box and one loaded run was cut at 600 s: 900 s is a stated margin, as check-chat-visibility has it (a timeoutMs on the entry; not a split: the case shares the narrow scenes' page loads);  spec 102 RA3: the Retro arcade behind its flag: only its files, cabinets, marquee, no overlap at 3, 4, 8 and 15 at both sizes
+  { name: 'shots-102-arcade', label: 'shots-102-arcade wide font', env: { ARCADE_FONT: 'wide', ARCADE_CASES: 'narrow' }, timeoutMs: 900_000 }, // spec 102 T647: the same 900 s margin (about 125 s here);  spec 102 FR-312 (round 5 of #1599, issue #1574): the narrow plate's cases alone (ARCADE_CASES=narrow) in a font wider than macOS's (Verdana, else DejaVu Sans; the run fails if neither is installed), so the geometry is not tuned to one font
   { name: 'shots-097-moments' }, // spec 097 FR-118..FR-129: the nine world moments (first run, empty office, asleep at the desk, walk, inbox, limit, elicitation, coffee, jumps) in the Photo office and the cave
   { name: 'shots-097-moments', label: 'shots-097-moments cave', env: { MOMENTS_WORLDS: 'cave' } }, // the same nine moments in the Prehistoric cave (its flag is the simulator's page address)
   { name: 'shots-097-moments', label: 'shots-097-moments retro', env: { MOMENTS_WORLDS: 'retro' } }, // spec 102 FR-264: the same nine moments in the Retro arcade (its flag is the simulator's page address)
   { name: 'shots-097-chat' }, // spec 097 FR-106 (T120): the chat in the world: desk-side column, portrait, lamp words, surface and contrast, card tails
   { name: 'shots-097-chat', label: 'shots-097-chat retro', env: { MOMENTS_WORLDS: 'retro' } }, // spec 102 T221: the arcade's chat at three sizes: the name plain on the header (T305), the cards dark (4.5:1, deep), tab order as flat's
+  { name: 'check-097-chat-level' }, // spec 097 FR-487 (issue #1424, T641): rail, streaming end-follow and the MCP list and Settings in the Photo office, light, dark theme and compact density, both sizes (UI_SUITE_DPR=2 adds the Retina ratio)
   { name: 'check-097-chat-look' }, // spec 097 (#1140, T195): every chat, main or helper, has the same world look and follows the Office layout setting while open
   { name: 'check-097-chat-look', label: 'check-097-chat-look retro', env: { DRIVER_WORLD: 'retro' } }, // spec 102 T283 (issue #1399): the same driver in the arcade
   { name: 'check-097-chat-contrast' }, // spec 097 (#1146, T197): chat text, links, code chips and header text against the real pixels behind them, both sizes; header text inside the window

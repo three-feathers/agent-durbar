@@ -142,7 +142,7 @@ async function main(): Promise<void> {
     assert.strictEqual(h.sent.length, 1, 'nothing while the pass is in progress');
     h.sch.turnEnded('s1', { finalText: 'ok\nLOOP: next 25 min - waiting for CI' });
     assert.strictEqual(s.next, h.now + 25 * MIN);
-    assert.deepStrictEqual(s.loop?.lastAsk, { minutes: 25, reason: 'waiting for CI', source: 'agent' });
+    assert.deepStrictEqual(s.loop?.lastAsk, { minutes: 25, source: 'agent' }, 'spec 120 FR-453: the minutes and source, never the agent\'s reason');
     await h.advance(24 * MIN);
     assert.strictEqual(h.sent.length, 1);
     await h.advance(MIN);
@@ -155,7 +155,7 @@ async function main(): Promise<void> {
     assert.strictEqual(s.next, h.now + 60 * MIN);
     await h.advance(60 * MIN);
     h.sch.turnEnded('s1', { finalText: 'LOOP: stop - all green' });
-    assert.deepStrictEqual([s.loop?.ended?.reason, s.loop?.ended?.text], ['agent', 'Stopped by the agent: all green']);
+    assert.deepStrictEqual([s.loop?.ended?.reason, s.loop?.ended?.text], ['agent', 'Stopped by the agent'], 'spec 120 FR-453: the fixed end words');
     const n = h.sent.length;
     await h.advance(24 * 60 * MIN);
     assert.strictEqual(h.sent.length, n, 'nothing more after a stop');
@@ -460,10 +460,10 @@ async function main(): Promise<void> {
     await h.advance(5 * MIN);
     assert.strictEqual(h.sent.length, 2);
   }
-  // the ended text has no invisible characters (7b)
+  // the ended text is Durbar's fixed words of its reason, whatever a file holds (7b; spec 120 FR-453)
   {
     const s = parseSchedules(JSON.stringify({ schedules: [{ id: 'aaaaaaaa-1', folder: '/w', prompt: 'p', target: { session: 's1', agent: 'copilot' }, loop: { minDelay: 5, maxDelay: 60, defaultDelay: 30, maxPasses: 3, endAt: T0 + MIN, ended: { at: 1, reason: 'agent', text: 'a\u202eb\u200bc\nd' } } }] }), T0).schedules[0];
-    assert.strictEqual(s.loop?.ended?.text, 'abc d');
+    assert.strictEqual(s.loop?.ended?.text, 'Stopped by the agent');
   }
 
   // --- review of #546: a send in flight while Pause, Resume or an edit replaces the schedule object ---
@@ -926,7 +926,7 @@ async function wiring(): Promise<void> {
   assert.ok(s.loop?.inPass && !s.loop.ended, "a sub-agent's idle does not end the pass");
   idle();
   assert.ok(!s.loop?.ended, 'a sub-agent cannot stop the loop');
-  assert.deepStrictEqual([s.next, s.loop?.lastAsk?.reason], [now + 25 * MIN, 'waiting for CI']);
+  assert.deepStrictEqual([s.next, s.loop?.lastAsk?.minutes, s.loop?.lastAsk?.reason], [now + 25 * MIN, 25, undefined], 'spec 120 FR-453: the reason is not kept');
   // usage after idle still counts for the running loop (the [KNOWN GAP] order): routed to noteUsage
   ev({ type: 'usage', nanoAiu: 2e9 });
   ev({ type: 'usage', nanoAiu: 1e9, agentId: 'task-1' });
@@ -1013,7 +1013,7 @@ async function wiring(): Promise<void> {
   for (const r of rows) assert.ok(!r.action.includes(SECRET) && !r.action.includes(REPLY) && !r.action.includes('LOOP:'), `no prompt or reply in a row: ${r.action}`);
   for (const p of pushes) assert.ok(!JSON.stringify(p).includes(SECRET) && !JSON.stringify(p).includes(REPLY), 'no prompt or reply in a push');
   assert.deepStrictEqual(rows[0], { decision: 'loop-start', action: 'Loop started: at most 12 passes, 5 to 60 min apart, limit 50 AI credits' });
-  assert.deepStrictEqual(rows[1], { decision: 'loop-pass', action: 'Loop pass 1 of 12 · next in 25 min: waiting for CI' });
+  assert.deepStrictEqual(rows[1], { decision: 'loop-pass', action: 'Loop pass 1 of 12 · next in 25 min' }, 'spec 120 FR-443: no pace reason in the row');
   assert.deepStrictEqual(rows[2], { decision: 'loop-pass', action: 'Loop pass 2 of 12 · next in 30 min: the agent did not say' });
   assert.deepStrictEqual(rows.filter((r) => r.decision === 'loop-hold').map((r) => r.action), ['Loop waits for you', 'Loop waits for you', 'Loop paused at the spending limit; it needs Resume']);
   assert.strictEqual(rows.filter((r) => r.decision === 'loop-skip').length, 1, 'one skip, one row');

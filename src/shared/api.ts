@@ -8,6 +8,7 @@ import type { HistoryItem, PreviousSession } from '../adapters/history';
 import type { VsChatSummary, VsChatTranscript } from '../adapters/vscodeChat';
 import type { UsageDoc } from './toolusage';
 import type { UsageNumbers } from './usagedoc';
+import type { LoopDefaultWhy } from './looppace';
 import type { McpServerInput, McpServerView, McpTransport, McpTrustInfo } from './mcp';
 
 export type { McpServerInput, McpServerView, McpTransport, McpTrustInfo };
@@ -167,6 +168,7 @@ export type FloorsResult = { ok: true; state: FloorsState } | { ok: false; error
 export type LimitChoice = { kind: 'add'; credits: number } | { kind: 'set'; credits: number } | { kind: 'unset' } | { kind: 'cancel' };
 
 import type { AboutView } from './about';
+import type { RulesState, RulesPutResult } from './rules';
 import type { AccountView } from './account';
 import type { QuotaMode, QuotaView } from './quota';
 import type { AutoTier, CompactResult, ContextTier, ManagedAutoTier, ModelControl, ModelPricing, ModelSwitchRequest, ModelSwitchResult, PriceClass } from './modelswitch';
@@ -405,7 +407,8 @@ export interface LoopInfo {
   startedAt?: number;
   passes?: number;
   inPass?: boolean;
-  lastAsk?: { minutes: number; reason: string; source: 'agent' | 'default' | 'clamped'; asked?: number };
+  /** Spec 120 FR-453: `reason` only for Durbar's own words of a default wait; never the agent's reason. */
+  lastAsk?: { minutes: number; source: 'agent' | 'default' | 'clamped'; asked?: number; reason?: LoopDefaultWhy };
   noPaceStreak?: number;
   errorStreak?: number;
   hold?: 'pause-all' | 'person' | 'break';
@@ -757,8 +760,8 @@ export interface AgentMcpEntry {
   error?: string;
   /** Spec 058 FR-011/FR-020: what kind of failure the adapter said it was (only when the vendor said so). */
   errorClass?: McpServerStatus['errorClass'];
-  /** Spec 058 FR-187 (issue #779 A): a Running server whose last tool call failed with a refused sign-in (`auth`) or an organization access policy (`policy`). The class only, never the text. */
-  lastCall?: 'auth' | 'policy';
+  /** Spec 058 FR-187 (issue #779 A): a Running server whose last tool call failed with a refused sign-in (`auth`) or an organization access policy (`policy`). The class only, never the text. FR-490 (issue #1638): `token` = the last call was refused with a 403 on a token server (a header or `${NAME}`, no OAuth, no sign-in Durbar knows of): not a sign-in. */
+  lastCall?: 'auth' | 'policy' | 'token';
   /** Spec 058 FR-092: when Agent Durbar first saw this state (epoch ms); only for a reported state. */
   since?: number;
   /** Spec 058 FR-092: a failed or needs-sign-in state that came after the server was Running in this session. */
@@ -1377,8 +1380,8 @@ export interface DurbarApi {
   /** `slash` (spec 073 FR-005): the message started with a folder or user entry and its text was sent; the value says where it came from.
    *  `slashNote` (a VS Code prompt file): the settings not applied and the variables left as written. */
   /** `notSent` (spec 058 FR-208): Stop ended the MCP sign-in wait before the message went: nothing was sent. */
-  /** `typed` + `noteId` (spec 116 T009): the person's own typed message and the id of the memory note preview shown for it; `memoryNote` is the exact text that went in front of it. */
-  send(id: string, text: string, attachments: PickedFile[], opts?: { plan?: boolean; typed?: boolean; noteId?: string }): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string; notSent?: boolean; memoryNote?: string }>;
+  /** `typed` + `noteId` (spec 116 T009): the person's own typed message and the id of the memory note preview shown for it; `sentFirst` (spec 114 T012) is the parts that went in front of it and their exact text; `rulesChanged` answers a send refused because a previewed rules part changed (nothing was sent). */
+  send(id: string, text: string, attachments: PickedFile[], opts?: { plan?: boolean; typed?: boolean; noteId?: string }): Promise<{ ok: boolean; error?: string; slash?: string; slashNote?: string; notSent?: boolean; sentFirst?: { parts: string[]; text: string }; rulesChanged?: true; refused?: 'rulesChanged' | 'tooLong' | 'inFlight' }>;
   /** Spec 073 FR-010: the "/" entries of the agent's app in its folder (folder, user, app). */
   slashCommands?(id: string): Promise<{ ok: boolean; error?: string; entries: SlashCommandInfo[] }>;
   /**
@@ -1404,8 +1407,8 @@ export interface DurbarApi {
   memoryApply?(token: string): Promise<MemoryApplied>;
   memorySetOn?(on: boolean): Promise<MemoryResult>;
   memoryStop?(): Promise<MemoryResult>;
-  /** Spec 116 T009: the memory note shown above the composer for a session's first typed message (`{ id, text }`), or `{ ok: true, none: true }`. */
-  memoryNotePreview?(agentId: string): Promise<{ id: string; text: string } | { ok: boolean; none?: true }>;
+  /** Spec 116 T009, spec 114 T011: what goes in front of a session's first typed message (`{ id, text, parts }`; `dropped` names a part masking would have rewritten), or `{ ok: true, none: true }`. `updated` asks for the *Updated rules* frame only. */
+  firstMessagePreview?(agentId: string, opts?: { updated?: boolean }): Promise<{ id: string; text: string; parts?: string[]; dropped?: Array<{ kind: string; reason: string }> } | { ok?: boolean; none?: true; dropped?: Array<{ kind: string; reason: string }> }>;
   onMemoryChanged?(cb: (v: MemoryStatus) => void): () => void;
   /**
    * Spec 111 T007 (FR-010, FR-023, FR-100): the person's team templates, window only; main checks every argument and keeps `memberId` and `briefFrom` itself.
@@ -1417,6 +1420,13 @@ export interface DurbarApi {
   teamsDelete?(id: string): Promise<TeamsRemoved>;
   teamsDuplicate?(id: string): Promise<TeamsOne>;
   teamsMarkMine?(templateId: string, memberId: string): Promise<TeamsOne>;
+  /**
+   * Spec 114 T004 (FR-007): general and floor rules, window only. `rulesPut(scope, text)`: `scope` is `general` or a floor id that exists; empty text removes the rules.
+   * `{ ok: false, masked }` means masking would change the text and nothing was written (offer *Use the masked text*); an error names the field and the line, never the text.
+   */
+  rulesGet?(): Promise<RulesState>;
+  rulesPut?(scope: string, text: string): Promise<RulesPutResult>;
+  onRulesChanged?(cb: (v: RulesState) => void): () => void;
   /** Spec 066: answer a proposed plan (window only). */
   resolvePlan?(id: string, requestId: string, answer: { kind: 'approve' | 'reject' | 'revise'; feedback?: string }): Promise<{ ok: boolean; error?: string }>;
   /** Interrupt the current turn only; the agent returns to Ready. */
@@ -1448,6 +1458,8 @@ export interface DurbarApi {
   renameSession?(id: string, sessionId: string | null, name: string): Promise<RenameResult>;
   /** Spec 059 FR-013: a session's user name changed (here or in another window); `alias` undefined = reset. */
   onAgentRenamed?(cb: (e: { id: string; alias?: string }) => void): () => void;
+  /** Spec 059 FR-180: a restored "Not started" desk got its session's title from the agent app's own listing (no activity: not an agent event). */
+  onAgentTitle?(cb: (e: { id: string; title?: string }) => void): () => void;
   /** Resume one of them as a new agent in the same folder; `replace` retires this agent if it was never used. */
   resumeSession?(id: string, sessionId: string, replace: boolean): Promise<ResumeResult>;
   /** Read-only VS Code Copilot Chat history for this agent's folder. */

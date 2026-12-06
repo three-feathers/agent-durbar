@@ -19,14 +19,14 @@ export function lstatFailure(e: unknown): CappedRead {
   return errno === 'ENOENT' ? { ok: false, code: 'missing' } : { ok: false, code: 'error', errno };
 }
 
-/** Never throws; nothing it returns carries a path. */
-export function readSameFile(file: string, cap: number): CappedRead | CappedVetoed {
+/** Never throws; nothing it returns carries a path. `io` is the file system (default: the real one; a test or `digestkey.ts` passes a fake or its own). */
+export function readSameFile(file: string, cap: number, io: typeof fs = fs): CappedRead | CappedVetoed {
   let st: fs.BigIntStats;
-  try { st = fs.lstatSync(file, { bigint: true }); } catch (e) { return lstatFailure(e); }
+  try { st = io.lstatSync(file, { bigint: true }); } catch (e) { return lstatFailure(e); }
   if (!st.isFile()) return { ok: false, code: st.isSymbolicLink() ? 'link' : 'not-file' };
   if (st.size > BigInt(cap)) return { ok: false, code: 'too-big' };
-  return readCapped(fs, fs.constants, file, cap, (_now: fs.Stats, fd: number) => {
-    const id = fs.fstatSync(fd, { bigint: true });
+  return readCapped(io, io.constants, file, cap, (_now: fs.Stats, fd: number) => {
+    const id = io.fstatSync(fd, { bigint: true });
     return id.ino !== st.ino || id.dev !== st.dev ? 'replaced' : undefined;
   });
 }

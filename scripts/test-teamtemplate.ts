@@ -450,14 +450,16 @@ const sectionChecks = n;
 
 // ---- mutants ----
 const dir = path.join(__dirname, '..', 'src', 'shared');
-const compiled = fs.readFileSync(path.join(dir, 'teamtemplate.js'), 'utf8');
+// spec 114 T002: the moved functions are called through `instructiontext_1`; the mutants are written with the bare names, so the compiled text is normalised and the names are bound again at the top of the mutated file
+const compiled = fs.readFileSync(path.join(dir, 'teamtemplate.js'), 'utf8').replace(/\(0, instructiontext_1\.(frameCheck|frameError|hiddenError|tooLong)\)/g, '$1');
+const SHIM = 'const { frameCheck, frameError, hiddenError, tooLong } = require("./instructiontext.mutant-" + process.pid);\n';
 const KEYS_ALL = '({ name: 1, role: 1, brief: 1, profile: 1, app: 1, model: 1, effort: 1, permMode: 1, cap: 1, character: 1, sendBrief: 1, memberId: 1, briefFrom: 1 })';
 const mutants: { name: string; from: string; to: string; breaks: string }[] = [
   { name: 'plain indexing for field reads', from: 'new Map(Object.entries(v))', to: 'Object.assign(new Map(Object.entries(v)), { get: (k) => v[k] })', breaks: 'keys' },
   { name: 'plain indexing for the known-key test', from: 'if (!known.has(k))', to: 'if (!' + KEYS_ALL + '[k])', breaks: 'keys' },
   { name: 'unknown member key rule dropped', from: 'if (!known.has(k))', to: 'if (false)', breaks: 'keys' },
   { name: 'briefFrom and memberId allowed in a file', from: "level === 'imported' ? MEMBER_KEYS : MEMBER_KEYS_OWN", to: 'MEMBER_KEYS_OWN', breaks: 'keys' },
-  { name: 'name check with HIDDEN_RE instead of HIDDEN_CHARS', from: 'new RegExp(redact_1.HIDDEN_CHARS.source, redact_1.HIDDEN_CHARS.flags.includes(\'g\') ? redact_1.HIDDEN_CHARS.flags : redact_1.HIDDEN_CHARS.flags + \'g\')', to: "new RegExp(names_1.HIDDEN_RE.source, 'gu')", breaks: 'hidden' },
+  { name: 'name check with HIDDEN_RE instead of HIDDEN_CHARS', from: 'new RegExp(redact_1.HIDDEN_CHARS.source, redact_1.HIDDEN_CHARS.flags.includes(\'g\') ? redact_1.HIDDEN_CHARS.flags : redact_1.HIDDEN_CHARS.flags + \'g\')', to: "new RegExp(require('./names').HIDDEN_RE.source, 'gu')", breaks: 'hidden' },
   { name: 'empty name accepted', from: "if (c.name === '' && required)", to: 'if (false)', breaks: 'names' },
   { name: 'ZWNJ and ZWJ allowed everywhere', from: 'if (joiners && (cp === 0x200c || cp === 0x200d)) {', to: 'if (cp === 0x200c || cp === 0x200d) {\n continue; }\n if (false) {', breaks: 'hidden' },
   { name: 'ZWJ neighbours letters only (a virama is a mark)', from: '(?=[\\p{L}\\p{M}])', to: '(?=\\p{L})', breaks: 'hidden' },
@@ -469,7 +471,7 @@ const mutants: { name: string; from: string; to: string; breaks: string }[] = [
   { name: 'frame guard: no skeleton', from: 'const norm = (t) => (0, skeleton_1.skeleton)(', to: 'const norm = (t) => ((x) => x.toLowerCase())(', breaks: 'frameRefused' },
   { name: 'frame guard: combining marks not dropped', from: ".normalize('NFKD').replace(/\\p{M}/gu, '')", to: '', breaks: 'frameRefused' },
   { name: 'frame guard: look-alike brackets not mapped', from: '.replace(BRACKET_RE, (c) => BRACKET_MAP.get(c))', to: '', breaks: 'frameRefused' },
-  { name: 'pass 1: the hex test needs plain `role` and `brief` (no digit fold of each)', from: "(0, skeleton_1.skeleton)(w[i], { digits: true }) === ROLE_FOLDED && (0, skeleton_1.skeleton)(w[i + 1], { digits: true }) === BRIEF_FOLDED", to: "w[i] === 'role' && w[i + 1] === 'brief'", breaks: 'frameRefused' },
+  { name: 'pass 1: the hex test needs plain `role` and `brief` (no digit fold of each)', from: "a === ROLE_FOLDED && b === BRIEF_FOLDED", to: "w[i] === 'role' && w[i + 1] === 'brief'", breaks: 'frameRefused' },
   { name: 'pass 2: quoted key only with straight double quotes and no space', from: 'QUOTED_KEY.exec(s)', to: '/^"([^"]*)":/u.exec(s)', breaks: 'frameRefused' },
   { name: 'pass 2 step 1: the new leading marks not stripped', from: '#\\\\_|\\u2022\\u2013\\u2014]', to: '#]', breaks: 'frameRefused' },
   { name: 'pass 2 step 4 (c): an opener without a closer not judged', from: 'if (unclosedFrame(s))', to: 'if (false)', breaks: 'frameRefused' },
@@ -518,13 +520,18 @@ const mutants: { name: string; from: string; to: string; breaks: string }[] = [
   { name: 'pass 2 step 4 dropped (frame-word spans checked nowhere)', from: 'for (const re of SPAN_RES)', to: 'for (const re of [])', breaks: 'frameRefused' },
   { name: 'pass 2: the whole line judged instead of the spans', from: 'wordsOf(e < 0 ? s.slice(q + 1) : s.slice(q + 1, e))', to: 'wordsOf(s)', breaks: 'frameAccepted' },
 ];
+// spec 114 T002: the text rules moved to `instructiontext.ts`; a mutant whose anchor lives there is applied to that file, and the mutated team template module requires it
+const instr = fs.readFileSync(path.join(dir, 'instructiontext.js'), 'utf8');
 let killed = 0;
 for (const m of mutants) {
-  assert.ok(compiled.includes(m.from), 'mutant anchor not found: ' + m.name);
+  const inInstr = !compiled.includes(m.from);
+  assert.ok(compiled.includes(m.from) || instr.includes(m.from), 'mutant anchor not found: ' + m.name);
   const file = path.join(dir, 'teamtemplate.mutant.js');
-  fs.writeFileSync(file, compiled.split(m.from).join(m.to));
+  const fileInstr = path.join(dir, `instructiontext.mutant-${process.pid}.js`);
+  fs.writeFileSync(file, SHIM + (inInstr ? compiled : compiled.split(m.from).join(m.to)).split('require("./instructiontext")').join(`require("./instructiontext.mutant-${process.pid}")`));
+  fs.writeFileSync(fileInstr, inInstr ? instr.split(m.from).join(m.to) : instr);
   try {
-    delete require.cache[file];
+    delete require.cache[file]; delete require.cache[fileInstr];
     const api = require(file) as Api;
     // the mutant still works on plain input: it is killed by a fixture, not by a crash
     assert.ok(api.checkMember(base(), 'own').ok && api.frameCheck('Plain text.').ok, 'mutant runs: ' + m.name);
@@ -532,7 +539,7 @@ for (const m of mutants) {
     assert.ok(failed.includes(m.breaks), `mutant NOT killed by section ${m.breaks}: ${m.name} (failed: ${failed.join(',') || 'none'})`);
     killed++;
   } finally {
-    fs.rmSync(file, { force: true });
+    fs.rmSync(file, { force: true }); fs.rmSync(fileInstr, { force: true });
   }
 }
 assert.strictEqual(killed, mutants.length);

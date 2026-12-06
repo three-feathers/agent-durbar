@@ -8,7 +8,8 @@
  * know (a team override of an `overridable` value, a bad value) is `doubt`, never a refusal. `read:` GitHub's *Enterprise managed
  * settings* reference and the Copilot CLI config-dir reference, 2026-10-23.
  */
-import { boundOrgPolicy, emptyOrgPolicy, hasOwn, isPlainObject, ORG_LIMITS, ownMcpRules, ownValue, wholeOrgPolicy } from '../shared/orgpolicy';
+import { hasOwn } from '../shared/guards';
+import { boundOrgPolicy, emptyOrgPolicy, isPlainObject, ORG_LIMITS, ownMcpRules, ownValue, wholeOrgPolicy } from '../shared/orgpolicy';
 import type { OrgMcpRule, OrgPolicy } from '../shared/orgpolicy';
 import { createHash } from 'node:crypto';
 import { joinFor, jsonObject, nodeOrgFs, programFiles, readPolicyFile, reuseOrRead, textKey } from './orgpolicyfiles';

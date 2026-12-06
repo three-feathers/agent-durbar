@@ -7,9 +7,14 @@ import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { FakeAdapter } from '../src/adapters/fake';
+import { CODEX_CAPABILITIES } from '../src/adapters/codex';
+import { CLAUDE_CAPABILITIES, CLAUDE_SDK_CAPABILITIES } from '../src/adapters/claude';
+import { COPILOT_CAPABILITIES } from '../src/adapters/copilot';
 import { FolderStore } from '../src/main/folders';
 import { ALREADY_DELETING, BEING_OPENED, IN_OFFICE, NOT_AVAILABLE, NO_DELETE, PrevSessions, listPreviousOp, markOp, openIdsOf } from '../src/main/prevsessions';
 import type { PrevDeps } from '../src/main/prevsessions';
+import { listedTitle, nextTask, restoredTitlesOp } from '../src/main/restoredtitles';
+import type { RestoredTitleDeps } from '../src/main/restoredtitles';
 import { sessionIdOk } from '../src/shared/sessionid';
 import type { AgentInfo } from '../src/shared/api';
 import type { PreviousSession } from '../src/adapters/history';
@@ -278,6 +283,120 @@ async function main(): Promise<void> {
     assert.strictEqual((app.match(/bridge\.deletePrevious\(/g) ?? []).length, 1, 'one caller of the bridge delete');
     // the renderer sends ids only: the bridge has no path argument for delete
     assert.ok(/deletePrevious: \(id, sessionId\) => ipcRenderer\.invoke\('sessions:delete', id, sessionId\)/.test(read('src/preload/preload.ts')));
+  }
+
+  // ---- spec 059 FR-180: a restored "Not started" desk takes its title from the agent app's own listing, nothing saved
+  {
+    const lazy = (id: string, extra: Partial<AgentInfo> = {}): AgentInfo => ({ ...agent(id), lazy: true, resumeLast: true, ...extra }) as AgentInfo;
+    const tRig = (list: PreviousSession[], caps: Record<string, unknown> = { listAtStart: true }): { d: RestoredTitleDeps; ad: FakeAdapter; agents: Map<string, AgentInfo>; pushed: string[]; calls: Array<{ cwd: string; exclude: string[] }> } => {
+      const ad = new FakeAdapter({ capabilities: caps, previous: list });
+      const calls: Array<{ cwd: string; exclude: string[] }> = [];
+      const real = ad.listPreviousSessions!;
+      ad.listPreviousSessions = async (cwd, exclude) => (calls.push({ cwd, exclude: [...(exclude ?? [])] }), real(cwd, exclude));
+      const agents = new Map<string, AgentInfo>();
+      const pushed: string[] = [];
+      return { d: { agents, router: { forAgent: () => ad, adapterIdOf: () => 'fake' }, resumeIdFor: (id) => id, push: (a) => pushed.push(`${a.id}=${a.title}`) }, ad, agents, pushed, calls };
+    };
+    const SN = require(path.join(ROOT, 'src', 'renderer', 'sessionname.js')) as { displayName(alias: unknown, title: unknown, folder: string): string };
+    // applied to restored lazy desks: one listing per folder and app, the desk's own id found although it is in the office
+    {
+      const r = tRig([prev(1, 1), prev(2, 2), { ...prev(3, 3), title: 'Untitled session' }]);
+      for (const id of [UUID(1), UUID(2), UUID(3), UUID(4)]) r.agents.set(id, lazy(id));
+      r.agents.get(UUID(2))!.alias = 'My name'; // FR-014: the alias still wins
+      r.agents.set('other', agent('other', abs('elsewhere'))); // another folder's open session: left out of the listing
+      const n = await restoredTitlesOp(r.d, [UUID(1), UUID(2), UUID(3), UUID(4)]);
+      assert.strictEqual(n, 2);
+      assert.strictEqual(r.calls.length, 1, 'one listing for the folder');
+      assert.ok(!r.calls[0].exclude.includes(UUID(1)) && r.calls[0].exclude.includes('other'), 'the desks themselves are not excluded; other open sessions are');
+      assert.strictEqual(r.agents.get(UUID(1))!.title, 'Secret prompt text 1', 'the listed title');
+      assert.deepStrictEqual(r.pushed, [`${UUID(1)}=Secret prompt text 1`, `${UUID(2)}=Secret prompt text 2`], 'the window is told');
+      assert.strictEqual(SN.displayName(r.agents.get(UUID(1))!.alias, r.agents.get(UUID(1))!.title, 'proj #2'), 'Secret prompt text 1');
+      assert.strictEqual(SN.displayName(r.agents.get(UUID(2))!.alias, r.agents.get(UUID(2))!.title, 'proj #3'), 'My name', 'the alias still wins (FR-014)');
+      assert.strictEqual(r.agents.get(UUID(3))!.title, undefined, "the list's placeholder is no title");
+      assert.strictEqual(r.agents.get(UUID(4))!.title, undefined, 'a session not in the listing keeps its folder name');
+      assert.strictEqual(SN.displayName(undefined, r.agents.get(UUID(4))!.title, 'proj #4'), 'proj #4');
+      assert.strictEqual(listedTitle({ title: 'Untitled session' }), undefined);
+      assert.strictEqual(listedTitle(undefined), undefined);
+    }
+    // deferred: nothing is listed inside the caller's turn (Claude's listing reads files synchronously), and one folder per task
+    {
+      const r = tRig([prev(1, 1), prev(2, 2)]);
+      r.agents.set(UUID(1), lazy(UUID(1)));
+      r.agents.set(UUID(2), lazy(UUID(2), { cwd: abs('proj2'), folders: [abs('proj2')] }));
+      const p = restoredTitlesOp(r.d, [UUID(1), UUID(2)]);
+      assert.strictEqual(r.calls.length, 0, 'deferral: previousSessionsOf is not called before restoredTitlesOp returns');
+      for (let i = 0; i < 20; i++) await Promise.resolve();
+      assert.strictEqual(r.calls.length, 0, 'deferral: a macrotask, not only a microtask (the window\'s IPC runs first)');
+      assert.strictEqual(await p, 2);
+      assert.strictEqual(r.calls.length, 2, 'deferral: previousSessionsOf is called after it');
+      const t = tRig([prev(1, 1), prev(2, 2)]);
+      t.agents.set(UUID(1), lazy(UUID(1)));
+      t.agents.set(UUID(2), lazy(UUID(2), { cwd: abs('proj2'), folders: [abs('proj2')] }));
+      const order: string[] = [];
+      const listing = t.ad.listPreviousSessions!;
+      t.ad.listPreviousSessions = async (cwd, ex) => (order.push('list ' + path.basename(cwd)), listing(cwd, ex));
+      await restoredTitlesOp({ ...t.d, pause: async () => { order.push('pause'); await nextTask(); } }, [UUID(1), UUID(2)]);
+      assert.deepStrictEqual(order, ['pause', 'list proj', 'pause', 'list proj2'], 'one folder per task: a pause before each listing');
+      // a listing that never answers (a client start with no timeout) holds back no other folder
+      const h = tRig([prev(1, 1), prev(2, 2)]);
+      h.agents.set(UUID(1), lazy(UUID(1)));
+      h.agents.set(UUID(2), lazy(UUID(2), { cwd: abs('proj2'), folders: [abs('proj2')] }));
+      const hListing = h.ad.listPreviousSessions!;
+      h.ad.listPreviousSessions = async (cwd, ex) => (path.basename(cwd) === 'proj' ? new Promise<PreviousSession[]>(() => undefined) : hListing(cwd, ex)); // only the second folder reaches the recording listing
+      void restoredTitlesOp(h.d, [UUID(1), UUID(2)]); // never resolves: its first folder hangs
+      for (let i = 0; i < 10; i++) await nextTask();
+      assert.deepStrictEqual([h.calls.map((c) => path.basename(c.cwd)), h.agents.get(UUID(2))!.title, h.pushed], [['proj2'], 'Secret prompt text 2', [`${UUID(2)}=Secret prompt text 2`]], 'a hung folder does not hold back the next: the second folder is listed and titled');
+      assert.strictEqual(h.agents.get(UUID(1))!.title, undefined);
+    }
+    // a failing listing changes nothing
+    {
+      const r = tRig([prev(1, 1)]);
+      r.agents.set(UUID(1), lazy(UUID(1)));
+      r.ad.listPreviousSessions = async () => { throw new Error('runtime down'); };
+      assert.strictEqual(await restoredTitlesOp(r.d, [UUID(1)]), 0);
+      assert.strictEqual(r.agents.get(UUID(1))!.title, undefined);
+      assert.deepStrictEqual(r.pushed, []);
+    }
+    // a desk that started, was removed or got a title while the listing ran is not touched; one that had a title is not even asked
+    {
+      const r = tRig([prev(1, 1), prev(2, 2), prev(3, 3), prev(4, 4)]);
+      for (const id of [UUID(1), UUID(2), UUID(3)]) r.agents.set(id, lazy(id));
+      r.agents.set(UUID(4), lazy(UUID(4), { title: 'Own title' }));
+      const real = r.ad.listPreviousSessions!;
+      r.ad.listPreviousSessions = async (cwd, ex) => {
+        const out = await real(cwd, ex);
+        r.agents.get(UUID(1))!.lazy = false; // it started (ensureLive)
+        r.agents.get(UUID(2))!.title = 'Runtime title'; // its own title event came first
+        r.agents.delete(UUID(3)); // removed
+        return out;
+      };
+      assert.strictEqual(await restoredTitlesOp(r.d, [UUID(1), UUID(2), UUID(3), UUID(4)]), 0);
+      assert.strictEqual(r.agents.get(UUID(1))!.title, undefined);
+      assert.strictEqual(r.agents.get(UUID(2))!.title, 'Runtime title');
+      assert.strictEqual(r.agents.get(UUID(4))!.title, 'Own title');
+      assert.deepStrictEqual(r.pushed, []);
+      const r2 = tRig([prev(1, 1)]);
+      r2.agents.set(UUID(1), lazy(UUID(1), { lazy: false }));
+      r2.agents.set(UUID(2), lazy(UUID(2), { title: 'Has one' }));
+      r2.agents.set(UUID(3), lazy(UUID(3), { resumeLast: undefined })); // a fresh desk, not a restored session
+      assert.strictEqual(await restoredTitlesOp(r2.d, [UUID(1), UUID(2), UUID(3), 'gone']), 0);
+      assert.strictEqual(r2.calls.length, 0, 'nothing to title: no listing');
+    }
+    // an app whose listing would start a process (no listAtStart, as Codex), or one that is being updated, is not asked
+    {
+      const r = tRig([prev(1, 1)], {});
+      r.agents.set(UUID(1), lazy(UUID(1)));
+      assert.strictEqual(await restoredTitlesOp(r.d, [UUID(1)]), 0);
+      assert.strictEqual(r.calls.length, 0, 'not asked without listAtStart');
+      const h = tRig([prev(1, 1)]);
+      h.agents.set(UUID(1), lazy(UUID(1)));
+      const heldFor: Array<string | undefined> = [];
+      assert.strictEqual(await restoredTitlesOp({ ...h.d, held: (app) => (heldFor.push(app), true) }, [UUID(1)]), 0);
+      assert.deepStrictEqual(heldFor, ['fake']);
+      assert.strictEqual(h.calls.length, 0, 'not asked during an update');
+      assert.ok(CODEX_CAPABILITIES.history && CODEX_CAPABILITIES.listAtStart !== true, 'Codex is not asked at startup (each thread/list starts an app-server)');
+      assert.ok(CLAUDE_CAPABILITIES.listAtStart === true && CLAUDE_SDK_CAPABILITIES.listAtStart === true && COPILOT_CAPABILITIES.listAtStart === true, 'Claude (its own files) and Copilot (its one shared client) are');
+    }
   }
 
   console.log('prevsessions: all checks passed');

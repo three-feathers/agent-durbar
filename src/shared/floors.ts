@@ -26,6 +26,8 @@ export interface FloorsDoc {
 export type FloorOp = { ok: true; doc: FloorsDoc } | { ok: false; error: string; doc: FloorsDoc };
 
 const ID_RE = /^f-[a-z0-9]{8}$/;
+/** the shape of a floor id (the ground floor or one made here): spec 114's rules store keys its entries by it */
+export const isFloorId = (id: unknown): id is string => typeof id === 'string' && (id === GROUND || ID_RE.test(id));
 const copy = (d: FloorsDoc): FloorsDoc => ({ floors: d.floors.map((f) => ({ ...f })), lastFloor: d.lastFloor });
 const fail = (doc: FloorsDoc, error: string): FloorOp => ({ ok: false, error, doc: copy(doc) });
 const done = (doc: FloorsDoc): FloorOp => ({ ok: true, doc });

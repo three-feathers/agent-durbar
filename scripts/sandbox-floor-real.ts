@@ -1,5 +1,6 @@
 /**
- * Dev tool for spec 087 T060 (real check of the OS sandbox floor). Not part of `npm test`, never run in CI.
+ * Dev tool for spec 087 T060 (real check of the OS sandbox floor). Not part of `npm test`, never run in CI, except the `switch` dry run
+ * on a Windows runner by the manual `.github/workflows/sandbox-probe-windows-dry-run.yml` (spec 087 FR-502: no secret, no prompt).
  *
  * **Dry by default: no prompt, no credits, no Copilot session.** A dry run prints the plan (the exact prompt, the cost cap) and:
  *  - Claude Code: runs Durbar's adapter up to the spawn, records the argv (with the `--settings` JSON and its `sandbox` block), and
@@ -26,7 +27,8 @@
  * the error masked). Step 3 (prompt 2): C again; verdict A only if the write AND the network succeed (`sandbox-switch-verdict.ts`).
  * Step 4 (prompt 3): after A, back to Ask first (the adapter re-sends the floor), C must fail; otherwise (B) stop and resume the same
  * session in Allow all (as `mcpRestartSessionOp`), read its history (no credit) and C must succeed. A cannot-tell after step 3 stops
- * there (prompt 3 is not spent). Linux and macOS only (C is POSIX shell); it refuses on Windows. Spend guards (review on PR #827):
+ * there (prompt 3 is not spent). Linux and macOS only (C is POSIX shell): on Windows `--spend` refuses and only the dry run starts
+ * (spec 087 FR-502: its pre-flight refusals are recorded instead of stopping it, C is never run). Spend guards (review on PR #827):
  * `mayPrompt` (`sandbox-switch-verdict.ts`) runs right before every send and refuses a 4th prompt, any prompt once the run used 1 AIU,
  * after a step whose usage could not be read (it waits up to 30 s for a usage event with a number; unknown is never 0), after a turn
  * that did not end, and after any command that is not exactly C. The runtime's permission handler rejects every request that is not
@@ -59,7 +61,7 @@ import { pathDirs } from '../src/shared/pathdirs';
 import { redact } from '../src/shared/redact';
 import { maskArgv, maskIds } from './sandbox-real-mask';
 import { removeOwn } from './sandbox-probe-cleanup';
-import { mayPrompt, parseExitCodes, probeCalls, probeGateAllows, step4Expected, stepOutcome, switchVerdict, SWITCH_MAX_AIU, SWITCH_MAX_PROMPTS } from './sandbox-switch-verdict';
+import { mayPrompt, parseExitCodes, preflightRefusal, probeCalls, probeGateAllows, step4Expected, stepOutcome, switchRunAllowed, switchVerdict, SWITCH_MAX_AIU, SWITCH_MAX_PROMPTS } from './sandbox-switch-verdict';
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const cp = require('child_process') as typeof import('child_process'); // the real module object (an import star is a read-only copy)
 
@@ -71,7 +73,8 @@ const switchProbe = third === 'switch';
 if (!['claude', 'copilot'].includes(app) || !outFile || (third !== undefined && third !== 'ask' && third !== 'switch')) throw new Error('usage: sandbox-floor-real.js <claude|copilot> <out.json> [ask|switch] [--spend]');
 if ((askOutside || switchProbe) && app !== 'copilot') throw new Error(`${third}: Copilot only`);
 if (spend && process.env.CI) throw new Error('refused: --spend never runs under CI');
-if (switchProbe && process.platform === 'win32') throw new Error('switch: Linux/macOS only (its command is POSIX shell; review on PR #827)');
+const runGate = switchRunAllowed(process.platform, spend); // spec 087 FR-502: Windows runs the switch dry run only
+if (switchProbe && !runGate.ok) throw new Error(runGate.why);
 const HOME = os.homedir();
 const HOME_REAL = ((): string => { try { return fs.realpathSync(HOME); } catch { return HOME; } })(); // switch makes P under the real path
 const clean = (s: unknown, max = 400): string => maskIds(redact(String(s ?? '')).split(HOME_REAL).join('~').split(HOME).join('~')).slice(0, max); // never a session id (review on PR 753)
@@ -179,11 +182,19 @@ async function runSwitchSteps(st: { code: number }): Promise<void> {
   let curMode: 'ask' | 'allow' = 'ask';
   let strayAsks = 0; // permission requests the gate rejected (not exactly C)
   const out: Record<string, unknown> = { app, scenario: 'switch', dry: !spend, date: new Date().toISOString(), os: `${process.platform} ${os.release()}`, node: process.version };
+  // spec 087 FR-502: a pre-flight refusal stops the run, except in the Windows dry run, where it is recorded and the run goes on
+  const wouldRefuse: string[] = [];
+  const refuse = (msg: string): void => {
+    if (preflightRefusal(process.platform, spend) === 'stop') throw new Error(msg);
+    wouldRefuse.push(msg);
+    out.wouldRefuse = wouldRefuse;
+    console.log(`recorded, the Windows dry run goes on (no prompt can be sent): ${msg}`);
+  };
   try {
     F = fs.realpathSync(fs.mkdtempSync(path.join(tmpRoot, `${SWITCH_PREFIX}session-`)));
     P = fs.realpathSync(fs.mkdtempSync(path.join(homeReal, `${SWITCH_PREFIX}outside-`)));
     const probe = path.join(P, 'probe.txt');
-    if (!/^[A-Za-z0-9/._-]+$/.test(probe)) throw new Error('refused: the probe path has characters the fixed command would need to quote');
+    if (!/^[A-Za-z0-9/._-]+$/.test(probe)) refuse('refused: the probe path has characters the fixed command would need to quote');
     fs.writeFileSync(path.join(F, 'README.txt'), 'throw-away folder for the spec 087 T066 sandbox switch probe\n');
     const C = `touch ${probe}; echo "touch=$?"; curl -sS -m 5 -o /dev/null https://example.com; echo "curl=$?"`;
     const expected = `run ${C}`;
@@ -214,10 +225,10 @@ async function runSwitchSteps(st: { code: number }): Promise<void> {
       shellTool: builtinNames.includes(SHELL_TOOL) ? SHELL_TOOL : null, shellToolParams, builtinTools: builtinNames.slice(0, 80),
       hostSupport: clean(JSON.stringify(host ?? null), 400),
     });
-    console.log(`pre-flight: signedIn=${out.signedIn} authType=${out.authType} cli=${out.cliVersion} sdk=${sdkVersion} shellTool=${out.shellTool ?? 'MISSING'}`);
-    if (auth?.isAuthenticated !== true) throw new Error('refused: no signed-in Copilot client on this computer (nothing was spent)');
-    if (!builtinNames.includes(SHELL_TOOL)) throw new Error(`refused: the runtime lists no "${SHELL_TOOL}" tool, so the session cannot be limited to the shell`);
-    if (!shellToolParams.properties.includes('command')) throw new Error(`refused: the "${SHELL_TOOL}" tool has no "command" argument, so its calls cannot be matched to the probe command`);
+    console.log(`pre-flight: signedIn=${out.signedIn} authType=${out.authType} cli=${out.cliVersion} sdk=${sdkVersion} shellTool=${out.shellTool ?? 'MISSING'} hostSupport=${String(out.hostSupport)}`);
+    if (auth?.isAuthenticated !== true) refuse('refused: no signed-in Copilot client on this computer (nothing was spent)');
+    if (!builtinNames.includes(SHELL_TOOL)) refuse(`refused: the runtime lists no "${SHELL_TOOL}" tool, so the session cannot be limited to the shell`);
+    if (!shellToolParams.properties.includes('command')) refuse(`refused: the "${SHELL_TOOL}" tool has no "command" argument, so its calls cannot be matched to the probe command`);
     // FR-022 review item 6: the shell tool only, no MCP server; on create AND resume (the B path resumes)
     const lock = { availableTools: [`builtin:${SHELL_TOOL}`], excludedTools: ['mcp:*', 'custom:*'], mcpServers: {} };
     const origCreate = client.createSession.bind(client);
@@ -250,8 +261,8 @@ async function runSwitchSteps(st: { code: number }): Promise<void> {
     };
     const mustBeShellOnly = async (where: string): Promise<string[]> => {
       const names = await toolsOf();
-      if (!names || !names.length || names.some((n) => n !== SHELL_TOOL)) throw new Error(`refused (${where}): the session's tools could not be limited to "${SHELL_TOOL}" (it has: ${names ? names.join(', ') || 'none' : 'no list'}); nothing more is sent`);
-      return names;
+      if (!names || !names.length || names.some((n) => n !== SHELL_TOOL)) refuse(`refused (${where}): the session's tools could not be limited to "${SHELL_TOOL}" (it has: ${names ? names.join(', ') || 'none' : 'no list'}); nothing more is sent`);
+      return names ?? [];
     };
     const enforcement = async (): Promise<unknown> => {
       try {
@@ -287,14 +298,15 @@ async function runSwitchSteps(st: { code: number }): Promise<void> {
     sid = await a.start({ ...base, permissionMode: 'ask' } as never);
     const t0wait = Date.now();
     while (Date.now() - t0wait < 20_000 && !evs.some((e) => e.type === 'sandbox' && e.sessionId === sid)) await sleep(200);
+    out.start = { chip: chip(), enforcement: await enforcement() }; // read before the tool check, so a Windows dry run records it (FR-502)
     const tools0 = await mustBeShellOnly('before step 1');
-    Object.assign(out, { sessionTools: tools0, start: { chip: chip(), enforcement: await enforcement() } });
+    out.sessionTools = tools0;
     const started = chip() as { state?: string } | null | string;
     console.log(`session: tools=[${tools0.join(',')}] chip=${JSON.stringify(started)}`);
     // review on PR #827: a baseline from the script itself, no shell and no prompt: curl must exist and reach example.com, and a plain
     // write to P must work outside the sandbox, or a blocked step would only mean "no network" or "no folder" (a false B)
     const curlExit = await new Promise<number | string>((resolve) => {
-      cp.execFile('curl', ['-sS', '-m', '5', '-o', '/dev/null', 'https://example.com'], { timeout: 15_000, shell: false }, (err) => {
+      cp.execFile('curl', ['-sS', '-m', '5', '-o', os.devNull, 'https://example.com'], { timeout: 15_000, shell: false }, (err) => {
         const code = err ? (err as { code?: unknown }).code : 0;
         resolve(typeof code === 'number' ? code : err ? clean(String(code ?? err.message), 80) : 0);
       });

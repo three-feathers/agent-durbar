@@ -8,6 +8,7 @@
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { MCP_LIMITS } from '../../shared/mcpserver';
+import { atomicWriteSync, nodeAtomicIo, pauseSync, type AtomicIo } from '../atomicwrite';
 import { readCapped, type CappedFlags, type CappedFs } from '../../shared/cappedread';
 
 // ---------------------------------------------------------------------------------------------
@@ -42,6 +43,8 @@ export interface McpFs {
   /** Exclusive create (flag `wx`) with the given mode. */
   writeNew(file: string, data: string, mode: number): void;
   rename(from: string, to: string): void;
+  /** Flushes a folder after the rename (POSIX, best effort; FR-499). Absent: not flushed. */
+  flushDir?(dir: string): void;
   /** The descriptor calls the shared capped read uses (`node:fs` fits; tests pass a fake). */
   io: AuthIo;
   /** The open flags it uses (`fs.constants`; `O_NOFOLLOW` and `O_NONBLOCK` are missing on Windows). */
@@ -120,6 +123,18 @@ function removeStaleTemps(d: KeyFileDeps): void {
   } catch { /* no folder, or unreadable: nothing to clean */ }
 }
 
+/** The helper's view of the injected file system. A missing file is fine for the removal (ENOENT, by its code); any other failure is thrown (the helper swallows it on its cleanup paths). */
+function authIo(d: KeyFileDeps): AtomicIo {
+  return {
+    platform: d.platform as NodeJS.Platform,
+    pause: pauseSync,
+    writeNew: (f, data, mode) => d.fs.writeNew(f, typeof data === 'string' ? data : data.toString('utf8'), mode),
+    renameSync: (a, b) => d.fs.rename(a, b),
+    rmSync: (p) => { try { d.fs.unlink(p); } catch (e) { if (errCode(e) !== 'ENOENT') throw e; } },
+    flushDir: d.fs.flushDir,
+  };
+}
+
 /** Writes the key file atomically (temp file in the same folder, then rename): a failure leaves the old file, or none, never a partial one. */
 function writeAtomic(d: KeyFileDeps, m: KeyMaterial): void {
   const random = d.random ?? randomBytes;
@@ -143,10 +158,9 @@ function writeAtomic(d: KeyFileDeps, m: KeyMaterial): void {
   removeStaleTemps(d);
   const tmp = `${d.keyFile}.${random(8).toString('hex')}.tmp`;
   try {
-    d.fs.writeNew(tmp, serialize(m), 0o600);
-    d.fs.rename(tmp, d.keyFile);
+    // FR-499: the shared atomic write (exclusive create 0600, rename with the Windows retry, folder flush); the temp name stays ours (`removeStaleTemps` knows it)
+    atomicWriteSync(d.keyFile, serialize(m), authIo(d), { mode: 0o600, tmp });
   } catch (e) {
-    try { d.fs.unlink(tmp); } catch { /* the temp file may not exist */ }
     throw new Error(`Could not write the connection key file (${errCode(e)}).`);
   }
 }
@@ -237,11 +251,13 @@ export function readKeyFile(d: KeyFileDeps): KeyReadResult {
 export function nodeMcpFs(): McpFs {
   // eslint-disable-next-line @typescript-eslint/no-var-requires
   const fs = require('fs') as typeof import('fs');
+  const nodeIo = nodeAtomicIo(fs);
   return {
     mkdirp: (dir, mode) => { fs.mkdirSync(dir, { recursive: true, mode }); },
     chmod: (p, mode) => fs.chmodSync(p, mode),
-    writeNew: (file, data, mode) => fs.writeFileSync(file, data, { flag: 'wx', mode }),
+    writeNew: (file, data, mode) => nodeIo.writeNew(file, data, mode), // exclusive create, mode set exactly, flushed (FR-499)
     rename: (a, b) => fs.renameSync(a, b),
+    flushDir: nodeIo.flushDir,
     io: fs,
     flags: fs.constants,
     lstat: (p) => fs.lstatSync(p),

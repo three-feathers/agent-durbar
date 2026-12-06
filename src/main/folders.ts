@@ -5,6 +5,7 @@
  */
 import { parseEffort } from '../shared/effort';
 import * as fs from 'fs';
+import { atomicWriteSync } from './atomicwrite';
 import { isDeepStrictEqual } from 'util';
 import * as path from 'path';
 import { parseCap } from '../shared/credits';
@@ -55,6 +56,8 @@ export interface SavedFolder {
   prevHidden?: PrevMark[];
   /** Spec 003 (2026-10-21 delta): the permission mode last chosen for each session of this folder (newest 50), so a session comes back in its own mode, not the folder's last one. Ids and modes only. */
   sessionModes?: SessionMode[];
+  /** Spec 114 FR-025 (T014): which rules parts each session of this folder was sent first (newest 50 sessions), or that the person skipped them. Session ids, part kinds and 16-hex digests only, never a text or a nonce. Not exported (109 FR-019). */
+  firstSent?: FirstSentEntry[];
   /** Spec 058 (2026-11-14 delta): the MCP servers switched off for each session of this folder (newest 50 sessions, at most 50 names each), so a switch outlives closing the chat and an app restart. Session ids and server NAMES only, never a URL, command, header or value. */
   sessionMcpOff?: SessionMcpOff[];
   /** Spec 083 FR-050 (T042): the folder's notes are mirrored to `.durbar/notes/notes.md` in the project; `'git'`: the person chose to keep them in git (no `.gitignore`). Absent = off (the default). */
@@ -73,6 +76,10 @@ export interface TeamRecordMember {
 }
 /** `templates`: the names the members came from (display only) */
 export interface TeamRecord { templates: string[]; members: TeamRecordMember[] }
+
+/** Spec 114 FR-025: what one session was sent first. `parts` are the rules part kinds that went with the digest of each masked text; `skipped`: the person chose no rules for this chat (FR-023). */
+export type FirstSentKind = 'general' | 'floor';
+export interface FirstSentEntry { id: string; parts: Array<{ kind: FirstSentKind; digest: string }>; skipped?: true }
 
 export interface SessionMode {
   id: string;
@@ -113,10 +120,13 @@ export function restoreMode(saved: SavedPermMode): { mode: SavedPermMode; restor
   return { mode: saved, restored: saved === 'allow' };
 }
 
-const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
+/** The session ids the folder store keeps records for (`sessionModes`, `firstSent`, ...); `rulessource.ts` counts any other id as already recorded (fail closed). */
+export const SESSION_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,99}$/;
 
 /** Spec 003 (2026-10-21): how many per-session modes a folder remembers; the oldest are dropped. */
 export const MAX_SESSION_MODES = 50;
+/** Spec 114 FR-025: how many sessions of a folder keep a `firstSent` record; the oldest are dropped. */
+export const MAX_FIRST_SENT = 50;
 
 /** Spec 058 (2026-11-14 delta): how many sessions of a folder remember their MCP switches, and how many server names each. */
 export const MAX_SESSION_MCP_OFF = 50;
@@ -141,6 +151,47 @@ export function parseSessionMcpOff(v: unknown): SessionMcpOff[] | undefined {
   const kept = out.slice(-MAX_SESSION_MCP_OFF);
   return kept.length ? kept : undefined;
 }
+
+const FIRST_KINDS: readonly string[] = ['general', 'floor'];
+const DIGEST16 = /^[0-9a-f]{16}$/;
+/** A saved `firstSent` list: well-formed entries only (a session id that passes `SESSION_ID`, known kinds, 16-hex digests, one part per kind, the later wins), one entry per id, the newest 50 kept; an entry with no part and no skip is dropped; empty or malformed is `undefined`. */
+export function parseFirstSent(v: unknown): FirstSentEntry[] | undefined {
+  if (!Array.isArray(v)) return undefined;
+  const out: FirstSentEntry[] = [];
+  for (const e of v.slice(-1000)) {
+    if (!e || typeof e !== 'object') continue;
+    const o = e as Record<string, unknown>;
+    if (typeof o.id !== 'string' || !SESSION_ID.test(o.id)) continue;
+    const parts: FirstSentEntry['parts'] = [];
+    if (Array.isArray(o.parts)) {
+      for (const x of o.parts.slice(0, 20)) {
+        if (!x || typeof x !== 'object') continue;
+        const q = x as Record<string, unknown>;
+        if (typeof q.kind !== 'string' || !FIRST_KINDS.includes(q.kind) || typeof q.digest !== 'string' || !DIGEST16.test(q.digest)) continue;
+        const at = parts.findIndex((y) => y.kind === q.kind);
+        if (at >= 0) parts.splice(at, 1);
+        parts.push({ kind: q.kind as FirstSentKind, digest: q.digest });
+      }
+    }
+    const skipped = o.skipped === true;
+    if (!parts.length && !skipped) continue;
+    const at = out.findIndex((x) => x.id === o.id);
+    if (at >= 0) out.splice(at, 1);
+    out.push({ id: o.id, parts, ...(skipped ? { skipped: true as const } : {}) });
+  }
+  const kept = out.slice(-MAX_FIRST_SENT);
+  return kept.length ? kept : undefined;
+}
+
+/**
+ * Spec 109 FR-019 / spec 114 FR-025: which `SavedFolder` keys a setup export may carry. A `Record` over every key, so a new key cannot skip the choice (compile error).
+ * Sessions and history (`lastSession`, `openSessions`, `sessionNames`, `prevPinned`, `prevHidden`, `sessionModes`, `sessionMcpOff`, `firstSent`) and machine state (`notesIgnoreOwn`) stay out.
+ */
+export const FOLDER_KEY_EXPORTED: Record<keyof SavedFolder, boolean> = {
+  workspace: true, permMode: true, hidden: true, model: true, effort: true, contextTier: true, autoTier: true, maxAiCredits: true, floor: true, adapterId: true, label: true, defaultAgent: true, notesProject: true,
+  lastSession: false, openSessions: false, sessionNames: false, prevPinned: false, prevHidden: false, sessionModes: false, sessionMcpOff: false, firstSent: false, notesIgnoreOwn: false,
+  team: false, // spec 111 owns its own export section
+};
 
 const parseMode = (v: unknown): SavedPermMode | undefined => (v === 'read-only' || v === 'ask' || v === 'allow' ? v : undefined);
 
@@ -384,6 +435,7 @@ export function parseSavedFolders(text: string): SavedFolder[] {
       ...(parsePrevMarks(o.prevPinned) ? { prevPinned: parsePrevMarks(o.prevPinned) } : {}),
       ...(parsePrevMarks(o.prevHidden) ? { prevHidden: parsePrevMarks(o.prevHidden) } : {}),
       ...(parseSessionModes(o.sessionModes) ? { sessionModes: parseSessionModes(o.sessionModes) } : {}),
+      ...(parseFirstSent(o.firstSent) ? { firstSent: parseFirstSent(o.firstSent) } : {}),
       ...(parseSessionMcpOff(o.sessionMcpOff) ? { sessionMcpOff: parseSessionMcpOff(o.sessionMcpOff) } : {}),
       ...(typeof o.notesIgnoreOwn === 'string' && /^[0-9]{1,24}:[0-9]{1,24}(?::[0-9]{1,24})?$/.test(o.notesIgnoreOwn) ? { notesIgnoreOwn: o.notesIgnoreOwn } : {}),
       ...(parseTeamRecord(o.team) ? { team: parseTeamRecord(o.team) } : {}), // spec 111: only when set, so older files read back unchanged
@@ -420,6 +472,8 @@ export class FolderStore {
   private floorsDoc: FloorsDoc = floorOps.defaultFloors();
   /** Spec 116 T008: runs after the saved list gained or lost a folder (main: `memoryOps.recheck()`); never throws into the caller. */
   onListChange: (() => void) | undefined;
+  /** How the last `load()` went (spec 114 review): `read` = the file was read and parsed; `missing` = no file (a fresh install); `failed` = a read or parse error, so the floors are the ground floor only and say nothing about the person's floors. */
+  lastLoad: 'read' | 'missing' | 'failed' | undefined;
   constructor(private readonly file: string) {}
   private listChanged(): void { try { this.onListChange?.(); } catch { /* the change already happened */ } }
 
@@ -431,7 +485,19 @@ export class FolderStore {
       this.floorsDoc = parseSavedFloors(text);
       legacy = hasLegacyClosed(text);
       this.orderDoc = parseSavedOrder(text);
-    } catch {
+      // the parsers above are tolerant (a damaged file, a newer version or a changed shape gives no folders and the ground floor): `read` only for a version 1 file whose
+      // `floors` list was kept in full (no entry dropped), so the floors are really the person's (spec 114 review); anything else is `failed` for `lastLoad`'s callers
+      let whole = false;
+      try {
+        const j = JSON.parse(text) as { version?: unknown; floors?: unknown } | null;
+        if (j && typeof j === 'object' && !Array.isArray(j) && j.version === 1 && Array.isArray(j.floors)) {
+          const hasGround = j.floors.some((f) => !!f && typeof f === 'object' && (f as { id?: unknown }).id === floorOps.GROUND);
+          whole = this.floorsDoc.floors.length === j.floors.length + (hasGround ? 0 : 1);
+        }
+      } catch { /* damaged */ }
+      this.lastLoad = whole ? 'read' : 'failed';
+    } catch (e) {
+      this.lastLoad = (e as { code?: unknown } | null)?.code === 'ENOENT' ? 'missing' : 'failed';
       this.folders = [];
       this.orderDoc = emptyOrder();
       this.floorsDoc = floorOps.defaultFloors();
@@ -835,6 +901,37 @@ export class FolderStore {
     return true;
   }
 
+  /** Spec 114 FR-025: what this session was sent first, or undefined. */
+  firstSentOf(workspace: string, id: string): FirstSentEntry | undefined {
+    const e = this.get(workspace)?.firstSent?.find((x) => x.id === id);
+    return e ? { id: e.id, parts: e.parts.map((p) => ({ ...p })), ...(e.skipped ? { skipped: true as const } : {}) } : undefined;
+  }
+
+  /** Spec 114 FR-025: record one rules part (kind and digest) as sent in a session (newest 50 sessions kept, a touched session moves to the end). False for an unsaved folder, a bad id, kind or digest. */
+  recordFirstSent(workspace: string, id: string, kind: FirstSentKind, digest: string): boolean {
+    const cur = this.get(workspace);
+    if (!cur || !SESSION_ID.test(id) || !FIRST_KINDS.includes(kind) || !DIGEST16.test(digest)) return false;
+    const list = cur.firstSent ?? [];
+    const old = list.find((x) => x.id === id);
+    if (old?.parts.some((p) => p.kind === kind && p.digest === digest) && list[list.length - 1] === old) return true; // unchanged: no write
+    const parts = [...(old?.parts.filter((p) => p.kind !== kind) ?? []), { kind, digest }];
+    cur.firstSent = [...list.filter((x) => x.id !== id), { id, parts, ...(old?.skipped ? { skipped: true as const } : {}) }].slice(-MAX_FIRST_SENT);
+    this.save();
+    return true;
+  }
+
+  /** Spec 114 FR-023, FR-025: the person chose no rules for this session. */
+  skipFirstSent(workspace: string, id: string): boolean {
+    const cur = this.get(workspace);
+    if (!cur || !SESSION_ID.test(id)) return false;
+    const list = cur.firstSent ?? [];
+    const old = list.find((x) => x.id === id);
+    if (old?.skipped && list[list.length - 1] === old) return true;
+    cur.firstSent = [...list.filter((x) => x.id !== id), { id, parts: old?.parts ?? [], skipped: true as const }].slice(-MAX_FIRST_SENT);
+    this.save();
+    return true;
+  }
+
   /** Spec 058 (2026-11-14 delta): the servers switched off for one session of this folder (names only); empty when none or when nothing is saved. */
   sessionMcpOff(workspace: string, id: string): string[] {
     return [...(this.get(workspace)?.sessionMcpOff?.find((x) => x.id === id)?.off ?? [])];
@@ -872,9 +969,7 @@ export class FolderStore {
   private save(): boolean {
     try {
       fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      const tmp = `${this.file}.${process.pid}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, floors: this.floorsDoc.floors, lastFloor: this.floorsDoc.lastFloor, folders: this.folders, ...(this.orderDoc.rooms.length || this.orderDoc.places.length || Object.keys(this.orderDoc.desks).length ? { order: this.orderDoc } : {}) }, null, 2), { mode: 0o600 });
-      fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ version: 1, floors: this.floorsDoc.floors, lastFloor: this.floorsDoc.lastFloor, folders: this.folders, ...(this.orderDoc.rooms.length || this.orderDoc.places.length || Object.keys(this.orderDoc.desks).length ? { order: this.orderDoc } : {}) }, null, 2));
       return true;
     } catch {
       /* read-only profile, disk full, ...: keep working without persistence */

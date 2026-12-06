@@ -290,6 +290,32 @@ function helpers(ctx) {
     return w.until('document.hasFocus()', 1500);
   };
   /**
+   * Spec 097 (issue #2296): the font the browser really drew for the first node of `sel` (CDP `CSS.getPlatformFontsForNode`), not the font stack. `faceProof(tag, sel, family)`
+   * is for a driver that forces a face to measure it (`"DejaVu Sans"`, CI's Linux set): a face that is not installed falls back to the default serif, and the measurement
+   * is then of a font nobody ships. On Linux it asserts the face drawn is `family`; on macOS and Windows it prints a `[font]` line saying which face was drawn (so a pass there
+   * is not read as the proof). `DRIVER_FONT_PLATFORM=linux` runs the assert on any OS (the seam a mutant run on a Mac uses). Returns the face names.
+   */
+  const platformFont = async (sel) => {
+    const dbg = wc().debugger;
+    if (!dbg.isAttached()) dbg.attach('1.3');
+    await dbg.sendCommand('DOM.enable'); await dbg.sendCommand('CSS.enable');
+    /* the first node of `sel` that is drawn and has text (a hidden one has no font), marked for the query and unmarked after */
+    const marked = await js(`(()=>{const e=[...document.querySelectorAll(${jsLiteral(sel)})].find((x)=>x.getClientRects().length&&x.textContent.trim());if(e)e.setAttribute('data-face-probe','1');return !!e})()`);
+    if (!marked) return `(no drawn node for ${sel})`;
+    try {
+      const doc = await dbg.sendCommand('DOM.getDocument', { depth: 0 });
+      const q = await dbg.sendCommand('DOM.querySelector', { nodeId: doc.root.nodeId, selector: '[data-face-probe]' });
+      const r = await dbg.sendCommand('CSS.getPlatformFontsForNode', { nodeId: q.nodeId });
+      return r.fonts.map((f) => f.familyName).join(',') || '(no font)';
+    } finally { await js(`document.querySelectorAll('[data-face-probe]').forEach((x)=>x.removeAttribute('data-face-probe'))`); }
+  };
+  const faceProof = async (tag, sel, family) => {
+    const pf = await platformFont(sel);
+    if ((process.env.DRIVER_FONT_PLATFORM || process.platform) === 'linux') require('assert').ok(new RegExp(family).test(pf), `${tag}: the text is drawn in ${family}, not another face: ${pf}`);
+    else console.log(`[font] ${tag}: drawn in ${pf} (the ${family} proof runs on Linux only, where CI sets the font)`);
+    return pf;
+  };
+  /**
    * Spec 052 (issue #1658): a precheck for a driver that needs `:focus-visible`, which never matches in a page without the OS focus. Asks for the focus
    * through `focusPage` (the one focus step, repeated up to `ms`, default 2000, as it can arrive late) and fails at once, with `tag`, when the page still
    * reports none, instead of the first `:focus-visible` wait timing out as a product assertion. `expr` (default `document.hasFocus()`) is the reading; a mutant may pass `false`. `host: true` also waits for the host's own focus (`win.isFocused()` and `webContents.isFocused()`, issue #1239).
@@ -482,7 +508,7 @@ function helpers(ctx) {
     await goToFloor(list[0].id);
     for (let i = 0; i < list.length; i++) { await goToFloor(list[i].id); await w.settle(); await fn(list[i], i); }
   };
-  return { ...w, crewTimeout: crewTimeoutH, pointerStep: ptr.step, allowWindowClose: closeGuard.allow, wc, js, click, clickText, exists, text, idOf, key, calm, pointerOff, clearToasts, focusPage, needFocus, releaseFocus, loseFocus, forceBlur, focusWc, load, shot, openSimAgent, floors, shownFloor, goToFloor, eachFloor, INDEX };
+  return { ...w, crewTimeout: crewTimeoutH, pointerStep: ptr.step, allowWindowClose: closeGuard.allow, wc, js, click, clickText, exists, text, idOf, key, calm, pointerOff, clearToasts, focusPage, platformFont, faceProof, needFocus, releaseFocus, loseFocus, forceBlur, focusWc, load, shot, openSimAgent, floors, shownFloor, goToFloor, eachFloor, INDEX };
 }
 
 /**
@@ -497,7 +523,11 @@ async function shotWithView(win, view, file) {
   const base = Buffer.from(page.toBitmap());
   if (view) {
     const b = view.getBounds();
-    const vi = await view.webContents.capturePage();
+    /* on macOS the first capture of a view that just changed can fail once (UnknownVizError, issue 1239): repaint, wait and take it again */
+    let vi;
+    for (let i = 0; ; i++) {
+      try { vi = await view.webContents.capturePage(); break; } catch (e) { if (i >= 3) throw e; view.webContents.invalidate(); await new Promise((r) => setTimeout(r, 400)); }
+    }
     const vs = vi.getSize();
     const vb = vi.toBitmap();
     for (let y = 0; y < Math.min(vs.height, size.height - b.y); y++) {
@@ -513,4 +543,7 @@ async function shotWithView(win, view, file) {
    keep running and do not count). One text for the pencil-ease driver's waits and the release clip's one capture (scripts/release-video.js `glide`). */
 const STILL_STAGE = `!(document.getElementById('stage')||document.body).getAnimations({subtree:true}).some(a=>!a.animationName&&a.playState==='running')`;
 
-module.exports = { STILL_STAGE, waits, helpers, pointerLog, crewDiagLines, crewTimeout, CREW_PROBE_READ, ERR_ARM, CREW_LINE_MAX, POINTER_LOG_MAX, DOM_LOG_MAX, guardWindow, jsLiteral, shotWithView, LIMIT, INDEX, CHECK_DARK, CHECK_DARK_QUERY, darkFixtureProblem, darkProblem };
+/* Spec 102 T650 (issues 2218, 2220): what each running animation of the room is, as a page expression for a failure's text. Every field is a string, a number, a boolean or null: the result is
+   structured-cloned out of the page, and an SVG target's `className` is an SVGAnimatedString, which would reject the whole read ("could not be cloned") at the moment the text is wanted. */
+const runningDetail = (room) => room + '.map(a=>{const t=a.effect.target,r=document.querySelector(\'#stage .ro\');return {n:String(a.animationName||\'waapi\'),t:String(t.getAttribute&&t.getAttribute(\'class\')||\'\'),pe:a.effect.pseudoElement?String(a.effect.pseudoElement):null,ms:Math.round(Number(a.currentTime))||0,fc:matchMedia(\'(forced-colors: active)\').matches===true,go:r&&r.dataset.go?String(r.dataset.go):null,ready:!!(r&&r._ready)};})';
+module.exports = { runningDetail, STILL_STAGE, waits, helpers, pointerLog, crewDiagLines, crewTimeout, CREW_PROBE_READ, ERR_ARM, CREW_LINE_MAX, POINTER_LOG_MAX, DOM_LOG_MAX, guardWindow, jsLiteral, shotWithView, LIMIT, INDEX, CHECK_DARK, CHECK_DARK_QUERY, darkFixtureProblem, darkProblem };

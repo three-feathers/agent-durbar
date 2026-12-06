@@ -173,13 +173,16 @@ const api: DurbarApi = {
   memoryApply: (token) => ipcRenderer.invoke('memory:apply', token),
   memorySetOn: (on) => ipcRenderer.invoke('memory:setOn', on),
   memoryStop: () => ipcRenderer.invoke('memory:stop'),
-  memoryNotePreview: (agentId) => ipcRenderer.invoke('memory:notePreview', agentId), // spec 116 T009
+  firstMessagePreview: (agentId, opts) => ipcRenderer.invoke('firstmessage:preview', agentId, opts), // spec 116 T009, spec 114 T011
   onMemoryChanged: (cb) => sub('memory:changed', cb),
   teamsList: () => ipcRenderer.invoke('teams:list'), // spec 111 T007: team templates
   teamsPut: (template) => ipcRenderer.invoke('teams:put', template),
   teamsDelete: (id) => ipcRenderer.invoke('teams:delete', id),
   teamsDuplicate: (id) => ipcRenderer.invoke('teams:duplicate', id),
   teamsMarkMine: (templateId, memberId) => ipcRenderer.invoke('teams:markMine', templateId, memberId),
+  rulesGet: () => ipcRenderer.invoke('rules:get'), // spec 114 T004: general and floor rules
+  rulesPut: (scope, text) => ipcRenderer.invoke('rules:put', scope, text),
+  onRulesChanged: (cb) => sub('rules:changed', cb),
   listProfileFiles: () => ipcRenderer.invoke('profiles:listFiles'),
   readProfileFile: (fileId) => ipcRenderer.invoke('profiles:read', fileId),
   saveProfileFile: (fileId, text, baseSha, overwrite) => ipcRenderer.invoke('profiles:save', fileId, text, baseSha, overwrite),
@@ -260,6 +263,7 @@ const api: DurbarApi = {
   onEvent: (cb) => sub('agent:event', cb),
   onAgentAdded: (cb) => sub('agent:added', cb),
   onAgentRenamed: (cb) => sub('agents:renamed', cb),
+  onAgentTitle: (cb) => sub('agents:title', cb), // spec 059 FR-180
   // spec 052 FR-083, FR-085: the Mac app menu's Settings… item, full screen (the top bar's traffic-light room) and the platform
   onMenuSettings: (cb) => sub<null>('menu:settings', () => cb()),
   // spec 052 FR-164: File > Add Folder… / Add VS Code Workspace…; spec 093 FR-001a: File > New Folder… ('new'); only the known words pass

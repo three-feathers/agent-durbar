@@ -75,6 +75,7 @@ export const CODEX_CAPABILITIES: AdapterCapabilities = Object.freeze({
   caps: false,
   helpers: true, // FR-149: subAgentActivity by agent thread (real, Codex 0.163)
   history: true, // FR-141: thread/list and thread/read
+  // no `listAtStart` (spec 059 FR-180): each thread/list starts a short-lived app-server, so restored Codex desks are not titled at startup
   mcpStatus: true, // FR-147: mcpServerStatus/list and startup notifications
   mcpToggle: true, // FR-147: from the next message (fresh child, same thread)
   mcpStart: 'session', // spec 058 FR-010
@@ -324,7 +325,7 @@ export class CodexAdapter implements AgentAdapter {
   readonly id = CODEX_ID;
   readonly displayName = CODEX_NAME;
   readonly capabilities: AdapterCapabilities = CODEX_CAPABILITIES;
-  /** Optional debug sink (DURBAR_LOG). Receives short lines: rpc diagnostics, and on an unexpected exit the last stderr lines after `redact()` (FR-097). Never env values or prompts. */
+  /** Optional debug sink (DURBAR_LOG). Receives short lines: rpc diagnostics and, on an unexpected exit, the code, signal and stderr line count (FR-097; spec 120 FR-445: never the stderr text). Never env values or prompts. */
   debug?: (message: string) => void;
   /** Spec 065 FR-001: assigned by the main process (router.setWriteGuard). */
   writeGuard?: WriteGuard;
@@ -1770,7 +1771,7 @@ export class CodexAdapter implements AgentAdapter {
     if (registered) this.sessions.delete(live.sid);
     live.broker.stop();
     const tail = live.rpc?.stderrTail() ?? [];
-    if (tail.length) this.debug?.(`codex stderr (last lines): ${redact(tail.slice(-5).join(' | '), { ...process.env, ...this.env })}`);
+    this.debug?.(`codex exited (code ${String(code)}, signal ${String(signal)}, stderr ${tail.length} line${tail.length === 1 ? '' : 's'})`); // spec 120 FR-445: never the stderr text
     if (registered) {
       this.emit(live.sid, { type: 'status', status: 'error', intent: `Codex stopped unexpectedly (exit ${code ?? signal ?? 'unknown'})` });
     }

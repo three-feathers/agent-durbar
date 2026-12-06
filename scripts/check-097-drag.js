@@ -74,7 +74,10 @@ module.exports = async (ctx) => {
   const sent = { moves: 0, last: null };
   const drag = async (a, b, { mid, cancel, steps = 8, hold = 0 } = {}) => {
     sent.moves = 0; sent.last = null;
-    mouse('mouseMove', a); await ctx.sleep(30); mouse('mouseDown', a);
+    mouse('mouseMove', a); await ctx.sleep(30);
+    /* what the press lands on, kept for a failure's line (issue #2252): the element, its plate or sign, and whether the page still holds it later */
+    await js(`(()=>{const e=document.elementFromPoint(${jsLiteral(Math.round(a.x))},${jsLiteral(Math.round(a.y))}),t=e&&e.closest&&e.closest('.ro-plate,.ro-sign');window.__dragPress={x:${jsLiteral(Math.round(a.x))},y:${jsLiteral(Math.round(a.y))},el:t||e,id:t?String(t.dataset.id||t.dataset.folder):null,hit:e?String(e.className).slice(0,30):null}})()`);
+    mouse('mouseDown', a);
     const late = [];
     for (let i = 1; i <= steps; i++) {
       const p = { x: a.x + ((b.x - a.x) * i) / steps, y: a.y + ((b.y - a.y) * i) / steps };
@@ -88,12 +91,16 @@ module.exports = async (ctx) => {
     mouse('mouseUp', b); await ctx.sleep(80);
   };
   /** Wait (the page's state, polled) until `expr` holds, at most WAIT_MS; on a timeout print what the page saw and fail. */
-  const DIAG = `(()=>{const L=window.__ptrLog,E=(L&&L.ev)||[],last=E[E.length-1];return {lifted:document.body.classList.contains('reo-dragging'),loose:[...document.querySelectorAll('#stage .ro-plate,#stage .ro-sign')].filter(e=>e.style.transform||e.classList.contains('reo-lift')).map(e=>String(e.dataset.id||e.dataset.folder||e.className).slice(0,18)),moves:E.filter(e=>e.type==='pointermove').length,events:E.length,last:last?[last.type,last.x,last.y,Math.round(last.at-L.t0)]:null,now:L?Math.round(performance.now()-L.t0):null}})()`;
+  const DIAG = `(()=>{const L=window.__ptrLog,P=window.__dragPress,now=P&&document.elementFromPoint(P.x,P.y),nowT=now&&now.closest&&now.closest('.ro-plate,.ro-sign'),press=P?{id:P.id,hit:P.hit,stillInPage:!!(P.el&&P.el.isConnected),sameUnderPointer:!!(nowT&&nowT===P.el),plates:document.querySelectorAll('#stage .ro-plate').length,otherLifted:document.querySelectorAll('.reo-lift').length}:null,E=(L&&L.ev)||[],last=E[E.length-1];return {lifted:document.body.classList.contains('reo-dragging'),loose:[...document.querySelectorAll('#stage .ro-plate,#stage .ro-sign')].filter(e=>e.style.transform||e.classList.contains('reo-lift')).map(e=>String(e.dataset.id||e.dataset.folder||e.className).slice(0,18)),moves:E.filter(e=>e.type==='pointermove').length,events:E.length,last:last?[last.type,last.x,last.y,Math.round(last.at-L.t0)]:null,now:L?Math.round(performance.now()-L.t0):null,press}})()`;
   const settleDrag = async (expr, what) => {
     const t0 = Date.now();
     if (await until(expr, MUTANT === 'single' ? -1 : WAIT_MS)) return;
     const d = await js(DIAG);
-    console.log(`[drag-wait] ${what}: not reached after ${Date.now() - t0} ms (limit ${MUTANT === 'single' ? 'one read' : WAIT_MS + ' ms'}); the driver sent ${sent.moves} moves, the last at ${JSON.stringify(sent.last)}; the page saw ${d.moves} pointermoves of ${d.events} events, the last ${JSON.stringify(d.last)} at ${d.now} ms of the step; lifted ${d.lifted}; loose ${JSON.stringify(d.loose)}`);
+    /* the suite's log keeps 240 characters of a line: one fact group per line */
+    console.log(`[drag-wait] ${what}: not reached after ${Date.now() - t0} ms (limit ${MUTANT === 'single' ? 'one read' : WAIT_MS + ' ms'})`);
+    console.log(`[drag-wait] sent ${sent.moves} moves, the last at ${JSON.stringify(sent.last)}; page saw ${d.moves} pointermoves of ${d.events} events, the last ${JSON.stringify(d.last)} at ${d.now} ms`);
+    console.log(`[drag-wait] lifted ${d.lifted}; loose ${JSON.stringify(d.loose)}`);
+    console.log(`[drag-wait] the press ${JSON.stringify(d.press)}`);
     assert.fail(`${what}: the page did not reach the state (waited ${Date.now() - t0} ms, ${sent.moves} moves sent, ${d.moves} seen)`);
   };
   const center = (sel) => js(`(()=>{const e=document.querySelector(${jsLiteral(sel)});if(!e)return null;const b=e.getBoundingClientRect();return {x:b.left+b.width/2,y:b.top+b.height/2}})()`);

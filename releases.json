@@ -1,6 +1,36 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.39": {
+      "breaking": false,
+      "notes": "Daily release: the activity log and saved loops no longer keep agent commands or addresses, a password in a Windows network path is hidden, the chat's Markdown sanitiser is updated to a fixed version, and a build tooling dependency is updated. Nothing to do before or after you update; older activity rows lose their stored request text the first time the log is read.",
+      "action": ""
+    },
+    "0.1.38": {
+      "breaking": false,
+      "notes": "Daily release: a whiter, tighter Open office look by default with a Settings switch back to the earlier look, a restored session shows its title before it runs, groundwork for sending rules to agents (rules are still not sent), and a build tooling dependency is updated. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.37": {
+      "breaking": false,
+      "notes": "Daily release: a General rules section in Settings and rules per floor that you can write and preview (nothing is sent to an agent yet), groundwork for sending rules to agents (nothing changes yet), the Real office rename pencil no longer flashes for one frame while a desk moves, and two test tooling dependencies are updated. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.36": {
+      "breaking": false,
+      "notes": "Daily release: sub-agents stay pinned above the chat, favourites and your own order in the chat list, tighter corners in the Real office, Needs you fits very narrow windows, and a build tooling dependency is updated. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.35": {
+      "breaking": false,
+      "notes": "Daily release: MCP names such as constructor or toString work as ordinary names, more of Durbar's own files are saved safely against crashes, two Durbar instances no longer clash over an agent app's MCP settings, and the Real office and Retro lobby draw more smoothly and fit their names. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
+    "0.1.34": {
+      "breaking": false,
+      "notes": "Daily release: the developer-only Claude SDK option keeps a folder's instructions and settings off the process command line, off switches in Settings are easier to see, and a short floor display and a building preview show where the lift went in every world. Nothing to do before or after you update; Durbar keeps its data where it did.",
+      "action": ""
+    },
     "0.1.33": {
       "breaking": false,
       "notes": "Daily release: the permission broker counts a path it cannot fully resolve as outside the session folder, reads in a Windows folder given by its short name are no longer asked about in Read-only, and the rename pencil no longer flickers after a move. Nothing to do before or after you update; Durbar keeps its data where it did.",

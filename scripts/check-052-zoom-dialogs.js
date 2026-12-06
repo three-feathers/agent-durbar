@@ -29,17 +29,20 @@ module.exports = async (ctx) => {
   const H = helpers(ctx);
   const { js, until } = H;
   const raf2 = () => js(`new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))`);
-  /* everything is read from the page: the dialog, its body, its footer and each button, and any element of the dialog right of the body's content box or left of it */
-  const measure = () => js(`(()=>{const dl=document.querySelector('#scrDlg .dlg'),bd=dl.querySelector('.dbody'),ft=dl.querySelector('.dbtn'),R=e=>e.getBoundingClientRect();
+  /* (an element inside an inner scroller, overflow auto or scroll only, such as the permission card's diff block `pre` (overflow:auto), may be wider than its box: the scroller is in the box and is itself asserted; overflow hidden or clip does NOT excuse an element, a button cut off by such a wrapper is the bug class of issue 2263) everything is read from the page: the dialog, its body, its footer and each button, and any element of the dialog right of the body's content box or left of it */
+  const measure = (root = 'scrDlg') => js(`(()=>{const dl=document.getElementById(${jsLiteral(root)}).querySelector('.dlg'),bd=dl.querySelector('.dbody'),ft=dl.querySelector('.dbtn'),R=e=>e.getBoundingClientRect();
     const d=R(dl),b=R(bd),f=R(ft),cs=getComputedStyle(bd),pl=parseFloat(cs.paddingLeft)||0,pr=parseFloat(cs.paddingRight)||0;
     const inL=b.left+pl-0.5,inR=b.left+bd.clientWidth-pr+0.5;
-    const out=[...bd.querySelectorAll('*')].filter(e=>{const r=R(e);return r.width&&(r.right>inR||r.left<inL)&&!e.closest('[hidden]')}).map(e=>(e.id||e.className||e.tagName)+':'+e.textContent.trim().slice(0,28)+' '+Math.round(R(e).left)+'..'+Math.round(R(e).right)).slice(0,12);
+    const inScroller=e=>{for(let a=e.parentElement;a&&a!==bd;a=a.parentElement){if(/^(auto|scroll)$/.test(getComputedStyle(a).overflowX))return true}return false};
+    const out=[...bd.querySelectorAll('*')].filter(e=>{const r=R(e);return r.width&&(r.right>inR||r.left<inL)&&!e.closest('[hidden]')&&!inScroller(e)}).map(e=>(e.id||e.className||e.tagName)+':'+e.textContent.trim().slice(0,28)+' '+Math.round(R(e).left)+'..'+Math.round(R(e).right)).slice(0,12);
     return {vw:innerWidth,dlgIn:d.left>=0&&d.right<=innerWidth,dlgW:Math.round(d.width),bodyX:bd.scrollWidth-bd.clientWidth,out,
       footX:ft.scrollWidth-ft.clientWidth,btns:[...ft.querySelectorAll('button')].filter(x=>x.getClientRects().length).map(x=>({t:x.textContent,l:Math.round(R(x).left*10)/10,r:Math.round(R(x).right*10)/10})),
       footL:Math.round(f.left*10)/10,footR:Math.round(f.right*10)/10,dlgL:Math.round(d.left*10)/10,dlgR:Math.round(d.right*10)/10}})()`);
+  /* the display's own pixel ratio (2 on a Retina Mac): the page's devicePixelRatio is that times the zoom factor */
+  const scale = () => require('electron').screen.getDisplayMatching(ctx.win.getBounds()).scaleFactor;
   const zoomIn = async (tag) => {
     ctx.win.webContents.setZoomFactor(ZOOM);
-    assert.ok(await until(`Math.abs(window.devicePixelRatio-${jsLiteral(ZOOM)})<0.01`), `${tag}: the page is zoomed`);
+    assert.ok(await until(`Math.abs(window.devicePixelRatio-${jsLiteral(ZOOM * scale())})<0.01`), `${tag}: the page is zoomed`);
     await raf2();
   };
   const assertFits = (m, tag) => {
@@ -51,32 +54,33 @@ module.exports = async (ctx) => {
   };
   /* The dialog is also checked in a wide font (a monospace face forced on the whole dialog: wider than any UI font, as CI's DejaVu is wider than a desktop's), so the
      properties hold for any text width, not only the fonts of the machine that ran the check (CI's DejaVu broke the first version of this check). */
-  const WIDE = 'html #scrDlg .dlg, html #scrDlg .dlg *{font-family:"DejaVu Sans Mono",ui-monospace,monospace !important}';
-  const check = async (name, tag) => {
-    const m = await measure();
+  const WIDE = 'html .dlg-ov .dlg, html .dlg-ov .dlg *{font-family:"DejaVu Sans Mono",ui-monospace,monospace !important}';
+  const check = async (name, tag, root = 'scrDlg') => {
+    const m = await measure(root);
     if (MEASURE) console.log(`[2115] ${tag} ${JSON.stringify(m)}`);
     await H.shot(path.join(OUT, `052-zoom-dialog-${name}.png`), { prep: 'mouse', tag: '052' });
     if (!MEASURE) assertFits(m, tag);
     await js(`(()=>{const e=document.createElement('style');e.id='wideFont2115';e.textContent=${jsLiteral(WIDE)};document.head.appendChild(e);return 1})()`);
     await raf2();
-    const w = await measure();
+    const w = await measure(root);
     if (MEASURE) console.log(`[2115] ${tag} wide font ${JSON.stringify(w)}`);
     await H.shot(path.join(OUT, `052-zoom-dialog-${name}-widefont.png`), { prep: 'mouse', tag: '052' });
     await js(`(()=>{const e=document.getElementById('wideFont2115');if(e)e.remove();return 1})()`);
     if (!MEASURE) assertFits(w, `${tag} in a wide font`);
   };
   /* closes the dialog with its Cancel, else its first footer button (the folder setup dialog has no Cancel: "Turn all off" only records an answer in the simulator) */
-  const closeDlg = async () => {
+  const closeDlg = async (root = 'scrDlg') => {
+    if (root === 'inboxDlg') { await js(`(()=>{const b=document.getElementById('inboxClose');if(b)b.click();return 1})()`); await until(`!document.getElementById('inboxDlg')`); return; }
     await js(`(()=>{const o=document.getElementById('scrDlg');if(!o)return 0;const b=o.querySelector('.dbtn [data-cancel]')||o.querySelector('.dbtn .btn');if(b)b.click();return 1})()`);
     await until(`!document.getElementById('scrDlg')`);
   };
   const CHECKED = [];
-  const checkDialog = async (name, tag) => {
+  const checkDialog = async (name, tag, root = 'scrDlg') => {
     await zoomIn(tag);
-    await check(name, tag);
+    await check(name, tag, root);
     CHECKED.push(name);
     ctx.win.webContents.setZoomFactor(1);
-    await closeDlg();
+    await closeDlg(root);
   };
   const openFolderExtras = async (tag) => {
     await H.load({ w: 640, h: 700, ready: 'fit', focus: true });
@@ -144,8 +148,29 @@ module.exports = async (ctx) => {
   assert.ok(await until(`/^Review: add/.test((document.getElementById('scrDlgT')||{}).textContent||'')&&document.querySelectorAll('#scrDlg .gpv').length>0`), `${tag}: the review opened`);
   await checkDialog('global-review', tag);
 
+  /* issue 2263: the Needs you dialog (#inboxDlg, not #scrDlg) with every request of the simulator's 15 agents: each row's context line and its Allow / Deny buttons wrap, the body does not scroll sideways */
+  tag = '640x700 zoom 2 Needs you dialog';
+  await H.load({ w: 640, h: 700, ready: 'fit', focus: true });
+  await H.settle();
+  assert.ok(await until(`document.getElementById('inboxBtn').getClientRects().length>0`, 20000), `${tag}: the Needs you button shows`);
+  await js(`document.getElementById('inboxBtn').click()`);
+  assert.ok(await until(`document.querySelectorAll('#inboxDlg .inbox-row[data-id]').length>=3&&!!document.querySelector('#inboxDlg .ib-ans .btn')`, 10000), `${tag}: the dialog opened with several requests and their answer buttons`);
+  if (process.env.ZOOM_MUTANT === 'needs-nowrap') {
+    /* mutant: the rows as they were before the fix (answer buttons and wait label on one line); loud when it changes nothing, so a renamed class cannot turn it into a pass */
+    const m = await js(`(()=>{const e=document.createElement('style');e.textContent='html #inboxDlg .inbox-row .ib-ans{flex-wrap:nowrap !important}html #inboxDlg .inbox-row .ib-wait{white-space:nowrap !important}';document.head.appendChild(e);const a=document.querySelector('#inboxDlg .inbox-row .ib-ans'),w=document.querySelector('#inboxDlg .inbox-row .ib-wait');return a&&w?getComputedStyle(a).flexWrap+'/'+getComputedStyle(w).whiteSpace:'no row'})()`);
+    assert.strictEqual(m, 'nowrap/nowrap', `[2263] mutant needs-nowrap changed nothing: ${m}`);
+    console.log('[2263] mutant needs-nowrap applied: ' + m);
+  }
+  if (process.env.ZOOM_MUTANT === 'clip-button') {
+    /* mutant: an answer button cut off inside a narrow overflow:hidden box that itself sits inside the dialog; loud when it did not clip a button */
+    const m = await js(`(()=>{const b=document.querySelector('#inboxDlg .inbox-row .ib-ans .btn');if(!b)return 'no button';const w=document.createElement('div');w.style.cssText='width:20px;margin-left:120px;overflow:hidden';b.parentNode.insertBefore(w,b);w.appendChild(b);const wr=w.getBoundingClientRect(),br=b.getBoundingClientRect();return getComputedStyle(w).overflowX+'/'+(br.right>wr.right+1?'cut':'whole')})()`);
+    assert.strictEqual(m, 'hidden/cut', `[2263] mutant clip-button changed nothing: ${m}`);
+    console.log('[2263] mutant clip-button applied: ' + m);
+  }
+  await checkDialog('needs-you', tag, 'inboxDlg');
+
   /* a guard that the list holds every wide dialog of the issue (a dropped case would leave a dialog unchecked) */
-  assert.deepStrictEqual(CHECKED, ['mcp-servers', 'add-server', 'folder-setup', 'import-vscode', 'trust', 'global-review'], 'every wide dialog (issue 2140 part 1) is opened at 320 px');
+  assert.deepStrictEqual(CHECKED, ['mcp-servers', 'add-server', 'folder-setup', 'import-vscode', 'trust', 'global-review', 'needs-you'], 'every wide dialog (issue 2140 part 1, issue 2263) is opened at 320 px');
 
   /* 3. the same footers at 1440x900 and 1280x800 */
   const footer = (root) => js(`(()=>{const o=document.getElementById(${jsLiteral(root)}),d=o&&o.querySelector('.dlg'),f=d&&d.querySelector('.dbtn');if(!f)return null;const D=d.getBoundingClientRect();
