@@ -81,7 +81,9 @@ const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string; p
     const J = '\u27e6U+200D\u27e7';
     for (const [what, t, want] of [['Han', '\u4e2d\u200d\u6587', '\u4e2d' + J + '\u6587'], ['Hangul', '\ud55c\u200d\uad6d', '\ud55c' + J + '\uad6d'], ['Hebrew', '\u05e9\u200d\u05dc', '\u05e9' + J + '\u05dc'],
       ['Thai', '\u0e01\u200d\u0e02', '\u0e01' + J + '\u0e02'], ['combining marks in Latin text', 'e\u0301\u200d\u0301x', 'e\u0301' + J + '\u0301x'], ['a variation selector inside a number', '1\ufe0f00', '1\u27e6U+FE0F\u27e700'],
-      ['two scripts (Arabic then Latin)', '\u0627\u200db', '\u0627' + J + 'b'], ['a text-style selector after an emoji', '\u26a0\ufe0e', '\u26a0\u27e6U+FE0E\u27e7']] as Array<[string, string, string]>)
+      ['two scripts (Arabic then Latin)', '\u0627\u200db', '\u0627' + J + 'b'], ['a text-style selector after an emoji', '\u26a0\ufe0e', '\u26a0\u27e6U+FE0E\u27e7'],
+      ['two different joining scripts (Arabic then Devanagari)', '\u0627\u200d\u0915', '\u0627' + J + '\u0915'], ['an Arabic letter then an Arabic-Indic digit', '\u0645\u200d\u0663', '\u0645' + J + '\u0663'],
+      ['an Arabic letter then an Arabic comma', '\u0645\u200d\u060c', '\u0645' + J + '\u060c'], ['an emoji then a Latin letter', '\u{1F468}\u200da', '\u{1F468}' + J + 'a']] as Array<[string, string, string]>)
       eq(sh(t), want, 'JOINERS marked: ' + what); }
   // spec 012 FR-513 (issue #2113): the cases of PR #2141, on the display reading
   for (const [what, t] of [['at the start', UNC2113 + ' is open'], ['after a blank', 'open ' + UNC2113 + ' now'], ['in quotes', 'open "' + UNC2113 + '"'], ['in brackets', 'open (' + UNC2113 + ')'], ['after a colon', 'path:' + UNC2113]] as Array<[string, string]>) {
