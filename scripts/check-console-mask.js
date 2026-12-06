@@ -103,6 +103,7 @@ if (require.main === module) {
     // review of #2341 round 2: the path is the whole path from the repository root; each declaration kind, with the import present
     [`${IMP}installRuntimeStderrFilter(process.stderr);`, 'src/shared/mysrc/adapters/copilot.ts'],
     [`${IMP}installRuntimeStderrFilter(process.stderr);`, 'src/x/src/adapters/copilot.ts'],
+    [`${IMP}installRuntimeStderrFilter(process.stderr);`, 'src/Adapters/copilot.ts'],
     [`${IMP}installRuntimeStderrFilter(process.stderr);`, '/home/u/agent-durbar/src/adapters/copilot.ts'],
     [`${IMP}installRuntimeStderrFilter(process.stdout);`, C],
     [`${IMP}installRuntimeStderrFilter(process.stderr, x);`, C],
