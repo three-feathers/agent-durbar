@@ -463,7 +463,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     }
     ok(SRC.app.includes('sentLine(document,r.sentFirst.text,r.sentFirst.parts)'), 'the window gives the sent line the parts that went');
     // spec 114 T015 (R3): the open text is capped and scrolls inside itself, so the message box stays in the window
-    ok(/\.mem-note-text\{[^}]*max-height:min\(28vh,220px\);overflow:auto/.test(SRC.styles), 'the open text is capped in height and scrolls');
+    ok(/\.mem-note-text\{[^}]*max-height:min\(24vh,200px\);overflow:auto/.test(SRC.styles), 'the open text is capped in height and scrolls');
     // PART_ORDER here is the one of src/shared/rulesframe.ts
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const frame = require(path.join(ROOT, 'dist', 'shared', 'rulesframe.js')) as { PART_ORDER: readonly string[] };
