@@ -160,8 +160,8 @@ Ana exports her setup (spec 109). The file holds her general and floor rules, ma
 #### I. Honest limits
 
 - **FR-080** `[KNOWN GAP]` `real:` that a framed rules chain steers a real agent in Copilot, Claude Code and Codex is not verified; one tiny read-only prompt per app (three in total) after the owner's OK, recorded here with the usage each app reports.
-- **FR-081** `[KNOWN GAP]` Cost: the chain adds input tokens to one message per session (two 4,000-character texts are about 2,000 tokens), which costs money where the app bills tokens (Claude Code, Codex); on Copilot it adds no request (as 111 Q1). Written in `docs/features.md` and `docs/limits.md` (T016); the cost on a real run is `real:` in T015's evidence.
-- **FR-082** `[KNOWN GAP]` Masking catches known token shapes only; host names, client names and paths written in rules are sent and exported as written; the editor's note says so. Fixtures use only `example.invalid` and fictional names ("Client A").
+- **FR-081** `[KNOWN GAP]` Cost: the chain adds input tokens to one message per session (two 4,000-character texts are about 2,000 tokens), which costs money where the app bills tokens (Claude Code, Codex); on Copilot (premium requests, not tokens) the chain adds no extra message, and its effect on what a request costs is `read:` only, not measured: T015's real run measured one Copilot prompt with the rules and none without them, and spec 116 T620 found an earlier premium-request estimate off about 9x. Written in `docs/features.md` and `docs/limits.md` (T016); the cost on a real run is `real:` in T015's evidence.
+- **FR-082** `[KNOWN GAP]` Masking catches known token shapes only; host names, client names and paths written in rules are sent and exported as written; the editor's note says so. The docs say rules are plain text sent to the agent app and its vendor, so secrets do not belong in them; the outgoing mask that covers them today goes with spec 120 stage 3 (T560, T561), and the docs say so. Fixtures use only `example.invalid` and fictional names ("Client A").
 - **FR-083** `[KNOWN GAP]` Rules are not enforcement: a model may ignore them, and a long session may drift from them; Durbar does not resend on its own.
 
 #### J. Other specs this one touches (each gets a dated pointer in its own *Changes*, in the build PR)
@@ -211,7 +211,7 @@ Proposed by the analyst on 2026-11-20; all eight decided on 2026-11-21 (each que
 
 ### 2026-12-06: T016, the docs and pointers of P2 (junior; the coordinator decides)
 
-`docs/features.md`, `docs/limits.md` and `docs/safety.md` now say the token cost (FR-081), the masking coverage (FR-082), that the vendor's history holds the frame (FR-051), the residual risk (FR-031, FR-042) and `durbar-digest.key` with its three limits (T014 hand-over). The Settings note gains one line of *More* (`rlMore`): folder instruction files may disagree; rules are not a guarantee. Pointer deltas written in specs 111 and 116. No requirement changes. The *More* is a plain second line under the note, not a disclosure: the note is already short.
+`docs/features.md`, `docs/limits.md` and `docs/safety.md` now say the token cost (FR-081), the masking coverage (FR-082), that the vendor's history holds the frame (FR-051), the residual risk (FR-031, FR-042) and `durbar-digest.key` with its three limits (T014 hand-over). The Settings note gains one line of *More* (`rlMore`): folder instruction files may disagree; rules are not a guarantee. Pointer deltas written in specs 111 and 116. No requirement changes. The *More* is a plain second line under the note, not a disclosure: the note is already short. Review of PR #2346: the Copilot cost is written as not measured (requests, not tokens; no baseline), and the masking sentence says what is true today and that spec 120 stage 3 changes it; secrets are kept out of rules because rules are plain text sent to the vendor, not because of the mask.
 
 ### 2026-11-20: first draft (analyst, for issue #1959)
 
