@@ -57,6 +57,15 @@ function checks(f: typeof copilotSandboxConfig): void {
   const ro = run(f, { mode: 'read-only', roots: ['/work/p'], extraRead: ['/work/p'] })!;
   assert.deepStrictEqual(ro.userPolicy.filesystem.readonlyPaths, ['/work/p'], 'Read-only: the root, once');
   assert.deepStrictEqual(run(f, { mode: 'read-only', roots: ['/Work/P'], extraRead: ['/work/p'], platform: 'darwin' })!.userPolicy.filesystem.readonlyPaths, ['/Work/P'], 'macOS compares case-insensitively');
+  assert.deepStrictEqual(run(f, { mode: 'read-only', roots: ['/work/p'], extraRead: ['/WORK/P'], platform: 'darwin' })!.userPolicy.filesystem.readonlyPaths, ['/work/p'], 'macOS: an upper-case memory folder is no second entry');
+  assert.deepStrictEqual(run(f, { mode: 'read-only', roots: ['/work/p'], extraRead: ['/Work/P'], platform: 'linux' })!.userPolicy.filesystem.readonlyPaths, ['/work/p', '/Work/P'], 'Linux is case-sensitive: kept separately');
+  // real Windows path forms
+  const W = 'C:\\Users\\me';
+  const win = (o: Partial<Inp> & { mode: string }): Cfg => f({ roots: ['C:\\Work\\P'], pathDirs: [], host: FULL, home: W, platform: 'win32', ...o });
+  assert.ok(!win({ mode: 'ask', extraRead: [`${W}\\.SSH\\keys`, 'C:\\Notes'] })!.userPolicy.filesystem.readonlyPaths.some((p) => /\.ssh/i.test(p)), 'Windows: a path inside .SSH is dropped (case-insensitive)');
+  assert.ok(win({ mode: 'ask', extraRead: ['C:\\Notes'] })!.userPolicy.filesystem.readonlyPaths.includes('C:\\Notes'), 'Windows: a plain folder is kept');
+  const wd = win({ mode: 'ask', extraRead: ['c:\\work\\p'] })!.userPolicy.filesystem;
+  assert.deepStrictEqual([wd.readwritePaths, wd.readonlyPaths], [['C:\\Work\\P'], []], 'Windows: c:\\work\\p against root C:\\Work\\P gives no second entry');
 }
 
 // the real function
@@ -92,8 +101,14 @@ for (const [name, m] of Object.entries(mutants)) assert.throws(() => checks(m), 
 
 // the adapter: the live session passes its readOnlyFolders (wiring), through sandboxRoots (realpath)
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'adapters', 'copilot.ts'), 'utf8');
-assert.ok(src.includes('extraRead: sandboxRoots(live.readOnlyFolders ?? [], this.sandboxRealpath)'), 'copilot.ts passes the live session readOnlyFolders');
-assert.ok(/readOnlyFolders: \[\.\.\.options\.readOnlyFolders\]/.test(src), 'the session keeps readOnlyFolders from the start options');
+assert.ok(src.includes('extraRead: live.memoryRoots ?? []'), 'copilot.ts passes the live session memory roots, resolved at start');
+assert.ok(src.includes('memoryRoots: sandboxRoots(options.readOnlyFolders, this.sandboxRealpath)'), 'the session keeps the memory roots resolved from the start options');
+assert.ok(!src.includes('sandboxRoots(live.readOnlyFolders'), 'a mode change never re-resolves');
+{
+  // mutant modeChangeReresolves: the same greps fail on a copilot.ts that re-resolves at a mode change
+  const mut = src.replace('extraRead: live.memoryRoots ?? []', 'extraRead: sandboxRoots(live.readOnlyFolders ?? [], this.sandboxRealpath)');
+  assert.ok(!mut.includes('extraRead: live.memoryRoots ?? []') && mut.includes('sandboxRoots(live.readOnlyFolders'), 'modeChangeReresolves is caught by the wiring checks');
+}
 
 async function adapter(): Promise<void> {
   const os = await import('os');
@@ -124,7 +139,40 @@ async function adapter(): Promise<void> {
     assert.ok(!fsys.readwritePaths.includes(memReal) && !fsys.readonlyPaths.includes(memLink), `${mode}: not writable, not the link`);
   }
 }
-adapter().then(
+async function swapped(): Promise<void> {
+  // a link swapped after start (into a credential folder) changes nothing at a mode change
+  const os = await import('os');
+  const { FakeClient, FakeCopilot } = await import('./fakes/copilot-sdk');
+  const ws = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-copilot-swap-')));
+  const memReal = path.join(ws, 'mem-real');
+  fs.mkdirSync(memReal);
+  const memLink = path.join(ws, 'mem-link');
+  fs.symlinkSync(memReal, memLink, 'junction');
+  const fake = new FakeClient();
+  let target: string | undefined;
+  const ssh = '/home/me/' + HOME_SECRETS[0];
+  class A extends FakeCopilot {
+    constructor() {
+      super(fake);
+      this.sandboxPlatform = 'linux';
+      this.sandboxHome = () => '/home/me';
+      this.sandboxPathDirs = () => [];
+      this.sandboxRealpath = (p) => (target && p === memLink ? target : fs.realpathSync.native(p));
+      this.sandboxTimeoutMs = 50;
+    }
+  }
+  const ad = new A();
+  const sid = await ad.start({ workspace: ws, quiet: true, permissionMode: 'read-only', readOnlyFolders: [memLink] });
+  target = ssh; // the swap
+  ad.setPermMode(sid, 'ask');
+  await new Promise((r) => setTimeout(r, 300));
+  const us = fake.sessions.get(sid)!.calls.filter((c) => c.name === 'options.update' && (c.args[0] as { sandboxConfig?: unknown }).sandboxConfig).map((c) => (c.args[0] as { sandboxConfig: Cfg }).sandboxConfig!.userPolicy.filesystem);
+  assert.ok(us.length >= 2, 'the mode change sent a second config');
+  const last = us[us.length - 1];
+  assert.ok(last.readonlyPaths.includes(memReal), 'the start-time path is kept');
+  assert.ok(![...last.readonlyPaths, ...last.readwritePaths].includes(ssh), 'nothing new: the swapped target is not granted');
+}
+adapter().then(swapped).then(
   () => console.log('copilot memory sandbox (spec 116 T621): all checks passed'),
   (e) => {
     console.error(e);

@@ -131,8 +131,8 @@ interface Live {
   elicitations?: Map<string, ElicitWaiter>;
   /** The session's folders (spec 043: a profile file inside one is the repository's). */
   folders?: string[];
-  /** Spec 116 T621: the office memory folders (`StartOptions.readOnlyFolders`), read-only in the OS sandbox. */
-  readOnlyFolders?: string[];
+  /** Spec 116 T621: the office memory folders (`StartOptions.readOnlyFolders`) as RESOLVED and filtered at session start (`sandboxRoots`); every later sandbox config reuses these, never a new realpath (a link swapped after start changes nothing). */
+  memoryRoots?: string[];
   /** Spec 012 FR-158: what a reconnect after a sign-in needs to resume this session on a new client with the same handlers and broker. */
   resumeConfig?: () => Record<string, unknown>;
   onSessionEvent?: (ev: SessionEvent) => void;
@@ -1137,7 +1137,7 @@ export class CopilotAdapter implements AgentAdapter {
     // FR-158: a reconnect resumes with the same handlers but no model fields, so the session keeps the model the runtime stored
     // (it may have been switched since this start).
     const startCap = options.maxAiCredits && options.maxAiCredits > 0 && Number.isFinite(options.maxAiCredits) ? options.maxAiCredits : null;
-    this.sessions.set(sid, { session, unsubscribe, cwd, folders: [cwd, ...folders], ...(options.readOnlyFolders?.length ? { readOnlyFolders: [...options.readOnlyFolders] } : {}), broker, resumeConfig: () => ({ ...config }), onSessionEvent, capNow: startCap, ownCap: startCap, ...(usedNano !== undefined ? { usedCheckpointNano: usedNano } : {}), ...(hookDir ? { hookDir } : {}), ...(options.requireOsSandbox ? { requireOsSandbox: true } : {}) });
+    this.sessions.set(sid, { session, unsubscribe, cwd, folders: [cwd, ...folders], ...(options.readOnlyFolders?.length ? { memoryRoots: sandboxRoots(options.readOnlyFolders, this.sandboxRealpath) } : {}), broker, resumeConfig: () => ({ ...config }), onSessionEvent, capNow: startCap, ownCap: startCap, ...(usedNano !== undefined ? { usedCheckpointNano: usedNano } : {}), ...(hookDir ? { hookDir } : {}), ...(options.requireOsSandbox ? { requireOsSandbox: true } : {}) });
     // spec 043 FR-002: a resumed session keeps its selected agent (stored by the runtime): show it
     if (resumedExisting)
       void Promise.resolve()
@@ -2035,7 +2035,7 @@ export class CopilotAdapter implements AgentAdapter {
       live.sandboxHold = { reason: "Durbar could not limit Copilot's sandbox to this session's folders. Read-only and Ask first need at least one usable folder, so nothing was sent.", refuse: true };
       return this.setSandbox(sid, live, { state: 'off', covers: ['shell', 'mcp'], writes: mode === 'ask' ? 'folders' : 'none', verified: false, reason: 'No usable session folder for the sandbox.' });
     }
-    const sandboxConfig = copilotSandboxConfig({ mode, roots, pathDirs: this.sandboxPathDirs(), host, home: this.sandboxHome(), platform, realpath: this.sandboxRealpath, extraRead: sandboxRoots(live.readOnlyFolders ?? [], this.sandboxRealpath) });
+    const sandboxConfig = copilotSandboxConfig({ mode, roots, pathDirs: this.sandboxPathDirs(), host, home: this.sandboxHome(), platform, realpath: this.sandboxRealpath, extraRead: live.memoryRoots ?? [] });
     // review round 3 on PR 733: the credential filter dropped the session's OWN folder: refuse (FR-015) instead of a floor that fails there
     const own = sandboxRoots([live.cwd], this.sandboxRealpath)[0];
     const granted = sandboxConfig ? (mode === 'ask' ? sandboxConfig.userPolicy.filesystem.readwritePaths : sandboxConfig.userPolicy.filesystem.readonlyPaths) : [];
