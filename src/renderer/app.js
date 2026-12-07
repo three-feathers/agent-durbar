@@ -7283,7 +7283,7 @@ const SHORT=(v,n)=>DurbarCutText.cutText(v,n);
 const RED=!NO_REDACT&&window.DurbarRedact&&typeof window.DurbarRedact.redact==='function'?window.DurbarRedact:null;
 const STX=window.DurbarSafeText; /* slice 2a-2's chat, spoken and permission masks (spec 120); without safetext.js those surfaces show neutral words, the desk family is unaffected */
 const SAFE=STX?STX.create({redact:RED?t=>RED.redact(t):null}):{ready:false,mask:()=>''}; /* spec 041 FR-065: the chat, spoken and permission surfaces' mask until spec 120 slice 2a-2; no redact module: '' */
-const safeMask=t=>SAFE.mask(t); /* spec 120: the chat, spoken and permission surfaces' mask until slice 2a-2 */
+const safeMask=t=>SAFE.mask(t); /* spec 120: the permission card's sandbox and scope lines' mask until slice 2a-2 part 2b; it, SAFE, STX and RED go in part 3 */
 /* the tool label of a task line: as sent (spec 120 stage 2), trimmed, then cut */
 const labelText=(l,n)=>{const s=MDP.markHidden(String(l==null?'':l).trim());return s?SHORT(s,n):'';}; /* hidden characters marked (FR-441) */
 /* spec 001 FR-089, FR-090: the text of an expanded helper card, through the same words as every other line of agent text (spec 120 stage 2: as sent) */
@@ -7431,26 +7431,27 @@ function settlePlan(a,action){
   if(action==='reject'){closeTurn(a);a.worked=false;setState(a,'idle',null,'Plan rejected. Nothing was changed.');}
   else setState(a,'working',null,action==='approve'?'Carrying out the plan':'Revising the plan');
 }
-/* spec 052 (2026-11-19 delta, issue 1927, T378; review of PR 1933): a question's Markdown, masked first and then rendered by the chat's own renderer.
-   1. Character references are decoded first (until nothing changes, qDecodeRefs), so both masks and the renderer read the same characters; one left over: plain text.
-   2. The Markdown-keeping mask (RED.redact) runs, then DurbarMD renders; links lose their `title`.
-   3. The rendered HTML is kept only when every text it shows and every attribute value it holds (a link's address also read percent-decoded) is
-      already fully masked: the Markdown-aware mask (safeMask) leaves it unchanged. Compared by value, never by a count of masks.
-   Otherwise, or when the redact module or the renderer is missing, or the render is empty, the card shows the masked plain text of the decoded
-   question (fail closed). The raw question is never shown. */
-const Q_UNSAFE='This question cannot be shown safely. Choose an option or write your answer.';
+/* spec 052 (2026-11-19 delta, issue 1927, T378): a question's Markdown, rendered by the chat's own renderer (DurbarMD: marked, then DOMPurify; raw HTML is text,
+   only http(s) and mailto links). Spec 120 slice 2a-2 part 2 (FR-441): as sent, no mask.
+   1. Character references are decoded first (until nothing changes, qDecodeRefs), so the card shows the characters they stand for; one left over: plain text.
+   2. Hidden and direction characters become their visible marks (⟦U+202E⟧, mdplain.js markHidden) before the render, so a mark is plain text wherever it sits
+      (a NUL too, which the HTML parser would drop); then DurbarMD renders and links lose their `title`.
+   3. A link whose address, also read percent-decoded, holds a mark or a hidden character is not kept as a link: the card shows the plain text, marked, so no link
+      can carry a direction override behind its words.
+   Plain text (escaped, Markdown escapes undone, marked: esc(deskText(...))) for an image (the card needs none), a reference left over, an empty render, a missing
+   renderer, or references nested past 8 rounds (then the text as written). */
 /* character references, decoded without any HTML parser, the way HTML reads them in text: numeric (decimal or hex, any case, leading zeros, with or without `;`),
-   a name with its `;` from a table (every name HTML has for an ASCII punctuation character, the hidden characters the masks know, the dashes and hyphens, a few
+   a name with its `;` from a table (every name HTML has for an ASCII punctuation character, the hidden characters (shown as marks), the dashes and hyphens, a few
    common signs and every legacy name), and a legacy name without its `;` (the longest one that starts the letters after `&`, as HTML does; in an address, HTML's rule for attribute values:
    not before `=`, a letter or a digit). Repeated until nothing
-   changes (at most 8 rounds), so a reference written through `&amp` reads as its character too; a name with `;` the table lacks is left (fail closed). The tests check every entry against the browser's own reading.
-   A reference left over (an unknown `&name;`, a C1 number HTML maps elsewhere) makes qRefsLeft true and the card falls back (fail closed); a bare `&` before a
+   changes (at most 8 rounds), so a reference written through `&amp` reads as its character too; a name with `;` the table lacks is left (the card falls back to plain text). The tests check every entry against the browser's own reading.
+   A reference left over (an unknown `&name;`, a C1 number HTML maps elsewhere) makes qRefsLeft true and the card falls back to plain text; a bare `&` before a
    letter that names nothing (R&D, a&b.ts, ?a=1&b=2) is ordinary text. */
 const Q_NAMED=Object.assign(Object.create(null),{af:'\u2061',AMP:'&',amp:'&',apos:'\'',ApplyFunction:'\u2061',ast:'*',bsol:'\\',bull:'\u2022',bullet:'\u2022',CenterDot:'\u00b7',centerdot:'\u00b7',circledR:'\u00ae',CloseCurlyDoubleQuote:'\u201d',CloseCurlyQuote:'\u2019',colon:':',comma:',',commat:'@',COPY:'\u00a9',copy:'\u00a9',dash:'\u2010',deg:'\u00b0',DiacriticalGrave:'`',dollar:'$',equals:'=',euro:'\u20ac',excl:'!',grave:'`',GT:'>',gt:'>',Hat:'^',hellip:'\u2026',horbar:'\u2015',hyphen:'\u2010',ic:'\u2063',InvisibleComma:'\u2063',InvisibleTimes:'\u2062',it:'\u2062',laquo:'\u00ab',larr:'\u2190',lbrace:'{',lbrack:'[',lcub:'{',ldquo:'\u201c',LeftArrow:'\u2190',leftarrow:'\u2190',lowbar:'_',lpar:'(',lrm:'\u200e',lsqb:'[',lsquo:'\u2018',LT:'<',lt:'<',mdash:'\u2014',midast:'*',middot:'\u00b7',minus:'\u2212',mldr:'\u2026',nbsp:'\u00a0',ndash:'\u2013',NegativeMediumSpace:'\u200b',NegativeThickSpace:'\u200b',NegativeThinSpace:'\u200b',NegativeVeryThinSpace:'\u200b',NoBreak:'\u2060',NonBreakingSpace:'\u00a0',num:'#',OpenCurlyDoubleQuote:'\u201c',OpenCurlyQuote:'\u2018',percnt:'%',period:'.',plus:'+',quest:'?',QUOT:'"',quot:'"',raquo:'\u00bb',rarr:'\u2192',rbrace:'}',rbrack:']',rcub:'}',rdquo:'\u201d',rdquor:'\u201d',REG:'\u00ae',reg:'\u00ae',RightArrow:'\u2192',rightarrow:'\u2192',rlm:'\u200f',rpar:')',rsqb:']',rsquo:'\u2019',rsquor:'\u2019',semi:';',ShortLeftArrow:'\u2190',ShortRightArrow:'\u2192',shy:'\u00ad',slarr:'\u2190',sol:'/',srarr:'\u2192',times:'\u00d7',TRADE:'\u2122',trade:'\u2122',UnderBar:'_',verbar:'|',vert:'|',VerticalLine:'|',ZeroWidthSpace:'\u200b',zwj:'\u200d',zwnj:'\u200c'},{Aacute:'\u00c1',aacute:'\u00e1',Acirc:'\u00c2',acirc:'\u00e2',acute:'\u00b4',AElig:'\u00c6',aelig:'\u00e6',Agrave:'\u00c0',agrave:'\u00e0',AMP:'&',amp:'&',Aring:'\u00c5',aring:'\u00e5',Atilde:'\u00c3',atilde:'\u00e3',Auml:'\u00c4',auml:'\u00e4',brvbar:'\u00a6',Ccedil:'\u00c7',ccedil:'\u00e7',cedil:'\u00b8',cent:'\u00a2',COPY:'\u00a9',copy:'\u00a9',curren:'\u00a4',deg:'\u00b0',divide:'\u00f7',Eacute:'\u00c9',eacute:'\u00e9',Ecirc:'\u00ca',ecirc:'\u00ea',Egrave:'\u00c8',egrave:'\u00e8',ETH:'\u00d0',eth:'\u00f0',Euml:'\u00cb',euml:'\u00eb',frac12:'\u00bd',frac14:'\u00bc',frac34:'\u00be',GT:'>',gt:'>',Iacute:'\u00cd',iacute:'\u00ed',Icirc:'\u00ce',icirc:'\u00ee',iexcl:'\u00a1',Igrave:'\u00cc',igrave:'\u00ec',iquest:'\u00bf',Iuml:'\u00cf',iuml:'\u00ef',laquo:'\u00ab',LT:'<',lt:'<',macr:'\u00af',micro:'\u00b5',middot:'\u00b7',nbsp:'\u00a0',not:'\u00ac',Ntilde:'\u00d1',ntilde:'\u00f1',Oacute:'\u00d3',oacute:'\u00f3',Ocirc:'\u00d4',ocirc:'\u00f4',Ograve:'\u00d2',ograve:'\u00f2',ordf:'\u00aa',ordm:'\u00ba',Oslash:'\u00d8',oslash:'\u00f8',Otilde:'\u00d5',otilde:'\u00f5',Ouml:'\u00d6',ouml:'\u00f6',para:'\u00b6',plusmn:'\u00b1',pound:'\u00a3',QUOT:'"',quot:'"',raquo:'\u00bb',REG:'\u00ae',reg:'\u00ae',sect:'\u00a7',shy:'\u00ad',sup1:'\u00b9',sup2:'\u00b2',sup3:'\u00b3',szlig:'\u00df',THORN:'\u00de',thorn:'\u00fe',times:'\u00d7',Uacute:'\u00da',uacute:'\u00fa',Ucirc:'\u00db',ucirc:'\u00fb',Ugrave:'\u00d9',ugrave:'\u00f9',uml:'\u00a8',Uuml:'\u00dc',uuml:'\u00fc',Yacute:'\u00dd',yacute:'\u00fd',yen:'\u00a5',yuml:'\u00ff'});
 const Q_LEGACY='Aacute aacute Acirc acirc acute AElig aelig Agrave agrave AMP amp Aring aring Atilde atilde Auml auml brvbar Ccedil ccedil cedil cent COPY copy curren deg divide Eacute eacute Ecirc ecirc Egrave egrave ETH eth Euml euml frac12 frac14 frac34 GT gt Iacute iacute Icirc icirc iexcl Igrave igrave iquest Iuml iuml laquo LT lt macr micro middot nbsp not Ntilde ntilde Oacute oacute Ocirc ocirc Ograve ograve ordf ordm Oslash oslash Otilde otilde Ouml ouml para plusmn pound QUOT quot raquo REG reg sect shy sup1 sup2 sup3 szlig THORN thorn times Uacute uacute Ucirc ucirc Ugrave ugrave uml Uuml uuml Yacute yacute yen yuml'.split(' ').sort((a,b)=>b.length-a.length);
 function qNum(all,hex,dec){
   const d=(hex!=null?hex:dec).replace(/^0+/,''), cp=d.length>8?Infinity:parseInt(d||'0',hex!=null?16:10);
-  /* left, so the card falls back and the whole value around it is masked: a number HTML reads as another character (C1), one it reads as U+FFFD (zero, out of
+  /* left, so the card falls back to plain text: a number HTML reads as another character (C1), one it reads as U+FFFD (zero, out of
      range, a surrogate) and a control character (also what a reference cut short by a hidden character becomes) */
   if((cp>=0x80&&cp<=0x9f)||cp===0||cp>0x10ffff||(cp>=0xd800&&cp<=0xdfff)||cp<0x20||cp===0x7f)return all;
   return String.fromCodePoint(cp);
@@ -7468,30 +7469,19 @@ function qRef(urls,all,hex,dec,word,semi,at,str){
 const Q_URL=/[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s<>()[\]]*|\]\([^)\s]*|<[A-Za-z][A-Za-z0-9+.-]{0,31}:[^\s<>]*|\bwww\.[^\s<>()[\]]*/g; /* addresses: scheme://, a link's (...) part, an <autolink>, www. */
 function qDecodeRefs(t){let x=t;for(let i=0;i<8;i++){const urls=[...x.matchAll(Q_URL)].map(m=>[m.index,m.index+m[0].length]);const y=x.replace(Q_REF,(...a)=>qRef(urls,...a));if(y===x)return x;x=y;}return null;}
 const qRefsLeft=t=>/&(?:[A-Za-z][A-Za-z0-9]{0,31};|#[0-9]|#[xX][0-9A-Fa-f])/.test(t);
-/* in the fallback, after safeMask and only adding to it: a reference still left between characters of a value (an unknown `&name;`, a C1 number) would show its
-   own text between two pieces, and no mask joins across it. The whole value is masked: the run of value characters (with `.`, `:`, `@`, `/`, `+`, `=`, `~`, `%`)
-   around it, so a dotted or credential value is masked whole. */
-const Q_RUN=/[A-Za-z0-9_\-.:@\/+=~%]*(?:&(?:#[xX]?[0-9A-Fa-f]{1,8};?|[A-Za-z][A-Za-z0-9]{0,31};)[A-Za-z0-9_\-.:@\/+=~%]*)+/g;
-const qMaskRefRuns=t=>t.replace(Q_RUN,run=>qRefsLeft(run)?'[redacted]':run);
-const qRunsIn=(shown,m,n=6)=>(shown.match(new RegExp('[A-Za-z0-9_-]{'+n+',}','g'))||[]).every(w=>w==='redacted'||m.includes(w)); /* a run the raw reading masked (a value the renderer split or wrapped) is missing from m */
-/* add-only: every word-like run of t that the other reading `ref` does not show (it masked it) is masked here too */
-const qAddMask=(t,ref)=>t.replace(/[A-Za-z0-9_-]{4,}/g,(w,at)=>(w==='redacted'&&t[at-1]==='[')||ref.includes(w)?w:'[redacted]');
+const qOdd=v=>v.includes('\u27e6')||MDP.markHidden(v)!==v; /* a value holding a visible mark or a hidden character (the shared HIDDEN_CHARS) */
 function qMdHTML(raw){
-  const s0=qDecodeRefs(String(raw==null?'':raw));
-  if(s0==null)return '<p>'+esc(Q_UNSAFE)+'</p>'; /* references nested past any sane depth: a fixed phrase */
-  /* two readings, add-only: the decoded text (s) and the text as written (mR, what the other masked surfaces show); nothing either one hides is shown */
-  const s=s0, mR=safeMask(String(raw==null?'':raw)), m=qAddMask(qMaskRefRuns(safeMask(s)),mR), plain=()=>'<p>'+esc(m)+'</p>';
-  const r=RED?RED.redact(s):null;
-  if(typeof r!=='string'||!window.DurbarMD||/!\[/.test(s)||qRefsLeft(s))return plain(); /* an image: the card needs none, and the renderer's own stand-in words could sit inside a value */
-  const tp=document.createElement('template');tp.innerHTML=window.DurbarMD.render(r); /* inert: nothing in a template loads or runs */
-  const same=v=>safeMask(v)===v, els=[...tp.content.querySelectorAll('*')];
+  const r0=String(raw==null?'':raw), s0=qDecodeRefs(r0), plain=t=>'<p>'+esc(deskText(t))+'</p>';
+  if(s0==null)return plain(r0); /* references nested past any sane depth: the text as written */
+  const s=MDP.markHidden(s0);
+  if(!window.DurbarMD||!window.DurbarMdPlain||/!\[/.test(s)||qRefsLeft(s))return plain(s0); /* an image: the card needs none, and loads nothing; without mdplain.js nothing is marked and qOdd cannot see a hidden character, so no Markdown and no link (fail closed) */
+  const tp=document.createElement('template');tp.innerHTML=window.DurbarMD.render(s); /* inert: nothing in a template loads or runs */
+  const els=[...tp.content.querySelectorAll('*')];
   els.forEach(e=>e.removeAttribute('title'));
-  const shown=tp.content.textContent;
-  if(!shown.trim()||!same(shown))return plain();
-  if(!qRunsIn(shown,m)||!qRunsIn(shown,mR,4))return plain(); /* the cross-check with both readings: every word-like run the card shows must also be in each masked text */
+  if(!tp.content.textContent.trim())return plain(s0);
   for(const e of els)for(const at of [...e.attributes]){
-    if(!same(at.value))return plain();
-    if(at.name==='href'){let d=null;try{d=decodeURIComponent(at.value);}catch(_){}if(d==null||!same(d))return plain();}
+    let v=at.value;if(at.name==='href'){try{v=decodeURIComponent(v);}catch(_){return plain(s0);}} /* an address is also read percent-decoded */
+    if(qOdd(v))return plain(s0);
   }
   const box=document.createElement('div');box.appendChild(tp.content);return box.innerHTML;
 }
@@ -7505,14 +7495,14 @@ function showQuestion(a,e){
   qs.forEach((q,i)=>{
     const box=document.createElement('div');box.className='q-item';
     /* spec 052 (2026-11-19 delta, issue 1927, T378): the question's Markdown is rendered by the chat's own safe renderer (DurbarMD: raw HTML is text, links keep the chat's click handling),
-       after the text is masked: the rendered output never holds an unmasked value. The answer is still keyed by the agent's own question text. */
+       as sent (spec 120 slice 2a-2 part 2), hidden characters marked. The answer is still keyed by the agent's own question text. */
     const qt=document.createElement('div');qt.className='q-text md';
-    if(q.header){const h=document.createElement('span');h.className='tag';h.textContent=safeMask(String(q.header));qt.appendChild(h);} /* spec 012 (2026-11-22 delta, issue 1937): the header is agent text: masked like the question */
+    if(q.header){const h=document.createElement('span');h.className='tag';h.textContent=deskText(String(q.header));qt.appendChild(h);} /* spec 012 (2026-11-22 delta, issue 1937): the header is agent text; spec 120 slice 2a-2 part 2: as sent (deskText: escapes undone, marks) */
     const qb=document.createElement('div');qb.className='q-md';qb.innerHTML=qMdHTML(q.question);qt.appendChild(qb);box.appendChild(qt);
-    const qPlain=qb.textContent.replace(/\s+/g,' ').trim(); /* the words a screen reader says, without the Markdown marks; masked like the card (never the raw question) */
+    const qPlain=qb.textContent.replace(/\s+/g,' ').trim(); /* the words a screen reader says, without the Markdown marks; the card's own words (marked) */
     const opts=document.createElement('div');opts.className='q-opts';opts.setAttribute('role',q.multiSelect?'group':'radiogroup');opts.setAttribute('aria-label',qPlain);
     (q.options||[]).forEach(o=>{const b=document.createElement('button');b.type='button';b.className='btn q-opt';b.setAttribute(q.multiSelect?'aria-pressed':'aria-checked','false');if(!q.multiSelect)b.setAttribute('role','radio');
-      const lb=document.createElement('span');lb.className='q-lbl';lb.textContent=o.label;b.appendChild(lb);b.title=DurbarCutText.cutText(o.description?o.label+' — '+o.description:o.label,300); /* FR-140: the title always has the label; FR-168: a data tooltip is at most 300 characters */
+      const lb=document.createElement('span');lb.className='q-lbl';lb.textContent=o.label;b.appendChild(lb);b.title=annCut(MDP.markHidden(o.description?o.label+' — '+o.description:o.label),300); /* FR-140: the title always has the label; FR-168: a data tooltip is at most 300 characters; spec 120 slice 2a-2 part 2: marked before the cut (a blank-like hidden character keeps its mark, never half a mark) */
       if(o.description){const d=document.createElement('span');d.className='q-desc';d.textContent=o.description;b.appendChild(d);} /* spec 052 FR-160: the description is on screen, not only in the tooltip */
       b.onclick=()=>{const s=picks[i];if(q.multiSelect){s.has(o.label)?s.delete(o.label):s.add(o.label);b.setAttribute('aria-pressed',String(s.has(o.label)));b.classList.toggle('primary',s.has(o.label));}
         else{s.clear();s.add(o.label);opts.querySelectorAll('.q-opt').forEach(x=>{x.setAttribute('aria-checked',String(x===b));x.classList.toggle('primary',x===b);});others[i].value='';others[i].classList.remove('chosen');others[i].style.height='';}};
@@ -7546,8 +7536,9 @@ function showQuestion(a,e){
   const skip=document.createElement('button');skip.type='button';skip.className='btn danger';skip.textContent='Skip';skip.title='Do not answer; the agent decides itself';skip.onclick=()=>{const Q=a.qs&&a.qs.get(e.requestId);if(Q)Q.said='user';send(null);};
   row.appendChild(ok);row.appendChild(skip);n.appendChild(row);
   a.question={requestId:e.requestId,n,row,st};(a.qs||(a.qs=new Map())).set(e.requestId,a.question); /* spec 052 FR-178: every open question by request id (two can be open at once) */
+  liveMarks(n); /* spec 120 slice 2a-2 part 2 (FR-441): the options, their descriptions and every label with hidden characters marked, before the card is shown (values and answer keys untouched) */
   tChips(t.T).appendChild(n);stickyScroll(liveChat(a));
-  announce([a.name,' asks: ',(()=>{const q0=n.querySelector('.q-md');return q0?q0.textContent.replace(/\s+/g,' ').trim():'';})()||'a question'],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of PR 2367, R2): the card's own words (qMdHTML, which still masks until part 2), so nothing is said that the card hides */renderInboxBtn();
+  announce([a.name,' asks: ',(()=>{const q0=n.querySelector('.q-md');return q0?q0.textContent.replace(/\s+/g,' ').trim():'';})()||'a question'],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 (review of PR 2367, R2): the card's own words, as sent since part 2 (a planted token on the card is said too, FR-441) */renderInboxBtn();
 }
 /* ---------- MCP elicitation (spec 012 FR-151): a form in the question card, or an https page opened only after a click.
    Text only, never HTML; values are never logged or shown afterwards. Main checks the answer again before the agent gets it. ---------- */
@@ -7579,8 +7570,8 @@ function showElicitation(a,e){
   const head=document.createElement('b');head.textContent=isUrl?'An MCP server asks you to open a page':'An MCP server asks for input';n.appendChild(head);
   const st=document.createElement('span');st.className='pstate';n.appendChild(st);
   const qt=document.createElement('div');qt.className='q-text';qt.id=uid+'-msg';
-  if(R.source){const h=document.createElement('span');h.className='tag';h.textContent=SHORT(R.source,40);qt.appendChild(h);qt.appendChild(document.createTextNode(' '));}
-  /* spec 052 (2026-11-20 delta, issue 1934, T423): the form's message is MCP-server text, rendered like the question card (qMdHTML: masked, cross-checked, plain fallback), not cut here (the adapters bound it) */
+  if(R.source){const h=document.createElement('span');h.className='tag';h.textContent=annCut(MDP.markHidden(R.source),40);qt.appendChild(h);qt.appendChild(document.createTextNode(' '));}
+  /* spec 052 (2026-11-20 delta, issue 1934, T423): the form's message is MCP-server text, rendered like the question card (qMdHTML: as sent, marked, plain fallback), not cut here (the adapters bound it) */
   const qb=document.createElement('div');qb.className='q-md';qb.innerHTML=qMdHTML(R.message||'');qt.classList.add('md');qt.appendChild(qb);n.appendChild(qt);n.setAttribute('aria-describedby',qt.id);
   const row=document.createElement('div');row.className='note-actions';
   const btn=(label,cls,title,fn)=>{const b=document.createElement('button');b.type='button';b.className='btn '+cls;b.textContent=label;if(title)b.title=title;b.onclick=fn;return b;};
@@ -7598,7 +7589,7 @@ function showElicitation(a,e){
     const box=document.createElement('div');box.className='q-urlbox';
     const lead=document.createElement('p');lead.className='q-help';lead.textContent='This opens a page on:';box.appendChild(lead);
     const host=document.createElement('p');host.className='q-host';host.style.margin='0';host.textContent=R.host||'';box.appendChild(host);
-    const full=document.createElement('p');full.className='q-url';full.textContent=SHORT(R.url,240);box.appendChild(full);
+    const full=document.createElement('p');full.className='q-url';full.textContent=annCut(MDP.markHidden(R.url),240);box.appendChild(full); /* spec 120 slice 2a-2 part 2: marked before the cut (never half a mark) */
     n.appendChild(box);
     const done=btn('Done','primary','I finished on that page',()=>send('accept'));done.hidden=true;
     const open=btn('Open in browser','primary q-open','Open '+(R.host||'the page')+' in your browser',async()=>{
@@ -7651,8 +7642,9 @@ function showElicitation(a,e){
   row.appendChild(btn('Cancel','ghost','Dismiss it without answering',()=>send('cancel')));
   n.appendChild(row);
   a.question={requestId:e.requestId,n,row,st,elicit:isUrl?'url':'form'};(a.qs||(a.qs=new Map())).set(e.requestId,a.question);
+  liveMarks(n); /* spec 120 slice 2a-2 part 2 (FR-441): the source, the fields' labels, help and choices, the host and the address with hidden characters marked, before the card is shown */
   tChips(t.T).appendChild(n);stickyScroll(liveChat(a));
-  announce([a.name,': ',R.source?R.source+' ':'an MCP server ',isUrl?'asks you to open a page on ':'asks for input',isUrl?(R.host||'the web'):'','. ',{text:qb.textContent.replace(/\s+/g,' ').trim(),max:160}],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of PR 2367, R2): the card's own words (qMdHTML, which still masks until part 2), then the 160-character cut */renderInboxBtn();
+  announce([a.name,': ',R.source?R.source+' ':'an MCP server ',isUrl?'asks you to open a page on ':'asks for input',isUrl?(R.host||'the web'):'','. ',{text:qb.textContent.replace(/\s+/g,' ').trim(),max:160}],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 (review of PR 2367, R2): the card's own words, as sent since part 2, then the 160-character cut */renderInboxBtn();
 }
 /* spec 052 FR-178: why a question ended unanswered, in words for the card's tooltip (codes only, from the adapter's event or this window; never text of the question) */
 const SKIP_WHY={user:'you pressed Skip',stop:'the turn was stopped',interrupt:'the turn was stopped',reconnect:'the agent app was reconnected',exit:'the agent app ended',unreadable:'the agent app ended the question without an answer',aborted:'the agent app reported the turn as aborted'};
@@ -7666,7 +7658,7 @@ function settleQuestion(a,answers,action,rid,why){
   /* spec 012 FR-151: an elicitation says what the user did, never the values (they can be secrets) */
   if(Q.elicit){const acc=action==='accept';Q.st.textContent=' → '+(acc?(Q.elicit==='url'?'done':'submitted'):action==='decline'?'declined':'cancelled');Q.n.classList.add('settled',acc?'approved':'denied');
     if(a.state==='waiting')setState(a,'working',null,acc?'Answered':action==='decline'?'Declined':'Cancelled');if(a.question&&a.state==='working')setState(a,'waiting',null,'The agent asks you a question');updatePanelHeader();stickyScroll(liveChat(a));return;}
-  Q.st.textContent=answers?' → answered: '+Object.values(answers).join('; '):' → skipped';
+  Q.st.textContent=answers?' → answered: '+liveText(Object.values(answers).join('; ')):' → skipped'; /* spec 120 slice 2a-2 part 2a (FR-441): the chosen labels marked for the screen only; the answers sent stay raw */
   if(!answers)markSkipped(Q,why||Q.said);
   Q.n.classList.add('settled',answers?'approved':'denied');
   Q.done=answers?'answered':'skipped';(a.qDone||(a.qDone=new Map())).set(Q.requestId,Q);if(a.qDone.size>20)a.qDone.delete(a.qDone.keys().next().value); /* the last few settled cards: a late cancelled event can still correct one */
@@ -8871,7 +8863,7 @@ function showAutoQuestion(a,e){
   const t=ensureTurn(a),qs=(e.questions||[]).slice(0,4);
   const n=document.createElement('div');n.className='note ap-question';n.setAttribute('role','group');n.setAttribute('aria-label','Question from the agent');
   const head=document.createElement('b');head.textContent=e.elicitation?'Declined (Autopilot)':'Decided by itself (Autopilot)';n.appendChild(head);
-  qs.forEach(q=>{const p=document.createElement('p');p.className='q-text';p.textContent=safeMask(String(q&&q.question||''));n.appendChild(p);});
+  qs.forEach(q=>{const p=document.createElement('p');p.className='q-text';p.textContent=deskText(String(q&&q.question||''));n.appendChild(p);}); /* spec 120 slice 2a-2 part 2: as sent (deskText) */
   tChips(t.T).appendChild(n);stickyScroll(liveChat(a));
 }
 /* ---------------- spec 003 FR-120..FR-131: the agent app's reviewer (Copilot's assisted approvals) inside Ask first. The page follows main:
@@ -11175,7 +11167,7 @@ if(pendingOpen&&demoOn){openPanel(pendingOpen,false);pendingOpen=null;}
 const settleNow=()=>{if(!agentsListed||!window.__durbarSimReplayed||baselineQueued||baselineAsking)return false;if(renderQueued){renderQueued=false;renderAll();}return true;};
 /* simulator drivers load with simfreeze=1: the desk glow then holds still (FR-178: the geometry and screenshot checks measure boxes, so no zoom may be mid-way); the unread driver opts back in with hlmotion=1 to test the motion itself */
 if(SIM&&qs.get('simfreeze')==='1'&&qs.get('hlmotion')!=='1')document.documentElement.classList.add('hl-still');
-if(SIM)window.__durbarSimUi={chipArg:(t,r)=>chipArg(t,r),chipNoteOf:e=>{const a=chipArgs(e),el=makeChip({tool:e.tool,label:a.label,full:a.full,more:a.more,cut:a.cut,long:a.long}),n=el.querySelector('.argmore'),x=el.querySelector('.argcut');return {long:a.long,note:n?n.textContent:'',cutLine:x?x.textContent:'',title:el.title,full:a.full.length};}, /* spec 005 FR-438 (review of PR 2119): check-005-long-args sends bad argsLong values straight to the chip's own chipArgs and makeChip */replay:(id,items)=>{replayHistory(byId(id),{items},'test');return true;},vsView:(id,tr)=>viewVs(byId(id),'sim-vs',null,()=>Promise.resolve({ok:true,transcript:tr})).then(()=>true),demoTurn:(id,tools)=>{const a=byId(id);return playTurn(getChat(a),a,{think:'',tools,reply:''});},taskLabel:(t,l)=>labelText(String(l).replace(/\s+/g,' ').slice(0,400),100000),chipEl:(id,callId)=>{const a=byId(id),c=a&&a.turn&&a.turn.T&&a.turn.T.chipEls[callId];return c?c.el:null;}, /* spec 005 FR-342: check-toolchip-as-sent reads the chip's own words */qMdHTML,qSafeMask:t=>safeMask(t),qNames:()=>Object.keys(Q_NAMED).map(k=>k+'='+Q_NAMED[k]), /* spec 052 (issue 1927): check-question-markdown renders a question built from invented pieces through the card's own renderer */brain:{doorSay:n=>brainDoorSay(n),doorTimer:()=>!!DOORSAY.timer,doorReset:n=>{clearTimeout(DOORSAY.timer);DOORSAY.timer=0;DOORSAY.said=n;DOORSAY.at=null;},host:()=>BRAIN_H,state:()=>BRAIN_STATE,why:()=>BRAIN_WHY,on:()=>brainOn(),override:BRAIN_OVERRIDE,queued:()=>BRAIN_Q.length}, /* spec 106 T006: check-brain-draw and check-brain-dock read the dock's frame counts */announce,renderRestoreStrip,afArrivalPrio,afTracker:{ids:()=>AFT.ids(),pending:()=>AFT.pendingList().map(v=>v.id+'|'+v.kind),quiet:()=>AFT.isQuiet,follow:id=>AFT.follow(id)}, /* spec 005 FR-237: drivers only: what Auto-follow follows, holds and whether it is quiet; follow() makes an agent followed without a hand open (which would drop the others, spec 052 FR-185) */ afNotice:{ms:v=>{AF_NOTICE_MS=Math.max(100,Number(v)||3000);return AF_NOTICE_MS;},on:v=>{setAutoFollowOn(!!v);return AF_ON;},shown:()=>!!AF_NOTICE}, /* spec 052 FR-239: drivers only: the notice's length, Auto-follow without Settings */swapCardOptions:id=>{const c=byId(id)&&pendingCardOf(byId(id));if(!c)return 0;const os=[...c.querySelectorAll('.q-opt')];os.forEach(b=>b.replaceWith(b.cloneNode(true)));return os.length;}, /* spec 052 FR-197: the live card rebuilds its options (the card stays, the old buttons are gone); a driver checks that a row's old option answers nothing */
+if(SIM)window.__durbarSimUi={chipArg:(t,r)=>chipArg(t,r),chipNoteOf:e=>{const a=chipArgs(e),el=makeChip({tool:e.tool,label:a.label,full:a.full,more:a.more,cut:a.cut,long:a.long}),n=el.querySelector('.argmore'),x=el.querySelector('.argcut');return {long:a.long,note:n?n.textContent:'',cutLine:x?x.textContent:'',title:el.title,full:a.full.length};}, /* spec 005 FR-438 (review of PR 2119): check-005-long-args sends bad argsLong values straight to the chip's own chipArgs and makeChip */replay:(id,items)=>{replayHistory(byId(id),{items},'test');return true;},vsView:(id,tr)=>viewVs(byId(id),'sim-vs',null,()=>Promise.resolve({ok:true,transcript:tr})).then(()=>true),demoTurn:(id,tools)=>{const a=byId(id);return playTurn(getChat(a),a,{think:'',tools,reply:''});},taskLabel:(t,l)=>labelText(String(l).replace(/\s+/g,' ').slice(0,400),100000),chipEl:(id,callId)=>{const a=byId(id),c=a&&a.turn&&a.turn.T&&a.turn.T.chipEls[callId];return c?c.el:null;}, /* spec 005 FR-342: check-toolchip-as-sent reads the chip's own words */qMdHTML,qNames:()=>Object.keys(Q_NAMED).map(k=>k+'='+Q_NAMED[k]), /* spec 052 (issue 1927): check-question-markdown renders a question built from invented pieces through the card's own renderer */brain:{doorSay:n=>brainDoorSay(n),doorTimer:()=>!!DOORSAY.timer,doorReset:n=>{clearTimeout(DOORSAY.timer);DOORSAY.timer=0;DOORSAY.said=n;DOORSAY.at=null;},host:()=>BRAIN_H,state:()=>BRAIN_STATE,why:()=>BRAIN_WHY,on:()=>brainOn(),override:BRAIN_OVERRIDE,queued:()=>BRAIN_Q.length}, /* spec 106 T006: check-brain-draw and check-brain-dock read the dock's frame counts */announce,renderRestoreStrip,afArrivalPrio,afTracker:{ids:()=>AFT.ids(),pending:()=>AFT.pendingList().map(v=>v.id+'|'+v.kind),quiet:()=>AFT.isQuiet,follow:id=>AFT.follow(id)}, /* spec 005 FR-237: drivers only: what Auto-follow follows, holds and whether it is quiet; follow() makes an agent followed without a hand open (which would drop the others, spec 052 FR-185) */ afNotice:{ms:v=>{AF_NOTICE_MS=Math.max(100,Number(v)||3000);return AF_NOTICE_MS;},on:v=>{setAutoFollowOn(!!v);return AF_ON;},shown:()=>!!AF_NOTICE}, /* spec 052 FR-239: drivers only: the notice's length, Auto-follow without Settings */swapCardOptions:id=>{const c=byId(id)&&pendingCardOf(byId(id));if(!c)return 0;const os=[...c.querySelectorAll('.q-opt')];os.forEach(b=>b.replaceWith(b.cloneNode(true)));return os.length;}, /* spec 052 FR-197: the live card rebuilds its options (the card stays, the old buttons are gone); a driver checks that a row's old option answers nothing */
   chatTrimNow:()=>chatTrimPending(false), /* spec 005 FR-238: trim the chats waiting for a frame now (a burst with no frame between) */
   hiddenTrimTimer:()=>({on:!!hiddenTrimT,ms:TRIM_HIDDEN_MS}),
   helperState:(id,st)=>{const h=agents.find(x=>x.id===id&&x.parent);if(!h||!['working','thinking','waiting','error','limit','done','idle'].includes(st))return false;h.state=st==='limit'?'waiting':st;h.limit=st==='limit';h.paused=false;layoutKey='';renderAll();return true;}, /* spec 097 T335 (issue 1642): drivers only: a helper's state the simulator never sends (waiting, limit), for the kids on the desk */

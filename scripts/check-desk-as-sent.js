@@ -9,7 +9,7 @@
  * driver adds, through the page's own event handler, a main agent's tool start with an API key, a working intent and a question holding the
  * values. They must be shown where they were sent: the done desks' accessible name and title (their plain reading: Markdown marks and `_` out, as
  * before), the expanded helper cards, the live readout of a tool start and a lobby place's words, the stored task of a working intent, and the Needs
- * you inbox's row of an agent's error line. The answer bar repeats the question card's own words (the card is slice 2a-2's and still masks).
+ * you inbox's row of an agent's error line. The answer bar repeats the question card's own words (as sent since slice 2a-2 part 2a).
  * Kept from the old driver: the navigator opens with Ctrl+F (⌘F) and closes with Escape (spec 074 T043).
  * Without the redact module (`noredact=1`) and without safetext.js the desk family still shows the text (it no longer reads a mask).
  * Slice 2a-2 part 2's surfaces still mask until that part: a permission line's command (checked here so the interim state is pinned). Slice 2a-2 part 1:
@@ -90,7 +90,7 @@ module.exports = async (ctx) => {
     await emit({ type: 'output', sessionId: m2, timestamp: Date.now(), delta: 'Long note.\n\n'.repeat(80), final: true, text: 'Long note.\n\n'.repeat(80) });
     await js(`(()=>{const d=document.querySelector(${jsLiteral('#stage .desk[data-id="' + m2 + '"]')});if(d)d.click();})()`);
     await until(`document.body.classList.contains('panel-open')&&!!document.querySelector('#chat .note.perm')`);
-    // the answer bar repeats the question card's own words (deskText of the card's text, no mask of its own); the card itself is slice 2a-2's (still masked there)
+    // the answer bar repeats the question card's own words (deskText of the card's text, no mask of its own); the card is as sent since slice 2a-2 part 2a
     const barOk = await until(`(()=>{const c=document.getElementById('chat');c.scrollTop=0;c.dispatchEvent(new Event('scroll'));const b=document.getElementById('answerBar'),q=document.querySelector('#chat .note.question .q-md');return !!b&&!b.hidden&&!!q&&b.textContent.includes(q.textContent.trim())&&/Shall I keep/.test(b.textContent)})()`, 20000);
     assert.ok(barOk, `${tag}: BAR the answer bar shows the question as the card shows it`);
     await back();

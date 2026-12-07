@@ -20,6 +20,9 @@
  *     `homeMask`; the readout, the monitor and the phrase of liveact.js read no mask.
  * 11. spec 120 FR-447 (owner decision 2026-12-07): the three Copy handlers (Copy diagnostics, the Notes drawer's Copy, the tool chip's Copy) put the RAW
  *     planted text on the clipboard byte for byte, while the screen still shows the marks (RAW-DIAG, RAW-NOTE, RAW-CHIP, RAW-SCREEN, RAW-SRC).
+ * 12. spec 120 slice 2a-2 part 1: the chat's notes, announcements, toasts, strips, titles and names (each surface run from app.js in jsdom).
+ * 13. spec 120 slice 2a-2 part 2a: the question card, the MCP form and the Autopilot question, with the real DurbarMD (marked, DOMPurify): text as sent,
+ *     marks, markup and javascript: links never an element, a link with a hidden character in its address not a link, the read-out lines, the raw answer keys.
  * `npm run test:window-as-sent`. No credits.
  */
 import './safetext-shared'; // the compiled shared module for safetext.js and mdplain.js (HIDDEN_CHARS, the visible marks)
@@ -535,27 +538,172 @@ const pending: Array<Promise<void>> = [];
       ['NAME-TPL-CHAT', 'aria-label="Chat with ${esc(nameShown(a))}"'], ['NAME-TPL-COMPOSER', 'placeholder="Message ${esc(nameShown(a))}…" aria-label="Message ${esc(nameShown(a))}"']])
       ok(APP.filter((l) => l.includes(sub)).length === 1, `${what} the chat panel template reads nameShown there`);
   }
-  // R2 (review of #2367): until part 2 the question and the MCP form are read out with the card's own words (which still mask), never the raw text
+  // R2 (review of #2367): the question and the MCP form are read out with the card's own words, never the raw text; since part 2 the card's words are as sent,
+  //     so a planted token on the card is said too (FR-441); the full cards are run in section 13
   {
     const tok = V.tok, said0 = said.length;
     Object.assign(ctx, { renderInboxBtn() {}, ANN_REQUEST: 1 });
-    const card = doc.createElement('div'); card.innerHTML = '<div class="q-md"><p>deploy with [redacted]</p></div>';
-    run("announce([a.name,' asks: ',", 1, 'a,qs,n', [{ name: 'Ada' }, [{ question: 'deploy with ' + tok }], card]);
+    const card = doc.createElement('div'); card.innerHTML = '<div class="q-md"><p>card words ' + tok + '</p></div>';
+    run("announce([a.name,' asks: ',", 1, 'a,qs,n', [{ name: 'Ada' }, [{ question: 'raw words' }], card]);
     const q = JSON.stringify(said[said.length - 1]);
-    ok(said.length === said0 + 1 && q.includes('deploy with [redacted]') && !q.includes(tok.slice(4, 16)), 'QUESTION-ANN the question is read out as its card shows it, the token the card hides is not said: ' + q);
-    const qb = doc.createElement('div'); qb.innerHTML = '<p>open [redacted] now</p>';
-    run(",max:160}],ANN_REQUEST)", 1, 'a,R,isUrl,qb', [{ name: 'Ada' }, { message: 'open ' + tok + ' now', source: '' }, false, qb]);
+    ok(said.length === said0 + 1 && q.includes('card words ' + tok) && !q.includes('raw words'), 'QUESTION-ANN the question is read out as its card shows it (the token included), never from the raw question: ' + q);
+    const qb = doc.createElement('div'); qb.innerHTML = '<p>card message ' + tok + '</p>';
+    run(",max:160}],ANN_REQUEST)", 1, 'a,R,isUrl,qb', [{ name: 'Ada' }, { message: 'raw message', source: '' }, false, qb]);
     const f = JSON.stringify(said[said.length - 1]);
-    ok(f.includes('open [redacted] now') && !f.includes(tok.slice(4, 16)), 'FORM-ANN the MCP form\'s message is read out as its card shows it, the token the card hides is not said: ' + f);
+    ok(f.includes('card message ' + tok) && !f.includes('raw message'), 'FORM-ANN the MCP form\'s message is read out as its card shows it (the token included), never from the raw message: ' + f);
   }
   // the Auto-follow notice's name: the two lines that build it read nameShown (the notice itself is askDialog's, driven by check-052-follow-notice)
   { const lines = APP.filter((l) => /nm=nameShown\(a\)\|\|'The agent'/.test(l)); eq(lines.length, 2, 'FOLLOW-NOTICE afLeaveChat and afDeliver name the agent through nameShown (2 lines)'); }
 }
 
+// 13. spec 120 stage 2 slice 2a-2, part 2a (FR-441): the question card, the form card and the Autopilot question show agent text as sent, each hidden character
+//     as its mark; the Markdown renderer and its sanitiser and the escaping are kept (the permission card is part 2b).
+//     Every surface runs its own code cut out of app.js in jsdom, with the real DurbarMD (marked, then DOMPurify), liveact.js, lookalike.js and grantlabel.js;
+//     each site has its own named assert. Markup in the agent text goes through every changed surface and must make no element.
+{
+  const { JSDOM } = require('jsdom') as { JSDOM: new (html: string) => { window: Window & typeof globalThis } };
+  const dom = new JSDOM('<!doctype html><body><div id="chat"></div></body>');
+  const block = (head: string): string => upto(head, (l) => l === '}');
+  const doc = dom.window.document;
+  const createPurify = require('dompurify'), marked = require('marked');
+  const MD = (require(path.join(R, 'markdown.js')) as (m: unknown, p: unknown) => { render(t: string): string })(marked, (createPurify.default ?? createPurify)(dom.window));
+  const LK = require(path.join(R, 'lookalike.js')), GL = require(path.join(R, 'grantlabel.js'));
+  const SHOWN = (t: string): string => (MP as unknown as { shown(t: string): string }).shown(t);
+  const MARK = (t: string): string => (MP as unknown as { markHidden(t: string): string }).markHidden(t);
+  const said: string[] = [], answers: unknown[] = [], perms: unknown[] = [];
+  const box = doc.getElementById('chat')!;
+  const win = { DurbarMdPlain: MP, DurbarLiveAct: L, DurbarMD: MD, DurbarLookalike: LK, exports: { MAX_ANSWER: 500 } } as Record<string, unknown>;
+  /* the masks part 3 removes, stubbed so a card that reads one again shows the stub's word and fails at its own assert (not at a ReferenceError) */
+  const STUB = '[stub mask]', stub = (): string => STUB;
+  const ctx = vm.createContext({ window: win, document: doc, DurbarCutText: CT, DurbarGrantLabel: GL, Node: dom.window.Node, ANN_REQUEST: 1,
+    safeMask: stub, SAFE: { mask: stub, ready: true }, STX: { maskRaw: stub, maskLabel: stub, unesc: stub }, RED: { redact: stub }, LIVE_MASK: { redact: stub, cmd: stub, url: stub, home: stub },
+    ensureTurn: () => ({ T: {} }), tChips: () => box, stickyScroll() {}, liveChat: () => ({ el: box }), renderInboxBtn() {}, typingPaint() {}, focusIn() {}, toast() {}, addNote() {},
+    settlePerm() {}, setState() {}, updatePanelHeader() {}, markSkipped() {}, roAskHint: () => false, AS_REVIEW: {}, ACT: { diffLines: () => ({ lines: [], more: 0 }) },
+    bridge: { answerQuestion: async (...a: unknown[]) => { answers.push(a); return { ok: true }; }, resolvePermission: (...a: unknown[]) => { perms.push(a); }, answerElicitation: async () => ({ ok: true }) } });
+  vm.runInContext([one('const MDP='), one('const deskText='), one('const esc='), one('const SHORT='), one('function liveText('), one('function annCut('), one('function annLine('), one('function liveMarks('),
+    one('const permKind='), one('const shownPerm='), one('const PERM_WHY='), one('const PERM_GRANT='), one('const permWhy='), one('const permBlind='), one('const grantText='), one('const permCardOf='),
+    one('const hasLook='), one('const LOOK_UNCHECKED='), one('const lookLine='), upto('const expertScopeLabel=', (l) => l.endsWith('};')), block('function diffBlock('), block('function showPerm('),
+    one('const gLab='), one('const gLook='), one('const PERM_LINE='), upto('const taskMask=', (l) => l.endsWith('};')),
+    one('const Q_NAMED='), one('const Q_LEGACY='), block('function qNum('), one('const Q_REF='), block('function qRef('), one('const Q_URL='), one('function qDecodeRefs('), one('const qRefsLeft='),
+    one('const qOdd='), block('function qMdHTML('), block('function showQuestion('), one('const Q_SECRET='), one('let qFormSeq='), block('function elicitCheck('), block('function showElicitation('), block('function showAutoQuestion('), block('function settleQuestion(')].join('\n')
+    + '\nannounce=(t,p)=>{said.push(annLine(t));};\nthis.P={qMdHTML,showQuestion,showElicitation,showAutoQuestion,settleQuestion,showPerm,shownPerm,gLab,gLook,taskMask,annCut};', Object.assign(ctx, { said, announce: null }));
+  type Fn = (...a: unknown[]) => unknown;
+  const P = (ctx as unknown as { P: Record<string, Fn> }).P;
+  const tx = (h: unknown): DocumentFragment => { const t = doc.createElement('template'); t.innerHTML = String(h); return t.content; };
+  const HIDH = HID.filter((c) => c !== '\x00'), CC0 = CC;
+  const lone = (t: unknown): boolean => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(String(t));
+  const all = (el: Element | DocumentFragment): string => [el.textContent || '', ...Array.from((el as Element).querySelectorAll ? (el as Element).querySelectorAll('*') : []).flatMap((e) => ['title', 'aria-label', 'placeholder'].map((k) => e.getAttribute(k) || ''))].join('\n');
+  /* XSS (the main attack on this slice): raw HTML, an event handler, an SVG, quotes and backticks, a javascript: link, a script tag; never an element, never a handler */
+  const XSS = '<img src=x onerror="window.__x=1"> <svg onload="window.__x=1"></svg> \'q" `b` [click](javascript:window.__x=1) <script>window.__x=1</script> <b>raw</b>';
+  const XSS_PLAIN = '<img src=x onerror="window.__x=1"> <svg onload="window.__x=1"></svg> \'q" `b` <b>raw</b>';
+  const noMarkup = (el: Element | DocumentFragment, what: string): void => {
+    const bad = Array.from(el.querySelectorAll('img, svg, script, iframe, [onerror], [onload], a[href^="javascript"], a[href^="JAVASCRIPT"], b, strong')).filter((e) => !/^(B|STRONG)$/.test(e.tagName) || e.textContent === 'raw');
+    eq(bad.map((e) => e.outerHTML.slice(0, 60)), [], `XSS ${what}: the agent's markup is shown as text, no element or handler is made`);
+    ok((win as { __x?: unknown }).__x === undefined && (dom.window as unknown as { __x?: unknown }).__x === undefined, `XSS ${what}: nothing ran`);
+  };
+  // (a) qMdHTML: the question's text and the MCP form's message
+  for (const v of ALL) {
+    const f = tx(P.qMdHTML('**See** ' + v + ' now'));
+    ok(f.querySelector('strong') && (f.textContent || '').includes(v === V.unc ? user + ':' + pw + '@srv01' : v), 'QMD the question shows the value as sent (Markdown rendered): ' + v.slice(0, 4) + ': ' + (f.textContent || '').slice(0, 60));
+  }
+  { const f = tx(P.qMdHTML('**Deploy** with ' + CC0 + ' `c' + CC0 + '` and [the notes' + CC0 + '](https://example.com/notes)'));
+    ok(!!f.querySelector('strong') && !!f.querySelector('code') && !!f.querySelector('a[href="https://example.com/notes"]'), 'QMD-MD hidden characters keep the Markdown (bold, code, a clean link)');
+    marksOk(f.textContent, 'QMD the rendered question (a NUL included: marked before the render)'); marksOk(f.querySelector('code')!.textContent, 'QMD the code span'); marksOk(f.querySelector('a')!.textContent, 'QMD the link\'s words'); }
+  { const f = tx(P.qMdHTML('Look ![i](https://example.com/a.png) at a\\_b ' + CC0)); ok(!f.querySelector('a, img, em') && !(f.textContent || '').includes('[image') && (f.textContent || '').includes('a_b'), 'QMD-PLAIN an image: plain text, never the image stand-in, Markdown escapes undone (deskText)'); marksOk(f.textContent, 'QMD-PLAIN the plain fallback'); }
+  for (const [what, q] of [['raw', 'Read [the notes](https://example.com/x\u202eyz)'], ['percent-encoded', 'Read [the notes](https://example.com/x%E2%80%AEyz)'], ['zero-width', 'Read [the notes](https://example.com/x\u200byz)'], ['autolink', 'Open https://example.com/x\u202eyz now']] as Array<[string, string]>) {
+    const f = tx(P.qMdHTML(q)); eq(Array.from(f.querySelectorAll('a[href]')).map((a) => a.getAttribute('href')), [], `QMD-LINK a link whose address holds a hidden character (${what}) is not a link`);
+    ok(/example\.com\/x(\u27e6U\+202E\u27e7|%E2%80%AE|\u27e6U\+200B\u27e7)yz/.test(f.textContent || ''), `QMD-LINK (${what}) the address is shown as text, the character as its mark: ${f.textContent}`); }
+  { const f = tx(P.qMdHTML('Read [the notes](https://example.com/n "a title ' + V.tok + '") **now**')); ok(!!f.querySelector('a[href="https://example.com/n"]') && !f.querySelector('[title]'), 'QMD-TITLE a link keeps its address and loses its title'); }
+  { const deep = '**see** a&' + 'amp;'.repeat(9) + 'copy; b'; eq(tx(P.qMdHTML(deep)).textContent, SHOWN(deep), 'QMD-DEEP references nested past 8 rounds: the text as written (no fixed sentence)'); }
+  { const f = tx(P.qMdHTML('**a** ' + XSS + ' ' + V.tok)); noMarkup(f, 'QMD (rendered)'); ok((f.textContent || '').includes('<img src=x onerror="window.__x=1">') && (f.textContent || '').includes('<b>raw</b>') && (f.textContent || '').includes(V.tok), 'XSS QMD (rendered): the tags are text, as sent');
+    ok(!/javascript/i.test(Array.from(f.querySelectorAll('a')).map((a) => a.getAttribute('href') || '').join(' ')), 'XSS QMD a javascript: link keeps no address');
+    const g = tx(P.qMdHTML('![i](https://example.com/a.png) ' + XSS)); noMarkup(g, 'QMD (plain)'); ok((g.textContent || '').includes('<svg onload="window.__x=1"></svg>'), 'XSS QMD (plain): the tags are text');
+    const h = tx(P.qMdHTML('[x](https://example.com/"><img src=x onerror=1>) and <a href="javascript:1">y</a>')); noMarkup(h, 'QMD (an address breaking out)'); }
+  // review of #2369, question (a): marks are longer than the characters they replace; the adapters' caps times the longest mark per code unit must stay under
+  // the renderer's cut, or the end of a long invisible run would be cut off (and a mark cut in half)
+  { const { MAX_QUESTION_TEXT } = require('../src/adapters/questions') as { MAX_QUESTION_TEXT: number };
+    const { MAX_ELICIT_MESSAGE } = require('../src/shared/elicit') as { MAX_ELICIT_MESSAGE: number };
+    const HC = (require('../src/shared/redact') as { HIDDEN_CHARS: RegExp }).HIDDEN_CHARS;
+    let grow = 1; for (let cp = 0; cp <= 0x10ffff; cp++) { if (cp >= 0xd800 && cp <= 0xdfff) continue; const c = String.fromCodePoint(cp); if (!HC.test(c)) continue; grow = Math.max(grow, MARK(c).length / c.length); }
+    const MAXC = (MD as unknown as { MAX_CHARS: number }).MAX_CHARS;
+    ok(grow >= 8 && Math.max(MAX_QUESTION_TEXT, MAX_ELICIT_MESSAGE) * grow <= MAXC, `CAP the adapters' caps (${MAX_QUESTION_TEXT}, ${MAX_ELICIT_MESSAGE}) times the longest mark per code unit (${grow}) stay within the renderer's ${MAXC}-character cut`); }
+  // FAIL-CLOSED (review of #2369, Ruben's side 1): without mdplain.js nothing is marked and qOdd cannot see a hidden character, so the card makes no link at all
+  { const w2 = { DurbarMD: MD } as Record<string, unknown>;
+    const c2 = vm.createContext({ window: w2, document: doc, DurbarCutText: CT });
+    vm.runInContext([one('const MDP='), one('const deskText='), one('const esc='), one('const Q_NAMED='), one('const Q_LEGACY='), block('function qNum('), one('const Q_REF='), block('function qRef('), one('const Q_URL='), one('function qDecodeRefs('), one('const qRefsLeft='),
+      one('const qOdd='), block('function qMdHTML(')].join('\n') + '\nthis.q=qMdHTML;', c2);
+    for (const [what, addr] of [['raw', 'https://example.com/x\u202eb'], ['percent-encoded', 'https://example.com/x%E2%80%AEb'], ['zero-width', 'https://example.com/x\u200bb']] as Array<[string, string]>)
+      eq(Array.from(tx((c2 as unknown as { q(s: string): string }).q('Read [the notes](' + addr + ') **now**')).querySelectorAll('a[href]')).length, 0, `FAIL-CLOSED without mdplain.js a link whose address holds a hidden character (${what}) is never a live link`); }
+  // (b) the question card: header, text, options, labels, the announcement, the answer keys
+  const lastCard = (): Element => box.lastElementChild as Element;
+  {
+    said.length = 0; answers.length = 0;
+    const hdr = 'hdr ' + V.tok + ' \\_x ' + CC0 + XSS_PLAIN, qtext = '**Deploy** with ' + V.tok + ' ' + CC0 + ' ' + XSS, lab = 'opt ' + CC0 + XSS_PLAIN;
+    P.showQuestion({ name: 'Ada' }, { requestId: 'q1', questions: [{ question: qtext, header: hdr, multiSelect: false, options: [{ label: lab, description: 'd ' + V.key + CC0 }, { label: 'plain' }] }] });
+    const n = lastCard();
+    eq(n.querySelector('.q-text .tag')!.textContent, SHOWN(hdr), 'QHEAD the header tag shows the header as sent (deskText: escapes undone, marks)'); marksOk(n.querySelector('.tag')!.textContent, 'QHEAD the header tag');
+    eq(n.querySelector('.q-text .tag')!.children.length, 0, 'XSS QHEAD the header\'s markup makes no element');
+    ok(n.querySelector('.q-md')!.textContent!.includes(V.tok) && !!n.querySelector('.q-md strong'), 'QTEXT the question shows the token as sent, Markdown rendered'); marksOk(n.querySelector('.q-md')!.textContent, 'QTEXT the question');
+    noMarkup(n, 'QUESTION card');
+    const o = n.querySelector('.q-opt')!; marksOk(o.querySelector('.q-lbl')!.textContent, 'QOPT an option\'s label'); marksOk(o.querySelector('.q-desc')!.textContent, 'QOPT an option\'s description'); marksOk(o.getAttribute('title'), 'QOPT an option\'s tooltip');
+    ok(o.querySelector('.q-desc')!.textContent!.includes(V.key), 'QOPT the description as sent');
+    marksOk(n.querySelector('.q-opts')!.getAttribute('aria-label'), 'QLABEL the options\' group label'); marksOk(n.querySelector('.q-other')!.getAttribute('aria-label'), 'QLABEL the Other box\'s label');
+    eq(HID.filter((c) => all(n).includes(c)).length, 0, 'QUESTION no raw hidden character anywhere on the card');
+    const s = said[said.length - 1]; ok(s.startsWith('Ada asks: ') && s.includes(V.tok), 'QUESTION-ANN the question is read out as the card shows it, the token included (FR-441): ' + s.slice(0, 60)); marksOk(s, 'QUESTION-ANN');
+    (o as HTMLElement).click(); (Array.from(n.querySelectorAll('.note-actions button')).find((b) => b.textContent === 'Answer') as HTMLElement).click();
+    eq(answers.length ? JSON.parse(JSON.stringify((answers[0] as unknown[])[2])) : null, { [qtext]: lab }, 'QANSWER the answer is keyed by the raw question and holds the raw label (marks are for the screen only)');
+  }
+  // the settled card's answer line (review of #2369, 1): the chosen label's hidden characters as marks on the screen; the answers sent stay raw
+  { const ag = { name: 'Ada' } as Record<string, unknown>, lab = 'Yes \u202eexe.txt', lab2 = '<img src=x onerror="window.__x=1"> b\u202ec', q = 'Pick one', q2 = 'Pick two';
+    P.showQuestion(ag, { requestId: 'qs1', questions: [{ question: q, multiSelect: false, options: [{ label: lab }] }, { question: q2, multiSelect: false, options: [{ label: lab2 }] }] }); const n = lastCard();
+    P.settleQuestion(ag, { [q]: lab, [q2]: lab2 }, undefined, 'qs1');
+    eq(n.querySelector('.pstate')!.textContent, ' → answered: Yes \u27e6U+202E\u27e7exe.txt; <img src=x onerror="window.__x=1"> b\u27e6U+202E\u27e7c', 'QSETTLED the answered line shows both chosen labels with their marks, never a raw override, the markup as text');
+    noMarkup(n, 'QSETTLED the answered line'); }
+  // the header marks itself, not only through the card's liveMarks (review of #2369, question 3): the card built with liveMarks off
+  { vm.runInContext('this.__lm=liveMarks;liveMarks=r=>r;', ctx);
+    try { P.showQuestion({ name: 'Ada' }, { requestId: 'qh1', questions: [{ question: 'q', header: 'h \\_x ' + CC0, multiSelect: false, options: [{ label: 'a' }] }] });
+      eq(lastCard().querySelector('.q-text .tag')!.textContent, SHOWN('h \\_x ' + CC0), 'QHEAD-SELF the header tag marks itself (deskText), without the card\'s liveMarks'); }
+    finally { vm.runInContext('liveMarks=this.__lm;', ctx); } }
+  // the option tooltip is marked before its 300 cut: a mark across the cut goes whole (review of #2369, 3)
+  { const lab = 'L'.repeat(150), desc = 'd'.repeat(141) + '\u202e' + 'tail';
+    P.showQuestion({ name: 'Ada' }, { requestId: 'qt1', questions: [{ question: 'q', multiSelect: false, options: [{ label: lab, description: desc }] }] });
+    const ti = lastCard().querySelector('.q-opt')!.getAttribute('title')!;
+    eq(ti, (P.annCut as (t: string, n: number) => string)(MARK(lab + ' — ' + desc), 300), 'QOPT-CUT the option tooltip: marked, then cut at 300 code points');
+    ok(!/\u27e6[^\u27e7]*$/.test(ti) && !ti.includes('\u202e'), 'QOPT-CUT no half mark and no raw override at the cut: ' + JSON.stringify(ti.slice(-14))); }
+  // (c) the Autopilot question
+  { const q = 'Auto ' + V.tok + ' \\_x ' + CC0 + XSS_PLAIN; P.showAutoQuestion({ name: 'Ada' }, { questions: [{ question: q }] }); const n = lastCard();
+    eq(n.querySelector('.q-text')!.textContent, SHOWN(q), 'AUTOQ the Autopilot question shows the text as sent (deskText)'); marksOk(n.querySelector('.q-text')!.textContent, 'AUTOQ'); noMarkup(n, 'AUTOQ'); }
+  // (d) the MCP form and the page request
+  { said.length = 0; const msg = '**Where** ' + V.tok + ' ' + CC0 + ' ' + XSS;
+    P.showElicitation({ name: 'Ada' }, { requestId: 'e1', elicitation: { message: msg, source: 'srv' + CC0 + XSS_PLAIN, fields: [{ name: 'f1', title: 'Field ' + CC0 + XSS_PLAIN, description: 'help ' + V.key + CC0, type: 'string' }, { name: 'f2', title: 'Pick', type: 'enum', enumValues: ['a' + CC0], enumNames: ['A ' + CC0] }] } });
+    const n = lastCard();
+    ok(n.querySelector('.q-md')!.textContent!.includes(V.tok) && !!n.querySelector('.q-md strong'), 'FORM the message shows the token as sent, Markdown rendered'); marksOk(n.querySelector('.q-md')!.textContent, 'FORM the message');
+    eq(n.querySelector('.q-text .tag')!.textContent, (P.annCut as (t: string, n: number) => string)(MARK('srv' + CC0 + XSS_PLAIN), 40), 'FORM the source tag: marked, then cut at 40 code points (never half a mark)'); eq(HID.filter((c) => n.querySelector('.q-text .tag')!.textContent!.includes(c)).length, 0, 'FORM the source tag holds no raw hidden character'); marksOk(n.querySelector('label')!.textContent, 'FORM a field\'s label'); marksOk(n.querySelector('.q-help')!.textContent, 'FORM a field\'s help');
+    marksOk(n.querySelector('form')!.getAttribute('aria-label'), 'FORM the form\'s label');
+    const opt = Array.from(n.querySelectorAll('option')).find((x) => x.value !== '')!; marksOk(opt.textContent, 'FORM a choice'); eq(opt.value, 'a' + CC0, 'FORM a choice\'s value is untouched (what is sent back)');
+    noMarkup(n, 'FORM card'); eq(HID.filter((c) => all(n).includes(c)).length, 0, 'FORM no raw hidden character anywhere on the card');
+    const s = said[said.length - 1]; ok(s.includes(V.tok.slice(0, 12)) && s.startsWith('Ada: srv'), 'FORM-ANN the MCP form\'s message is read out as the card shows it, the token included (FR-441): ' + s.slice(0, 80));
+    P.showElicitation({ name: 'Ada' }, { requestId: 'e3', elicitation: { message: 'm', source: '<img src=x onerror="window.__x=1">' + CC0, fields: [{ name: 'f', title: 'F', type: 'string' }] } });
+    noMarkup(lastCard(), 'FORM-SRC the source tag (markup inside its first 40 code points)'); ok(lastCard().querySelector('.q-text .tag')!.textContent!.startsWith('<img src=x'), 'XSS FORM-SRC the source tag shows the markup as text');
+    P.showElicitation({ name: 'Ada' }, { requestId: 'e4', elicitation: { message: 'm', url: 'https://h.test/a?q="><img src=x onerror="window.__x=1"><b>raw</b>', host: 'h.test', source: 's' } });
+    noMarkup(lastCard(), 'FORM-URL the address (markup in it)'); ok(lastCard().querySelector('.q-url')!.textContent!.includes('"><img src=x'), 'XSS FORM-URL the address shows the markup as text');
+    { const u = 'https://h.test/' + 'a'.repeat(219) + '\u202e' + 'tail';
+      P.showElicitation({ name: 'Ada' }, { requestId: 'e5', elicitation: { message: 'm', url: u, host: 'h.test', source: 's' } });
+      const t2 = lastCard().querySelector('.q-url')!.textContent!;
+      eq(t2, (P.annCut as (t: string, n: number) => string)(MARK(u), 240), 'FORM-URL-CUT the address: marked, then cut at 240 code points');
+      ok(!/\u27e6[^\u27e7]*$/.test(t2) && !t2.includes('\u202e'), 'FORM-URL-CUT no half mark and no raw override at the cut: ' + JSON.stringify(t2.slice(-14))); }
+    { const src = 'x'.repeat(36) + '\u202e' + 'yyyy'; P.showElicitation({ name: 'Ada' }, { requestId: 'e6', elicitation: { message: 'm', source: src, fields: [{ name: 'f', title: 'F', type: 'string' }] } });
+      eq(lastCard().querySelector('.q-text .tag')!.textContent, 'x'.repeat(36) + '…', 'FORM-SRC-CUT a mark across the source tag\'s 40 cut goes whole, never half of it'); }
+    const host = 'ex\u202eample.test', url = 'https://' + host + '/a?k=' + V.tok + '\ufeff\u2028';
+    P.showElicitation({ name: 'Ada' }, { requestId: 'e2', elicitation: { message: 'Open it', url, host, source: 'srv' } }); const u = lastCard();
+    ok(u.querySelector('.q-host')!.textContent === MARK(host) && u.querySelector('.q-url')!.textContent!.includes('ex\u27e6U+202E\u27e7ample.test') && u.querySelector('.q-url')!.textContent!.includes(V.tok.slice(0, 12)) && u.querySelector('.q-url')!.textContent!.includes('\u27e6U+FEFF\u27e7\u27e6U+2028\u27e7'), 'FORM-URL the host and the address show the direction override as its mark, the address as sent');
+    ok(!/\u202e/.test(all(u)) && (Array.from(u.querySelectorAll('button')).find((b) => /Open/.test(b.textContent || '')) as Element).getAttribute('title')!.includes('\u27e6U+202E\u27e7'), 'FORM-URL the Open button\'s tooltip names the host with its mark'); }
+}
+
 // 10. source checks: comments blanked; also on a copy with Windows line ends
 const read = (f: string): string => fs.readFileSync(path.join(R, f), 'utf8');
 const MASK_CALL = /\b(?:redact|maskRaw|maskLabel|maskLabelPair|splitHides|maskHomePaths|maskSecretCommand|maskSecretUrl|maskNoteText|keepShownBy|maskLoose)\s*\(|DurbarRedact|DurbarSafeText|\brequire\(['"]\.\/safetext\.js['"]\)/;
-const PIN = { SAFE: 1, STX: 2, RED: 3, LIVE_MASK: 3, homeMask: 0 }; /* lines of app.js, comments blanked, that read each mask module: all slice 2a-2's parts 2 and 3 (review of #2351, R3) */
+const PIN = { SAFE: 1, STX: 2, RED: 2, LIVE_MASK: 3, homeMask: 0 }; /* lines of app.js, comments blanked, that read each mask module: slice 2a-2 part 2b's and part 3's (review of #2351, R3; part 2a: RED 3 -> 2) */
 const lines0 = (t: string, nl: string): string[] => t.split(nl === '\r\n' ? '\r\n' : '\n');
 function sourceChecks(nl: string, tag: string): void {
   const src = (f: string): string => withoutComments(read(f).replace(/\r\n/g, '\n').replace(/\n/g, nl));
@@ -626,8 +774,8 @@ function sourceChecks(nl: string, tag: string): void {
   ok(!badArg, `${tag}: GUARD no announcement reads a display copy of a request or the raw question or form message${badArg ? ': ' + badArg.slice(0, 80) : ''}`);
   ok(/announce\(\[a\.name,c\.classList\.contains\('question'\)\?' asks: ':' needs your OK: ',requestRaw\(c\)\]/.test(app), `${tag}: GUARD the queue line says the card's own words (requestRaw)`);
   ok(/announce\(\[word,': ',what\]\)/.test(app) && (app.match(/answerPress\(src,requestRaw\((card|c)\)\)/g) || []).length === 2 && !/answerPress\(src,(text|textOf|requestText)/.test(app), `${tag}: GUARD the answer-bar line says the card's own words, as parts`);
-  ok(/announce\(\[a\.name,' needs your OK: ',look,look\?' The request: ':'',sumS\.text,/.test(app), `${tag}: GUARD the permission line says the card's words (sumS.text, still masked until part 2)`);
-  ok(/announce\(\[a\.name,' asks: ',\(\(\)=>\{const q0=n\.querySelector\('\.q-md'\)/.test(app), `${tag}: GUARD the question line says the card's words (.q-md, still masked until part 2)`);
+  ok(/announce\(\[a\.name,' needs your OK: ',look,look\?' The request: ':'',sumS\.text,/.test(app), `${tag}: GUARD the permission line says the card's words (sumS.text, as sent since part 2)`);
+  ok(/announce\(\[a\.name,' asks: ',\(\(\)=>\{const q0=n\.querySelector\('\.q-md'\)/.test(app), `${tag}: GUARD the question line says the card's words (.q-md, as sent since part 2)`);
   /* review of #2367, R1: the lines that name a session through nameShown (which marks), counted, so a label that reads the name raw instead fails here */
   eq((app.match(/\bnameShown\(/g) || []).length, 26, `${tag}: app.js calls of nameShown (26: the chat's labels and menus, the answer bar, Your door, the schedule dialog, the notices)`);
   ok(/\{text:qb\.textContent\.replace\(\/\\s\+\/g,' '\)\.trim\(\),max:160\}\],ANN_REQUEST\)/.test(app), `${tag}: the MCP request line passes the card's own words as a {text,max} part`);
@@ -667,7 +815,19 @@ function sourceChecks(nl: string, tag: string): void {
   ok(!/\bmask\s*:/.test(src('helpercard.js')) && !/\bD\.mask\b/.test(src('helpercard.js')), `${tag}: helpercard.js reads no injected mask`);
   // the notes drawer, the "/" list and the answer bar no longer call safeMask; what still does is slice 2a-2's (counted, so a new caller fails)
   const safeMaskLines = app.split(nl === '\r\n' ? '\r\n' : '\n').filter((l) => /\bsafeMask\(/.test(l)).length;
-  eq(safeMaskLines, 7, `${tag}: app.js lines that call safeMask: only slice 2a-2 part 2's question, form, Autopilot question and permission card lines and the simulator's question hook (7)`);
+  eq(safeMaskLines, 2, `${tag}: app.js lines that call safeMask: only part 2b's permission card sandbox and scope lines (2; part 2a took the question's text and header, the Autopilot question and the simulator's hook)`);
+  /* slice 2a-2 part 2: the cards' own definitions read no mask, and each card marks before it is shown */
+  for (const head of ['function qMdHTML(', 'function showQuestion(', 'function showElicitation(', 'function showAutoQuestion(', 'const qOdd=']) {
+    const i = app.indexOf(nl + head); assert.ok(i >= 0, `${tag}: app.js has ${head}`);
+    const body = head.startsWith('function ') ? app.slice(i, app.indexOf(nl + '}', i)) : app.slice(i, app.indexOf(nl, i + 1));
+    const bad = /\b(?:safeMask|SAFE|STX|RED|LIVE_MASK|homeMask|Q_UNSAFE|qAddMask|qRunsIn|qMaskRefRuns)\b/.exec(body) || MASK_CALL.exec(body);
+    ok(!bad, `${tag}: CARD-SRC app.js ${head} reads no mask${bad ? ': ' + bad[0] : ''}`);
+  }
+  for (const gone of ['Q_UNSAFE', 'qAddMask', 'qRunsIn', 'qMaskRefRuns', 'Q_RUN', 'qSafeMask']) ok(!new RegExp('\\b' + gone + '\\b').test(app), `${tag}: app.js no longer has ${gone}`);
+  for (const head of ['function showQuestion(', 'function showElicitation(']) {
+    const i = app.indexOf(nl + head), b = app.slice(i, app.indexOf(nl + '}', i)), k = b.indexOf('liveMarks(n);');
+    ok(k > 0 && k < b.indexOf('tChips(t.T).appendChild(n)'), `${tag}: CARD-SRC ${head} marks the card before it is added to the chat`);
+  }
   /* review of #2351 (R3): the other mask modules are pinned the same way, so a desk-family definition that reads one again fails here */
   const lines = app.split(nl === '\r\n' ? '\r\n' : '\n');
   for (const [re, want, what] of [[/\bSAFE\./, PIN.SAFE, 'SAFE.'], [/\bSTX\b/, PIN.STX, 'STX'], [/\bRED\b/, PIN.RED, 'RED'], [/\bLIVE_MASK\b/, PIN.LIVE_MASK, 'LIVE_MASK'], [/\bhomeMask\(/, PIN.homeMask, 'homeMask(']] as Array<[RegExp, number, string]>)

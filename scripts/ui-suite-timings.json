@@ -106,7 +106,7 @@
  "check-sched-history": 16,
  "check-question-options": 13,
  "check-question-markdown": 19,
- "check-question-header-mask": 8,
+ "check-question-header-as-sent": 8,
  "check-elicit-markdown": 12,
  "check-inbox-text": 12,
  "check-inbox-avatar": 31,
