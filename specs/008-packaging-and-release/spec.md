@@ -174,7 +174,7 @@ Retired spec numbers, never to be reused for a new spec (`specs:check` and `--ad
 
 ## Changes
 
-### 2026-12-07: FR-486, `Security: yes` also marks a change to a protection users relied on (owner decision, Vikram, 2026-12-07, #2377; Ruben's side agreed)
+### 2026-12-07: FR-486, `Security: yes` also marks a change to a protection users relied on (owner decision, Vikram, by DM 2026-12-07 22:06 UTC, his answer 1; Ruben's side agreed in the team chat the same day)
 
 The marker's definition widens from "a security fix" to "a security fix, or a change to a protection users relied on" (for example the masking removal of spec 120, whose fragments keep `Security: yes`, so the release notes list them first). Nothing else changes: same field, same only value `yes`, same ordering (`securityFirst`). Replaces the old definition sentence in `changelog.d/README.md` and the matching comment in `scripts/changelog.js`; why: a user who relied on a protection must see its change first, though it is not a fix.
 
