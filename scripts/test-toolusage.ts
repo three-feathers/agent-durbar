@@ -106,8 +106,20 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
   assert.strictEqual(doc.agents['Ada · app'].tools['builtin:' + HIDDEN_TOOL].calls, n, 'the agent counts too');
   assert.deepStrictEqual(Object.keys(doc.tools).sort(), ['builtin:' + HIDDEN_TOOL, 'mcp:' + HIDDEN_SERVER + '/list', 'mcp:srv/' + HIDDEN_TOOL].sort(), 'a bounded set of keys, however many secret-shaped names');
   // clean names are kept as before
-  for (const ok of ['bash', 'read_file', 'mcp__github__create_issue', 'search-issues', 'Ünïcode tool', 'git commit']) assert.strictEqual(toolKey(start(ok)).name, ok, 'a clean name stays: ' + ok);
-  assert.strictEqual(toolKey(start('bash\u001b[0m')).name, 'bash [0m', 'control codes are still spaces (as before)');
+  for (const ok of ['bash', 'read_file', 'mcp__github__create_issue', 'search-issues', 'a.b-c_9', 'x'.repeat(64)]) assert.strictEqual(toolKey(start(ok)).name, ok, 'a clean name stays: ' + ok);
+  // spec 120 T550 (2026-12-07): a name outside the activity log's shape (name characters, at most 64) is counted under the one word `other`
+  assert.strictEqual(HIDDEN_TOOL, 'other');
+  assert.strictEqual(HIDDEN_SERVER, HIDDEN_TOOL, 'one word for tools and servers');
+  assert.strictEqual(toolKey(start('x'.repeat(65))).name, HIDDEN_TOOL, 'usageNameLong: 65 characters is over the limit');
+  assert.strictEqual(toolKey(start('x'.repeat(100))).name, HIDDEN_TOOL, 'usageNameLong: 100 characters (the old limit was 120)');
+  for (const bad of ['Ünïcode tool', 'git commit', 'bash\u001b[0m', 'a\u202eb', 'a\u200bb', 'a\u0000b', 'a/b', 'a:b', '\ud83d\ude00']) assert.strictEqual(toolKey(start(bad)).name, HIDDEN_TOOL, 'usageNameShapeOff: ' + JSON.stringify(bad));
+  assert.strictEqual(toolKey({ tool: 'x', mcpServer: 'a b', mcpTool: 't' }).server, HIDDEN_SERVER, 'a server name outside the shape');
+  {
+    const old = sanitizeDoc({ tools: { 'builtin:a': { name: 'x'.repeat(100), calls: 2 }, 'builtin:b': { name: 'my tool', calls: 3 }, 'mcp:c': { source: 'mcp', server: 'srv one', name: 't', calls: 1 } }, servers: { ['s'.repeat(70)]: { calls: 4 } } });
+    assert.deepStrictEqual(Object.keys(old.tools).sort(), ['builtin:' + HIDDEN_TOOL, 'mcp:' + HIDDEN_SERVER + '/t'].sort(), 'usageLoadKeeps: an older file with long or odd names is re-bucketed on load');
+    assert.strictEqual(old.tools['builtin:' + HIDDEN_TOOL].calls, 5, 'usageLoadKeeps: counts added up');
+    assert.deepStrictEqual(Object.keys(old.servers), [HIDDEN_SERVER], 'usageLoadKeeps: the long server name too');
+  }
   assert.strictEqual(toolKey(start(HIDDEN_TOOL)).name, HIDDEN_TOOL, 'the placeholder is itself clean: stored once, not changed again');
 
   // an existing file: stored names that look like secrets are replaced on load; counts and the agents' counts move to the placeholder, none is lost
@@ -191,9 +203,9 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
     let k!: ReturnType<typeof toolKey>;
     const cpu = cpuMs(() => { k = toolKey(start(long)); }, 5000);
     assert.ok(cpu < 5000, `M9: a 1M-character name is judged quickly (${cpu.toFixed(0)} ms of CPU time)`);
-    assert.strictEqual(k.name, 'x'.repeat(120), 'M9: past the 4096 cap nothing is judged, and only 120 x are stored');
+    assert.strictEqual(k.name, HIDDEN_TOOL, 'M9: a 1M-character name is over the 64 of the activity log: counted under the one word');
     assert.strictEqual(toolKey(start('y'.repeat(4000) + ' ' + TK)).name, HIDDEN_TOOL, 'M9: a token inside the first 4096 characters hides the name');
-    assert.strictEqual(toolKey(start('z'.repeat(4096) + ' ' + TK)).name, 'z'.repeat(120), 'M9: the cap is exactly 4096');
+    assert.strictEqual(toolKey(start('z'.repeat(4096) + ' ' + TK)).name, HIDDEN_TOOL, 'M9: past the 4096 cap the name is long: the one word, never its first characters');
   }
 
   // 1: the verdict cache is keyed by the judged slice, is bounded, and holds no raw name or secret
@@ -202,13 +214,11 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
     const orig = REDACT.maskNoteText;
     REDACT.maskNoteText = (t: string) => { calls.n++; return orig(t); };
     try {
-      const base = 'c'.repeat(4096);
-      toolKey(start(base + 'A'));
+      toolKey(start('cache-base-name'));
       const n1 = calls.n;
       assert.ok(n1 > 0, 'cache: the mask ran');
-      toolKey(start(base + 'B'.repeat(200000)));
-      toolKey(start(base + 'A'));
-      assert.strictEqual(calls.n, n1, 'cache: names equal in the judged slice share one verdict (key is the slice)');
+      toolKey(start('cache-base-name'));
+      assert.strictEqual(calls.n, n1, 'cache: equal names share one verdict');
       toolKey(start('plain-cache-name-1'));
       const n2 = calls.n;
       toolKey(start('plain-cache-name-1'));
@@ -221,7 +231,7 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
       assert.ok(st0.maxKeyLength === 64, 'cache: keys are SHA-256 hex, not name text, got length ' + st0.maxKeyLength);
       assert.ok(st0.allHashes, 'cache: no key holds name text (every key is 64 hex characters)');
       assert.strictEqual(toolKey(start(TK + '1')).name, HIDDEN_TOOL, 'cache: the cached secret verdict still hides the name');
-      for (let i = 0; i < 700; i++) toolKey(start(`n${i}-` + 'q'.repeat(20000)));
+      for (let i = 0; i < 700; i++) toolKey(start(`n${i}-` + 'q'.repeat(40)));
       const st = nameCacheStats();
       assert.ok(st.size <= 500, 'cache: bounded at 500 entries, got ' + st.size);
       assert.ok(st.allHashes && st.maxKeyLength <= 64, 'cache: every key is a 64-character hash, got ' + st.maxKeyLength);

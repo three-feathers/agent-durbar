@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { isObj } from './guards';
 import { stripAnsi } from './harnesssetup';
 import { maskNoteText } from './redact';
+import { isActivityName } from './activity';
 /**
  * "All time" tool usage (spec 020): cumulative counts that are kept on disk across restarts.
  * Pure (no Electron; `crypto` only for the verdict cache key) so the main process, the simulator and the tests share it.
@@ -41,7 +42,7 @@ export const MAX_TOOLS = 1000;
 export const MAX_AGENTS = 200;
 export const MAX_TOOLS_PER_AGENT = 400;
 export const MAX_SERVERS = 100;
-const MAX_NAME = 120;
+const MAX_NAME = 120; // agent labels (`name()`); tool and server names are held to the activity log's 64 (`isActivityName`)
 const MAX_COUNT = 1e12;
 
 /** A map with no prototype: a key such as `__proto__` or `constructor` is just a key (review of #1294). */
@@ -59,8 +60,8 @@ const name = (v: unknown): string => (typeof v === 'string' ? v.replace(/[\u0000
  * sequence with a terminator, cut out of the middle of a token, leaves it whole). Either finding a secret hides the name. A name the mask
  * cannot judge (it throws) is hidden too.
  */
-export const HIDDEN_TOOL = '[hidden tool]';
-export const HIDDEN_SERVER = '[hidden server]';
+export const HIDDEN_TOOL = 'other';
+export const HIDDEN_SERVER = 'other';
 const NAME_LOOK = 4096; // longer names are judged on their first 4096 characters, then cut to MAX_NAME as before
 /* Verdict cache (review of #1294): keyed by the SHA-256 (hex) of the judged slice, so no name text, secret or not, stays in memory; at most 500
    entries, each a boolean; a throw is never cached. A repeated hostile name is judged once, not once per event. */
@@ -90,6 +91,13 @@ function hideable(v: unknown, placeholder: string, report?: { masked: number }):
   if (typeof v !== 'string') return '';
   const n = name(v);
   if (!n) return '';
+  // Spec 120 T550 (owner decision 2026-12-06, option 2): only a name in the activity log's shape (`isActivityName`: A-Z a-z 0-9 _ . -, at most 64)
+  // is kept; any other name, in a fresh event or in a file read back, is counted under the one word `placeholder` ('other'). Judged on the raw text
+  // (trimmed only of its ends), so a control, bidi or zero-width character inside is never cleaned away into a name that passes.
+  if (!isActivityName(v.trim())) {
+    if (report) report.masked++;
+    return placeholder;
+  }
   // judge the name as it comes, AND with its leading padding (spaces, control codes, NBSP) cut off before the look-ahead, which is what the
   // stored name is cut from (a token behind thousands of spaces is not out of view), AND the stored name itself as a backstop (review of #1294, round 2)
   const lead = v.replace(/^[\s\u0000-\u001f\u007f]+/, '');

@@ -88,6 +88,43 @@ function usageSink(api: Usage, dir: string): void {
   }, 'usage file: names and counts only (spec 020 FR-005)');
 }
 
+const SAYS_USAGE_NAMES = 'usage file: a name outside the activity log shape is counted under other';
+/** Spec 120 T550 (owner decision 2026-12-06, option 2): the usage file keeps only names in the activity log's shape (`[A-Za-z0-9_.-]`, at most 64); any other tool, server or MCP tool name is counted under `other`.
+ *  A name that is only name characters (a bare marker) is, by the decided rule, kept: so the marker is planted inside a longer text, after a path, with a space, over 64, or with a hidden character. */
+function usageNames(api: Usage, dir: string): void {
+  const file = path.join(dir, 'durbar-tool-usage.json');
+  const s = new api.UsageStore(file, { now: () => NOW, setTimer: () => 0, clearTimer: () => undefined });
+  const label = agentLabel('proj', '/home/u/proj');
+  const planted = [`run ${MARKER}`, `/home/u/${MARKER}`, MARKER + 'x'.repeat(40), `${MARKER.slice(0, 9)}\u200b${MARKER.slice(9)}`, `${MARKER.slice(0, 9)}\u202e${MARKER.slice(9)}`, `${MARKER.slice(0, 9)}\u0007${MARKER.slice(9)}`];
+  for (const p of planted) {
+    s.record(label, { type: 'toolCall', phase: 'start', tool: p });
+    s.record(label, { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: p, mcpTool: 'list' });
+    s.record(label, { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: 'srv', mcpTool: p });
+  }
+  s.record(label, { type: 'toolCall', phase: 'start', tool: 'p'.repeat(64) });
+  s.record(label, { type: 'toolCall', phase: 'start', tool: 'q'.repeat(65) });
+  s.flush();
+  const text = read(file);
+  assert.ok(!leak(text), `${SAYS_USAGE_NAMES} (${leak(text)} in ${text.slice(0, 300)})`);
+  const doc = JSON.parse(text) as { tools: Record<string, { calls: number }>; servers: Record<string, { calls: number }> };
+  const n = planted.length;
+  assert.deepStrictEqual(Object.keys(doc.tools).sort(), ['builtin:other', 'builtin:' + 'p'.repeat(64), 'mcp:other/list', 'mcp:srv/other'].sort(), `${SAYS_USAGE_NAMES}: tool keys`);
+  assert.strictEqual(doc.tools['builtin:other'].calls, n + 1, `${SAYS_USAGE_NAMES}: tool names counted under the one word (the 65-character one too)`);
+  assert.strictEqual(doc.tools['builtin:' + 'p'.repeat(64)].calls, 1, `${SAYS_USAGE_NAMES}: a 64-character plain name is kept`);
+  assert.strictEqual(doc.tools['mcp:srv/other'].calls, n, `${SAYS_USAGE_NAMES}: MCP tool names counted under the one word`);
+  assert.deepStrictEqual(Object.keys(doc.servers).sort(), ['other', 'srv'], `${SAYS_USAGE_NAMES}: server keys`);
+  assert.strictEqual(doc.servers.other.calls, n, `${SAYS_USAGE_NAMES}: server names counted under the one word`);
+  // an older file (a long name, a marker-bearing name, a server name) is re-bucketed when read back
+  const old = path.join(dir, 'old-tool-usage.json');
+  fs.writeFileSync(old, JSON.stringify({ version: 1, since: NOW.toISOString(), tools: { 'builtin:a': { source: 'builtin', server: '', name: MARKER + 'y'.repeat(60), calls: 2, failed: 0 }, 'mcp:b': { source: 'mcp', server: `srv ${MARKER}`, name: 't', calls: 1, failed: 0 } }, servers: { [`srv ${MARKER}`]: { calls: 1, failed: 0 } }, agents: { [label]: { calls: 3, failed: 0, tools: { 'builtin:a': { calls: 2, failed: 0 }, 'mcp:b': { calls: 1, failed: 0 } } } } }));
+  const s2 = new api.UsageStore(old, { now: () => NOW, setTimer: () => 0, clearTimer: () => undefined });
+  s2.load();
+  const text2 = JSON.stringify(s2.view());
+  assert.ok(!leak(text2), `${SAYS_USAGE_NAMES}: usageLoadKeeps: an older file's names are re-bucketed on load (${leak(text2)})`);
+  assert.deepStrictEqual(Object.keys(s2.view().tools).sort(), ['builtin:other', 'mcp:other/t'], `${SAYS_USAGE_NAMES}: usageLoadKeeps: re-bucketed keys`);
+  assert.ok(!leak(read(old)), `${SAYS_USAGE_NAMES}: usageLoadKeeps: and the file written back`);
+}
+
 const SAYS_TOTALS = 'usage totals file: no planted marker in the credit totals';
 function totalsSink(api: Totals, dir: string): void {
   const file = path.join(dir, 'durbar-usage-totals.json');
@@ -277,6 +314,7 @@ function main(): void {
   const days = require('../src/main/summarydays') as Days, summ = require('../src/main/sessionsummary') as Summ;
   const folders = require('../src/main/folders') as Folders, names = require('../src/main/sessionnames') as Names;
   usageSink(require('../src/main/usagestore') as Usage, sub('usage'));
+  usageNames(require('../src/main/usagestore') as Usage, sub('usage-names'));
   totalsSink(require('../src/main/usagetotalsstore') as Totals, sub('totals'));
   daysSink(days, summ, sub('days'));
   namesSink(folders, names, sub('names'));
@@ -316,6 +354,9 @@ function main(): void {
     assert.ok(msg.includes(`${SAYS_WIRED}: ${w.says}`), `wiring mutant NOT killed at its own check: ${w.what} (want: ${w.says}; got: ${msg || 'no failure'})`);
   }
   const mutants: Mutant[] = [
+    { name: 'usageNameLong: the limit back to 120 characters', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, activity_1\.isActivityName\)\(v\.trim\(\)\)/, '!/^[A-Za-z0-9_.-]{1,120}$/.test(v.trim())']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
+    { name: 'usageNameShapeOff: the shape check removed (only a length cut)', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, activity_1\.isActivityName\)\(v\.trim\(\)\)/, 'v.trim().length > 120']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
+    { name: 'usageLoadKeeps: a file read back is not re-bucketed', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, activity_1\.isActivityName\)\(v\.trim\(\)\)/, '(!report && !(0, activity_1.isActivityName)(v.trim()))']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
     { name: 'usage: a call is counted under its title too', file: 'main/usagestore.js', edits: [[/recordEvent\)\(this\.doc, label, ev\)/, 'recordEvent)(this.doc, ev && ev.title ? label + " " + ev.title : label, ev)']], run: (x) => usageSink(x as Usage, sub('m-usage')), says: SAYS_USAGE },
     { name: 'usage: a call with no tool name is named by its title', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/const n = toolName\(ev\.tool\) \|\| '\?';/, "const n = toolName(ev.tool) || toolName(ev.title) || '?';"]], run: (x) => usageSink(x as Usage, sub('m-usage')), says: SAYS_USAGE },
     { name: 'usage: 10 characters of the command join the tool name', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/const n = toolName\(ev\.tool\) \|\| '\?';/, "const n = (toolName(ev.tool) || '?') + String((ev.args && ev.args.command) || '').slice(0, 10);"]], run: (x) => usageSink(x as Usage, sub('m-usage')), says: SAYS_USAGE },
