@@ -201,17 +201,17 @@ module.exports = async (ctx) => {
   await door(c + 2);
   await sleep(1500);
   assert.strictEqual((await said()).filter((a) => /^Your door/.test(a.text)).length, 1, 'a second change inside 10 s waits');
-  await js(`window.__durbarSimUi.brain.doorSay(${c + 2})`);
+  await js(`window.__durbarSimUi.brain.doorSay(${jsLiteral(c + 2)})`);
   await sleep(500);
   assert.strictEqual(await js(`window.__durbarSimUi.brain.doorTimer()`), true, 'the held count is kept for later, once');
   // the typing guard: a change while typing: held until the input is 2 s old
-  await js(`window.__durbarSimUi.brain.doorReset(${c + 2})`);
+  await js(`window.__durbarSimUi.brain.doorReset(${jsLiteral(c + 2)})`);
   await js(`(()=>{const m=document.getElementById('msgInput');m.focus();m.dispatchEvent(new Event('input',{bubbles:true}));return document.activeElement===m;})()`);
   const typedAt = Date.now();
   await door(c + 3);
   await sleep(1000);
   assert.strictEqual((await said()).filter((a) => /^Your door/.test(a.text) && a.t > typedAt).length, 0, 'typing: the count is not said while the input is under 2 s old');
-  await must(`window.__ann.some(a=>a.t>${typedAt}&&/^Your door: /.test(a.text))`, 'the count is said once the input is 2 s old', 5000);
+  await must(`window.__ann.some(a=>a.t>${jsLiteral(typedAt)}&&/^Your door: /.test(a.text))`, 'the count is said once the input is 2 s old', 5000);
   const late = (await said()).find((a) => a.t > typedAt && /^Your door/.test(a.text));
   assert.ok(late.t - typedAt >= 1900, `typing guard: ${late.t - typedAt} ms after the last input`);
   await settingsDoorSay(false);
