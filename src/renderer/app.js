@@ -7546,7 +7546,7 @@ function showQuestion(a,e){
   row.appendChild(ok);row.appendChild(skip);n.appendChild(row);
   a.question={requestId:e.requestId,n,row,st};(a.qs||(a.qs=new Map())).set(e.requestId,a.question); /* spec 052 FR-178: every open question by request id (two can be open at once) */
   tChips(t.T).appendChild(n);stickyScroll(liveChat(a));
-  announce([a.name,' asks: ',(()=>{const q0=n.querySelector('.q-md');return q0?q0.textContent.replace(/\s+/g,' ').trim():'';})()||'a question'],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of #2367, R2): the card's own words (qMdHTML, which still masks until part 2), so nothing is said that the card hides */renderInboxBtn();
+  announce([a.name,' asks: ',(()=>{const q0=n.querySelector('.q-md');return q0?q0.textContent.replace(/\s+/g,' ').trim():'';})()||'a question'],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of PR 2367, R2): the card's own words (qMdHTML, which still masks until part 2), so nothing is said that the card hides */renderInboxBtn();
 }
 /* ---------- MCP elicitation (spec 012 FR-151): a form in the question card, or an https page opened only after a click.
    Text only, never HTML; values are never logged or shown afterwards. Main checks the answer again before the agent gets it. ---------- */
@@ -7651,7 +7651,7 @@ function showElicitation(a,e){
   n.appendChild(row);
   a.question={requestId:e.requestId,n,row,st,elicit:isUrl?'url':'form'};(a.qs||(a.qs=new Map())).set(e.requestId,a.question);
   tChips(t.T).appendChild(n);stickyScroll(liveChat(a));
-  announce([a.name,': ',R.source?R.source+' ':'an MCP server ',isUrl?'asks you to open a page on ':'asks for input',isUrl?(R.host||'the web'):'','. ',{text:qb.textContent.replace(/\s+/g,' ').trim(),max:160}],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of #2367, R2): the card's own words (qMdHTML, which still masks until part 2), then the 160-character cut */renderInboxBtn();
+  announce([a.name,': ',R.source?R.source+' ':'an MCP server ',isUrl?'asks you to open a page on ':'asks for input',isUrl?(R.host||'the web'):'','. ',{text:qb.textContent.replace(/\s+/g,' ').trim(),max:160}],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of PR 2367, R2): the card's own words (qMdHTML, which still masks until part 2), then the 160-character cut */renderInboxBtn();
 }
 /* spec 052 FR-178: why a question ended unanswered, in words for the card's tooltip (codes only, from the adapter's event or this window; never text of the question) */
 const SKIP_WHY={user:'you pressed Skip',stop:'the turn was stopped',interrupt:'the turn was stopped',reconnect:'the agent app was reconnected',exit:'the agent app ended',unreadable:'the agent app ended the question without an answer',aborted:'the agent app reported the turn as aborted'};
