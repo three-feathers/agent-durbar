@@ -179,12 +179,13 @@
     const w=whenText(at,now);
     return w?'Renewed '+w.replace(/^at /,'').replace(/^on /,'').replace(' at ',' '):'';
   }
-  /* FR-093: the Copy diagnostics text, from the reply only. Spec 120 Q43 (FR-447): it copies what the screen shows, as main sent it (the window masks
-     nothing; main's own error masking, FR-005, is spec 120 stage 3's); each value made plain and cut. The time is UTC only: with a local time next to it the
-     text would give away the user's time zone. Durbar adds no folder, agent name or environment value of its own; the copied error is what the screen shows, so it can hold a path the agent app wrote. A throw gives ''. o = {server, entry, app, appVersion}. */
+  /* FR-093: the Copy diagnostics text, from the reply only. Spec 120 Q43 (FR-447) and the owner's decision of 2026-12-07: it copies the RAW text the agent app sent, as main
+     sent it (the window masks nothing; main's own error masking, FR-005, is spec 120 stage 3's): no visible mark of FR-441 (those are for the screen) and no blank in a hidden
+     character's place; each value only cut at its limit. The time is UTC only: with a local time next to it the text would give away the user's time zone. Durbar adds no
+     folder, agent name or environment value of its own; the copied error is what the screen shows, so it can hold a path the agent app wrote. A throw gives ''. o = {server, entry, app, appVersion}. */
   function diagnostics(o){
     try{
-      const m=(v,n)=>plain(String(v==null?'':v),n);
+      const m=(v,n)=>{const s=String(v==null?'':v);return s.length>n?s.slice(0,n-1)+'\u2026':s;};
       const e=o&&o.entry&&typeof o.entry==='object'?o.entry:{};
       const rs=reasonOf(e), ok=whenText(e.since,e.since)!=='';
       const lines=[
