@@ -4,7 +4,7 @@
    Spec 120 FR-441 (review of #2351, Ruben's side F1): every invisible, control or direction character (the shared `HIDDEN_CHARS` of src/shared/redact.ts,
    the one definition the masks also read; T563 moves it in stage 4) is shown as a visible mark, `⟦U+202E⟧`, `⟦ESC⟧` (`mark`, the permission card's own
    marker shape, which liveact.js reads from here): `markHidden`. Tab and line ends are not in it and stay.
-   Pure: no DOM. In the page: window.DurbarMdPlain (loaded after the shared module and before safetext.js and liveact.js); in Node (tests, main's copy of liveact.js): module.exports. */
+   Pure: no DOM. In the page: window.DurbarMdPlain (loaded after the shared module and before lookalike.js, liveact.js and app.js); in Node (tests, main's copy of liveact.js): module.exports. */
 (function(root, factory){
   const node=typeof module==='object'&&module.exports;
   /* the shared module, read at call time: the page's `exports` (redact.js loads first), or redact.js beside the renderer folder in the built tree */

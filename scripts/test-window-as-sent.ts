@@ -835,12 +835,15 @@ const pending: Array<Promise<void>> = [];
     eq(LA0.toolName('bash' + CC), 'tool', 'FAIL-CLOSED-LIVEACT a tool name without mdplain.js reads tool');
     ok(!RAW.test(LA0.phrase({ kind: 'run', tool: 'bash', label: 'ls ' + CC })), 'FAIL-CLOSED-LIVEACT the phrase without mdplain.js shows no raw hidden character'); }
   { const sc = vm.createContext({ self: {} as Record<string, unknown> }); vm.runInContext(fs.readFileSync(path.join(R, 'sandboxtext.js'), 'utf8'), sc);
-    const ST0 = (sc as unknown as { self: { DurbarSandboxText: { tooltip(s: unknown, app?: string): string } } }).self.DurbarSandboxText;
+    const ST0 = (sc as unknown as { self: { DurbarSandboxText: { tooltip(s: unknown, app?: string): string; details(s: unknown, app?: string): string } } }).self.DurbarSandboxText;
     const t = ST0.tooltip({ state: 'off', mechanism: 'vendor', covers: [], verified: false, reason: 'Off by ' + CC }, 'Claude Code');
-    ok(t.length > 0 && !RAW.test(t), 'FAIL-CLOSED-SANDBOX the sandbox reason without mdplain.js: Durbar\'s words, no raw hidden character: ' + JSON.stringify(t)); }
+    ok(t.length > 0 && !RAW.test(t), 'FAIL-CLOSED-SANDBOX the sandbox reason without mdplain.js: Durbar\'s words, no raw hidden character: ' + JSON.stringify(t));
+    const d = ST0.details({ state: 'on', mechanism: 'bubblewrap', covers: ['shell'], verified: true, reason: '', leftOut: ['/home/u/.ssh', '/home/u/.aws' + CC] }, 'Claude Code');
+    ok(d.length > 0 && !RAW.test(d) && !/Left out of the sandbox|; ;|: ;|: \./.test(d), 'FAIL-CLOSED-SANDBOX the left-out folders without mdplain.js: no empty names, no broken sentence: ' + JSON.stringify(d)); }
   { const pc = vm.createContext({ self: {} as Record<string, unknown> }); vm.runInContext(fs.readFileSync(path.join(R, 'profileeditor.js'), 'utf8'), pc);
-    const PE0 = (pc as unknown as { self: { DurbarProfileEditor: { headTitle(f: unknown): string; folderOption(f: unknown): { text: string; title: string } } } }).self.DurbarProfileEditor;
-    ok(!RAW.test(PE0.headTitle({ path: '/w/' + CC })) && !RAW.test(JSON.stringify(PE0.folderOption({ path: '/w/' + CC }))), 'FAIL-CLOSED-PROFILE a folder path without mdplain.js shows no raw hidden character'); }
+    const PE0 = (pc as unknown as { self: { DurbarProfileEditor: { headTitle(f: unknown): string; folderOption(f: unknown): { text: string; title: string }; placeText(f: unknown): string } } }).self.DurbarProfileEditor;
+    ok(!RAW.test(PE0.headTitle({ path: '/w/' + CC })) && !RAW.test(JSON.stringify(PE0.folderOption({ path: '/w/' + CC }))), 'FAIL-CLOSED-PROFILE a folder path without mdplain.js shows no raw hidden character');
+    eq([PE0.placeText({ scope: 'folder', folder: '/w/proj' }), PE0.folderOption({ path: '/w/proj' }).text], ['this folder', 'This folder'], 'FAIL-CLOSED-PROFILE without mdplain.js no empty brackets or dangling colon'); }
 }
 
 // 10. source checks: comments blanked; also on a copy with Windows line ends
@@ -981,7 +984,7 @@ function sourceChecks(nl: string, tag: string): void {
   ok(/if\(NO_REDACT\|\|!R\|\|typeof R\.redact!=='function'\|\|!U\|\|!C\)\{BRAIN_STATE='failed';BRAIN_WHY='no mask'/.test(app), `${tag}: GONE the one NO_REDACT reader is the brain view's gate`);
   for (const f of ['app.js', 'sim.ts']) ok(!/DurbarSafeText|safetext\.js/.test(src(f)), `${tag}: GONE ${f} reads no DurbarSafeText`);
   ok(/const ST=\(typeof module==='object'&&module\.exports\?require\('\.\/safetext\.js'\):null\)\|\|/.test(src('liveact.js')) && !/DurbarSafeText/.test(src('liveact.js')), `${tag}: GONE liveact.js reads safetext.js only through Node's require (main's card mask path), never window.DurbarSafeText`);
-  ok(!/safetext\.js/.test(read('index.html').replace(/<!--[\s\S]*?-->/g, '')), `${tag}: GONE index.html loads no safetext.js`);
+  ok(!/<script\b[^>]*\bsrc\s*=\s*["'][^"']*safetext\.js/i.test(read('index.html')), `${tag}: GONE index.html has no script tag that loads safetext.js (any quote or path; one inside an HTML comment fails too: the safe side)`);
   ok(!/\bcreate\b/.test(src('safetext.js').slice(src('safetext.js').lastIndexOf('return {'))), `${tag}: GONE safetext.js exports no create (the window's wrapper)`);
 }
 /* the source checks run after the behaviour checks that wait (the away strip, the copies), so a mutant at one site fails at that site's own behaviour assert first */

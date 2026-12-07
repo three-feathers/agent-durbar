@@ -111,8 +111,8 @@
   /* spec 120 stage 2 (FR-441): a folder path is shown as written (spec 012 FR-199's screen mask, `maskPath`, went with the window's masks) */
   const MDP=()=>{try{return (win?win.DurbarMdPlain:require('./mdplain.js'))||null;}catch(e){return null;}};
   const shownP=(p)=>{const t=String(p==null?'':p),m=MDP();return m&&typeof m.markHidden==='function'?m.markHidden(t):'';}; /* hidden characters as visible marks (FR-441); without mdplain.js no path (fail closed, spec 120 part 3) */
-  const placeText=(f)=>f.scope==='user'?'your user folder':'this folder'+(f.folder?' ('+baseName(shownP(f.folder))+')':'');
-  const folderOption=(f)=>({text:'This folder: '+baseName(shownP(f.path)),title:shownP(f.path)}); /* the new-profile dialog's folder choice: its text and its tooltip */
+  const placeText=(f)=>{if(f.scope==='user')return 'your user folder';const b=f.folder?baseName(shownP(f.folder)):'';return 'this folder'+(b?' ('+b+')':'');}; /* no name (none, or no mdplain.js: spec 120 part 3): no empty brackets */
+  const folderOption=(f)=>{const b=baseName(shownP(f.path));return {text:'This folder'+(b?': '+b:''),title:shownP(f.path)};}; /* the new-profile dialog's folder choice: its text and its tooltip */
   const headTitle=(f)=>shownP(f.path||''); /* the editor header's tooltip */
   function baseName(p){const s=String(p||'').replace(/[\\/]+$/,'');const i=Math.max(s.lastIndexOf('/'),s.lastIndexOf('\\'));return i>=0?s.slice(i+1):s;}
   /** The file a new profile gets (FR-013), for the form's hint; main decides the real one. */

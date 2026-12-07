@@ -95,7 +95,7 @@ eq(S.plain('[a link](http://x) and ![img](y) **bold** _it_ `code` ~~gone~~'), 'a
 {
   const html = fs.readFileSync(path.join(R, 'index.html'), 'utf8');
   ok(/<script src="exports-shim\.js"><\/script>\s*<script src="\.\.\/shared\/redact\.js"><\/script>\s*(?:<script src="\.\.\/shared\/answerlimits\.js"><\/script>(?:<!--[^>]*-->)?\s*)?<script src="mdplain\.js"><\/script>(?:<!--[^>]*-->)?\s*<script src="lookalike\.js"><\/script>\s*<script src="liveact\.js"><\/script>\s*<script src="app\.js">/.test(html), 'script order: exports-shim, redact, mdplain (spec 120 stage 2), lookalike (spec 003 FR-113), liveact, app');
-  ok(!/safetext\.js/.test(html.replace(/<!--[\s\S]*?-->/g, '')), 'the page loads no safetext.js (spec 120 slice 2a-2 part 3: only main reads it, until stage 3)');
+  ok(!/<script\b[^>]*\bsrc\s*=\s*["'][^"']*safetext\.js/i.test(html), 'the page loads no safetext.js (spec 120 slice 2a-2 part 3: only main reads it, until stage 3; a script tag naming it, even inside an HTML comment, fails here: the safe side)');
   const la = fs.readFileSync(path.join(R, 'liveact.js'), 'utf8');
   ok(/MP\.plain\(t\)/.test(la) && !/replace\(\/\[\*_`~\]\//.test(la), 'liveact.js keeps no plain() of its own (mdplain.js)');
   ok(fs.readFileSync(path.join(ROOT, 'scripts', 'copy-assets.js'), 'utf8').includes("'safetext.js'") && fs.readFileSync(path.join(ROOT, 'scripts', 'copy-assets.js'), 'utf8').includes("'mdplain.js'"), 'copied to dist');

@@ -46,7 +46,7 @@
   /* review round 4 on PR 733: the state names session folders the floor left out (credential folders): short in the tooltip, in full here */
   const leftOut=s=>{ /* review round 6: a bounded list field; a count for the rest */
     if(s.state==='off'||!s.leftOut.length)return '';
-    const names=s.leftOut.filter(Boolean).map(marked);
+    const names=s.leftOut.filter(Boolean).map(marked).filter(Boolean); /* without mdplain.js marked gives '': no empty names, no sentence (spec 120 part 3) */
     return names.length?'Left out of the sandbox: '+names.join('; ')+(s.leftOutMore?'; and '+s.leftOutMore+' more':'')+'.':'';};
   function details(s0,app){const s=clean(s0);if(!s)return '';const l=leftOut(s),t=tip(s0,app).replace('Some session folders are left out (the mode menu names them). ','');return (l?l+' ':'')+(s.state!=='off'&&s.covers.includes('mcp')?t+' Sandboxed commands can read your PATH folders, also those in your home folder.':t);}
   function tip(s0,app){
