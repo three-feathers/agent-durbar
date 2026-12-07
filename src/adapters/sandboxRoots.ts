@@ -73,7 +73,7 @@ export function sandboxRoots(roots: readonly unknown[] | undefined | null, realp
 export { HOME_SECRETS };
 
 /** Compare key of a normalised path: case-insensitive for Windows-form paths and on macOS and Windows (constitution VI). */
-const keyOf = (p: string, platform: string): string => (/^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\') || platform === 'win32' || platform === 'darwin' ? p.toLowerCase() : p);
+export const keyOf = (p: string, platform: string): string => (/^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\') || platform === 'win32' || platform === 'darwin' ? p.toLowerCase() : p);
 const sepOf = (p: string): string => (/^[A-Za-z]:[\\/]/.test(p) || p.startsWith('\\\\') ? '\\' : '/');
 
 /**

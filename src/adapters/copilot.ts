@@ -132,6 +132,8 @@ interface Live {
   elicitations?: Map<string, ElicitWaiter>;
   /** The session's folders (spec 043: a profile file inside one is the repository's). */
   folders?: string[];
+  /** Spec 116 T621: the office memory folders (`StartOptions.readOnlyFolders`) as RESOLVED and filtered at session start (`sandboxRoots`). They are the only source: a later sandbox config (mode change, reconnect) never adds a path, and keeps one only while its real path is still itself (`memoryStillThere`). */
+  memoryRoots?: string[];
   /** Spec 012 FR-158: what a reconnect after a sign-in needs to resume this session on a new client with the same handlers and broker. */
   resumeConfig?: () => Record<string, unknown>;
   onSessionEvent?: (ev: SessionEvent) => void;
@@ -1136,7 +1138,7 @@ export class CopilotAdapter implements AgentAdapter {
     // FR-158: a reconnect resumes with the same handlers but no model fields, so the session keeps the model the runtime stored
     // (it may have been switched since this start).
     const startCap = options.maxAiCredits && options.maxAiCredits > 0 && Number.isFinite(options.maxAiCredits) ? options.maxAiCredits : null;
-    this.sessions.set(sid, { session, unsubscribe, cwd, folders: [cwd, ...folders], broker, resumeConfig: () => ({ ...config }), onSessionEvent, capNow: startCap, ownCap: startCap, ...(usedNano !== undefined ? { usedCheckpointNano: usedNano } : {}), ...(hookDir ? { hookDir } : {}), ...(options.requireOsSandbox ? { requireOsSandbox: true } : {}) });
+    this.sessions.set(sid, { session, unsubscribe, cwd, folders: [cwd, ...folders], ...(options.readOnlyFolders?.length ? { memoryRoots: sandboxRoots(options.readOnlyFolders, this.sandboxRealpath) } : {}), broker, resumeConfig: () => ({ ...config }), onSessionEvent, capNow: startCap, ownCap: startCap, ...(usedNano !== undefined ? { usedCheckpointNano: usedNano } : {}), ...(hookDir ? { hookDir } : {}), ...(options.requireOsSandbox ? { requireOsSandbox: true } : {}) });
     // spec 043 FR-002: a resumed session keeps its selected agent (stored by the runtime): show it
     if (resumedExisting)
       void Promise.resolve()
@@ -1974,6 +1976,23 @@ export class CopilotAdapter implements AgentAdapter {
     this.chainSandbox(sid, live); // Allow all: no floor (null); Read-only / Ask first: the floor is sent again, after the lowering
   }
 
+  /**
+   * Spec 116 T621: the memory folders stored at session start, kept only while each one's real path is still itself. Fail closed: a folder
+   * that became a link (or whose real path changed or cannot be read) is dropped when Durbar sends the settings, so a swap after start
+   * never reaches them. The compare is exact on every platform (the real-path call returns one canonical spelling, so a change of case
+   * is a change; on Linux a sibling that differs only by case is another folder). A swap between this check and the sandbox applying
+   * the settings is not covered (`[KNOWN GAP]`). Never adds a path.
+   */
+  private memoryStillThere(live: Live): string[] {
+    return (live.memoryRoots ?? []).filter((p) => {
+      try {
+        return this.sandboxRealpath(p) === p;
+      } catch {
+        return false;
+      }
+    });
+  }
+
   /** FR-004/FR-006/FR-007/FR-013: the floor for `mode` on this session; never throws (a failure holds the next send back). */
   private async applySandbox(sid: string, live: Live, mode: PermissionMode, client: CopilotClient | undefined = this.client): Promise<void> {
     const platform = this.sandboxPlatform;
@@ -2034,7 +2053,7 @@ export class CopilotAdapter implements AgentAdapter {
       live.sandboxHold = { reason: "Durbar could not limit Copilot's sandbox to this session's folders. Read-only and Ask first need at least one usable folder, so nothing was sent.", refuse: true };
       return this.setSandbox(sid, live, { state: 'off', covers: ['shell', 'mcp'], writes: mode === 'ask' ? 'folders' : 'none', verified: false, reason: 'No usable session folder for the sandbox.' });
     }
-    const sandboxConfig = copilotSandboxConfig({ mode, roots, pathDirs: this.sandboxPathDirs(), host, home: this.sandboxHome(), platform, realpath: this.sandboxRealpath });
+    const sandboxConfig = copilotSandboxConfig({ mode, roots, pathDirs: this.sandboxPathDirs(), host, home: this.sandboxHome(), platform, realpath: this.sandboxRealpath, extraRead: this.memoryStillThere(live) });
     // review round 3 on PR 733: the credential filter dropped the session's OWN folder: refuse (FR-015) instead of a floor that fails there
     const own = sandboxRoots([live.cwd], this.sandboxRealpath)[0];
     const granted = sandboxConfig ? (mode === 'ask' ? sandboxConfig.userPolicy.filesystem.readwritePaths : sandboxConfig.userPolicy.filesystem.readonlyPaths) : [];

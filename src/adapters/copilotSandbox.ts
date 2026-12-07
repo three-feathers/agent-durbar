@@ -7,7 +7,7 @@ import * as path from 'path';
 import type { SandboxHostView, SandboxState } from '../shared/api';
 import { sandboxReason } from '../shared/sandbox';
 import type { PermissionMode } from './capabilities';
-import { homeSecretPaths, normalizeRoot, secretRelation } from './sandboxRoots';
+import { homeSecretPaths, keyOf, normalizeRoot, secretRelation } from './sandboxRoots';
 import { broadFolderKind } from '../shared/broadfolder';
 
 /** FR-010/FR-020: platforms where a real session recorded that the floor held (T060-T062). Empty until then. */
@@ -122,8 +122,12 @@ const broadOf = (folder: string, home: string, platform: string): boolean => {
  * never `allowDevToolAccess` (it grants writes). `deniedPaths` only where the host reports `denied_paths` (else it is not claimed).
  * A root that is the home folder or a parent of it (allowed with a warning, spec 006 FR-016) is granted only where `deniedPaths` can
  * keep the credential folders (`HOME_SECRETS`) out; without `denied_paths` it is left out (deny by default), so a command there fails.
+ * Spec 116 T621 (FR-050..FR-054): `extraRead` (the office memory folders, already through `sandboxRoots`) is granted READ-ONLY in both
+ * modes, never in `readwritePaths` (in Ask first the roots are writable, the memory folder must not be). It passes the SAME secret
+ * filter as a root. One that is also a kept root is not repeated: it keeps the root's grant (writable in Ask first, because the root
+ * is the session's own folder and the sandbox cannot be both; the memory folder is then read-only only by Durbar's approval rules).
  */
-export function copilotSandboxConfig(i: { mode: PermissionMode | string; roots: readonly string[]; pathDirs: readonly unknown[]; host: CopilotHostSupport; home: string; platform: string; realpath?: (p: string) => string }): CopilotSandboxConfig | undefined {
+export function copilotSandboxConfig(i: { mode: PermissionMode | string; roots: readonly string[]; pathDirs: readonly unknown[]; host: CopilotHostSupport; home: string; platform: string; realpath?: (p: string) => string; extraRead?: readonly string[] }): CopilotSandboxConfig | undefined {
   if (i.mode === 'allow') return undefined;
   const ask = i.mode === 'ask';
   const tools = copilotPathReadDirs(i.pathDirs, i.home, i.platform, i.realpath);
@@ -134,12 +138,19 @@ export function copilotSandboxConfig(i: { mode: PermissionMode | string; roots: 
   // one is never granted; a root that contains one (the home folder, a parent of it, `~/.config`) only where `deniedPaths` can keep them out
   const hs = h ? homeSecretPaths(h.path, rp) : { literal: [], targets: [] };
   const secretAll = [...hs.literal, ...hs.targets];
-  const roots = i.roots.filter((r) => {
+  // one filter for the roots and the memory folders (T621): never a second copy of it
+  const keep = (r: string): boolean => {
     const rel = secretRelation(r, secretAll, i.platform);
     if (rel === 'inside') return false;
     if (denied) return true;
     return rel !== 'contains' && !(h && broadOf(r, h.path, i.platform));
-  });
+  };
+  const roots = i.roots.filter(keep);
+  const rootKeys = new Set(roots.map((r) => keyOf(r, i.platform)));
+  // in depth: each entry is normalised here too (a raw `x/../.ssh` is resolved to what it names and then filtered; a relative or odd one is dropped)
+  const extra = (i.extraRead ?? [])
+    .map((r) => normalizeRoot(r)?.path)
+    .filter((r): r is string => r !== undefined && !rootKeys.has(keyOf(r, i.platform)) && keep(r));
   const deniedPaths = denied
     ? [...(ask ? roots.flatMap((r) => [joinAs(r, '.git', 'hooks'), joinAs(r, '.git', 'config')]) : []), ...secretAll]
     : undefined;
@@ -147,7 +158,7 @@ export function copilotSandboxConfig(i: { mode: PermissionMode | string; roots: 
     enabled: true,
     addCurrentWorkingDirectory: false,
     userPolicy: {
-      filesystem: { readwritePaths: ask ? [...roots] : [], readonlyPaths: [...(ask ? [] : roots), ...tools], ...(deniedPaths ? { deniedPaths } : {}) },
+      filesystem: { readwritePaths: ask ? [...roots] : [], readonlyPaths: [...(ask ? [] : roots), ...tools, ...extra], ...(deniedPaths ? { deniedPaths } : {}) },
       network: { allowOutbound: false, allowLocalNetwork: false },
     },
     sandboxMcpServers: true,
