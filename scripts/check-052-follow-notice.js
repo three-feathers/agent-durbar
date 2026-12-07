@@ -5,7 +5,7 @@
  *   npm run check:ui -- --only check-052-follow-notice
  *   OUT=<folder>  (optional) saves the pictures: 052-follow-notice-{office,chat}-<world>-<w>x<h>.png
  *
- * In Open office at 1440x900 and 1280x800 (15 agents): a send shows the notice to the office (its words through the mask, the countdown 3, 2, 1,
+ * In Open office at 1440x900 and 1280x800 (15 agents): a send shows the notice to the office (its words as sent, hidden characters as marks: spec 120 slice 2a-2; the countdown 3, 2, 1,
  * Stay here focused, role dialog named Auto-follow, digits hidden from screen readers), said once at request priority (a status in the same 60 ms
  * window does not replace it), then moves after about 3 s; an arrival shows the notice to the chat (a completion: "finished", "See if it is OK";
  * a request: "needs you"); Stay here, Escape and Stay in the office cancel (the chat stays and the agent stays followed; the arrival is not
@@ -280,7 +280,7 @@ module.exports = async (ctx) => {
     assert.strictEqual(await js(`window.__opFocus`), 0, `${tag}: FR-239: the focus never went back to the message box behind the new dialog, not even for a moment (its own trap would only pull it back)`);
     await H.key('Escape');
     await ok(`!document.getElementById('modeDlg')`, `${tag}: the new dialog closes`);
-    // F1: a hostile name is shown as masked text, never as markup
+    // F1: a hostile name is shown as text, never as markup; spec 120 slice 2a-2: as sent, its hidden characters as marks
     await mclick('#backBtn');
     await ok(`!document.body.classList.contains('panel-open')`, `${tag}: back in the office`);
     const TOKEN = 'ghp_A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
@@ -295,7 +295,8 @@ module.exports = async (ctx) => {
     assert.strictEqual(seen.pwn, 0, `${tag}: FR-238: no script ran`);
     assert.ok(/Press Escape/.test(seen.said), `${tag}: the notice's line was said`);
     assert.ok(seen.head.endsWith(' finished') && seen.head.includes('<img'), `${tag}: FR-238: the name is shown as text: ${JSON.stringify(seen.head)}`);
-    assert.ok(!seen.head.includes(TOKEN) && !seen.said.includes(TOKEN), `${tag}: FR-238: the token-shaped part is masked in the notice and its own announcement: ${JSON.stringify(seen)}`);
+    assert.ok(seen.head.includes(TOKEN) && seen.said.includes(TOKEN), `${tag}: AS-SENT the name is shown and said as sent (spec 120 FR-441): ${JSON.stringify(seen)}`);
+    assert.ok(['\u27e6U+202E\u27e7', '\u27e6U+200B\u27e7'].every((m) => seen.head.includes(m) && seen.said.includes(m)) && !/[\u202e\u200b]/.test(seen.head + seen.said), `${tag}: MARKS the direction override and the zero-width space show as marks in the notice and its announcement: ${JSON.stringify(seen)}`);
     await mclick('.dlg-ov.af-notice .dbtn .btn');
     await ok(`!document.querySelector('.dlg-ov.af-notice')`, `${tag}: Stay in the office`);
     console.log(`[follow-notice] ${tag} ok`);

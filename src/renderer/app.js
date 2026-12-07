@@ -1032,7 +1032,7 @@ function placeToasts(){const box=$('toasts');if(!box)return;let top=innerHeight;
   const pi=document.body.classList.contains('panel-open')&&document.querySelector('#panel>.panel-in'),pl=pi&&pi.getClientRects().length?Math.round(pi.getBoundingClientRect().left):0;
   box.style.setProperty('--toast-l',(pl+16)+'px');}
 let toastRO=null;
-function mountToast(t){liveMask(t,[t.classList.contains('with-act')&&t.firstElementChild||t]); /* spec 012 FR-195: every toast is masked before it is shown (and read out: #toasts is a live region) */const box=$('toasts');placeToasts();box.appendChild(t);
+function mountToast(t){liveMarks(t); /* spec 120 FR-441 (slice 2a-2): every toast shows agent text as sent, hidden characters marked, before it is shown (and read out: #toasts is a live region) */const box=$('toasts');placeToasts();box.appendChild(t);
   if(window.ResizeObserver){if(!toastRO)toastRO=new ResizeObserver(placeToasts);toastRO.disconnect();for(const e of [document.querySelector('#panel .composer'),$('answerBar'),$('panel')])if(e)toastRO.observe(e);} /* the composer grows with a long message, the answer bar appears and goes */}
 window.addEventListener('resize',placeToasts);
 function toast(html,ms){const t=document.createElement('div');t.className='toast';t.innerHTML=html;mountToast(t);holdTimer(t,ms||3200,()=>{t.style.transition='opacity .3s';t.style.opacity='0';setTimeout(()=>t.remove(),320)});return t;}
@@ -1931,8 +1931,7 @@ function realMood(mo){return {body:mo.body,siren:mo.trouble==='ambulance'||mo.tr
 /* spec 097 FR-306, FR-307 (issue 1139): a desk's helpers for the Real office head figures, in orderedHelpers' order. The name is only in the accessible name and the tooltip (the flat tile's words: helperTileHTML) */
 /* spec 015 FR-021 (issue 1330): a helper's (sub-agent's) name and task go through deskText on every surface that shows them (the Sub-agent activity panel's
    title, task line and error, the chat block, the flat helper tile and its tooltip and aria-label, the expanded helper card); spec 120 stage 2: as sent, no home
-   folder or secret mask. The home folder mask below is the announcement mask's (FR-178) until slice 2a-2. */
-const homeMask=t=>{const R=window.DurbarRedact;if(!R||typeof R.maskHomePaths!=='function')return t;const h=R.maskHomePaths(t);return typeof h==='string'?h:'';}; /* spec 120: only the announcement mask still reads it (slice 2a-2) */
+   folder or secret mask. */
 /* spec 097 FR-311 (review of PR 1322): the head figures use deskText, then the Markdown marks are made plain (`plainMarks`: links to their text, emphasis, code and
    strike marks out; the `_`, a leading `#`, `-`, `+` or `>` and the blanks kept), so a link in a helper's name reaches the accessible name and the +K tooltip as its text */
 const roHelperText=t=>{const m=deskText(t);return m?MDP.plainMarks(m):m;};
@@ -3193,10 +3192,10 @@ function focusComposer(){
 }
 /* spec 059 FR-020 item 1 (issue 636): the chat title is a button that renames in place when this session can be renamed; helpers' titles stay plain text */
 const titleRenameable=a=>canRenameSession(a);
-/* spec 012 FR-197 (issue 1999): the chat's header name, its tooltip, the chat's label and the composer's label show a session's name only through the
-   announcement mask (FR-195's liveText: annPart, '[not checked]' when it cannot be checked); the rename field keeps the name as written (the person's own edit) */
+/* spec 012 FR-197 (issue 1999), spec 120 FR-441 (slice 2a-2): the chat's header name, its tooltip, the chat's label and the composer's label show a session's
+   name through liveText: as written, hidden characters marked; the rename field keeps the name as written (the person's own edit) */
 const nameShown=a=>liveText(a.name);
-/* FR-197 (review of PR 2098): the typing indicator of a played turn names the session through the same mask */
+/* FR-197 (review of PR 2098): the typing indicator of a played turn names the session through the same reading */
 /* FR-197 (review of PR 2098, round 2): the label of a menu or dialog about one session (the mode, profile and model menus, the context-window dialog) */
 const menuLabel=(prefix,a)=>prefix+nameShown(a);
 const typingIndicator=a=>{const t=document.createElement('div');t.className='typing';t.setAttribute('aria-label',nameShown(a)+' is working');t.innerHTML='<i></i><i></i><i></i>';return t;};
@@ -4468,7 +4467,7 @@ let CHAT_LINKS='session'; /* the setting: 'session' or 'system' */
 const REFUSED_LINK='Durbar opens only mail links in other apps.';
 function openLinkExternal(u){
   if(!/^https?:\/\//i.test(u))return; /* app:openExternal refuses anything else in main too */
-  if(bridge&&bridge.openExternal)bridge.openExternal(u);else toast('Would open <code>'+esc(SHORT(safeMask(u),80))+'</code> in your browser',3200);
+  if(bridge&&bridge.openExternal)bridge.openExternal(u);else toast('Would open <code>'+esc(SHORT(deskText(u),80))+'</code> in your browser',3200);
 }
 /* the chat of a session shows its Browser tab (the panel switches to the root session of a helper's chat) */
 function showSessionBrowser(id){
@@ -4869,7 +4868,7 @@ function renderRestoreStrip(){
   el.innerHTML='<span class="ns-ic" aria-hidden="true">!</span><span class="ns-t"></span><span class="ns-act"><button class="btn primary" type="button" data-ns="ask">Make it ask me first</button><button class="btn" type="button" data-ns="keep">Keep as it is</button></span>';
   const names=rooms.map(r=>r.name).join(', ');
   el.querySelector('.ns-t').textContent=rooms.length===1?'One folder ('+names+') lets agents change files without asking.':rooms.length+' folders ('+names+') let agents change files without asking.';
-  stripMask(el);el.hidden=false;
+  liveMarks(el);el.hidden=false;
   el.querySelector('[data-ns="keep"]').onclick=()=>{el.dataset.kept='1';renderRestoreStrip();scheduleRender();};
   el.querySelector('[data-ns="ask"]').onclick=async()=>{
     const bad=[];
@@ -5013,22 +5012,19 @@ function closeInbox(dismiss){if($('needsPanel'))closeDoor(dismiss===true);clearI
 /* spec 052 FR-034: one polite live region for requests and answers (screen readers hear them; nothing visible changes) */
 let announceT=0,announceP=0,ANN_AT=0; /* ANN_AT: when the one polite region was last given text (spec 106 FR-091: the brain waits for it) */
 const ANN_REQUEST=1; /* spec 005 FR-237: a request for the user's OK or an answer outranks a status within the 60 ms window */
-/* spec 012 FR-178 (issue 1419): every line goes through the helpers' masks here, the one place all announcements pass: home folders on the raw
-   text first (and on its copy without hidden characters), then the desk mask, before the cut (a name can hold a token or a home folder).
-   A line may come as parts (`[name, rest]`), each masked alone. A part the mask finds nothing in is said as written, backslashes included
-   (the desk mask undoes Markdown escapes, and a spoken command must be the one that runs); a part with both a secret and an escape is
-   said as `[redacted]`. When masking is not possible (no module, a throw, a failed mask) a fixed line is said, never the text. */
-const ANN_UNCHECKED='A line was not read out: Durbar could not check it for secrets.';
-function annHome(s){const R=window.DurbarRedact,c=R&&typeof R.unhide==='function'?R.unhide(s):s;let w=s,h=homeMask(s);if(typeof c==='string'&&c!==s){const hc=homeMask(c);if(hc!==c){w=c;h=hc;}} /* the copy without hidden characters, when it holds a home folder */if(typeof h!=='string'||!STX||typeof STX.unesc!=='function')return h;const u=STX.unesc(w),hu=homeMask(u);return typeof hu!=='string'||hu===u||STX.unesc(h)===hu?h:'[redacted]';} /* review of PR 1484: a home folder whose name holds a Markdown escape (/home/a\_b) is cut short by the home mask as written; when the escape-undone copy holds a home folder and masks to something else, the part is said as [redacted] (never with its escapes undone, as annPart) */
-function annPart(t){const s=String(t==null?'':t);if(!s)return '';const h=annHome(s);if(typeof h!=='string'||!h)return null;const m=safeMask(h);if(typeof m!=='string'||!m||m.includes('[redaction failed]')||!STX||typeof STX.unesc!=='function')return null;const u=STX.unesc(h);return m===u?h:u===h?m:'[redacted]';}
-function annMask(t){try{let out='';for(const p of Array.isArray(t)?t:[t]){const o=p&&typeof p==='object',x=annPart(o?p.text:p);if(x===null)return ANN_UNCHECKED;out+=o&&p.max>0?DurbarCutText.cutText(x,p.max):x;}return out.trim()?out:'';}catch(e){return ANN_UNCHECKED;}} /* a part {text,max} is masked, then cut (the MCP request's message) */
-/* spec 012 FR-195 (issue 1419): a built toast or notice strip, masked in place with annPart (FR-178): each text node, title and aria-label; then each block read once more as one joined text (a value split across markup): the masked block is masked again as one text, and every piece of it that the joined reading of the text as built hides is masked (keepShownBy, the union; '[redacted]' without it). Fails closed: '[not checked]', never the text. Nothing is cut before the mask. */
-function liveText(s){try{const m=annPart(s);return typeof m==='string'&&(m||!s)?m:'[not checked]';}catch(e){return '[not checked]';}} /* FR-195: one text through annPart, '[not checked]' when it cannot be checked */
-function liveMask(root,blocks){const NC='[not checked]',one=liveText;if(!root)return root;const bl=(blocks||[]).filter(Boolean),orig=bl.map(b=>b.textContent||'');let ns=[];try{const w=(root.ownerDocument||document).createTreeWalker(root,4);while(w.nextNode())ns.push(w.currentNode);}catch(e){root.textContent=NC;return root;}for(const t of ns)if(t.nodeValue&&t.nodeValue.trim())t.nodeValue=one(t.nodeValue);for(const e of [root,...root.querySelectorAll('[title],[aria-label]')])for(const k of ['title','aria-label']){const v=e.getAttribute(k);if(v&&v.trim())e.setAttribute(k,one(v));}bl.forEach((b,i)=>{const j0=orig[i];if(!j0.trim())return;const jp=b.textContent,mJ=one(j0);if(mJ===NC){b.textContent=NC;return;}let f=one(jp);if(mJ!==j0){const R=window.DurbarRedact;try{f=R&&typeof R.keepShownBy==='function'?R.keepShownBy(f,mJ):'[redacted]';}catch(e){f='[redacted]';}if(typeof f!=='string'||!f)f='[redacted]';} /* a piece the joined reading of the text as built hides is never shown (the shared piece-level union, FR-182) */if(f!==jp)b.textContent=f;});return root;}
-function stripMask(el){return liveMask(el,[...el.querySelectorAll('.ns-t,.aw-w')]);} /* FR-195: a notice strip's text and list items */
+/* spec 012 FR-178 (issue 1419), spec 120 FR-441 (slice 2a-2): every line said, every toast and every notice strip passes here. Agent text is shown and said as
+   the agent app sent it: no mask, Markdown escapes kept (a spoken command must be the one that runs), every invisible or direction-changing character as its
+   visible mark (mdplain.js markHidden, the shared HIDDEN_CHARS; joiners a script needs stay). A line may come as parts ([name, rest]); a part {text,max} is
+   marked, then cut (the MCP request's message); the whole line is cut at 300 in announce. */
+function liveText(s){return MDP.markHidden(s==null?'':String(s));} /* one text: as written, hidden characters marked */
+/* a cut by code point (DurbarCutText: never inside a surrogate pair), that never leaves half of a visible mark (`⟦U+20…`): a mark cut through goes whole */
+function annCut(t,n){const s=String(t==null?'':t).replace(/\s+/g,' ').trim(),c=DurbarCutText.cutText(s,n);if(c===s)return c;const h=c.slice(0,-1),i=h.lastIndexOf('\u27e6');return i>h.lastIndexOf('\u27e7')?h.slice(0,i).trimEnd()+'…':c;}
+function annLine(t){let out='';for(const p of Array.isArray(t)?t:[t]){const o=p!==null&&typeof p==='object',x=liveText(o?p.text:p);out+=o&&p.max>0?annCut(x,p.max):x;}return out.trim()?out:'';}
+/* a built toast or notice strip (spec 012 FR-195): each text node, title and aria-label with its hidden characters marked; nothing is cut or hidden */
+function liveMarks(root){if(!root)return root;const w=(root.ownerDocument||document).createTreeWalker(root,4),ns=[];while(w.nextNode())ns.push(w.currentNode);for(const t of ns){const v=t.nodeValue,m=v?liveText(v):v;if(m!==v)t.nodeValue=m;}for(const e of [root,...root.querySelectorAll('[title],[aria-label]')])for(const k of ['title','aria-label']){const v=e.getAttribute(k),m=v?liveText(v):v;if(m!==v)e.setAttribute(k,m);}return root;}
 /* spec 114 T012 (review of PR 2309): a note that is the only reason a send did not go is brought into view (no smooth scroll) and read out through the one live region */
 function noteSeen(n,text){if(n&&window.DurbarScroll)DurbarScroll.reveal(n,{block:'nearest'});announce(text,1);}
-function announce(text,prio){const el=$('srAnnounce');if(!el||!text)return;const said=annMask(text);if(!said)return;const p=prio||0;if(announceT&&p<announceP)return;clearTimeout(announceT);announceP=p;el.textContent='';announceT=setTimeout(()=>{announceT=0;announceP=0;ANN_AT=Date.now();el.textContent=said.slice(0,300);},60);}
+function announce(text,prio){const el=$('srAnnounce');if(!el||!text)return;const said=annLine(text);if(!said)return;const p=prio||0;if(announceT&&p<announceP)return;clearTimeout(announceT);announceP=p;el.textContent='';announceT=setTimeout(()=>{announceT=0;announceP=0;ANN_AT=Date.now();el.textContent=annCut(said,300);},60);}
 
 /* ---- spec 052 FR-191..FR-196 (T196, T197): Your door, the Needs you queue as a panel beside the office. It reuses paintInbox() for the rows (the
    guards of FR-206..FR-213 are unchanged), needsMeOrder() for the order and NEED_SINCE for the waits. Non-modal: no backdrop, no aria-modal, a
@@ -5411,7 +5407,7 @@ function afLeaveChat(a,what,head){
      Any other guard (a dialog, a menu, the window in the background) keeps the move off, as before. */
   const typing=()=>{const sn=afSnapshot();return sn.editable&&sn.editableText;};
   const show=()=>{
-    const nm=safeMask(a.name)||'The agent'; /* the follow notice is spoken (FR-178, FR-238): slice 2a-2 */
+    const nm=nameShown(a)||'The agent'; /* the follow notice is spoken (FR-178, FR-238): the name as written, hidden characters marked (spec 120 slice 2a-2) */
     afNotice({head:head||nm+' is working on this',sub:'Taking you to the office. Auto-follow brings you back when '+(head?'they finish or need you':nm+' finishes or needs you')+'.',stay:'Stay here',
       said:(head||nm+' is working on this')+'. Taking you to the office',toOffice:true,still:()=>AFT.has(a.id)})
       .then(go=>{if(go&&AF_ON&&!AF_PAUSED&&afPanelId()===shown&&AFT.has(a.id))afBackToOffice(a,what);afTick();}); /* FR-242: finished meanwhile in this chat: stay */
@@ -5463,7 +5459,7 @@ function afDeliver(){
   const a=byId(d.id);
   if(a&&!(afPanelId()===d.id)){ /* already shown: nothing moves */
     /* FR-238, FR-239: the notice first; Stay in the office leaves the arrival delivered (in the queue, New kept) and the tracker quiet until you act */
-    const cur=afPanelId(), nm=safeMask(a.name)||'The agent', head=nm+(AF_ARRIVE[d.kind]||AF_ARRIVE.done), see=d.kind==='done'?'See if it is OK. ':'';
+    const cur=afPanelId(), nm=nameShown(a)||'The agent', head=nm+(AF_ARRIVE[d.kind]||AF_ARRIVE.done), see=d.kind==='done'?'See if it is OK. ':'';
     afNotice({head,sub:see+'Opening its chat.',stay:'Stay in the office',said:head+'. '+see+'Opening its chat',toOffice:false}).then(go=>{
       if(!go||!AF_ON||AF_PAUSED||afPanelId()!==cur||!byId(d.id)){afTick();return;}
       AF_AUTO=true; try{openPanel(d.id,'title');}finally{AF_AUTO=false;}
@@ -5488,7 +5484,7 @@ function afRender(){
   const fid=AFT.ids()[0], fa=fid&&byId(fid);
   const text=AF.statusText({paused:AF_PAUSED,held:AF_HOLD,heldCount:AFT.pendingList().length,followed:AFT.size,office:!cur,name:fa&&fa.name,hiddenName:fa&&!afCanOpen(fid)?fa.name:''});
   const set=(id,t)=>{const n=$(id);if(n&&n.textContent!==t)n.textContent=t;};
-  set('afText',liveText(text)); /* spec 012 FR-195: the followed agent's name through the same mask */set('afPos','Attention: '+pt);
+  set('afText',liveText(text)); /* spec 012 FR-195, spec 120 FR-441: the followed agent's name as written, hidden characters marked */set('afPos','Attention: '+pt);
   el.classList.toggle('paused',AF_PAUSED);
   const empty=!ids.length, np=pos.index>=0?(pos.index+1)+' of '+pos.count:pos.count+(pos.count===1?' needs you':' need you');
   const lab=(w,k)=>w+' in attention queue'+(empty?'. Nothing needs you; goes back to the office':'. '+np)+' ('+k+')';
@@ -5872,7 +5868,7 @@ function paintCrashStrip(focusSel){
     '<button class="btn" type="button" data-cr="pick" aria-expanded="'+(crashSt.pick?'true':'false')+'" aria-controls="crashList">Pick…</button>'+
     '<button class="btn" type="button" data-cr="close">Dismiss</button></span>'+
     (crashSt.pick?'<span class="aw-list cr-list" id="crashList" role="list" aria-label="Interrupted sessions">'+left.map(i=>'<span class="aw-it" role="listitem"><span class="aw-w"><b>'+esc(i.folderName)+'</b><small>'+esc(i.adapterId)+'</small></span><button class="btn" type="button" data-crrow="'+esc(i.id)+'">Resume</button></span>').join('')+'</span>':'');
-  stripMask(el);el.hidden=false;
+  liveMarks(el);el.hidden=false;
   const all=el.querySelector('[data-cr="all"]');
   el.querySelector('[data-cr="close"]').onclick=()=>{crashSt.items=[];paintCrashStrip();};
   el.querySelector('[data-cr="pick"]').onclick=()=>{crashSt.pick=!crashSt.pick;paintCrashStrip(crashSt.pick?'[data-crrow]':'[data-cr="pick"]');};
@@ -5902,7 +5898,7 @@ async function renderAwayStrip(){
     (briefW?' <span class="aw-brief" title="'+esc(SSUM.briefingTip)+'">'+esc(briefW)+'</span>':'')+
     '</span>'+(missed.length?'<span class="aw-list">'+missed.map(m=>'<span class="aw-it" data-sched="'+esc(m.id)+'"><span class="aw-w"><b>'+esc(m.folderName)+'</b>: “'+esc(plainExcerpt(m.prompt,80))+'”'+(m.repeats?' <small>(runs again as planned)</small>':'')+'</span>'+(bridge.runScheduleNow?'<button class="btn" type="button" data-awrun="'+esc(m.id)+'">Run missed now</button>':'')+'</span>').join('')+'</span>':'')+
     '<span class="ns-act"><button class="btn" type="button" data-aw="close">Dismiss</button></span>';
-  stripMask(el);el.hidden=false;
+  liveMarks(el);el.hidden=false;
   el.querySelector('[data-aw="close"]').onclick=()=>{el.hidden=true;el.innerHTML='';if(bridge.dismissSinceAway)bridge.dismissSinceAway().catch(()=>{});scheduleRender();};
   el.querySelectorAll('[data-awrun]').forEach(b=>b.onclick=async()=>{
     const done=busy(b,'Sending…');let r;
@@ -5944,7 +5940,7 @@ function paintMcpStrip(){
     '<span class="ns-act"><button class="btn" type="button" data-ml="list" aria-expanded="'+(mcpL.open?'true':'false')+'" aria-controls="mcpList">'+(mcpL.open?'Hide list':'List…')+'</button><button class="btn" type="button" data-ml="settings">Open MCP settings</button><button class="btn" type="button" data-ml="close">Dismiss</button></span>'+
     (mcpL.open?'<span class="aw-list ml-list" id="mcpList" role="list" aria-label="MCP servers that need attention">'+shown.map(f=>'<span class="aw-it" role="listitem" data-mlk="'+esc(f.key)+'"><span class="aw-w ml-w"><b>'+esc(f.name)+'</b> <small>'+esc(f.where||'')+'</small>: '+esc(f.reason)+'. '+esc(f.fix)+'</span><button class="btn" type="button" data-mlshow="'+esc(f.key)+'" aria-label="'+esc('Show '+f.name+(f.where?' ('+f.where+')':''))+'">Show</button></span>').join('')+
     (more?'<span class="aw-it" role="listitem"><span class="aw-w">and '+more+' more in Settings &gt; MCP servers.</span></span>':'')+'</span>':'');
-  stripMask(el);el.hidden=false;
+  liveMarks(el);el.hidden=false;
   el.querySelector('[data-ml="close"]').onclick=()=>{mcpL.closed=true;paintMcpStrip();};
   el.querySelector('[data-ml="list"]').onclick=()=>{mcpL.open=!mcpL.open;paintMcpStrip();const b=el.querySelector('[data-ml="list"]');if(b)focusIn(b,{reveal:false});};
   el.querySelector('[data-ml="settings"]').onclick=()=>window.DurbarScreens.openSettings('mcp');
@@ -6544,7 +6540,7 @@ function addLiveAgent(info){
   let room=LIVE.rooms.find(r=>r.path===info.cwd);
   if(!room){room={id:'r'+LIVE.rooms.length+':'+info.cwd,name:(info.label||info.roomName||info.name),folderName:(info.roomName||info.name),path:info.cwd,tint:TINTS[LIVE.rooms.length%4],floor:info.floor||'ground',hidden:!!info.hidden};LIVE.rooms.push(room);}
   let name=info.name; const dup=LIVE.agents.filter(x=>!x.parent&&x.room===room.id&&x.baseName===info.name).length; if(dup)name=info.name+' #'+(dup+1);
-  LIVE.agents.push({id:info.id,name:SN().displayName(info.alias,safeMask(info.title)||undefined,name),alias:info.alias,folderLabel:name,title:safeMask(info.title)||undefined,baseName:info.name,role:info.role||roleFor(info),room:room.id,state:'idle',label:info.lazy?'Not started':null,task:info.lazy?(info.resumeLast?'Your last session here. It continues when you open it.':'Saved folder. A session starts with your first message.'):'Ready. Send a message to start.',
+  LIVE.agents.push({id:info.id,name:SN().displayName(info.alias,deskText(info.title)||undefined,name),alias:info.alias,folderLabel:name,title:deskText(info.title)||undefined,baseName:info.name,role:info.role||roleFor(info),room:room.id,state:'idle',label:info.lazy?'Not started':null,task:info.lazy?(info.resumeLast?'Your last session here. It continues when you open it.':'Saved folder. A session starts with your first message.'):'Ready. Send a message to start.',
     look:lookFor(info.id),files:[],paused:false,live:true,info,usage:{calls:0,inT:0,outT:0,nano:0},usageText:'',turn:null,worked:false,pend:new Map(),settled:new Set(),grants:[]});
   if(!demoOn){if(!ui.expanded)ui.expanded={};renderFilter();scheduleRender();loadUsageBaseline();}
   if(pendingOpen===info.id){pendingOpen=null;if(!demoOn)openPanel(info.id,false);}
@@ -6759,7 +6755,7 @@ document.addEventListener('click',e=>{const b=e.target.closest&&e.target.closest
    status line under the sent message while the send waits (at most 5 s), gone when every reconnect is done; the late line when the
    message went anyway; one line per server that needs a new sign-in, whose Sign in… opens this chat's MCP dialog on that row (the
    browser opens only from there, after the person's press). Text only (no markup), role="status", no focus moved, no dialog. ---- */
-const MCPRE_NAME=n=>DurbarCutText.cutText(safeMask(String(n||'')),64);
+const MCPRE_NAME=n=>DurbarCutText.cutText(deskText(String(n||'')),64); /* spec 120 FR-441 (slice 2a-2): the server's name as main sent it, hidden characters marked */
 function mcpReLine(p){
   if(!p||typeof p.id!=='string')return;
   const a0=byId(p.id);if(!a0)return;const a=liveRoot(a0),chat=liveChat(a);
@@ -7551,7 +7547,7 @@ function showQuestion(a,e){
   row.appendChild(ok);row.appendChild(skip);n.appendChild(row);
   a.question={requestId:e.requestId,n,row,st};(a.qs||(a.qs=new Map())).set(e.requestId,a.question); /* spec 052 FR-178: every open question by request id (two can be open at once) */
   tChips(t.T).appendChild(n);stickyScroll(liveChat(a));
-  announce([a.name,' asks: ',String((qs[0]&&qs[0].question)||'')||'a question'],ANN_REQUEST); /* spec 012 FR-178: the question as the card shows it; announce masks it */renderInboxBtn();
+  announce([a.name,' asks: ',(()=>{const q0=n.querySelector('.q-md');return q0?q0.textContent.replace(/\s+/g,' ').trim():'';})()||'a question'],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of PR 2367, R2): the card's own words (qMdHTML, which still masks until part 2), so nothing is said that the card hides */renderInboxBtn();
 }
 /* ---------- MCP elicitation (spec 012 FR-151): a form in the question card, or an https page opened only after a click.
    Text only, never HTML; values are never logged or shown afterwards. Main checks the answer again before the agent gets it. ---------- */
@@ -7656,7 +7652,7 @@ function showElicitation(a,e){
   n.appendChild(row);
   a.question={requestId:e.requestId,n,row,st,elicit:isUrl?'url':'form'};(a.qs||(a.qs=new Map())).set(e.requestId,a.question);
   tChips(t.T).appendChild(n);stickyScroll(liveChat(a));
-  announce([a.name,': ',R.source?R.source+' ':'an MCP server ',isUrl?'asks you to open a page on ':'asks for input',isUrl?(R.host||'the web'):'','. ',{text:R.message||'',max:160}],ANN_REQUEST); /* spec 012 FR-178: the message as the card shows it, masked by announce before its 160-character cut */renderInboxBtn();
+  announce([a.name,': ',R.source?R.source+' ':'an MCP server ',isUrl?'asks you to open a page on ':'asks for input',isUrl?(R.host||'the web'):'','. ',{text:qb.textContent.replace(/\s+/g,' ').trim(),max:160}],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of PR 2367, R2): the card's own words (qMdHTML, which still masks until part 2), then the 160-character cut */renderInboxBtn();
 }
 /* spec 052 FR-178: why a question ended unanswered, in words for the card's tooltip (codes only, from the adapter's event or this window; never text of the question) */
 const SKIP_WHY={user:'you pressed Skip',stop:'the turn was stopped',interrupt:'the turn was stopped',reconnect:'the agent app was reconnected',exit:'the agent app ended',unreadable:'the agent app ended the question without an answer',aborted:'the agent app reported the turn as aborted'};
@@ -8024,7 +8020,7 @@ function updateCtxChip(a){
    the folder stays in the room header and in the tooltip. Sub-agents keep their own names. */
 function applyTitle(a,title){
   if(typeof title!=='string'||!title)return;
-  title=safeMask(title); if(!title||a.title===title)return; /* spec 041 FR-065: a runtime title is agent text and becomes the agent's name; no mask: the folder name stays */
+  title=deskText(title); if(!title||a.title===title)return; /* spec 041 FR-065, spec 120 FR-441 (slice 2a-2): a runtime title is agent text and becomes the agent's name: read once here (escapes undone, hidden characters marked), so every place that shows a.name shows the marks */
   a.title=title; repaintName(a);
 }
 /* spec 059: the display name is the user's name, else the runtime's title, else the folder label (FR-001); the tooltip never shows the runtime title once the user named the session (FR-003) */
@@ -8341,12 +8337,12 @@ async function sendLive(text,forId,opts){
   const r=await bridge.send(a.id,text||'Please look at the attached file(s).',atts.map(x=>({path:x.path,name:x.name,kind:x.kind})),Object.keys(sendOpts).length?sendOpts:undefined);
   if(r&&r.ok&&r.sentFirst&&window.DurbarMemory){const ln=window.DurbarMemory.sentLine(document,r.sentFirst.text,r.sentFirst.parts);if(ln&&userMsg&&userMsg.parentNode)userMsg.parentNode.insertBefore(ln,userMsg);} /* T009: the line above the bubble opens the exact text */
   if(noteId&&!(r&&r.refused)){if(r&&r.ok)updatedArmed.delete(a.id);refreshMemNote(a);} /* spec 114 T018: the Updated rules went with it; a refusal refreshes once, below, with main's words on the line */
-  if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,r.refused==='inFlight'); noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),(r.error&&safeMask(r.error))||'Not sent.'); refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;} /* spec 114 T012 (review of PR 2309): a refusal sent nothing: the text is back in the composer (if it is still empty), the words of main are a plain note, the line shows the new preview; no Error, no "Send failed" */
+  if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,r.refused==='inFlight'); noteSeen(addNote(chat,esc((r.error&&deskText(r.error))||'Not sent.')),(r.error&&deskText(r.error))||'Not sent.'); refreshMemNote(a,(r.error&&deskText(r.error))||'Not sent.');return;} /* spec 114 T012 (review of PR 2309): a refusal sent nothing: the text is back in the composer (if it is still empty), the words of main are a plain note, the line shows the new preview; no Error, no "Send failed" */
   if(r&&r.notSent){mcpNotSent(a,chat,text,fromComposer,undefined,atts);return;} /* spec 058 FR-208: Stop during the MCP sign-in wait: nothing was sent */
   if(r.ok&&!(opts&&opts.coffee))afOnAccepted(a,afShown,!!(opts&&opts.several)); /* spec 052 FR-183: accepted by the agent app; a break resuming by itself is not the person's send */
-  if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '+esc((r.error&&safeMask(r.error))||'unknown error'),true); /* spec 041 FR-065 (delta 2026-10-23): the app's error is masked (shown whole, not cut); no mask: a neutral word */modeRefusalAction(a,n,r.error);noteSeen(n,'Send failed: '+((r.error&&safeMask(r.error))||'unknown error'));setState(a,'error',null,'Send failed: '+plainExcerpt(r.error,100));}
-  else if(r.slash)addNote(chat,'Sent the text of <code>'+esc(DurbarCutText.cutText(safeMask(r.slash),160))+'</code> (the agent app does not load it in Durbar’s sessions).'+(r.slashNote?' '+esc(DurbarCutText.cutText(safeMask(r.slashNote),200)):'')); /* spec 073 FR-005; slashNote: masked, then cut (FR-013) */
-  else if(r.slashNote)addNote(chat,esc(DurbarCutText.cutText(safeMask(r.slashNote),240))); /* spec 073 (review on PR 615): over the size cap, sent as typed; masked, then cut (FR-013) */
+  if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '+esc((r.error&&deskText(r.error))||'unknown error'),true); /* spec 041 FR-065 (delta 2026-10-23): the app's error shown whole, not cut; spec 120 FR-441 (slice 2a-2): as sent, hidden characters marked */modeRefusalAction(a,n,r.error);noteSeen(n,'Send failed: '+((r.error&&deskText(r.error))||'unknown error'));setState(a,'error',null,'Send failed: '+plainExcerpt(r.error,100));}
+  else if(r.slash)addNote(chat,'Sent the text of <code>'+esc(DurbarCutText.cutText(deskText(r.slash),160))+'</code> (the agent app does not load it in Durbar’s sessions).'+(r.slashNote?' '+esc(DurbarCutText.cutText(deskText(r.slashNote),200)):'')); /* spec 073 FR-005; slashNote: as sent, then cut (FR-013) */
+  else if(r.slashNote)addNote(chat,esc(DurbarCutText.cutText(deskText(r.slashNote),240))); /* spec 073 (review on PR 615): over the size cap, sent as typed; as sent, then cut (FR-013) */
 }
 /* spec 012 FR-087 (owner 2026-10-20, option c): a refusal of Read-only / Ask first (Codex's sandbox could not start, or Codex cannot
    limit reads) never suggests a mode in its text; a "Change mode…" button opens the usual mode menu, with every mode and its help */
@@ -8377,7 +8373,7 @@ function showSandboxNotice(a,nt){
   const chat=liveChat(a);closeTurn(a);
   const last=[...chat.el.querySelectorAll('.msg.user')].pop();
   if(last&&!last.querySelector('.unsent')){last.classList.add('not-sent');const u=document.createElement('div');u.className='unsent';u.textContent='Not sent';last.appendChild(u);}
-  const n=addNote(chat,esc(safeMask(nt.text)||'The OS sandbox could not start. Nothing was sent.'),true);
+  const n=addNote(chat,esc(deskText(nt.text)||'The OS sandbox could not start. Nothing was sent.'),true);
   if(!n)return;n.classList.add('sbx-note');
   const row=document.createElement('div');row.className='note-actions';
   const acts=Array.isArray(nt.actions)?nt.actions:[];
@@ -8388,7 +8384,7 @@ function showSandboxNotice(a,nt){
   }
   changeModeButton(a,row); /* the existing Change mode… button (spec 012 FR-087, modeRefusalAction's) */
   if(row.childElementCount)n.appendChild(row);
-  announce(safeMask(nt.text));
+  announce(deskText(nt.text));
 }
 async function continueWithoutSandbox(a,note,btn,always){
   const app=kindWord(a.info&&a.info.adapterId),mode=modeNameOf(a.info)||'this mode'; /* spec 003 (2026-11-25, review of PR 2122): the chip's word, 'Ask first + review' while the reviewer is on */
@@ -8397,7 +8393,7 @@ async function continueWithoutSandbox(a,note,btn,always){
     returnFocus:btn,buttons:[{label:'Cancel',value:null},{label:always?'Always continue':'Continue without the sandbox',value:'ok',cls:'primary warn'}]});
   if(!ok)return;
   const r=await bridge.sandboxContinue(a.id,always?{always:true}:{}).catch(e=>({ok:false,error:String(e&&e.message||e)}));
-  if(!r||!r.ok){toast('Could not continue: '+esc(safeMask((r&&r.error)||'unknown error')),6000).classList.add('err');return;} /* the refusal says why (policy, not offered) */
+  if(!r||!r.ok){toast('Could not continue: '+esc(deskText((r&&r.error)||'unknown error')),6000).classList.add('err');return;} /* the refusal says why (policy, not offered) */
   const row=note.querySelector('.note-actions');if(row)row.remove();
   const p=document.createElement('p');p.className='sbx-done';p.textContent=always?(r.alwaysSaved===false?'Continuing without the OS sandbox for this session only: Always continue could not be saved, so this note comes back. Send your message again.':'Continuing without the OS sandbox on this computer. Send your message again.'):'Continuing without the OS sandbox for this session. Send your message again.';note.appendChild(p);
   announce(p.textContent);
@@ -8838,7 +8834,7 @@ async function autopilotFlow(a,anchor){
   a.autopilotAsking=false;
   if(!res||res.cancelled||byId(a.id)!==a)return; /* spec 099 FR-059: removed while main asked: nothing to say; an End leaves the agent here, and main's answer says why ("The session is not running.") */
   if(res.mode){a.info.permMode=res.mode;a.info.permRestored=undefined;a.info.permFrom=undefined;}
-  if(!res.ok){apRepaint(a);addNote(liveChat(a),'Autopilot did not start: '+esc(safeMask(String(res.error||'unknown error'))),true);return;}
+  if(!res.ok){apRepaint(a);addNote(liveChat(a),'Autopilot did not start: '+esc(deskText(String(res.error||'unknown error'))),true);return;}
   a.info.autopilot=res.autopilot;a.apEnded=false;
   if(APP_SETTINGS&&res.autopilot)APP_SETTINGS.autopilotLimit=res.autopilot.limit;
   apRepaint(a);renderRestoreStrip();
@@ -8907,7 +8903,7 @@ async function assistedToggle(a,anchor){
   a.asAsking=false;
   if(byId(a.id)!==a)return;
   if(res&&res.ok)a.info.assisted=res.assisted===true?{on:true}:undefined;
-  else{a.info.assisted=undefined;addNote(liveChat(a),esc(safeMask(String(res&&res.error||'unknown error'))),true);}
+  else{a.info.assisted=undefined;addNote(liveChat(a),esc(deskText(String(res&&res.error||'unknown error'))),true);}
   apRepaint(a);
   if(res&&res.ok){announce(asOn(a)?AS_CHIP+': the reviewer approves safe requests from the next one.':'Ask first: the reviewer is off.');toast(esc(a.name)+': <b>'+esc(asOn(a)?AS_CHIP:MODE_NAME.ask)+'</b> from the next request.',4200);}
   refocusAnchor(anchor);
@@ -10672,7 +10668,7 @@ function togglePrevByKey(){
 /* the two groups of Previous sessions, pinned first, hidden ones out unless shown, filtered by the title query (spec 006 FR-023..FR-027) */
 const PIN_SVG='<svg viewBox="0 0 16 16" width="11" height="11" aria-hidden="true" focusable="false"><path d="M9.5 1.5l5 5-2 .5-2.5 2.5.5 3.5-1 1L6.5 10 3 13.5l-.5-.5L6 9.5 2.5 6l1-1 3.5.5L9.5 3z" fill="currentColor"/></svg>';
 function prevRow(x,g,k,title,sub,main,info,a){
-  title=safeMask(title)||'Session'; /* spec 041 FR-065: a session title is agent text */
+  title=deskText(title)||'Session'; /* spec 041 FR-065, spec 120 FR-441 (slice 2a-2): a session title is agent text: as sent, hidden characters marked */
   const hid=info.hidden, mark=(info.pinned?`<span class="prev-pin" title="Pinned">${PIN_SVG}<span class="sr-only">Pinned</span></span>`:'')+(hid?'<span class="tag prev-hidtag">Hidden</span>':'');
   return `<div class="prev-row${hid?' is-hidden':''}" data-pg="${g}" data-pk="${esc(k)}"><div class="prev-tx"><b title="${esc(title)}">${mark}<span class="prev-t">${esc(title)}</span></b><small>${sub}</small></div>${g==='cli'&&a&&canRenameSession(liveRoot(a))?`<button type="button" class="ren ren-in" data-renprev="${esc(k)}" aria-label="Rename ${esc(title)}" title="Rename ${esc(title)}">${ICON('rename')}</button>`:''}${main}<button class="btn sm prev-more" type="button" data-pv="more" aria-haspopup="menu" aria-label="Actions for ${esc(title)}" title="${g==='cli'?'Pin, rename, hide or delete':'Pin, hide or delete'}">⋯</button></div>`;
 }

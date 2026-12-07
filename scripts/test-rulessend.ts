@@ -44,9 +44,9 @@ const MUTANTS: Record<string, Mut> = {
   releaseNotTombstoned: { kind: 'js', mod: 'main/firstmessage', from: 'this.tomb(id); }, // a preview replaced while the send ran', to: 'void 0; }, // a preview replaced while the send ran', section: 'inflight' },
   refusalDropsAttachments: { kind: 'src', file: 'src/renderer/app.js', from: '&&atts&&atts.length&&!attached.length){attached=atts.slice();renderAttached();}', to: '&&false){attached=atts.slice();renderAttached();}', section: 'window' },
   inFlightMarksReady: { kind: 'src', file: 'src/renderer/app.js', from: ",'Not sent',atts,r.refused==='inFlight');", to: ",'Not sent',atts,false);", section: 'window' },
-  refusalNotAnnounced: { kind: 'src', file: 'src/renderer/app.js', from: "noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),", to: "void (addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.'))),void (", section: 'window' },
+  refusalNotAnnounced: { kind: 'src', file: 'src/renderer/app.js', from: "noteSeen(addNote(chat,esc((r.error&&deskText(r.error))||'Not sent.')),", to: "void (addNote(chat,esc((r.error&&deskText(r.error))||'Not sent.'))),void (", section: 'window' },
   refusalShownAsFailed: { kind: 'src', file: 'src/renderer/app.js', from: "if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){", to: "if(false){", section: 'window' },
-  refusalSkipsPreview: { kind: 'src', file: 'src/renderer/app.js', from: "refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;}", to: "return;}", section: 'window' },
+  refusalSkipsPreview: { kind: 'src', file: 'src/renderer/app.js', from: "refreshMemNote(a,(r.error&&deskText(r.error))||'Not sent.');return;}", to: "return;}", section: 'window' },
   inFlightMarksIdle: { kind: 'src', file: 'src/main/ipc/agents.ts', from: "if (r.refused === 'inFlight') { /* the first message is still being sent: its state stands */ } else if (r.refused)", to: 'if (r.refused)', section: 'wiring' },
   refusalMarkedFailed: { kind: 'src', file: 'src/main/ipc/agents.ts', from: 'if (r.refused) agentState.noteNotSent(id); else', to: 'if (false) agentState.noteNotSent(id); else', section: 'wiring' },
   mainRefusalUnmarked: { kind: 'src', file: 'src/main/main.ts', from: 'error: refused.error, refused: refused.refused, ', to: 'error: refused.error, ', section: 'wiring' },
@@ -524,13 +524,13 @@ section('window', () => {
   const nfx = app.slice(app.indexOf('function mcpNotSent('), app.indexOf('function chipRepaint('));
   const branch = app.slice(i, app.indexOf('\n', i));
   ok(branch.includes("mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,") && !/Send failed|'error'|,true\)/.test(branch.replace(/\/\*[\s\S]*?\*\//, '')), 'the refusal puts the text back, sets Ready (idle) and has no Error state');
-  ok(branch.includes('addNote(chat,esc((r.error&&safeMask(r.error))'), 'the refusal text is main\'s error, masked and escaped, as a plain note');
-  ok(branch.includes("refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;"), 'the window refreshes the preview after a refusal, and the line says main\'s words (T015)');
+  ok(branch.includes('addNote(chat,esc((r.error&&deskText(r.error))'), 'the refusal text is main\'s error, as sent (deskText: hidden characters marked, spec 120 slice 2a-2) and escaped, as a plain note');
+  ok(branch.includes("refreshMemNote(a,(r.error&&deskText(r.error))||'Not sent.');return;"), 'the window refreshes the preview after a refusal, and the line says main\'s words (T015)');
   ok(branch.includes("'Not sent',atts,r.refused==='inFlight');"), 'an inFlight refusal leaves the turn of the message being sent as it is: no Ready');
   ok(nfx.includes('if(!keepState)closeTurn(a)') && nfx.includes("if(!keepState)setState(a,'idle'"), 'keepState skips closeTurn and setState');
   ok(nfx.includes('&&atts&&atts.length&&!attached.length){attached=atts.slice();renderAttached();}'), 'the refusal puts the files back in the composer when it is empty and on the same agent (also the MCP not-sent path)');
   ok(app.includes('mcpNotSent(a,chat,text,fromComposer,undefined,atts);'), 'the MCP not-sent path gets the same restore');
-  ok(branch.includes("noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),(r.error&&safeMask(r.error))||'Not sent.');"), 'the refusal note is brought into view and read out through the live region');
+  ok(branch.includes("noteSeen(addNote(chat,esc((r.error&&deskText(r.error))||'Not sent.')),(r.error&&deskText(r.error))||'Not sent.');"), 'the refusal note is brought into view and read out through the live region');
   ok(app.includes("function noteSeen(n,text){if(n&&window.DurbarScroll)DurbarScroll.reveal(n,{block:'nearest'});announce(text,1);}"), 'noteSeen reveals through DurbarScroll (the nearest inner scroller, never the page) and uses the existing announce helper (the one #srAnnounce region)');
   ok(app.includes("modeRefusalAction(a,n,r.error);noteSeen(n,'Send failed: '"), 'the Send failed note is seen and heard the same way');
   ok(i < app.indexOf("if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '"), 'the refusal branch comes before the Send failed path');

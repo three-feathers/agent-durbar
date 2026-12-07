@@ -164,8 +164,6 @@ test:planmode
 test:probe
 test:logo-assets
 test:autofollow
-test:announcemask
-test:livemask
 test:overmask
 test:maskpaths
 test:openwith
