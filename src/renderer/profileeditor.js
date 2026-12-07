@@ -110,7 +110,7 @@
   function saveMode(store,m){try{if(store&&MODES.includes(m))store.setItem(MODE_KEY,m);}catch(e){/* private window: not kept */}}
   /* spec 120 stage 2 (FR-441): a folder path is shown as written (spec 012 FR-199's screen mask, `maskPath`, went with the window's masks) */
   const MDP=()=>{try{return (win?win.DurbarMdPlain:require('./mdplain.js'))||null;}catch(e){return null;}};
-  const shownP=(p)=>{const t=String(p==null?'':p),m=MDP();return m&&typeof m.markHidden==='function'?m.markHidden(t):t;}; /* hidden characters as visible marks (FR-441) */
+  const shownP=(p)=>{const t=String(p==null?'':p),m=MDP();return m&&typeof m.markHidden==='function'?m.markHidden(t):'';}; /* hidden characters as visible marks (FR-441); without mdplain.js no path (fail closed, spec 120 part 3) */
   const placeText=(f)=>f.scope==='user'?'your user folder':'this folder'+(f.folder?' ('+baseName(shownP(f.folder))+')':'');
   const folderOption=(f)=>({text:'This folder: '+baseName(shownP(f.path)),title:shownP(f.path)}); /* the new-profile dialog's folder choice: its text and its tooltip */
   const headTitle=(f)=>shownP(f.path||''); /* the editor header's tooltip */

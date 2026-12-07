@@ -13,7 +13,7 @@ const qs = new URLSearchParams(location.search);
 const SCROLL=window.DurbarScroll;
 const focusIn=(el,o)=>SCROLL.focus(el,o);
 SCROLL.pin(document);
-const NO_REDACT=qs.has('sim')&&qs.get('noredact')==='1'; /* spec 041 FR-065 test only (simulator): the page as if the redact module were missing, to check it fails closed */
+const NO_REDACT=qs.has('sim')&&qs.get('noredact')==='1'; /* spec 041 FR-065 test only (simulator): the page as if the redact module were missing; since spec 120 part 3 only the brain view's "no mask, no brain" gate reads it (main's masks, stage 3) */
 /* spec 052 FR-084: Command (⌘) on a Mac, Ctrl elsewhere; keys are shown per platform (src/renderer/keys.js) */
 const KEYS=window.DurbarKeys;
 const IS_MAC=KEYS.isMac(navigator.platform);
@@ -455,7 +455,11 @@ const taskOf=a=>{const v=a.parent?null:VISITS.at(a.id),D=window.DurbarPlaces;if(
 /* spec 120 stage 2 (FR-441): agent text on the desks, cards, chips, notes and lists as the agent app sent it, with no masking. Where the window read it as
    Markdown it still does (mdplain.js): `deskText` undoes Markdown escapes (a network path keeps its lead, spec 012 FR-513), `plainExcerpt` also makes it plain
    (Markdown marks and `_` out, a code block as the word "code") and cuts it to n characters (no n: not cut); '' for no text. */
-const MDP=window.DurbarMdPlain||{shown:t=>String(t==null?'':t),excerpt:t=>String(t==null?'':t),plainMarks:t=>String(t==null?'':t),markHidden:t=>String(t==null?'':t)};
+/* spec 120 part 3: without mdplain.js (it is bundled and loads first; this is the case where it fails to load) the marks fail closed: every code point but printable
+   ASCII, tab, line ends and the marker brackets is shown as its mark (mdplain.js's shape), so no hidden or direction character shows raw; more marks, never fewer.
+   Not '': call sites fall back to the raw value on an empty result. The one closed marker of the page (the window modules show nothing instead). */
+const marksClosed=t=>String(t==null?'':t).replace(/[^\x20-\x7e\t\n\r\u27e6\u27e7]/gu,c=>'\u27e6U+'+c.codePointAt(0).toString(16).toUpperCase().padStart(4,'0')+'\u27e7');
+const MDP=window.DurbarMdPlain||{shown:marksClosed,excerpt:marksClosed,plainMarks:marksClosed,markHidden:marksClosed};
 /* FR-441 (review of PR 2351, Ruben's side F1): every invisible, control or direction character is shown as a visible mark (⟦U+202E⟧), in the text, tooltips and
    accessible names alike (mdplain.js markHidden, the shared HIDDEN_CHARS) */
 const deskText=t=>MDP.shown(t);
@@ -1122,9 +1126,7 @@ const CANDIDATES=[['full',3,'side'],['full',2,'side'],['full',3],['full',2],['ro
    Painted by textContent at most 4 times a second, never by a re-layout. ---- */
 let LIVE_SIDE=false; const SIDE_W=196, SIDE_GAP=8;
 let LIVE_PREF=(()=>{try{return localStorage.getItem('durbar.liveActivity')!=='off';}catch(e){return true;}})();
-const LIVE_MASK=(()=>{const L=window.DurbarLiveAct,R=NO_REDACT?null:window.DurbarRedact;if(!L||!R||typeof R.redact!=='function')return null;
-  return {redact:t=>R.redact(t),cmd:t=>R.maskSecretCommand(t),url:t=>R.maskSecretUrl(t),home:t=>R.maskHomePaths(t)};})();
-const LIVEACT=window.DurbarLiveAct?window.DurbarLiveAct.create():null; /* spec 120 stage 2: the readout shows the agent's text as sent; LIVE_MASK has no reader since slice 2a-2 part 2 (the card reads AS_SENT) and goes in part 3 */
+const LIVEACT=window.DurbarLiveAct?window.DurbarLiveAct.create():null; /* spec 120 stage 2: the readout shows the agent's text as sent; the permission card reads AS_SENT (no window mask left, part 3) */
 /* spec 097 FR-317: a tool name on any chat surface (chip, its tooltip, the waiting line, a card's task) goes through the one function */
 const shownTool=t=>window.DurbarLiveAct?window.DurbarLiveAct.toolName(t):'tool'; /* spec 120 stage 2: the name as sent, control codes out */
 /* spec 097 FR-318: the words of a permission request (summary, scope labels, grant chips, why-allowed label) through the one function; {text,hidden}. The kind is the request's, or a grant key's prefix.
@@ -7281,10 +7283,6 @@ function setState(a,state,label,task){
   if(ch){if(a.parent&&HX)scheduleRenderSoon();else scheduleRender();}
 }
 const SHORT=(v,n)=>DurbarCutText.cutText(v,n);
-const RED=!NO_REDACT&&window.DurbarRedact&&typeof window.DurbarRedact.redact==='function'?window.DurbarRedact:null;
-const STX=window.DurbarSafeText; /* slice 2a-2's chat, spoken and permission masks (spec 120); without safetext.js those surfaces show neutral words, the desk family is unaffected */
-const SAFE=STX?STX.create({redact:RED?t=>RED.redact(t):null}):{ready:false,mask:()=>''}; /* spec 041 FR-065: the chat, spoken and permission surfaces' mask until spec 120 slice 2a-2; no redact module: '' */
-const safeMask=t=>SAFE.mask(t); /* spec 120: no caller since slice 2a-2 part 2; it, SAFE, STX and RED go in part 3 */
 /* the tool label of a task line: as sent (spec 120 stage 2), trimmed, then cut */
 const labelText=(l,n)=>{const s=MDP.markHidden(String(l==null?'':l).trim());return s?SHORT(s,n):'';}; /* hidden characters marked (FR-441) */
 /* spec 001 FR-089, FR-090: the text of an expanded helper card, through the same words as every other line of agent text (spec 120 stage 2: as sent) */

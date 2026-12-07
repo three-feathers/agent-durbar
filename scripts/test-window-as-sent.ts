@@ -25,6 +25,8 @@
  *     marks, markup and javascript: links never an element, a link with a hidden character in its address not a link, the read-out lines, the raw answer keys;
  *     the permission card (2b): the whole command as sent, its markers, its cut by code point (no Allow on a cut card), the sandbox and scope lines, the
  *     lookalike line, the grant label and the waiting line, liveact.js AS_SENT against main's unchanged mask path.
+ * 14. spec 120 slice 2a-2 part 3: without mdplain.js the marks fail closed (app.js's one closed marker; liveact.js, sandboxtext.js and profileeditor.js show none of
+ *     the text); section 10 pins that app.js names none of the window's mask modules, the page loads no safetext.js and nothing in the page reads DurbarSafeText.
  * `npm run test:window-as-sent`. No credits.
  */
 import './safetext-shared'; // the compiled shared module for safetext.js and mdplain.js (HIDDEN_CHARS, the visible marks)
@@ -238,10 +240,10 @@ const APP = APP_RAW.replace(/\r\n/g, '\n').split('\n');
 const one = (head: string): string => { const ls = APP.filter((l) => l.startsWith(head)); assert.strictEqual(ls.length, 1, `app.js has one line ${head}`); return ls[0]; };
 const upto = (head: string, end: (l: string) => boolean): string => { const i = APP.findIndex((l) => l.startsWith(head)); assert.ok(i >= 0, head); let j = i; while (!end(APP[j])) j++; return APP.slice(i, j + 1).join('\n'); };
 {
-  const PAGE = [one('const MDP='), one('const deskText='), one('const showPath='), one('const shownPath='), upto('const deskTip=', (l) => l.endsWith('};')), one('const plainExcerpt='), one('const SHORT='), one('const labelText='), one('const toolArg='), one('function toolLabel('),
+  const PAGE = [one('const marksClosed='), one('const MDP='), one('const deskText='), one('const showPath='), one('const shownPath='), upto('const deskTip=', (l) => l.endsWith('};')), one('const plainExcerpt='), one('const SHORT='), one('const labelText='), one('const toolArg='), one('function toolLabel('),
     upto('const toolKind=', (l) => l.endsWith("return 'tool';};")), one('const OUT_SHOWN='), upto('function chipArg(', (l) => l === '}'), one('const editLabel='), one('const ARGS_MAX='), one('const chipArgs='),
     upto('function heldLine(', (l) => l === '}'), one('const shownTool='), one('const PERM_LINE='), one('const intentText='), one('function replyExcerpt('), one('function shutReply('), upto('function toolTask(', (l) => l.includes("return shownTool(e.tool)"))].join('\n');
-  /* the masks of slice 2a-2, stubbed so a 2a-1 definition that reads one again shows the stub's word and fails at its own "shows the value" assert (not at a ReferenceError) */
+  /* the window's old masks (gone since slice 2a-2 part 3), stubbed so a mutant that reads one again shows the stub's word and fails at its own "shows the value" assert (not at a ReferenceError) */
   const STUB = '[stub mask]', stub = (): string => STUB;
   const win = vm.createContext({ window: { DurbarMdPlain: MP, DurbarLiveAct: L }, DurbarCutText: CT, vis: (a: { st: string }) => a.st,
     safeMask: stub, homeMask: stub, SAFE: { mask: stub, ready: true }, STX: { maskRaw: stub, maskLabel: stub, unesc: stub }, RED: { redact: stub, maskSecretCommand: stub, maskSecretUrl: stub, maskHomePaths: stub },
@@ -303,7 +305,7 @@ const pending: Array<Promise<void>> = [];
   }
   // (b) the Notes drawer's copy: openNoteMenu's own click handler, on a note whose text holds the planted characters
   {
-    const page = [one('const MDP='), one('const deskText='), upto('function openNoteMenu(', (l) => l === '}')].join('\n');
+    const page = [one('const marksClosed='), one('const MDP='), one('const deskText='), upto('function openNoteMenu(', (l) => l === '}')].join('\n');
     let copied: string | null = null; const handlers: Record<string, (e: unknown) => void> = {};
     const el = (): Record<string, unknown> => ({ style: {}, setAttribute: () => undefined, getBoundingClientRect: () => ({ width: 1, height: 1 }), addEventListener: (t: string, f: (e: unknown) => void) => { handlers[t] = f; }, querySelector: () => ({}), querySelectorAll: () => [] });
     const win = vm.createContext({ window: { DurbarMdPlain: MP }, document: { createElement: el, body: { appendChild: () => undefined }, contains: () => false }, innerWidth: 1000, innerHeight: 800, esc: (x: string) => String(x), closeModeMenu: () => undefined, focusIn: () => undefined,
@@ -321,7 +323,7 @@ const pending: Array<Promise<void>> = [];
     const store = createToolArgCopies({ write: (t) => { writes.push(t); } });
     const e = { type: 'toolCall', sessionId: 's1', callId: 'c1', tool: 'bash', phase: 'start', timestamp: 1, args: { command: RAWT } } as unknown as Parameters<typeof outward>[0];
     const out = store.see(e as never, outward(e) as never);
-    const page = [one('const MDP='), one('const OUT_SHOWN='), one('const SHORT='), upto('function chipArg(', (l) => l === '}'), one('const CHIP_COPY_FAIL='), upto('async function copyChipArg(', (l) => l === '}')].join('\n');
+    const page = [one('const marksClosed='), one('const MDP='), one('const OUT_SHOWN='), one('const SHORT='), upto('function chipArg(', (l) => l === '}'), one('const CHIP_COPY_FAIL='), upto('async function copyChipArg(', (l) => l === '}')].join('\n');
     const win = vm.createContext({ window: { DurbarMdPlain: MP }, esc: (x: string) => String(x), toast: () => ({ classList: { add: () => undefined } }), copiedLabel: () => undefined,
       askDialog: async () => ({ value: 'copy' }), bridge: { copyToolArg: async (sid: string, cid: string, ok: boolean) => store.copy(sid, cid, ok) } });
     vm.runInContext(page + '\nthis.go=copyChipArg;this.chipArg=chipArg;', win);
@@ -357,7 +359,7 @@ const pending: Array<Promise<void>> = [];
     let timer: (() => void) | null = null;
     const ctx = vm.createContext({ window: { DurbarMdPlain: MP }, DurbarCutText: CT, $: (id: string) => (id === 'srAnnounce' ? el : null), Date,
       setTimeout: (f: () => void) => { timer = f; return 1; }, clearTimeout: () => { timer = null; }, document: new JSDOM('<!doctype html><body></body>').window.document });
-    vm.runInContext([one('const MDP='), one('const deskText='), one('let announceT='), one('const ANN_REQUEST='), one('function liveText('), one('function annCut('), one('function annLine('), one('function announce('),
+    vm.runInContext([one('const marksClosed='), one('const MDP='), one('const deskText='), one('let announceT='), one('const ANN_REQUEST='), one('function liveText('), one('function annCut('), one('function annLine('), one('function announce('),
       one('function joinQuestionParts('), one('function requestRaw(')].join('\n') + '\nthis.announce=announce;this.requestRaw=requestRaw;', ctx);
     const C = ctx as unknown as { announce(t: unknown, p?: number): void; requestRaw(n: unknown): string };
     const fire = (): string | null => { if (timer) (timer as () => void)(); timer = null; return el.textContent; };
@@ -409,7 +411,7 @@ const pending: Array<Promise<void>> = [];
     addNote: (c: unknown, html: string) => { const n = doc.createElement('div'); n.className = 'note'; n.innerHTML = html; notes.push(n); return n; }, noteSeen: (n: unknown, t: string) => { said.push(t); },
     announce: (t: string) => { said.push(t); }, refreshMemNote: (a: unknown, t: string) => { mem.push(t); }, mcpNotSent() {}, closeTurn() {}, modeRefusalAction() {}, apRepaint() {},
     setState: (a: unknown, s: string, l: unknown, t: string) => { states.push(t); }, liveChat: () => chat, changeModeButton() {}, afOnAccepted() {} });
-  vm.runInContext([one('const MDP='), one('const deskText='), one('const plainExcerpt='), one('const SHORT='), one('const esc='), one('const SN='), one('function liveText('), one('function annCut('), one('function annLine('), one('function liveMarks('),
+  vm.runInContext([one('const marksClosed='), one('const MDP='), one('const deskText='), one('const plainExcerpt='), one('const SHORT='), one('const esc='), one('const SN='), one('function liveText('), one('function annCut('), one('function annLine('), one('function liveMarks('),
     one('function toast('), upto('function mountToast(', (l) => l.endsWith('}')), block('function toastActions('), block('function paintMcpStrip('), block('function renderRestoreStrip('), one('const crashSt='), one('const crashLeft='),
     block('function paintCrashStrip('), upto('const awayWords=', (l) => l.endsWith('};')), block('async function renderAwayStrip('), block('function afRender('),
     one('const nameShown='), one('const menuLabel='), one('const typingIndicator='), one('const panelTipOf='), one('const panelTitleHTML='), block('function paintPanelTitle('),
@@ -589,7 +591,7 @@ const pending: Array<Promise<void>> = [];
     ensureTurn: () => ({ T: {} }), tChips: () => box, stickyScroll() {}, liveChat: () => ({ el: box }), renderInboxBtn() {}, typingPaint() {}, focusIn() {}, toast() {}, addNote() {},
     settlePerm() {}, setState() {}, updatePanelHeader() {}, markSkipped() {}, roAskHint: () => false, AS_REVIEW: {}, ACT: { diffLines: () => ({ lines: [], more: 0 }) },
     bridge: { answerQuestion: async (...a: unknown[]) => { answers.push(a); return { ok: true }; }, resolvePermission: (...a: unknown[]) => { perms.push(a); }, answerElicitation: async () => ({ ok: true }) } });
-  vm.runInContext([one('const MDP='), one('const deskText='), one('const esc='), one('const SHORT='), one('function liveText('), one('function annCut('), one('function annLine('), one('function liveMarks('),
+  vm.runInContext([one('const marksClosed='), one('const MDP='), one('const deskText='), one('const esc='), one('const SHORT='), one('function liveText('), one('function annCut('), one('function annLine('), one('function liveMarks('),
     one('const permKind='), one('const shownPerm='), one('const PERM_WHY='), one('const PERM_GRANT='), one('const permWhy='), one('const permBlind='), one('const grantText='), one('const permCardOf='),
     one('const hasLook='), one('const LOOK_UNCHECKED='), one('const lookLine='), upto('const expertScopeLabel=', (l) => l.endsWith('};')), block('function diffBlock('), block('function showPerm('),
     one('const gLab='), one('const gLook='), one('const PERM_LINE='), upto('const taskMask=', (l) => l.endsWith('};')),
@@ -639,7 +641,7 @@ const pending: Array<Promise<void>> = [];
   // FAIL-CLOSED (review of #2369, Ruben's side 1): without mdplain.js nothing is marked and qOdd cannot see a hidden character, so the card makes no link at all
   { const w2 = { DurbarMD: MD } as Record<string, unknown>;
     const c2 = vm.createContext({ window: w2, document: doc, DurbarCutText: CT });
-    vm.runInContext([one('const MDP='), one('const deskText='), one('const esc='), one('const Q_NAMED='), one('const Q_LEGACY='), block('function qNum('), one('const Q_REF='), block('function qRef('), one('const Q_URL='), one('function qDecodeRefs('), one('const qRefsLeft='),
+    vm.runInContext([one('const marksClosed='), one('const MDP='), one('const deskText='), one('const esc='), one('const Q_NAMED='), one('const Q_LEGACY='), block('function qNum('), one('const Q_REF='), block('function qRef('), one('const Q_URL='), one('function qDecodeRefs('), one('const qRefsLeft='),
       one('const qOdd='), block('function qMdHTML(')].join('\n') + '\nthis.q=qMdHTML;', c2);
     for (const [what, addr] of [['raw', 'https://example.com/x\u202eb'], ['percent-encoded', 'https://example.com/x%E2%80%AEb'], ['zero-width', 'https://example.com/x\u200bb']] as Array<[string, string]>)
       eq(Array.from(tx((c2 as unknown as { q(s: string): string }).q('Read [the notes](' + addr + ') **now**')).querySelectorAll('a[href]')).length, 0, `FAIL-CLOSED without mdplain.js a link whose address holds a hidden character (${what}) is never a live link`); }
@@ -798,10 +800,54 @@ const pending: Array<Promise<void>> = [];
     ok(Object.isFrozen(LA.AS_SENT), 'ASSENT the marker object is frozen'); }
 }
 
+// 14. spec 120 slice 2a-2 part 3: without mdplain.js the marks fail closed. app.js's one closed marker marks every code point but printable ASCII, tab, line ends
+//     and the marker brackets; the window modules with their own reading show none of the text. Each surface run without window.DurbarMdPlain, its own assert.
+{
+  const { JSDOM } = require('jsdom') as { JSDOM: new (html: string) => { window: Window & typeof globalThis } };
+  const doc = new JSDOM('<!doctype html><body></body>').window.document;
+  const ctx = vm.createContext({ window: {}, document: doc, DurbarCutText: CT });
+  vm.runInContext([one('const marksClosed='), one('const MDP='), one('const deskText='), one('const showPath='), one('const shownPath='), one('const plainExcerpt='), one('function liveText('), one('function annCut('), one('function liveMarks(')].join('\n')
+    + '\nthis.P={marksClosed,deskText,shownPath,plainExcerpt,liveText,annCut,liveMarks};', ctx);
+  type Fn = (...a: unknown[]) => string;
+  const P = (ctx as unknown as { P: Record<string, Fn> }).P;
+  marksOk(P.deskText('Task ' + CC), 'FAIL-CLOSED-MARKS deskText without mdplain.js');
+  marksOk(P.plainExcerpt('Done ' + CC, 600), 'FAIL-CLOSED-MARKS plainExcerpt without mdplain.js');
+  marksOk(P.shownPath('/w/' + CC), 'FAIL-CLOSED-MARKS shownPath without mdplain.js');
+  marksOk(P.liveText('Name ' + CC), 'FAIL-CLOSED-MARKS liveText (nameShown, announcements) without mdplain.js');
+  { const n = doc.createElement('div'); n.innerHTML = '<span title="t">x</span><b aria-label="l">y</b>'; (n.firstChild as Element).textContent = 'a' + CC; (n.firstChild as Element).setAttribute('title', 'b' + CC); (n.lastChild as Element).setAttribute('aria-label', 'c' + CC);
+    P.liveMarks(n); marksOk(n.textContent, 'FAIL-CLOSED-MARKS liveMarks text without mdplain.js'); marksOk((n.firstChild as Element).getAttribute('title'), 'FAIL-CLOSED-MARKS liveMarks title without mdplain.js'); marksOk((n.lastChild as Element).getAttribute('aria-label'), 'FAIL-CLOSED-MARKS liveMarks aria-label without mdplain.js'); }
+  { const cut = P.annCut(P.liveText('x'.repeat(295) + '‮' + 'yyyy'), 300);
+    eq(cut, 'x'.repeat(295) + '…', 'FAIL-CLOSED-MARKS annCut drops a closed mark across the 300 cut whole (never half a mark, never the raw character)'); }
+  eq(P.deskText('plain ASCII: a_b *c* `d` [x](y) ~ \t'), 'plain ASCII: a_b *c* `d` [x](y) ~ \t', 'FAIL-CLOSED-MARKS printable ASCII and a tab stay as written');
+  eq(P.deskText('é \u{1F600} ⟦x⟧'), '⟦U+00E9⟧ ⟦U+1F600⟧ ⟦x⟧', 'FAIL-CLOSED-MARKS other text is marked too (more marks, never fewer); the brackets stay');
+  /* every code point of the shared HIDDEN_CHARS, all planes, lone surrogates too: none comes out raw */
+  const HC = new RegExp((require('../src/shared/redact') as { HIDDEN_CHARS: RegExp }).HIDDEN_CHARS.source, 'u');
+  let all = '', k = 0;
+  for (let c = 0; c <= 0x10ffff; c++) { const ch = String.fromCodePoint(c); if (HC.test(ch)) { all += ch; k++; } }
+  const out = P.marksClosed(all);
+  ok(k > 4000 && /^[\x20-\x7e\t\n\r⟦⟧]*$/.test(out) && !new RegExp(HC.source, 'gu').test(out) && (out.match(/⟦U\+[0-9A-F]{4,6}⟧/g) || []).length === k, `FAIL-CLOSED-ALL every one of the ${k} hidden code points is marked by the closed marker, none raw`);
+  /* the window modules without mdplain.js: none of the text */
+  const RAW = new RegExp(HID.join('|'));
+  { const lc = vm.createContext({ self: {} as Record<string, unknown> }); vm.runInContext(fs.readFileSync(path.join(R, 'liveact.js'), 'utf8'), lc);
+    const LA0 = (lc as unknown as { self: { DurbarLiveAct: { create(): { onEvent(id: string, e: unknown, now?: number): boolean; of(id: string): { text: string } | null; block(raw: string, k?: string): Array<{ t: string }>; strict(raw: string, k?: string): Array<{ t: string }> }; toolName(t: string): string; phrase(o: unknown): string } } }).self.DurbarLiveAct;
+    const f = LA0.create(); f.onEvent('a', { type: 'thinking', reasoningId: 'r1', delta: 'Read ' + CC + ' now. ' });
+    ok(!RAW.test(JSON.stringify(f.of('a'))) && !RAW.test(JSON.stringify(f.block('Done ' + CC + '.', 'reply'))) && !RAW.test(JSON.stringify(f.strict('Ask ' + CC, 'plain'))), 'FAIL-CLOSED-LIVEACT the readout and the monitor without mdplain.js show no raw hidden character');
+    eq(LA0.toolName('bash' + CC), 'tool', 'FAIL-CLOSED-LIVEACT a tool name without mdplain.js reads tool');
+    ok(!RAW.test(LA0.phrase({ kind: 'run', tool: 'bash', label: 'ls ' + CC })), 'FAIL-CLOSED-LIVEACT the phrase without mdplain.js shows no raw hidden character'); }
+  { const sc = vm.createContext({ self: {} as Record<string, unknown> }); vm.runInContext(fs.readFileSync(path.join(R, 'sandboxtext.js'), 'utf8'), sc);
+    const ST0 = (sc as unknown as { self: { DurbarSandboxText: { tooltip(s: unknown, app?: string): string } } }).self.DurbarSandboxText;
+    const t = ST0.tooltip({ state: 'off', mechanism: 'vendor', covers: [], verified: false, reason: 'Off by ' + CC }, 'Claude Code');
+    ok(t.length > 0 && !RAW.test(t), 'FAIL-CLOSED-SANDBOX the sandbox reason without mdplain.js: Durbar\'s words, no raw hidden character: ' + JSON.stringify(t)); }
+  { const pc = vm.createContext({ self: {} as Record<string, unknown> }); vm.runInContext(fs.readFileSync(path.join(R, 'profileeditor.js'), 'utf8'), pc);
+    const PE0 = (pc as unknown as { self: { DurbarProfileEditor: { headTitle(f: unknown): string; folderOption(f: unknown): { text: string; title: string } } } }).self.DurbarProfileEditor;
+    ok(!RAW.test(PE0.headTitle({ path: '/w/' + CC })) && !RAW.test(JSON.stringify(PE0.folderOption({ path: '/w/' + CC }))), 'FAIL-CLOSED-PROFILE a folder path without mdplain.js shows no raw hidden character'); }
+}
+
 // 10. source checks: comments blanked; also on a copy with Windows line ends
 const read = (f: string): string => fs.readFileSync(path.join(R, f), 'utf8');
 const MASK_CALL = /\b(?:redact|maskRaw|maskLabel|maskLabelPair|splitHides|maskHomePaths|maskSecretCommand|maskSecretUrl|maskNoteText|keepShownBy|maskLoose)\s*\(|DurbarRedact|DurbarSafeText|\brequire\(['"]\.\/safetext\.js['"]\)/;
-const PIN = { SAFE: 1, STX: 2, RED: 2, LIVE_MASK: 1, homeMask: 0 }; /* lines of app.js, comments blanked, that read each mask module: only their definitions, which part 3 removes (review of #2351, R3; slice 2a-2 part 2: RED 3 -> 2, LIVE_MASK 3 -> 1) */
+/* the window's mask modules, gone from app.js in slice 2a-2 part 3 (were counted per line since review of #2351, R3; now no line may name them, a stronger pin than a count) */
+const GONE_MASKS = ['safeMask', 'SAFE', 'STX', 'RED', 'LIVE_MASK', 'homeMask'];
 const lines0 = (t: string, nl: string): string[] => t.split(nl === '\r\n' ? '\r\n' : '\n');
 function sourceChecks(nl: string, tag: string): void {
   const src = (f: string): string => withoutComments(read(f).replace(/\r\n/g, '\n').replace(/\n/g, nl));
@@ -889,7 +935,7 @@ function sourceChecks(nl: string, tag: string): void {
   ok(!/DurbarHarnesses\.init\(\{[^}]*\bmask\s*:/.test(src('screens.js')), `${tag}: screens.js gives the agent apps' screen no mask`);
   ok(!/\bMASK\b/.test(src('harnesses.js')), `${tag}: harnesses.js keeps no mask of its own`);
   /* FR-441's visible marks where no unit test reaches (review of #2351, Ruben's side F1): the agent apps' reasons, the edit rows, the helper cards' deps, mcpwords' set */
-  ok(/const m = \(t\) => \(typeof t === 'string' && t \? \(M && M\.markHidden \? M\.markHidden\(/.test(src('harnesses.js')), `${tag}: harnesses.js shows main's reasons with hidden characters marked`);
+  ok(/const m = \(t\) => \(typeof t === 'string' && t \? \(M && M\.markHidden \? M\.markHidden\(t\.slice\(0, 400\)\) : ''\) : ''\);/.test(src('harnesses.js')), `${tag}: harnesses.js shows main's reasons with hidden characters marked, and none of them without mdplain.js (FAIL-CLOSED-HARNESS, slice 2a-2 part 3)`);
   ok((app.match(/sp\.textContent=MDP\.markHidden\(l\.s/g) || []).length === 2, `${tag}: app.js edit rows show hidden characters marked`);
   /* review of PR 2351, round 3 (R2): the call sites that hand the marked reading on, each pinned on its own line */
   const defLine = (head: string): string => { const i = app.indexOf('\n' + head); assert.ok(i >= 0, `${tag}: app.js has ${head}`); return app.slice(i + 1, app.indexOf('\n', i + 1)); };
@@ -912,9 +958,7 @@ function sourceChecks(nl: string, tag: string): void {
   ok(/const ANSI=MP\.TERMINAL/.test(src('liveact.js')) && /TERMINAL_OUT/.test(src('mcpwords.js')), `${tag}: ESC-SRC the terminal sequences have one definition (mdplain.js TERMINAL), read by liveact.js and Copy diagnostics`);
   ok(!/\bmask\s*:/.test(src('helpercard.js')) && !/\bD\.mask\b/.test(src('helpercard.js')), `${tag}: helpercard.js reads no injected mask`);
   // the notes drawer, the "/" list and the answer bar no longer call safeMask; what still does is slice 2a-2's (counted, so a new caller fails)
-  const safeMaskLines = app.split(nl === '\r\n' ? '\r\n' : '\n').filter((l) => /\bsafeMask\(/.test(l)).length;
   ok(/\.note\.perm \.psum\{white-space:pre-wrap\}/.test(src('styles.css')), `${tag}: PIN-PREWRAP the permission card's summary keeps runs of spaces (white-space:pre-wrap)`);
-  eq(safeMaskLines, 0, `${tag}: app.js lines that call safeMask: none (slice 2a-2 part 2 took the last 7: the question's text and header, the Autopilot question, the sandbox and scope lines, the simulator's hook)`);
   /* slice 2a-2 part 2: the cards' own definitions read no mask, and each card marks before it is shown */
   for (const head of ['function qMdHTML(', 'function showQuestion(', 'function showElicitation(', 'function showAutoQuestion(', 'function showPerm(', 'const shownPerm=', 'const permCardOf=', 'const gLab=', 'const qOdd=']) {
     const i = app.indexOf(nl + head); assert.ok(i >= 0, `${tag}: app.js has ${head}`);
@@ -932,8 +976,13 @@ function sourceChecks(nl: string, tag: string): void {
   ok(!/\bAS_SENT\b/.test(src('../main/activitymask.ts')) && !/\bAS_SENT\b/.test(src('../adapters/copilotAssisted.ts')), `${tag}: CARD-SRC main's card readers (activity mask, the app reviewer) do not read AS_SENT (stage 3 keeps their masks)`);
   /* review of #2351 (R3): the other mask modules are pinned the same way, so a desk-family definition that reads one again fails here */
   const lines = app.split(nl === '\r\n' ? '\r\n' : '\n');
-  for (const [re, want, what] of [[/\bSAFE\./, PIN.SAFE, 'SAFE.'], [/\bSTX\b/, PIN.STX, 'STX'], [/\bRED\b/, PIN.RED, 'RED'], [/\bLIVE_MASK\b/, PIN.LIVE_MASK, 'LIVE_MASK'], [/\bhomeMask\(/, PIN.homeMask, 'homeMask(']] as Array<[RegExp, number, string]>)
-    eq(lines.filter((l) => re.test(l)).length, want, `${tag}: app.js lines that read ${what}: only slice 2a-2's (${want})`);
+  for (const name of GONE_MASKS) eq(lines.filter((l) => new RegExp('\\b' + name + '\\b').test(l)).length, 0, `${tag}: GONE app.js has no line naming ${name} (slice 2a-2 part 3)`);
+  eq(lines.filter((l) => /\bNO_REDACT\b/.test(l)).length, 2, `${tag}: GONE NO_REDACT on 2 lines only: its definition and the brain view's "no mask, no brain" gate (main's masks, stage 3)`);
+  ok(/if\(NO_REDACT\|\|!R\|\|typeof R\.redact!=='function'\|\|!U\|\|!C\)\{BRAIN_STATE='failed';BRAIN_WHY='no mask'/.test(app), `${tag}: GONE the one NO_REDACT reader is the brain view's gate`);
+  for (const f of ['app.js', 'sim.ts']) ok(!/DurbarSafeText|safetext\.js/.test(src(f)), `${tag}: GONE ${f} reads no DurbarSafeText`);
+  ok(/const ST=\(typeof module==='object'&&module\.exports\?require\('\.\/safetext\.js'\):null\)\|\|/.test(src('liveact.js')) && !/DurbarSafeText/.test(src('liveact.js')), `${tag}: GONE liveact.js reads safetext.js only through Node's require (main's card mask path), never window.DurbarSafeText`);
+  ok(!/safetext\.js/.test(read('index.html').replace(/<!--[\s\S]*?-->/g, '')), `${tag}: GONE index.html loads no safetext.js`);
+  ok(!/\bcreate\b/.test(src('safetext.js').slice(src('safetext.js').lastIndexOf('return {'))), `${tag}: GONE safetext.js exports no create (the window's wrapper)`);
 }
 /* the source checks run after the behaviour checks that wait (the away strip, the copies), so a mutant at one site fails at that site's own behaviour assert first */
 void Promise.all(pending).then(() => { sourceChecks('\n', 'LF'); sourceChecks('\r\n', 'CRLF'); console.log(`test-window-as-sent: ${n} checks passed`); })

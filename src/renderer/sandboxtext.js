@@ -6,7 +6,7 @@
 })(typeof self!=='undefined'?self:this, (function(){
   'use strict';
   const MDP=()=>{try{return (typeof module==='object'&&module.exports?require('./mdplain.js'):self.DurbarMdPlain)||null;}catch(e){return null;}}; /* read at call time (mdplain.js loads later in the page) */
-  const marked=t=>{const m=MDP();return m&&typeof m.markHidden==='function'?m.markHidden(t):String(t==null?'':t);}; /* FR-441: hidden characters as visible marks */
+  const marked=t=>{const m=MDP();return m&&typeof m.markHidden==='function'?m.markHidden(t):'';}; /* FR-441: hidden characters as visible marks; without mdplain.js no reason (fail closed, spec 120 part 3) */
   const STATES=['on','off','unknown'], MECHS=['seatbelt','bubblewrap','processcontainer','vendor'], COVERS=['shell','mcp','files'];
   const NOT_VERIFIED='Requested; not verified on a real session.';
   /* a state the window may show, or null (own known fields only; anything malformed: nothing is shown, constitution II) */

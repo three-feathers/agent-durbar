@@ -1174,7 +1174,8 @@ async function main(): Promise<void> {
     const block = simSrc.slice(simSrc.indexOf('/* convquery:begin */'), simSrc.indexOf('/* convquery:end */'));
     assert.ok(block.includes('const simCleanQuery'), 'the simulator marks its query rule');
     const js = ts.transpileModule(block, { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
-    (globalThis as unknown as { window: unknown }).window = { DurbarSafeText: require('../src/shared/redact') }; // eslint-disable-line @typescript-eslint/no-require-imports
+    assert.ok(!/DurbarSafeText/.test(block) && /\)\.exports\?\.unhide;/.test(block), 'the simulator reads the shared unhide from the page\'s shared modules (spec 120 part 3: no safetext.js in the page)');
+    (globalThis as unknown as { window: unknown }).window = { exports: require('../src/shared/redact') }; // eslint-disable-line @typescript-eslint/no-require-imports
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const simClean = new Function(js + '\nreturn simCleanQuery;')() as typeof cleanQuery;
     const corpus: unknown[] = ['a bc', 'x y', '', '  ab ', 'invoice export', 'a\u0000b\u0000c', 'one two three four five six seven eight nine', 'x'.repeat(250), '\u{1F600}'.repeat(205), 'word '.repeat(300), 'é ü', 'éx', 42, null, '\u200b\u200b\u200b', '\u202e\u202e\u202e', 'a\u200bb', 'a\u200bbc', 'inv\u00adoice', '\u202einvoice\u2060 export', 'invoice\u202fexport', 'invoice\u2009export', 'invoice\u2028export', 'invoice\nexport', 'inv\ufeffoice export', 'a\ufeffbc'];
@@ -1195,7 +1196,7 @@ async function main(): Promise<void> {
     const fnAt = simSrc.indexOf('function simConvSearchApi');
     const js = ts.transpileModule(simSrc.slice(from, simSrc.indexOf('\n}\n', fnAt) + 3), { compilerOptions: { target: ts.ScriptTarget.ES2020 } }).outputText;
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    (globalThis as unknown as { window: unknown }).window = { DurbarSessionSearch: search, DurbarRedact: require('../src/shared/redact'), DurbarSafeText: require('../src/shared/redact') };
+    (globalThis as unknown as { window: unknown }).window = { DurbarSessionSearch: search, DurbarRedact: require('../src/shared/redact'), exports: require('../src/shared/redact') };
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
     const make = new Function(js + '\nreturn simConvSearchApi;')() as (qs: URLSearchParams, scope: () => unknown[]) => Required<Pick<import('../src/shared/api').DurbarApi, 'convSearchStart' | 'convSearchCancel' | 'convSearchClear' | 'onConvSearch'>>;
     const s0 = { adapter: 'copilot', app: 'GitHub Copilot', folderName: 'demo', agentId: 'sim-1', time: 0, content: 'read' };

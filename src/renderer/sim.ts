@@ -586,8 +586,8 @@ const simCleanQuery = (q: unknown): { ok: true; query: string; cut: boolean } | 
   const maxChars = 200, maxWords = 8, minChars = 3;
   if (typeof q !== 'string') return { ok: false, code: 'invalid' };
   const head = q.length > 4 * maxChars ? q.slice(0, 4 * maxChars) : q;
-  const uh = (window as unknown as { DurbarSafeText?: { unhide?: (t: string) => string } }).DurbarSafeText?.unhide;
-  if (typeof uh !== 'function') return { ok: false, code: 'invalid' }; // fails closed, as the masks do
+  const uh = (window as unknown as { exports?: { unhide?: (t: string) => string } }).exports?.unhide; // the shared unhide main's cleanQuery imports (../shared/redact.js), spec 120 part 3
+  if (typeof uh !== 'function') return { ok: false, code: 'invalid' }; // fails closed without it
   const words = uh(head.replace(/[\u0000-\u001f\u007f-\u009f]|[^\S\ufeff]/g, ' ')).trim().split(/\s+/).filter(Boolean);
   let query = words.slice(0, maxWords).join(' ');
   const cps = [...query];

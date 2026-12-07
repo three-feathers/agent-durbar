@@ -11,7 +11,6 @@ const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
 const { cutText } = require(path.join(R, 'cuttext.js')) as { cutText: (t: unknown, max: number) => string };
 const S = require(path.join(R, 'safetext.js')) as {
-  create(o: { redact?: ((s: string) => string) | null; cut?: ((s: string, n: number) => string) | null }): { mask(t: unknown): string; plain(t: unknown): string; ready: boolean };
   maskLabel(raw: unknown, kind: string, mask: Record<string, unknown>): string;
   maskRaw(raw: unknown, redact: unknown): string;
 };
@@ -29,7 +28,6 @@ const LABELS = process.argv[2] === 'labels';
 if (!LABELS) {
   const shared = require('../src/shared/redact') as { maskLinkSplitTokens(t: unknown): string; _linkWorkForTest(): number; _linkPassesForTest(): number; withoutSplit<X>(f: () => X): X };
   const red = (t: string): string => redact(t);
-  const T = S.create({ redact: red });
   const aws = 'AK' + 'IA' + 'Q7R2T5V8X3Z6B9D4';
   const toks: Array<[string, string]> = [['a GitHub token', ghp], ['a project key', sk], ['a cloud key id', aws]];
   const forms: Array<[string, (l: string) => string]> = [
@@ -56,7 +54,7 @@ if (!LABELS) {
   for (const [tn, tok] of toks) for (const [fn, f] of forms) for (const [wn, w] of wraps) for (const l of ['y', '']) for (const c of [9, tok.length - 5]) {
     const t = w((fn === 'an angle autolink holding the first part' ? '<https://e.x/' : '') + tok.slice(0, c) + f(l) + tok.slice(c));
     const where = `${tn}, ${fn}, ${wn}, cut at ${c}${l ? '' : ', no text'}`;
-    for (const [sn, out] of [['maskRaw', S.maskRaw(t, red)], ['the wrapper mask', T.mask(t)], ['a tool label', S.maskLabel(t, 'other', label)]] as Array<[string, string]>) {
+    for (const [sn, out] of [['maskRaw', S.maskRaw(t, red)], ['a tool label', S.maskLabel(t, 'other', label)]] as Array<[string, string]>) {
       const p = shows(out, tok);
       ok(p === undefined, `#1940 ${sn} hides a token split by ${where}: ${p}`);
     }
@@ -184,7 +182,7 @@ if (!LABELS) {
   const refFile = path.join(ROOT, 'scripts', 'fixtures', 'safetext-1593-main-ref.js');
   const refText = fs.readFileSync(refFile, 'utf8').replace(/\r\n/g, '\n');
   eq(crypto.createHash('sha256').update(refText, 'utf8').digest('hex'), '4a1856a6ff14310d9354e7c2e3cae0f1aa6eef742f75c73330c9d46e79191a27', '#1940 differential: the frozen copy is unchanged');
-  const R0 = require(refFile) as typeof S & { useShared(m: unknown): boolean; create: typeof S.create };
+  const R0 = require(refFile) as typeof S & { useShared(m: unknown): boolean };
   R0.useShared(require('../src/shared/redact'));
   const { cases, z } = cases1593(ghp, pat, sk);
   const ref = (f: () => string): string => withoutAfterMask(() => maskLoose(withoutLoose(() => withoutShell(f))));
