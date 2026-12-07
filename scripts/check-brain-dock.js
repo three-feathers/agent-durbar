@@ -14,7 +14,7 @@
  *   - Latest steps does not say "N steps this turn" and list the steps as text (FR-025);
  *   - a text of the rail is under 12 px (FR-097), or a canary token in a command reaches any text, title or label of the rail (FR-021);
  *   - Collapse does not hide the rail and give the chat its width back, or the header's Brain button does not bring it back (FR-031);
- *   - the skin is not the world's (neutral in Flat and the Photo office, arcade, cave);
+ *   - the skin is not the world's (neutral in Flat; the Photo office, arcade and cave skins);
  *   - the seven lobe words (FR-134..FR-136, T477) are not all visible inside the picture, two of them or one and the lit marker intersect, the lit word is not
  *     the current step's (bold, framed in the caption chip's colour), a word animates, the lines line does not name the trail's cap, or focus, hover, the arrow keys
  *     and Esc do not show, move and close the tooltip with the lobe's sentence and its count, inside the picture; a word is under 4.5:1 on its chip (over the dock and over
@@ -38,7 +38,7 @@ const SIZES = [[1440, 900], [1280, 800]];
 const CANARY = 'ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789ab';
 const WORLDS = [
   { id: 'flat', query: {}, skin: 'neutral' },
-  { id: 'photo', query: { officeview: 'real' }, skin: 'neutral' },
+  { id: 'photo', query: { officeview: 'real' }, skin: 'photo' },
   { id: 'retro', query: { officeview: 'real', world: 'retro', worldflags: 'retro' }, skin: 'arcade' },
   { id: 'cave', query: { officeview: 'real', world: 'cave', worldflags: 'cave' }, skin: 'cave' },
 ];

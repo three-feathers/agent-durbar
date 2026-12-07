@@ -70,3 +70,8 @@ html[data-world="cave"] .bv{--bv-ring:var(--ink);border-color:var(--line-2);--bv
 html[data-world="cave"] .bv .btn{background:var(--raised);color:var(--ink);border-color:var(--line-ctl)}
 html[data-world="cave"] .bv-card{background:var(--soft)}
 @media (forced-colors:active){html[data-world="cave"] .bv{border-color:CanvasText;background:Canvas;color:CanvasText;box-shadow:none}html[data-world="cave"] .bv .btn{background:ButtonFace;color:ButtonText;border-color:ButtonText}html[data-world="cave"] .bv-card{background:Canvas}}
+/* Spec 106 FR-110 (T020, #1275): the Photo office skin: cream clay card and warm oak line from the Photo world's own page tokens, its soft card shadow. Colours only: no width, height, margin, padding, font or font-size here (070 D2). */
+html[data-world="photo"] .bv{--bv-ring:var(--ink);border-color:var(--line-2);--bv-bg:var(--surface);background:var(--bv-bg);color:var(--ink);box-shadow:var(--shadow-card)}
+html[data-world="photo"] .bv .btn{background:var(--raised);color:var(--ink);border-color:var(--line-ctl)}
+html[data-world="photo"] .bv-card{background:var(--soft)}
+@media (forced-colors:active){html[data-world="photo"] .bv{border-color:CanvasText;background:Canvas;color:CanvasText;box-shadow:none}html[data-world="photo"] .bv .btn{background:ButtonFace;color:ButtonText;border-color:ButtonText}html[data-world="photo"] .bv-card{background:Canvas}}
