@@ -100,16 +100,21 @@
   /* one pass over the request by code point, each control character turned into its ONE marker unit: the shown text stops before the unit that would take
      the raw text or the marked text over PERM_CAP UTF-16 units (the unit lookalike.js and permLook read, so an uncut card is checked whole: review of PR 2370, 1);
      never inside a surrogate pair or a marker, and an agent's own `⟦` is ordinary text (review of PR 2370, 2) */
+  const UM=new WeakMap(); /* an AS_SENT result -> its text without the markers permAsSent itself made, with where each character sits in the shown text (review of PR 2370, Ruben's side 1: never read back by pattern, so an agent's own `⟦cut⟧` or `⟦U+0041⟧` is text) */
   function permAsSent(raw){
-    let rawN=0,outN=0,out='',cut=false,ctl=false;
+    let rawN=0,outN=0,out='',cut=false,ctl=false;const units=[];
     for(const c of String(raw)){
       const u=PCTRL_T.test(c)?pmark(c):c;
       if(rawN+c.length>PERM_CAP||outN+u.length>PERM_CAP){cut=true;break;}
-      rawN+=c.length;outN+=u.length;out+=u;if(u!==c)ctl=true;
+      units.push([out.length,c,u!==c]);rawN+=c.length;outN+=u.length;out+=u;if(u!==c)ctl=true;
     }
-    const s=out.replace(/\s+/g,' ').trim();
+    const lead=out.length-out.trimStart().length,s=out.trim(); /* runs of spaces as written (review of PR 2370, Ruben's side 3: a command's spacing is part of what runs); the ends trimmed */
     if(cut)return {text:s+' \u27e6cut\u27e7',hidden:true,why:'cut'};
-    return ctl?{text:s,hidden:true,why:'control'}:{text:s,hidden:false};
+    const r=ctl?{text:s,hidden:true,why:'control'}:{text:s,hidden:false};
+    let us='';const at=[];
+    for(const [p,c,mk] of units){if(mk){if(/\s/.test(c)){us+='\n';at.push(p-lead);}}else for(let i=0;i<c.length;i++){us+=c[i];at.push(p-lead+i);}} /* a whitespace control separates words, as unmark() reads it */
+    at.push(s.length);UM.set(r,{s:us,at});
+    return r;
   }
   function permBase(raw,kind,mask){
     const m=mask||{}, k=kind==='shell'||kind==='tool'?kind:'other', fb=why=>({text:PERM_FB[k],hidden:true,why});
@@ -172,7 +177,7 @@
     const r0=String(raw).slice(0,PERM_CAP);
     if(!L||typeof L.check!=='function')return NONASCII_W.test(r0)?Object.assign({},b,{look:{unchecked:true}}):b;
     try{
-      const rc=L.check(r0,k), u=unmark(b.text), sc=L.check(u.s,k), vis=shownRaw(r0,u.s);
+      const um=UM.get(b), rc=L.check(r0,k), u=um||unmark(b.text), sc=L.check(u.s,k), vis=um?()=>1:shownRaw(r0,u.s); /* AS_SENT: everything is shown, and the markers are known by position */
       const seenRaw=i=>vis?vis(i)===1:false;
       const spanSeen=(a,e)=>{if(!vis||!(e>a))return false;for(let i=a;i<e;i++)if(vis(i)===0)return false;return true;}; /* every character of a host shown (fix round 2: a token masked inside a host never reaches the line) */
       /* hosts and unreadable hosts come from the raw text, only where it is shown (a host the mask made, `[redacted]x.invalid`, is never one) */

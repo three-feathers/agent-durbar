@@ -375,6 +375,7 @@ const pending: Array<Promise<void>> = [];
     /* review of #2367, R3: the cuts never split a surrogate pair or a visible mark */
     const lone = (t: unknown): boolean => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(String(t));
     { const e = say('x'.repeat(298) + '\u{1F600}' + 'yy'); ok(!lone(e) && e === 'x'.repeat(298) + '\u{1F600}' + '…', 'ANN-CUT an emoji at the 300 cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
+    { const e = say('x'.repeat(295) + '\u0430\u27e6U+0430 Cyrillic\u27e7yyyy'); eq(e, 'x'.repeat(295) + '\u0430…', 'ANN-CUT-LOOK a lookalike marker at the 300 cut goes whole (review of PR 2370, Ruben\'s side 2)'); }
     { const e = say('x'.repeat(295) + '\u{E0041}' + 'yyyy'); eq(e, 'x'.repeat(295) + '…', 'ANN-CUT a 5-digit mark (a tag character) at the 300 cut goes whole'); }
     { const e = say('x'.repeat(295) + '\u202e' + 'yyyy'); eq(e, 'x'.repeat(295) + '…', 'ANN-CUT a mark at the 300 cut goes whole, never half of it'); }
     { const e = say({ text: 'y'.repeat(158) + '\u{1F600}' + 'zz', max: 160 }); ok(!lone(e) && e === 'y'.repeat(158) + '\u{1F600}' + '…', 'ANN-MAX-CUT an emoji at a part\'s cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
@@ -762,6 +763,15 @@ const pending: Array<Promise<void>> = [];
     ok(n.querySelector('.psum')!.textContent!.includes(V.tok) && n.querySelector('.psum')!.textContent!.includes('\u27e6U+0435 Cyrillic\u27e7'), 'PLOOK a token in a lookalike host: the token shown, the letter marked: ' + n.querySelector('.psum')!.textContent);
     const l = n.querySelector('.plook')!.textContent!; ok(l.startsWith('Lookalike letters:') && !/hidden part/.test(l), 'PLOOK the line names the letter, no "hidden part": ' + l);
     ok(said[said.length - 1].includes('Lookalike letters:'), 'PLOOK the announcement carries the line'); }
+  // review of PR 2370 (Ruben's side 1, 3, 4): an agent's own marker-shaped text is text; runs of spaces as written
+  for (const lit of ['# \u27e6cut\u27e7', '\u27e6U+0041\u27e7', '\u27e6ESC\u27e7']) {
+    const sum = 'fetch https://p\u0430ypal.com/x ' + lit, r4 = LA.permText(sum, 'other', LA.AS_SENT) as { hidden: boolean; look?: { hosts: unknown[]; inHidden: boolean } };
+    ok(!r4.hidden && !!r4.look && r4.look.hosts.length === 1 && !r4.look.inHidden, `PLIT a literal ${lit} keeps the card plain (not hidden) and its host line: ${JSON.stringify([r4.hidden, r4.look && r4.look.hosts.length, r4.look && r4.look.inHidden])}`);
+    const n4 = card({ requestId: 'lit' + lit.length, kind: 'url', summary: sum, scopeKey: 'url:xn--pypal-4ve.com', scopeLabel: 'fetch xn--pypal-4ve.com' });
+    const l4 = n4.querySelector('.plook')!.textContent!;
+    ok(/host is xn--/.test(l4) && !/hidden part/.test(l4) && btns(n4).filter((x) => x.t !== 'Deny').every((x) => !x.dis), `PLIT the card with a literal ${lit}: the host line, no "hidden part", Allow as without it: ${l4}`); }
+  { const sp = 'run rm "my  file.txt"   now'; eq(LA.permText(sp, 'shell', LA.AS_SENT).text, sp, 'SPACES runs of spaces in a command are kept as written');
+    eq(card({ requestId: 'sp1', kind: 'shell', summary: sp, scopeKey: 'shell-exact:x', scopeLabel: 'run x' }).querySelector('.psum')!.textContent, sp, 'SPACES the card shows the command with its runs of spaces'); }
   // the grant label (chips, list, why-allowed) and the waiting task line
   { const g = P.gLab({ key: 'shell-exact:echo ' + V.tok, label: 'run echo ' + V.tok + CC0 }) as { text: string; hidden: boolean; why: string };
     ok(g.text.includes(V.tok) && g.hidden && g.why === 'control', 'GRANT the grant label as sent, its control characters as markers'); marksOk(g.text, 'GRANT the grant label');
