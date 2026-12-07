@@ -1,7 +1,7 @@
 /* Live activity on the desks (spec 001 FR-028..FR-031): one readout per main agent, built from its normalized events (thinking and
    reply deltas, tool starts), shown as the agent app sent them (spec 120 FR-441: control codes out, Markdown made plain, no masking) and repainted
-   at most 4 times a second. The permission card's words (permText, permCard, reviewable) still take the masks they are given: the window's card until
-   spec 120 slice 2a-2, main's activity row mask and the app reviewer's card check until stage 3. Pure: no DOM, time is passed in.
+   at most 4 times a second. The permission card's words (permText, permCard, reviewable) still take the masks they are given (main's activity row mask and the
+   app reviewer's card check, until stage 3); the window's card passes AS_SENT (spec 120 slice 2a-2 part 2): the words as sent, control characters as markers. Pure: no DOM, time is passed in.
    In the page: window.DurbarLiveAct (it also names the compiled redact module that exports-shim.js collected window.DurbarRedact); in Node: module.exports. */
 (function(root, api){
   if(typeof module==='object'&&module.exports) module.exports=api;
@@ -93,10 +93,34 @@
     if(k==='tool'){const j=s.split(/( › |\s+)/).map((w,i)=>i%2||!w?w:toolName(w,m)).join('');const x=ST.maskLabel(j,'other',m);return {s,out:x||null};}
     const x=ST.maskLabel(s,'other',m);return {s,out:x||null};
   }
+  /* spec 120 stage 2 slice 2a-2 part 2 (FR-441): the window's card reads its words as sent. AS_SENT is the window's only: main's callers pass their masks (stage 3),
+     and a call with no mask at all stays `unchecked` (fail closed). Not masking, so kept: the markers (PCTRL, spec 097 FR-318) and the cut (no Allow on a cut card).
+     The cut never falls inside a surrogate pair or a marker (a marker cut through goes whole): no word back-off, which a mask needed ("never half a token") */
+  const AS_SENT=Object.freeze({asSent:true});
+  /* one pass over the request by code point, each control character turned into its ONE marker unit: the shown text stops before the unit that would take
+     the raw text or the marked text over PERM_CAP UTF-16 units (the unit lookalike.js and permLook read, so an uncut card is checked whole: review of PR 2370, 1);
+     never inside a surrogate pair or a marker, and an agent's own `⟦` is ordinary text (review of PR 2370, 2) */
+  const UM=new WeakMap(); /* an AS_SENT result -> its text without the markers permAsSent itself made, with where each character sits in the shown text (review of PR 2370, Ruben's side 1: never read back by pattern, so an agent's own `⟦cut⟧` or `⟦U+0041⟧` is text) */
+  function permAsSent(raw){
+    let rawN=0,outN=0,out='',cut=false,ctl=false;const units=[];
+    for(const c of String(raw)){
+      const u=PCTRL_T.test(c)?pmark(c):c;
+      if(rawN+c.length>PERM_CAP||outN+u.length>PERM_CAP){cut=true;break;}
+      units.push([out.length,c,u!==c]);rawN+=c.length;outN+=u.length;out+=u;if(u!==c)ctl=true;
+    }
+    const lead=out.length-out.trimStart().length,s=out.trim(); /* runs of spaces as written (review of PR 2370, Ruben's side 3: a command's spacing is part of what runs); the ends trimmed */
+    if(cut)return {text:s+' \u27e6cut\u27e7',hidden:true,why:'cut'};
+    const r=ctl?{text:s,hidden:true,why:'control'}:{text:s,hidden:false};
+    let us='';const at=[];
+    for(const [p,c,mk] of units){if(mk){if(/\s/.test(c)){us+='\n';at.push(p-lead);}}else for(let i=0;i<c.length;i++){us+=c[i];at.push(p-lead+i);}} /* a whitespace control separates words, as unmark() reads it */
+    at.push(s.length);UM.set(r,{s:us,at});
+    return r;
+  }
   function permBase(raw,kind,mask){
     const m=mask||{}, k=kind==='shell'||kind==='tool'?kind:'other', fb=why=>({text:PERM_FB[k],hidden:true,why});
     try{
       if(raw==null||raw==='')return {text:'',hidden:false};
+      if(m===AS_SENT)return permAsSent(raw);
       if(typeof m.redact!=='function')return fb('unchecked');
       let r0=String(raw),cut=false;
       if(r0.length>PERM_CAP){cut=true;r0=r0.slice(0,PERM_CAP);const i=r0.search(/\s\S*$/);r0=i>0?r0.slice(0,i):'';} /* cut at a word: never half a token */
@@ -153,7 +177,7 @@
     const r0=String(raw).slice(0,PERM_CAP);
     if(!L||typeof L.check!=='function')return NONASCII_W.test(r0)?Object.assign({},b,{look:{unchecked:true}}):b;
     try{
-      const rc=L.check(r0,k), u=unmark(b.text), sc=L.check(u.s,k), vis=shownRaw(r0,u.s);
+      const um=UM.get(b), rc=L.check(r0,k), u=um||unmark(b.text), sc=L.check(u.s,k), vis=um?()=>1:shownRaw(r0,u.s); /* AS_SENT: everything is shown, and the markers are known by position */
       const seenRaw=i=>vis?vis(i)===1:false;
       const spanSeen=(a,e)=>{if(!vis||!(e>a))return false;for(let i=a;i<e;i++)if(vis(i)===0)return false;return true;}; /* every character of a host shown (fix round 2: a token masked inside a host never reaches the line) */
       /* hosts and unreadable hosts come from the raw text, only where it is shown (a host the mask made, `[redacted]x.invalid`, is never one) */
@@ -340,5 +364,5 @@
     };
   }
   const KIND_WORD={think:'Thinking',tool:'Working',reply:'Replying'};
-  return {create,phrase,toolName,permText,permCard,reviewable,grantText,permKind,lastSentences,plain,stripAnsi,KIND_WORD,PAINT_MS,LINE_MAX,PANEL_MAX,STREAM_MAX,SCREEN_LINES,SCREEN_CHARS};
+  return {create,phrase,toolName,permText,permCard,reviewable,AS_SENT,grantText,permKind,lastSentences,plain,stripAnsi,KIND_WORD,PAINT_MS,LINE_MAX,PANEL_MAX,STREAM_MAX,SCREEN_LINES,SCREEN_CHARS};
 })());
