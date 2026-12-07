@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.40": {
+      "breaking": false,
+      "notes": "Daily release: your general and floor rules now go in front of the first message you type in a new chat, shown before you send and after; Durbar's own terminal and log lines no longer carry agent text when something fails. Nothing to do before or after you update; with rules set, each new chat's first message is longer and a Copilot chat may take the rules as its title.",
+      "action": ""
+    },
     "0.1.39": {
       "breaking": false,
       "notes": "Daily release: the activity log and saved loops no longer keep agent commands or addresses, a password in a Windows network path is hidden, the chat's Markdown sanitiser is updated to a fixed version, and a build tooling dependency is updated. Nothing to do before or after you update; older activity rows lose their stored request text the first time the log is read.",
