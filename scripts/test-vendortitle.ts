@@ -11,6 +11,7 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import { spawnSync } from 'child_process';
+import { tmpDir } from './test-tmp';
 import { generalOpen, floorOpen, updatedOpen, rulesClose, FRAME_HEAD } from '../src/shared/rulesframe';
 import { noteOpen, noteClose } from '../src/shared/memorynote';
 import type { vendorTitle as VT } from '../src/shared/vendortitle';
@@ -26,7 +27,8 @@ const MUTANTS: Record<string, { mod: string; from: string; to: string; section: 
   titleNotStripped: { mod: 'shared/vendortitle', from: 'return stripped ? t : raw;', to: 'return raw;', section: 'helper' },
   claudeSummaryNotStripped: { mod: 'adapters/claudeHistory', from: 'named = (0, vendortitle_1.vendorTitle)(o.summary);', to: 'named = o.summary;', section: 'history' },
   afterLoopCheckRemoved: { mod: 'shared/vendortitle', from: 'if (isCutOpening(t) !== undefined || openingAt(t) !== undefined)', to: 'if (false)', section: 'helper' },
-  ellipsisNotCut: { mod: 'shared/vendortitle', from: "const t = raw.replace(/(?:\\u2026|\\.{3}|\\s)+$/u, '');", to: 'const t = raw;', section: 'helper' },
+  ellipsisNotCut: { mod: 'shared/vendortitle', from: 'const t = trimMarks(raw);', to: 'const t = raw;', section: 'helper' },
+  noEarlyReturn: { mod: 'shared/vendortitle', from: "if (raw.length > CUT_CAP || (raw !== '' && raw[0] !== '['))\n        return undefined;\n    const t = trimMarks(raw);", to: "const t = raw.replace(/(?:\\u2026|\\.|\\s)+$/u, '');", section: 'timing' }, // back to the old quadratic regex, no early return
   nameReadNotStripped: { mod: 'adapters/copilot', from: 'cleanSessionTitle)((0, vendortitle_1.vendorTitle)(r?.name))', to: 'cleanSessionTitle)(r?.name)', section: 'copilotname' },
   simCopyAnyClose: { mod: 'src:sim', from: "const c = '[End of ' + m[1].toLowerCase() + ' ' + m[2] + ']';", to: "const c = '[End of';", section: 'parity' }, // rewrites the simulator's text in memory
   noFolderFallback: { mod: 'adapters/map', from: "return title ? this.emit({ type: 'title', title }) : undefined;", to: "return this.emit({ type: 'title', title: title ?? '' });", section: 'mapper' },
@@ -56,6 +58,22 @@ const GENERAL = frame(generalOpen(N), 'general');
 const note = `${noteOpen(N)}\nMemory folder: /example.invalid/brain\n${noteClose(N)}`;
 const oneLine = (s: string): string => s.replace(/\s+/g, ' ');
 
+section('timing', () => {
+  // a vendor title can be a whole first prompt (up to 256 KB, here 4 MB): a run of marks in the middle or at the end costs nothing. The smallest first, so a slow mutant fails fast.
+  const runs: Array<[string, string]> = [[' ', 'spaces'], ['.', 'dots'], ['\u2026', 'ellipses'], [' .\u2026', 'a mix']];
+  for (const size of [40000, 4000000]) {
+    for (const [unit, label] of runs) {
+      const run = unit.repeat(Math.ceil(size / unit.length));
+      const cases: Array<[string, string]> = [['in the middle', 'Fix ' + run + ' the login bug'], ['at the end', 'Fix the login bug' + run], ['after a bracket', '[' + run + 'x'], ['after a frame start', '[General rules ' + run + 'x'], ['the start of a frame', '[General rules ' + N.slice(0, 5) + run],
+        ['after a whole frame', GENERAL + '\n\n' + run + 'Say hi'], ['all marks', run]];
+      for (const [where, t] of cases) {
+        const t0 = Date.now(); vendorTitle(t); const ms = Date.now() - t0;
+        assert.ok(ms < 1000, `${size} ${label} ${where}: ${ms} ms`);
+      }
+    }
+  }
+});
+
 section('helper', () => {
   // the real shape: Copilot names the chat after the whole first message; the title is the opening, cut by the vendor (anywhere), or the frame joined on one line
   const open = generalOpen(N);
@@ -84,7 +102,7 @@ section('helper', () => {
   assert.strictEqual(vendorTitle(GENERAL + '\n\n' + noteOpen(N).slice(0, 60)), '');
   assert.strictEqual(vendorTitle(GENERAL + '\n\n' + noteOpen(N)), '');
   // a title cut with an ellipsis, or a space, still shows no frame
-  for (const t of [`[General rules ${N.slice(0, 7)}\u2026`, `[General rules ${N.slice(0, 7)}...`, `${generalOpen(N).slice(0, 40)}\u2026`, `[General rules ${N} from Agent Du\u2026`, `[General rules ${N} from Agent Durbar...`, '[General rules ', '[Floor rules 1a2b ', '[Memory\u2026', `${GENERAL}\n\n[Memory note 1a2b\u2026`]) assert.strictEqual(vendorTitle(t), '', `cut with a mark: ${t.slice(0, 40)}`);
+  for (const t of [`[General rules ${N.slice(0, 7)}\u2026`, `[General rules ${N.slice(0, 7)}...`, `${generalOpen(N).slice(0, 40)}\u2026`, `[General rules ${N} from Agent Du\u2026`, `[General rules ${N} from Agent Durbar...`, '[General rules ', '[Floor rules 1a2b ', '[Memory\u2026', `[General rules ${N.slice(0, 7)}..`, `[General rules ${N.slice(0, 7)}....`, `[General rules ${N.slice(0, 7)} \u2026 .`, `${GENERAL}\n\n[Memory note 1a2b\u2026`]) assert.strictEqual(vendorTitle(t), '', `cut with a mark: ${t.slice(0, 40)}`);
   for (const t of ['\u2026', '...', 'Fix it\u2026', 'Fix [General rules...']) assert.strictEqual(vendorTitle(t), t, `an ellipsis alone is not a frame: ${t}`);
   // nine frames: the ninth never shows, whole or cut
   const nine = Array.from({ length: 9 }, () => GENERAL).join('\n\n');
@@ -105,7 +123,7 @@ section('helper', () => {
   for (const k of ['general', 'floor', 'memory', 'updated'] as const) assert.ok(vendorTitle(`[${FRAME_HEAD[k]} ${N} from Agent Durbar.`) === '', k);
   // large input, wide limit
   const big = generalOpen(N) + '\n' + 'x'.repeat(200000) + '\n' + rulesClose('general', N) + ' ok';
-  const t0 = Date.now(); assert.strictEqual(vendorTitle(big), 'ok'); assert.strictEqual(vendorTitle('[General rules ' + 'a'.repeat(200000)), ''); assert.ok(Date.now() - t0 < 1000, 'large titles are quick');
+  const t0 = Date.now(); assert.strictEqual(vendorTitle(big), 'ok'); assert.strictEqual(vendorTitle('[General rules ' + 'a'.repeat(150)), '', 'a short cut inside the code'); assert.strictEqual(vendorTitle('[General rules ' + 'a'.repeat(200000)).length, 200015, 'a title over the cut-check cap is not the start of a frame'); assert.ok(Date.now() - t0 < 1000, 'large titles are quick');
 });
 
 section('mapper', () => {
@@ -147,7 +165,7 @@ const copilotDone = ((): Promise<void> => {
   const copilotMod = load('adapters/copilot');
   require.cache[copilotFile] = { id: copilotFile, filename: copilotFile, loaded: true, exports: copilotMod } as unknown as NodeJS.Module;
   const fakes = require(path.join(__dirname, 'fakes', 'copilot-sdk.js')); // eslint-disable-line @typescript-eslint/no-var-requires
-  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'durbar-vtitle-')); // eslint-disable-line @typescript-eslint/no-var-requires
+  const dir = tmpDir('durbar-vtitle-'); // removed at exit
   const ask = async (name: string, id: string): Promise<string[]> => {
     const fake = new fakes.FakeClient(); fake.nameAnswer = name;
     const ad = new fakes.TestAdapter(fake); const titles: string[] = [];
@@ -160,7 +178,6 @@ const copilotDone = ((): Promise<void> => {
     assert.deepStrictEqual(await ask(generalOpen(N).slice(0, 120), 'old-1'), [], 'a name that is only a frame start gives no title (folder name)');
     assert.deepStrictEqual(await ask(GENERAL + '\n\nSay hi', 'old-2'), ['Say hi']);
     assert.deepStrictEqual(await ask('Review PR 121', 'old-3'), ['Review PR 121']);
-    fs.rmSync(dir, { recursive: true, force: true });
   })().catch((e) => { console.error('FAIL in section copilotname: ' + (e as Error).message); process.exit(1); });
 })();
 
@@ -173,7 +190,7 @@ section('parity', () => {
   assert.ok(m, 'the simulator keeps its copy in one line');
   const simVT = new Function('return ' + m![1].replace(/: (?:string|boolean)\b/g, '').replace(/\/\*[\s\S]*$/, '').replace(/;\s*$/, ''))() as (s: string) => string; // eslint-disable-line no-new-func
   const OTHER = 'f'.repeat(16);
-  const fixtures = [`[General rules ${N.slice(0, 7)}\u2026`, `[General rules ${N.slice(0, 7)}...`, `[General rules ${N} from Agent Du\u2026`, `[General rules ${N} from Agent Durbar...`, '[General rules ', GENERAL + '\n\n[Memory note 1a2b\u2026', '\u2026', 'Fix it...', Array.from({ length: 9 }, () => GENERAL).join('\n\n') + ' hi', GENERAL, GENERAL + '\n\nSay hi', frame(floorOpen(N, 'Client A'), 'floor') + ' Fix it', generalOpen(N), generalOpen(N).slice(0, 120), `[General rules ${N.slice(0, 15)} from Agent Durbar. x`, `[General rules ${N.toUpperCase()} from Agent Durbar. x`,
+  const fixtures = [`[General rules ${N.slice(0, 7)}..`, `[General rules ${N.slice(0, 7)}....`, `[General rules ${N.slice(0, 7)} \u2026 .`, ' '.repeat(500) + 'x', '[' + '.'.repeat(300),`[General rules ${N.slice(0, 7)}\u2026`, `[General rules ${N.slice(0, 7)}...`, `[General rules ${N} from Agent Du\u2026`, `[General rules ${N} from Agent Durbar...`, '[General rules ', GENERAL + '\n\n[Memory note 1a2b\u2026', '\u2026', 'Fix it...', Array.from({ length: 9 }, () => GENERAL).join('\n\n') + ' hi', GENERAL, GENERAL + '\n\nSay hi', frame(floorOpen(N, 'Client A'), 'floor') + ' Fix it', generalOpen(N), generalOpen(N).slice(0, 120), `[General rules ${N.slice(0, 15)} from Agent Durbar. x`, `[General rules ${N.toUpperCase()} from Agent Durbar. x`,
     generalOpen(N) + '\nbody\n' + rulesClose('general', OTHER) + ' hi', generalOpen(N) + '\nbody\n' + rulesClose('floor', N) + ' hi', GENERAL + '\n\n' + noteOpen(N), GENERAL + '\n\n' + note + '\n\nFix it', 'Fix the General rules page', 'Hello'];
   for (const f of fixtures) assert.strictEqual(simVT(f), vendorTitle(f), `the simulator's copy agrees on: ${f.slice(0, 50)}`);
 });

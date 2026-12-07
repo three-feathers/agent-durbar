@@ -143,19 +143,25 @@ module.exports = async (ctx) => {
     const ids = await js(`[...document.querySelectorAll(${jsLiteral(sel)})].filter(x=>!/needs your|asks you|waiting/i.test(x.innerText)).map(x=>x.dataset.id)`);
     assert.ok(ids.length >= 5, `${world} ${w}: agents to open (${ids.length})`);
     const heads = [];
+    let releaseId = '';
     for (const id of ids) {
       await js(`(()=>{const d=document.querySelector(${jsLiteral(sel + '[data-id="' + id + '"]')});if(d)d.click();return !!d})()`);
       assert.ok(await until(`document.body.classList.contains('panel-open')&&!!document.getElementById('msgInput')`), `${world} ${w}: the chat of ${id} opens`);
-      const seen = await js(`({head:(document.getElementById('panelTitle')?.innerText||'').trim(),ph:document.getElementById('msgInput')?.placeholder||'',all:document.body.innerText,html:document.body.innerHTML})`);
+      const seen = await js(`({head:(document.getElementById('panelTitle')?.innerText||'').trim(),ph:document.getElementById('msgInput')?.placeholder||'',all:document.body.innerText,markup:(()=>{const c=document.body.cloneNode(true);c.querySelectorAll('style,script').forEach(x=>x.remove());return /\\[General rules|from Agent Durbar/.test(c.innerHTML)})()})`);
       assert.ok(!FRAME.test(seen.head + '|' + seen.ph + '|' + seen.all), `${world} ${w}: no frame in the header, placeholder or text of ${id} (${seen.head.slice(0, 80)})`);
       assert.ok(seen.head.length > 0 && seen.ph.length > 0, `${world} ${w}: ${id} still shows a name (the folder's, when the title was only a frame)`);
-      assert.ok(!/\[General rules|from Agent Durbar/.test(seen.html.replace(/<style[\s\S]*?<\/style>/g, '')), `${world} ${w}: no frame in the page markup of ${id}`);
+      assert.ok(!seen.markup, `${world} ${w}: no frame in the page markup of ${id}`);
       heads.push(seen.head + '|' + seen.ph);
+      if (seen.head.includes('Release notes for v0.3')) releaseId = id;
       await H.key('Escape');
       await until(`!document.body.classList.contains('panel-open')`);
     }
     assert.ok(heads.some((x) => x.includes('Release notes for v0.3')), `${world} ${w}: the agent whose title began with the frame shows the words after it (${heads.join(' ; ').slice(0, 300)})`);
     assert.ok(!heads.every((x) => x.includes('Release notes')), 'other agents are unchanged');
+    // the picture: the chat of the agent whose title began with the frame is open, the pointer is off the desks
+    assert.ok(releaseId, 'the agent whose title began with the frame was found');
+    await js(`(()=>{const d=document.querySelector(${jsLiteral(sel + '[data-id="' + releaseId + '"]')});if(d)d.click();return !!d})()`);
+    assert.ok(await until(`document.body.classList.contains('panel-open')&&/Release notes for v0.3/.test(document.getElementById('panelTitle')?.innerText||'')`), `${world} ${w}: the chat of the stripped title opens`);
     await shot('frame-title');
   }
   console.log('[114] send PASS ' + worlds.map((x) => x[0]).join(','));

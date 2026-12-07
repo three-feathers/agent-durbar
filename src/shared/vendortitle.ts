@@ -12,10 +12,24 @@ const KINDS: readonly FrameKind[] = ['general', 'floor', 'memory', 'updated'];
 const OPEN_TAIL = ' from Agent Durbar.';
 const HEX = /^[0-9a-f]*/;
 
-/** The title is only the start of an opening line (cut by the vendor anywhere after the "[", with or without a trailing ellipsis or space): nothing meaningful is in it. */
+/** The longest title the cut check looks at: an opening line is about 50 characters, the vendor's cut is shorter still, and a longer text is never only the start of one (so a 256 KB first prompt costs nothing here). */
+const CUT_CAP = 200;
+/** `s` without the marks a vendor leaves where it cut: a run of dots, "…" and whitespace at the end. A backward walk, linear whatever the text holds. */
+function trimMarks(s: string): string {
+  let e = s.length;
+  while (e > 0) {
+    const c = s[e - 1];
+    if (c === '\u2026' || c === '.' || c.trim() === '') e--; else break;
+  }
+  return s.slice(0, e);
+}
+
+/** The title is only the start of an opening line (cut by the vendor anywhere after the "[", with or without a trailing ellipsis, dots or space): nothing meaningful is in it. */
 function isCutOpening(raw: string): FrameKind | undefined {
-  const t = raw.replace(/(?:\u2026|\.{3}|\s)+$/u, ''); // the vendor's own cut mark ("…", "..."), or a space left by the cut, is not part of the frame words
-  if (t === '' && raw !== '') return undefined; // a title that is only an ellipsis is not a frame
+  // only a short title that starts with "[" can be the start of a frame; the vendor's own cut mark ("…", "...", two dots) or a space left by the cut is not part of the frame words
+  if (raw.length > CUT_CAP || (raw !== '' && raw[0] !== '[')) return undefined;
+  const t = trimMarks(raw);
+  if (t === '' && raw !== '') return undefined; // a title that is only marks is not a frame
   for (const k of KINDS) {
     const head = `[${FRAME_HEAD[k]} `;
     if (head.startsWith(t) || `[${FRAME_HEAD[k]}`.startsWith(t)) return k;
