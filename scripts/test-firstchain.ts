@@ -542,7 +542,7 @@ section('titles', () => {
   const list = [{ id: '019a0000-0000-7000-8000-000000000001', cwd: '/example.invalid/p', preview: msg, updatedAt: 1 }];
   eq(codex.codexPreviousSessions(list, '/example.invalid/p')[0].title, body, 'codex: the title is the person text, not the rules');
   const cut = msg.slice(0, 150);
-  ok(/General rules/.test(hist.previousSessionsFor(meta(cut), '/example.invalid/p')[0].title), 'a title the app cut inside the first part is shown as stored');
+  eq(hist.previousSessionsFor(meta(cut), '/example.invalid/p')[0].title, 'Untitled session', 'a title the app cut inside the first part shows no frame (spec 114 T041 replaces the old as-stored result; the live title shows the folder name)');
   // names, agent questions and schedule prompts are not user text of a session start: shown as they are
   ok(hist.cleanSessionTitle(msg, 600)?.includes('General rules'), 'an agent question or a name that starts with a rules frame is shown unchanged');
 });
