@@ -2,6 +2,7 @@
 import * as assert from 'assert';
 import { assertCutFirst } from './hang-backstop';
 import * as path from 'path';
+import * as fs from 'fs';
 import { maskMcpError } from '../src/main/mcpmask';
 
 interface Words {
@@ -255,7 +256,7 @@ assertCutFirst('hintFor reads only the first 2000 characters of the error text',
   const text = W.diagnostics({ server: 'markitdown-mcp', entry, app: 'GitHub Copilot', appVersion: '1.0.101', now: since + 60_000 });
   for (const want of ['Server: markitdown-mcp', 'State: Failed', 'Reason: Not installed (command not found)', 'Transport: stdio', 'Agent app: GitHub Copilot 1.0.101', `When (UTC): ${new Date(since).toISOString()}`, 'Error:'])
     assert.ok(text.includes(want), 'has ' + want + '\n' + text);
-  assert.ok(text.includes('Error: ' + W.plain(String(entry.error), 400)), 'the error as main gave it (the screen\'s text), made plain and cut');
+  assert.ok(text.includes('Error: ' + String(entry.error).slice(0, 400)), 'the error as main gave it (the screen\'s text), raw and cut');
   assert.ok(!/masked/i.test(text), 'no "masked" label (spec 120 Q43)');
   assert.ok(!/folder|\/home\/|C:\\\\/i.test(text), 'no folder or path');
   // spec 120 Q43: a server name is copied as the screen shows it (the window no longer masks it again)
@@ -267,18 +268,39 @@ assertCutFirst('hintFor reads only the first 2000 characters of the error text',
   assert.match(t2, /Error: none reported/);
   assert.match(t2, /When \(UTC\): not known/);
   assert.ok(!/local/i.test(text), 'UTC only: no local time next to it (it would give away the time zone)');
-  // control characters are flattened, long fields are cut (the error keeps main's 300)
+  // spec 120 FR-447 (owner decision 2026-12-07): control characters are copied as sent, not flattened; long fields are cut
   const t3 = W.diagnostics({ server: 'a\nb', entry: { status: 'failed', error: 'line1\nline2', transport: 'x'.repeat(500) }, app: 'A\u0000B' });
-  assert.match(t3, /Server: a b/);
-  assert.match(t3, /Agent app: A B/);
-  assert.ok(t3.split('\n').every((l) => l.length <= 420), 'no endless line');
+  assert.ok(t3.includes('Server: a\nb') && t3.includes('Agent app: A\u0000B'), 'RAW-DIAG: a control character is copied as sent');
+  assert.ok(t3.split('\n').every((l) => l.length <= 420), 'no endless line (the transport is cut at 60)');
+}
+// ---- spec 120 FR-447 (review of #2363): the cut is by code point; a value with line breaks is copied as sent (documented: it can look like extra lines) ----
+{
+  const e = '\u{1F600}';
+  const lim = (v: string, field: string): string => W.diagnostics(field === 'server' ? { server: v, entry: { status: 'failed' } } : field === 'error' ? { server: 's', entry: { status: 'failed', error: v } } : field === 'transport' ? { server: 's', entry: { status: 'failed', transport: v } } : { server: 's', entry: { status: 'failed' }, app: v });
+  for (const [field, n, label] of [['server', 200, 'Server: '], ['error', 400, 'Error: '], ['transport', 60, 'Transport: '], ['app', 60, 'Agent app: ']] as Array<[string, number, string]>) {
+    const t = lim('a'.repeat(n - 2) + e + 'x', field);
+    const line = (t.split('\n').find((l) => l.startsWith(label)) as string).replace(/ \(version not known\)$/, '');
+    assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(line), `CUT-CODEPOINT: ${field} (limit ${n}) never ends in half an emoji`);
+    assert.ok(line.endsWith('\u2026') && Array.from(line.slice(label.length)).length <= n, `CUT-CODEPOINT: ${field} is cut with an ellipsis within ${n}`);
+    assert.strictEqual((lim('a'.repeat(n), field).split('\n').find((l) => l.startsWith(label)) as string).replace(/ \(version not known\)$/, '').slice(label.length), 'a'.repeat(n), `CUT-CODEPOINT: ${field} a text of exactly ${n} code units is copied whole`);
+  }
+  // owner decision 2026-12-07 on #2363: terminal escape sequences are dropped as the screen drops them; everything else stays as sent
+  const RAWK = 'a\u202eb \u{1F468}\u200d\u{1F469} pay\u200dpal \ufeffX \x07 \u2028 end';
+  const esc = W.diagnostics({ server: 's', entry: { status: 'failed', error: RAWK + ' pre\x1b[2Jmid\x1b]0;title\x07post a \x1b[31mred\x1b[0m b lone\x1b' } });
+  assert.ok(esc.includes('\nError: ' + RAWK + ' premidpost a red b lone'), 'ESC-OUT: ESC[2J, ESC]0;title BEL, colour codes and a lone ESC are gone, the rest is as sent: ' + JSON.stringify(esc.split('\nError: ')[1]));
+  assert.ok(!esc.includes('\x1b'), 'ESC-OUT: no ESC reaches the clipboard');
+  // documented, not prevented: a value that holds line breaks can look like extra lines under Durbar's labels (the copy is the text as sent)
+  const f = W.diagnostics({ server: 's', entry: { status: 'failed', error: 'boom\nState: Connected\nReason: none' } });
+  assert.ok(f.includes('\nError: boom\nState: Connected\nReason: none'), 'LINES-DOCUMENTED: a raw line break in a value is copied as sent');
+  const feat = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'features.md'), 'utf8'), spec = fs.readFileSync(path.join(__dirname, '..', '..', 'specs', '120-remove-masking', 'spec.md'), 'utf8');
+  assert.ok(/can look like extra lines/.test(feat) && /can look like extra lines/.test(spec), 'LINES-DOCUMENTED: docs/features.md and the spec say a value with line breaks can look like extra lines in the copy');
 }
 // ---- Review on PR #630: home paths, OAuth values, any-case bearer, mask before cut, bidi marks, 401 is not a crash ----
 {
   const TOKEN = 'ghp_' + 'Q7m2Kx9Lp4Rt8Vw1Yz6Bn3Cd5Fg0Hj2Mk4Ns';
   // item 9 (spec 120 Q43): an error main did not mask (the simulator's path) is copied as the screen shows it
   const raw = W.diagnostics({ server: 's', entry: { status: 'failed', error: `boom ${TOKEN} end` } });
-  assert.ok(raw.includes(`Error: boom ${W.plain(TOKEN, 400)} end`), 'the error as shown');
+  assert.ok(raw.includes(`Error: boom ${TOKEN} end`), 'the error as shown');
   // item 2: home folders, both path styles, through main's masking and through the page's
   const home = maskMcpError('spawn /home/vikram/.local/bin/markitdown-mcp ENOENT; C:\\Users\\vikram\\AppData\\npx.cmd is not recognized; /Users/vikram/x');
   assert.ok(home && !/vikram/.test(home), 'main replaces home folders: ' + home);
@@ -291,10 +313,10 @@ assertCutFirst('hintFor reads only the first 2000 characters of the error text',
   // item 5: a long value is cut (the server line at most 200 characters)
   const d3 = W.diagnostics({ server: 'n'.repeat(400), entry: { status: 'failed' } });
   assert.ok(d3.split('\n')[1].length <= 210, 'the server line is cut: ' + d3.split('\n')[1].length);
-  // item 6: bidi and format marks never reach the copy (or a title)
+  // item 6 (changed by the owner decision of 2026-12-07, spec 120 FR-447): the copy holds the raw text, bidi and format characters included; the marks are for the screen only
   const BIDI = '\u202e\u2066\u2069\u200f\ufeff';
   const d4 = W.diagnostics({ server: 'a' + BIDI + 'b', entry: { status: 'failed', error: 'x' + BIDI + 'y' } });
-  assert.ok(d4 && !/[\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(d4), 'no bidi or format mark in the copy');
+  assert.ok(d4.includes('Server: a' + BIDI + 'b') && d4.includes('Error: x' + BIDI + 'y'), 'RAW-DIAG: bidi and format characters are copied as sent');
   assert.strictEqual(W.plain('a\u202eb', 20), 'a b');
   // item 8: an auth refusal is "Refused: needs sign-in", never a crash, even when the text also says terminated or closed
   for (const t of ['SSE stream terminated: 401', 'HTTP 403 Forbidden, process exited', 'Unauthorized: connection closed']) {
