@@ -360,13 +360,14 @@ function scanHandler(raw: string): number {
   const appSrc = lf(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8'));
   const scrSrc = lf(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'screens.js'), 'utf8'));
   const takenOk = (t: string): boolean => /\['mod\+shift\+KeyB','Brain view'\]/.test(t);
-  const handlerOk = (t: string): boolean => /if\(!navRecording&&brainKeyBound\(\)&&NAV\.comboMatches\(e,BRAIN_KEY,IS_MAC\)\)\{\n\s*if\(!modalOpen\(\)\)\{e\.preventDefault\(\);brainShortcut\(\);\}\n\s*return;/.test(t);
+  const handlerOk = (t: string): boolean => /if\(!navRecording&&brainKeyBound\(\)&&NAV\.comboMatches\(e,BRAIN_KEY,IS_MAC\)\)\{\r?\n\s*if\(!modalOpen\(\)\)\{e\.preventDefault\(\);brainShortcut\(\);\}\r?\n\s*return;/.test(t);
   const rowOk = (t: string): boolean => /wireKeyRec\(\{rec:'bvKeyRec',msg:'bvKeyMsg',now:'bvKeyNow',reset:'bvKeyReset'\},X\.brainKey,/.test(t);
   const sheetOk = (t: string): boolean => /\.\.\.\(brainKeyBound\(\)\?\[\[keyLabels\(brainKeyParts\(\)\),'Brain view:/.test(t);
   const palOk = (t: string): boolean => /\{label:'Brain view',[^\n]*keys:keyLabels\(brainKeyParts\(\)\)/.test(t);
   const toOk = (t: string): boolean => /:brainKeyOwn\(c\)\|\|NAV\.clashOf\(c,IS_MAC\)/.test(t) && /clash:c=>brainKeyOwn\(c\)\|\|NAV\.searchClashOf\(c,IS_MAC,NAV_KEY\)/.test(t);
   assert.ok(takenOk(navSrc), 'TAKEN has the Brain view row');
   assert.ok(handlerOk(appSrc), 'the keydown handler has the Brain view line with the modal guard (no second shortcut path)');
+  assert.ok(handlerOk(appSrc.replace(/\n/g, '\r\n')), 'the same on a CRLF checkout (Windows)');
   assert.ok(rowOk(scrSrc), 'Settings > Keyboard wires the third row through wireKeyRec');
   assert.ok(sheetOk(appSrc), 'the ? sheet lists it');
   assert.ok(palOk(appSrc), 'the palette lists it');
