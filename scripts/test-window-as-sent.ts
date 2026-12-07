@@ -282,7 +282,10 @@ const pending: Array<Promise<void>> = [];
     const W = require(path.join(R, 'mcpwords.js')) as { diagnostics(o: unknown): string };
     const t = W.diagnostics({ server: 'github', entry: { status: 'failed', error: RAWT, transport: 'http' }, app: 'Claude Code', appVersion: '2.1.0' });
     ok(t.includes('\nError: ' + RAWT), 'RAW-DIAG: the diagnostics hold the error byte-equal to the text sent');
-    ok(!t.includes('⟦') && !/\nError: [^\n]*\n/.test(t + '\n') === false, 'RAW-DIAG: no mark on the clipboard text');
+    ok(!t.includes('\u27e6'), 'RAW-DIAG: no mark on the clipboard text');
+    const te = W.diagnostics({ server: 'github', entry: { status: 'failed', error: RAWT + ' pre\x1b[2Jmid\x1b]0;title\x07post lone\x1b' }, app: 'Claude Code' });
+    ok(te.includes('\nError: ' + RAWT + ' premidpost lone') && !te.includes('\x1b'), 'ESC-OUT: the diagnostics drop terminal sequences (as the screen does) and keep the rest byte-equal');
+    ok((MP as unknown as { TERMINAL: RegExp }).TERMINAL instanceof RegExp, 'ESC-OUT: the terminal sequences have one definition, TERMINAL of mdplain.js');
     const SCR = fs.readFileSync(path.join(R, 'screens.js'), 'utf8').replace(/\r\n/g, '\n');
     const i = SCR.indexOf('  async function copyText('), j = SCR.indexOf('  const btnRow=');
     const code = SCR.slice(i, j);
@@ -373,6 +376,7 @@ function sourceChecks(nl: string, tag: string): void {
   ok(/const HXC=window\.DurbarHelperCard\?window\.DurbarHelperCard\.create\(\{excerpt:\(t,n\)=>plainExcerpt\(t,n\),text:t=>deskText\(t\),toolLabel:\(tool,l,n\)=>labelText\(l,n\),toolName:t=>shownTool\(t\),/.test(app), `${tag}: app.js helper cards read deskText, plainExcerpt, labelText and shownTool`);
   { const mw = src('mcpwords.js'), di = mw.slice(mw.indexOf('function diagnostics('), mw.indexOf("}catch(err){return '';}", mw.indexOf('function diagnostics(')));
     ok(!/\bplain\(|hiddenRuns|markHidden|HIDDEN/.test(di), `${tag}: RAW-SRC mcpwords.js diagnostics neither flattens nor marks hidden characters (the marks are for the screen only)`); }
+  ok(/const ANSI=MP\.TERMINAL/.test(src('liveact.js')) && /TERMINAL_OUT/.test(src('mcpwords.js')), `${tag}: ESC-SRC the terminal sequences have one definition (mdplain.js TERMINAL), read by liveact.js and Copy diagnostics`);
   ok(!/\bmask\s*:/.test(src('helpercard.js')) && !/\bD\.mask\b/.test(src('helpercard.js')), `${tag}: helpercard.js reads no injected mask`);
   // the notes drawer, the "/" list and the answer bar no longer call safeMask; what still does is slice 2a-2's (counted, so a new caller fails)
   const safeMaskLines = app.split(nl === '\r\n' ? '\r\n' : '\n').filter((l) => /\bsafeMask\(/.test(l)).length;

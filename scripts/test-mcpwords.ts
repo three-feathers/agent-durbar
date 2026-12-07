@@ -2,6 +2,7 @@
 import * as assert from 'assert';
 import { assertCutFirst } from './hang-backstop';
 import * as path from 'path';
+import * as fs from 'fs';
 import { maskMcpError } from '../src/main/mcpmask';
 
 interface Words {
@@ -271,6 +272,28 @@ assertCutFirst('hintFor reads only the first 2000 characters of the error text',
   const t3 = W.diagnostics({ server: 'a\nb', entry: { status: 'failed', error: 'line1\nline2', transport: 'x'.repeat(500) }, app: 'A\u0000B' });
   assert.ok(t3.includes('Server: a\nb') && t3.includes('Agent app: A\u0000B'), 'RAW-DIAG: a control character is copied as sent');
   assert.ok(t3.split('\n').every((l) => l.length <= 420), 'no endless line (the transport is cut at 60)');
+}
+// ---- spec 120 FR-447 (review of #2363): the cut is by code point; a value with line breaks is copied as sent (documented: it can look like extra lines) ----
+{
+  const e = '\u{1F600}';
+  const lim = (v: string, field: string): string => W.diagnostics(field === 'server' ? { server: v, entry: { status: 'failed' } } : field === 'error' ? { server: 's', entry: { status: 'failed', error: v } } : field === 'transport' ? { server: 's', entry: { status: 'failed', transport: v } } : { server: 's', entry: { status: 'failed' }, app: v });
+  for (const [field, n, label] of [['server', 200, 'Server: '], ['error', 400, 'Error: '], ['transport', 60, 'Transport: '], ['app', 60, 'Agent app: ']] as Array<[string, number, string]>) {
+    const t = lim('a'.repeat(n - 2) + e + 'x', field);
+    const line = (t.split('\n').find((l) => l.startsWith(label)) as string).replace(/ \(version not known\)$/, '');
+    assert.ok(!/[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(line), `CUT-CODEPOINT: ${field} (limit ${n}) never ends in half an emoji`);
+    assert.ok(line.endsWith('\u2026') && Array.from(line.slice(label.length)).length <= n, `CUT-CODEPOINT: ${field} is cut with an ellipsis within ${n}`);
+    assert.strictEqual((lim('a'.repeat(n), field).split('\n').find((l) => l.startsWith(label)) as string).replace(/ \(version not known\)$/, '').slice(label.length), 'a'.repeat(n), `CUT-CODEPOINT: ${field} a text of exactly ${n} code units is copied whole`);
+  }
+  // owner decision 2026-12-07 on #2363: terminal escape sequences are dropped as the screen drops them; everything else stays as sent
+  const RAWK = 'a\u202eb \u{1F468}\u200d\u{1F469} pay\u200dpal \ufeffX \x07 \u2028 end';
+  const esc = W.diagnostics({ server: 's', entry: { status: 'failed', error: RAWK + ' pre\x1b[2Jmid\x1b]0;title\x07post a \x1b[31mred\x1b[0m b lone\x1b' } });
+  assert.ok(esc.includes('\nError: ' + RAWK + ' premidpost a red b lone'), 'ESC-OUT: ESC[2J, ESC]0;title BEL, colour codes and a lone ESC are gone, the rest is as sent: ' + JSON.stringify(esc.split('\nError: ')[1]));
+  assert.ok(!esc.includes('\x1b'), 'ESC-OUT: no ESC reaches the clipboard');
+  // documented, not prevented: a value that holds line breaks can look like extra lines under Durbar's labels (the copy is the text as sent)
+  const f = W.diagnostics({ server: 's', entry: { status: 'failed', error: 'boom\nState: Connected\nReason: none' } });
+  assert.ok(f.includes('\nError: boom\nState: Connected\nReason: none'), 'LINES-DOCUMENTED: a raw line break in a value is copied as sent');
+  const feat = fs.readFileSync(path.join(__dirname, '..', '..', 'docs', 'features.md'), 'utf8'), spec = fs.readFileSync(path.join(__dirname, '..', '..', 'specs', '120-remove-masking', 'spec.md'), 'utf8');
+  assert.ok(/can look like extra lines/.test(feat) && /can look like extra lines/.test(spec), 'LINES-DOCUMENTED: docs/features.md and the spec say a value with line breaks can look like extra lines in the copy');
 }
 // ---- Review on PR #630: home paths, OAuth values, any-case bearer, mask before cut, bidi marks, 401 is not a crash ----
 {
