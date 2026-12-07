@@ -108,12 +108,12 @@
   }
   function loadMode(store){try{const v=store&&store.getItem(MODE_KEY);return MODES.includes(v)?v:'split';}catch(e){return 'split';}}
   function saveMode(store,m){try{if(store&&MODES.includes(m))store.setItem(MODE_KEY,m);}catch(e){/* private window: not kept */}}
-  const placeText=(f)=>f.scope==='user'?'your user folder':'this folder'+(f.folder?' ('+baseName(maskPath(f.folder))+')':'');
-  /* FR-199 (issue #2120): a path is masked before its base name is taken or it is shown (a server-root path `\\user:password@host` holds a credential in its last part). window.DurbarRedact, as app.js reads it; missing in the page: '[not checked]' (fail closed); in Node (win is null, the tests) the path as written. */
-  const maskWith=(R,p)=>{const t=String(p==null?'':p);if(!t)return t;if(!R||typeof R.redact!=='function')return '[not checked]';try{const m=R.redact(t);return typeof m==='string'?m:'[not checked]';}catch(e){return '[not checked]';}};
-  const maskPath=(p)=>win?maskWith(win.DurbarRedact,p):String(p==null?'':p);
-  const folderOption=(f)=>({text:'This folder: '+baseName(maskPath(f.path)),title:maskPath(f.path)}); /* the new-profile dialog's folder choice: its text and its tooltip */
-  const headTitle=(f)=>maskPath(f.path||''); /* the editor header's tooltip */
+  /* spec 120 stage 2 (FR-441): a folder path is shown as written (spec 012 FR-199's screen mask, `maskPath`, went with the window's masks) */
+  const MDP=()=>{try{return (win?win.DurbarMdPlain:require('./mdplain.js'))||null;}catch(e){return null;}};
+  const shownP=(p)=>{const t=String(p==null?'':p),m=MDP();return m&&typeof m.markHidden==='function'?m.markHidden(t):t;}; /* hidden characters as visible marks (FR-441) */
+  const placeText=(f)=>f.scope==='user'?'your user folder':'this folder'+(f.folder?' ('+baseName(shownP(f.folder))+')':'');
+  const folderOption=(f)=>({text:'This folder: '+baseName(shownP(f.path)),title:shownP(f.path)}); /* the new-profile dialog's folder choice: its text and its tooltip */
+  const headTitle=(f)=>shownP(f.path||''); /* the editor header's tooltip */
   function baseName(p){const s=String(p||'').replace(/[\\/]+$/,'');const i=Math.max(s.lastIndexOf('/'),s.lastIndexOf('\\'));return i>=0?s.slice(i+1):s;}
   /** The file a new profile gets (FR-013), for the form's hint; main decides the real one. */
   const newFileName=(app,name)=>app==='copilot'?name+'.agent.md':name+'.md';
@@ -133,7 +133,7 @@
     return platform==='win32'||platform==='darwin'?x.toLowerCase()===y.toLowerCase():x===y;
   }
 
-  const pure={samePath,parseFrontmatter,throttle,loadMode,saveMode,MODES,MODE_KEY,NAME_RE,RESERVED_RE,validName,newFileName,newDirHint,joinHint,placeText,baseName,maskWith,folderOption,headTitle,maskPath};
+  const pure={samePath,parseFrontmatter,throttle,loadMode,saveMode,MODES,MODE_KEY,NAME_RE,RESERVED_RE,validName,newFileName,newDirHint,joinHint,placeText,baseName,folderOption,headTitle};
   if(!win)return pure;
 
   /* ---------------- the editor (page only) ---------------- */

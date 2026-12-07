@@ -1,7 +1,7 @@
 /*
  * Spec 001 FR-028..FR-032: live activity on the desks. Simulator only (events sent through the simulator's test hook), no credits.
  * Sparse office (3 agents, `density=full`: by default few agents get grown desks, spec 001 FR-042): the side panel next to each desk. Dense office (15 agents): the readout in the desk's text line, the name
- * still shown. Checks: the office page rules (overlap, clipping, text >= 10.5px), no secret in the readout, at most 4 paints a second,
+ * still shown. Checks: the office page rules (overlap, clipping, text >= 10.5px), the readout shows the command as sent (spec 120 stage 2 slice 2a-1), at most 4 paints a second,
  * no layout shift while text streams, and the setting off restores today's text. Linux with xvfb-run:
  *
  *   npm run build
@@ -57,7 +57,7 @@ module.exports = async (ctx) => {
     const p2 = await side('sim-1');
     assert.strictEqual(p2.k, 'Working');
     assert.match(p2.t, /^Running curl -H/, `${w}: tool phrase: ${p2.t}`);
-    assert.ok(!p2.t.includes(SECRET), `${w}: the secret is masked: ${p2.t}`);
+    assert.ok(p2.t.includes(SECRET), `${w}: AS-SENT the command is shown as sent (spec 120 stage 2 slice 2a-1): ${p2.t}`);
     const p1 = await side('sim-3');
     assert.ok(p1 && p1.empty && p1.vis === 'hidden', `${w}: a waiting agent's panel is empty (its request stays on the desk): ${JSON.stringify(p1)}`);
     const n3 = await deskName('sim-2');
@@ -105,7 +105,7 @@ module.exports = async (ctx) => {
     assert.strictEqual(l3.lk, 'think');
     assert.ok(l3.font >= 10.5);
     const l2 = await line('sim-1');
-    assert.match(l2.t, /^Running curl -H/); assert.ok(!l2.t.includes(SECRET), `${w}: masked in the dense line too`);
+    assert.match(l2.t, /^Running curl -H/); assert.ok(l2.t.includes(SECRET), `${w}: AS-SENT as sent in the dense line too`);
     const l1 = await line('sim-3');
     assert.match(l1.t, /OK|rename/i, `${w}: a waiting agent keeps its request text: ${l1.t}`);
     const d3 = await deskName('sim-2');

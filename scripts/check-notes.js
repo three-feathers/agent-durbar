@@ -15,7 +15,9 @@
  *   5. "/pla" lists the note after the commands (a chat whose agent app lists no commands opens the list for notes too, and not
  *      without notes); Enter replaces the /word with the text and sends nothing;
  *   6. simnotes=secret and a user message holding a fake token: no token in the store, the drawer, the "/" list, any title or ARIA
- *      value, the message box or the announcements; the notice above the box says parts were hidden.
+ *      value, the message box or the announcements; the notice above the box says parts were hidden. Spec 120 stage 2 slice 2a-1: the window no longer
+ *      masks a note again; a note planted raw in the store (a hand-edited file) is shown, inserted, edited, copied, renamed and named for Delete as stored
+ *      (AS-STORED), while the store's own masking on save and the announcements (slice 2a-2) still hide the token.
  * Also: + Note, Edit…, Rename…, Delete… (Cancel focused, then the next row, else the previous, else + Note), roving tabindex, a hostile
  * title is text (never HTML), the drawer covers the chat log only and fits the panel, text is at least 10.5px, the office still
  * shows 15 desks. A miss throws (DRIVER FAILED); the npm script exits non-zero unless "all checks passed" is printed.
@@ -578,17 +580,17 @@ module.exports = async (ctx) => {
     check(!leak(await ann()), `${tag}: the announcement has no token piece`);
     await js(`(()=>{const m=document.getElementById('msgInput');m.value='';m.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     check(await until(`document.getElementById('ntNotice').hidden`, 2000), `${tag}: the notice goes when the box is emptied`);
-    /* the window masks again for every display: a note that reached it with a raw token (a hand-edited file, an old version) is shown masked */
+    /* spec 120 stage 2 slice 2a-1: a note that reached the window with a raw token (a hand-edited file, an old version) is shown as stored (the window masks nothing again) */
     await openDrawer();
     const plantRaw = () => js(`window.__durbarSimUi.notes.plant(${jsLiteral({ id: 'n-' + 'p'.repeat(12), title: 'Raw ' + TOKEN, text: 'body ' + TOKEN + ' and more', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), rev: 1, done: false, from: 'typed', fileEdited: false, hidden: false })})`);
     await plantRaw();
     check(await until(`[...document.querySelectorAll('#notesDrawer .nt-title')].some(t=>t.textContent.startsWith('Raw '))`, 3000), `${tag}: the planted note is listed`);
-    for (const t of await texts('#notesDrawer')) check(!leak(t), `${tag}: a raw token in a note shows in the drawer: ${String(t).slice(0, 100)}`);
-    /* every way a planted raw-token note leaves the drawer is masked: Insert (box and announcement), Edit… (the field), Copy (the clipboard) */
+    check(await js(`[...document.querySelectorAll('#notesDrawer .nt-title')].some(t=>t.textContent===${jsLiteral('Raw ' + TOKEN)})`), `${tag}: AS-STORED the planted note's title is shown as stored`);
+    /* every way a planted raw-token note leaves the drawer gives it as stored: Insert (the box), Edit… (the field), Copy (the clipboard); the announcement is slice 2a-2's (still masked) */
     await js(`document.getElementById('msgInput').value='';`);
     await js(`__ntd.row("Raw ").querySelector('[data-nt="insert"]').click()`);
     check(await until(`document.getElementById('msgInput').value.includes('body')`, 3000), `${tag}: the planted note was inserted from the drawer`);
-    check(!leak(await value()) && /\[redacted\]/.test(await value()), `${tag}: Insert masks the text again (${(await value()).slice(0, 50)})`);
+    check((await value()).includes('body ' + TOKEN + ' and more'), `${tag}: AS-STORED Insert puts the text as stored (${(await value()).slice(0, 50)})`);
     check(await until(`/Inserted the note/.test(document.getElementById('srAnnounce').textContent)`, 3000), `${tag}: the insert is announced`);
     check(!leak(await ann()) && /\[redacted\]/.test(await ann()), `${tag}: the Insert announcement is masked (${await ann()})`);
     await js(`(()=>{const m=document.getElementById('msgInput');m.value='';m.dispatchEvent(new Event('input',{bubbles:true}));})()`);
@@ -596,7 +598,7 @@ module.exports = async (ctx) => {
     await plantRaw(); /* opening the drawer fetched the store again: the planted note is put back */
     await js(`__ntd.row("Raw ").querySelector('[data-nt="edit"]').click()`);
     check(await until(`!!document.querySelector('#modeDlg textarea')`, 3000), `${tag}: Edit… opens on the planted note`);
-    check(!leak(await js(`document.querySelector('#modeDlg textarea').value`)) && /\[redacted\]/.test(await js(`document.querySelector('#modeDlg textarea').value`)), `${tag}: Edit… shows the text masked again`);
+    check((await js(`document.querySelector('#modeDlg textarea').value`)) === 'body ' + TOKEN + ' and more', `${tag}: AS-STORED Edit… shows the text as stored`);
     await key('Escape');
     await until(`!document.querySelector('#modeDlg')`, 2000);
     await js(`window.__clip=[];navigator.clipboard.writeText=t=>{window.__clip.push(String(t));return Promise.resolve();};true`);
@@ -605,20 +607,20 @@ module.exports = async (ctx) => {
     await js(`document.querySelector('#modeMenu [data-nmact="copy"]').click()`);
     const copied = await until(`window.__clip.length===1`, 2000);
     const clip0 = copied ? String(await js(`window.__clip[0]`)) : '';
-    check(copied && !leak(clip0) && /\[redacted\]/.test(clip0), `${tag}: Copy writes the masked text (${clip0})`);
+    check(copied && clip0 === 'body ' + TOKEN + ' and more', `${tag}: AS-STORED Copy writes the text as stored (${clip0.slice(0, 40)})`);
     /* Rename… (the row menu, and the same function the toast calls) and the Delete dialog show a planted raw-token title masked */
     await js(`__ntd.row("Raw ").querySelector('[data-nt="more"]').click()`);
     await until(`!!document.querySelector('#modeMenu [data-nmact="rename"]')`, 2000);
     await js(`document.querySelector('#modeMenu [data-nmact="rename"]').click()`);
     check(await until(`!!document.querySelector('#modeDlg input')`, 3000), `${tag}: the row's Rename… opens the title field`);
     const rf = await js(`document.querySelector('#modeDlg input').value`);
-    check(!leak(rf) && /\[redacted\]/.test(rf), `${tag}: the row's Rename… field is masked (${rf})`);
+    check(rf === 'Raw ' + TOKEN, `${tag}: AS-STORED the row's Rename… field holds the title as stored (${rf.slice(0, 20)})`);
     await key('Escape');
     await until(`!document.querySelector('#modeDlg')`, 2000);
     await js(`window.__durbarSimUi.notes.rename(${jsLiteral({ id: 'n-' + 'p'.repeat(12), title: 'Raw ' + TOKEN, text: 'x', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), rev: 1, done: false, from: 'typed', fileEdited: false, hidden: false })});true`);
     check(await until(`!!document.querySelector('#modeDlg input')`, 3000), `${tag}: Rename… from the toast's entry opens the title field`);
     const rf2 = await js(`document.querySelector('#modeDlg input').value`);
-    check(!leak(rf2) && /\[redacted\]/.test(rf2), `${tag}: ...and its field is masked (${rf2})`);
+    check(rf2 === 'Raw ' + TOKEN, `${tag}: AS-STORED ...and its field holds the title as stored`);
     await key('Escape');
     await until(`!document.querySelector('#modeDlg')`, 2000);
     await js(`__ntd.row("Raw ").querySelector('[data-nt="more"]').click()`);
@@ -626,7 +628,7 @@ module.exports = async (ctx) => {
     await js(`document.querySelector('#modeMenu [data-nmact="delete"]').click()`);
     check(await until(`!!document.querySelector('#modeDlg')`, 3000), `${tag}: Delete… asks about the planted note`);
     const dd = await js(`document.querySelector('#modeDlg').textContent`);
-    check(!leak(dd) && /\[redacted\]/.test(dd), `${tag}: the Delete dialog names the note masked (${dd.slice(0, 100)})`);
+    check(dd.includes('Raw ' + TOKEN), `${tag}: AS-STORED the Delete dialog names the note as stored (${dd.slice(0, 60)})`);
     await key('Escape');
     await until(`!document.querySelector('#modeDlg')`, 2000);
     await key('Escape');
@@ -634,12 +636,11 @@ module.exports = async (ctx) => {
     /* the "/" list, its tooltips and the announcement */
     await typeChars('/');
     await until(`!!document.querySelector('#slashList .sl-note')`, 4000);
-    for (const t of await texts('#slashList')) check(!leak(t), `${tag}: a token piece shows in the "/" list: ${String(t).slice(0, 100)}`);
-    check(await js(`[...document.querySelectorAll('#slashList .sl-note .sl-name')].some(n=>n.textContent.startsWith('Raw '))`), `${tag}: the planted raw note is in the "/" list, masked`);
+    check(await js(`[...document.querySelectorAll('#slashList .sl-note .sl-name')].some(n=>n.textContent.includes(${jsLiteral('Raw ' + TOKEN)}))`), `${tag}: AS-STORED the planted raw note is in the "/" list as stored`);
     check(!leak(await ann()), `${tag}: the "/" announcement has no token piece`);
     /* the planted raw note, picked from the "/" list: the box and the announcement are masked */
     await js(`[...document.querySelectorAll('#slashList .sl-note')].find(o=>o.querySelector('.sl-name').textContent.startsWith('Raw ')).click()`);
-    check(await until(`document.getElementById('msgInput').value.includes('body')`, 3000) && !leak(await value()) && /\[redacted\]/.test(await value()), `${tag}: a raw note picked from the "/" list is inserted masked (${(await value()).slice(0, 50)})`);
+    check(await until(`document.getElementById('msgInput').value.includes('body')`, 3000) && (await value()).includes('body ' + TOKEN), `${tag}: AS-STORED a raw note picked from the "/" list is inserted as stored (${(await value()).slice(0, 50)})`);
     check(await until(`/Inserted the note/.test(document.getElementById('srAnnounce').textContent)`, 3000) && !leak(await ann()), `${tag}: ...and the announcement is masked (${await ann()})`);
     await js(`(()=>{const m=document.getElementById('msgInput');m.value='';m.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await typeChars('/');

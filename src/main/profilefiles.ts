@@ -9,6 +9,7 @@ import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
+import { atomicWriteSync, nodeAtomicIo } from './atomicwrite';
 import { MAX_AGENT_BYTES } from '../adapters/claudeAgents';
 import { agentDirsFor } from '../adapters/copilot';
 import type { ProfileFileInfo, ProfileFolderInfo } from '../shared/api';
@@ -284,31 +285,20 @@ export function readProfileFile(dirs: readonly ProfileDir[], id: unknown): Profi
 /** The rename step of an atomic save; tests swap it to prove a failed rename leaves the original file and no temporary file (FR-012). */
 export const atomicOps = { rename: (from: string, to: string): void => fs.renameSync(from, to) };
 
-/** Writes `data` to `file` through a temporary file in the same folder and a rename. */
+/** Writes `data` to `file` through the shared atomic helper (spec 060 FR-514, `atomicWriteSync`): a temp file beside it, flushed, renamed over it. An existing file keeps its mode; a new one gets what the umask allows (a profile file is not private data: the agent's own CLI reads it). The temp keeps its hidden per-write name `.<file>.<12 hex>.tmp` in the agent's own folder (the helper's visible shape and its sweep stay out of it). */
 function writeAtomic(file: string, data: Buffer, exclusive = false): void {
-  const dir = path.dirname(file);
-  const tmp = path.join(dir, `.${path.basename(file)}.${randomBytes(6).toString('hex')}.tmp`);
-  let mode: number | undefined;
-  try {
-    mode = fs.statSync(file).mode & 0o777;
-  } catch {
-    mode = undefined;
-  }
   if (exclusive) {
     fs.writeFileSync(file, data, { flag: 'wx' }); // fails when the name exists: a new profile never replaces a file
     return;
   }
-  fs.writeFileSync(tmp, data, { flag: 'wx', ...(mode !== undefined ? { mode } : {}) });
+  let mode: number;
   try {
-    atomicOps.rename(tmp, file);
-  } catch (err) {
-    try {
-      fs.unlinkSync(tmp);
-    } catch {
-      /* gone already */
-    }
-    throw err;
+    mode = fs.statSync(file).mode & 0o777;
+  } catch {
+    mode = 0o666 & ~process.umask();
   }
+  // `atomicOps.rename` stays the one rename step (tests swap it: a failed rename leaves the original file and no temporary file, FR-012)
+  atomicWriteSync(file, data, { ...nodeAtomicIo(), renameSync: (from, to) => atomicOps.rename(from, to) }, { mode, tmp: path.join(path.dirname(file), `.${path.basename(file)}.${randomBytes(6).toString('hex')}.tmp`) });
 }
 
 /** The text as the file's own bytes: its line endings and BOM kept (FR-012). */

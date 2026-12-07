@@ -528,11 +528,13 @@
     const BV=X.brainView, bvOn=BV?(typeof app.brainView==='boolean'?app.brainView:!!BV.on()):true, bvMo=BV?((app.brainMotion==='calm'||app.brainMotion==='still'||app.brainMotion==='full')?app.brainMotion:BV.motion()):'full';
     if(BV&&typeof app.brainView==='boolean'&&app.brainView!==!!BV.on())BV.set(app.brainView);
     if(BV&&bvMo!==BV.motion())BV.setMotion(bvMo);
+    const bvDs=BV?(typeof app.brainDoorSay==='boolean'?app.brainDoorSay:!!BV.doorSay()):false; if(BV&&typeof app.brainDoorSay==='boolean'&&app.brainDoorSay!==!!BV.doorSay())BV.setDoorSay(app.brainDoorSay);
     const bvWhy=BV?BV.forced():'';
     const brainSec=BV&&X.bridge.setBrainView&&X.bridge.setBrainMotion?`<section class="scr-sec" aria-labelledby="brainH"><h3 id="brainH">Brain view</h3>
         <p class="scr-note">Beside an open chat, a picture of which tools its agent uses, with the step, why and the cost in words, and who needs you under it. It is a picture of tools, not a real brain. It reads what the agent already reports and sends nothing.</p>
         <div class="scr-tools"><span class="swrow" style="display:flex;align-items:center;gap:10px"><b>Brain view</b> <small>(beside the chat)</small>${sw(bvOn,'Brain view: the brain and who needs you, beside an open chat','id="brainSw"')}</span><span class="scr-note small" id="brainMsg" role="status">${BV.override()!==null?'This run starts it '+(BV.override()?'on':'off')+' (DURBAR_BRAIN); the switch is saved for the next start.':''}</span></div>
-        <div class="scr-tools"><label class="swrow" style="display:flex;align-items:center;gap:10px"><b>Brain motion</b><select id="brainMotionSel" aria-label="Brain motion"${bvWhy?' aria-describedby="brainMoMsg"':''}><option value="full"${bvMo==='full'?' selected':''}>Full</option><option value="calm"${bvMo==='calm'?' selected':''}>Calm (no glow or sparks)</option><option value="still"${bvMo==='still'?' selected':''}>Still (no motion)</option></select></label><span class="scr-note small" id="brainMoMsg" role="status">${bvWhy?'Still for now: set by '+esc(bvWhy)+'.':''}</span></div></section>`:'';
+        <div class="scr-tools"><label class="swrow" style="display:flex;align-items:center;gap:10px"><b>Brain motion</b><select id="brainMotionSel" aria-label="Brain motion"${bvWhy?' aria-describedby="brainMoMsg"':''}><option value="full"${bvMo==='full'?' selected':''}>Full</option><option value="calm"${bvMo==='calm'?' selected':''}>Calm (no glow or sparks)</option><option value="still"${bvMo==='still'?' selected':''}>Still (no motion)</option></select></label><span class="scr-note small" id="brainMoMsg" role="status">${bvWhy?'Still for now: set by '+esc(bvWhy)+'.':''}</span></div>
+        <div class="scr-tools"><span class="swrow" style="display:flex;align-items:center;gap:10px"><b>Say who needs you</b> <small>(screen reader)</small>${sw(bvDs,'Say who needs you: a screen reader says Your door and the count when it changes, never while you type','id="brainDoorSw"')}</span><span class="scr-note small" id="brainDoorMsg" role="status"></span></div></section>`:'';
     const ab=app.about;
     const aboutSec=ab?`<section class="scr-sec" aria-labelledby="aboutH"><h3 id="aboutH">About</h3>
         <p class="scr-note"><b>${esc(ab.name)}</b> ${esc(ab.version)} · by <b>${esc(ab.owner)}</b></p>
@@ -1157,6 +1159,21 @@
       mo.classList.toggle('on',res.motion);mo.setAttribute('aria-checked',res.motion?'true':'false');if(m)m.textContent=res.motion?'Motion is on.':'Motion is off: everything stays still.';
       return;
     }
+    const bds=e.target.closest('#brainDoorSw'); /* spec 106 FR-095: off by default; only true is saved */
+    if(bds&&X.bridge.setBrainDoorSay&&X.brainView){
+      if(bds.dataset.busy==='1')return;
+      bds.dataset.busy='1';
+      const on=bds.getAttribute('aria-checked')!=='true';
+      let res=null; try{res=await X.bridge.setBrainDoorSay(on);}catch(err){res=null;}
+      delete bds.dataset.busy;
+      const m=$('brainDoorMsg'), isBool=!!res&&typeof res.brainDoorSay==='boolean';
+      if(isBool)X.brainView.setDoorSay(res.brainDoorSay);
+      const inForce=isBool?res.brainDoorSay:bds.getAttribute('aria-checked')==='true';
+      bds.classList.toggle('on',inForce);bds.setAttribute('aria-checked',inForce?'true':'false');
+      if(!res||!res.ok){if(m)m.textContent='Could not save this setting. It stays '+(inForce?'on':'off')+'.';return;}
+      if(m)m.textContent=inForce?'A screen reader says Your door and the count when it changes, at most every 10 seconds, never while you type.':'Your door is not announced.';
+      return;
+    }
     const bvs=e.target.closest('#brainSw');
     if(bvs&&X.bridge.setBrainView&&X.brainView){
       if(bvs.dataset.busy==='1')return;
@@ -1496,16 +1513,14 @@
     if(!rs)return {why:'',diag:''};
     const when=W.whenText(x.since);
     return {why:`<span class="srv-why" data-reason="${esc(rs.key)}"><b>Reason:</b> ${esc(rs.word)}${when?`<span class="srv-when"> · seen ${esc(when)}</span>`:''}</span>`,
-      diag:`<button class="btn sm srv-diag" type="button" ${attr} aria-label="${esc(label)}" title="Copy a masked summary (server, reason, time, transport, agent app, error) for an issue report">Copy diagnostics</button>`};
+      diag:`<button class="btn sm srv-diag" type="button" ${attr} aria-label="${esc(label)}" title="Copy a summary (server, reason, time, transport, agent app, error) for an issue report">Copy diagnostics</button>`};
   }
-  /* FR-093: built from the reply only and passed through the shared redact() again (DurbarRedact); nothing is copied if that fails */
+  /* FR-093: built from the reply only; spec 120 Q43: what the screen shows, not masked in the window */
   async function copyDiagnostics(server,x,app,appVersion){
-    const W=window.DurbarMcpWords, R=window.DurbarRedact;
-    /* the shared masking main uses (redact.ts): URL parts and OAuth values, token shapes, env values, then home folders to `~` */
-    const mask=R&&typeof R.redact==='function'&&typeof R.maskSecretUrl==='function'&&typeof R.maskHomePaths==='function'?(t=>R.maskHomePaths(R.maskSecretUrl(t))):null;
-    const text=W&&W.diagnostics?W.diagnostics({server,entry:x,app,appVersion},mask):'';
-    if(!text){X.toast('Could not mask the diagnostics, so nothing was copied.',4200).classList.add('err');return;}
-    await copyText(text,'Copied the diagnostics of '+esc(server)+' (masked).');
+    const W=window.DurbarMcpWords;
+    const text=W&&W.diagnostics?W.diagnostics({server,entry:x,app,appVersion}):'';
+    if(!text){X.toast('Could not build the diagnostics, so nothing was copied.',4200).classList.add('err');return;}
+    await copyText(text,'Copied the diagnostics of '+esc(server)+'.');
   }
   const btnRow=(a,b)=>a||b?`<div class="srv-btns">${a}${b}</div>`:'';
   /* Spec 058 FR-021/FR-031 and FR-022/FR-023/FR-027: one server's Restart and Restart session with these servers, shared by a chat's MCP
@@ -2129,7 +2144,7 @@
 
   window.DurbarScreens={saveFailText,oneShotCostLine,aiCredits,
     maker:{readyKinds,ideaChipsHtml,wireIdeaChips,harnessPickerHtml,wireHarnessPicker,imageCostLine}, /* spec 096 T040 */
-    init(ctx){X=ctx;if(window.DurbarHarnesses)window.DurbarHarnesses.init({bridge:ctx.bridge,mask:ctx.mask,handover:ctx.handover,toast:(t)=>ctx.toast(ctx.esc(t),3600),onAccounts:(a)=>{if(ctx.setAccounts)ctx.setAccounts(a);},onBadge:setUpdBadge,onChange:(again)=>{X._hsRefresh=true;X._acctRefresh='check';if(ctx.refreshKinds)ctx.refreshKinds();if(cur&&cur.kind==='settings')paint();}});},
+    init(ctx){X=ctx;if(window.DurbarHarnesses)window.DurbarHarnesses.init({bridge:ctx.bridge,handover:ctx.handover,toast:(t)=>ctx.toast(ctx.esc(t),3600),onAccounts:(a)=>{if(ctx.setAccounts)ctx.setAccounts(a);},onBadge:setUpdBadge,onChange:(again)=>{X._hsRefresh=true;X._acctRefresh='check';if(ctx.refreshKinds)ctx.refreshKinds();if(cur&&cur.kind==='settings')paint();}});},
     folderMcp:openFolder,
     folderNotes:openNotes, /* spec 083 T034a: {key, name, render(focus), onClose()} */
     notesKey:()=>cur&&cur.kind==='notes'?cur.key:null,

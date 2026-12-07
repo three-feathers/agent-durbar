@@ -182,7 +182,7 @@ const PREV_KEYS=['mod','shift','H'], PREV_KEY=keyText(PREV_KEYS);
 /* spec 083: notes state and the drawer key, declared here because a restored chat opens before the notes block below has run */
 var DN=window.DurbarNotes||null;
 var NOTES_KEYS=['mod','shift','M'];
-var NT={by:new Map(),open:null,ret:null,notice:null,ro:null,rv:new Map(),mm:new Map(),markT:0}; /* by: folder key -> {ok,notes,session,readOnly,error,unreadable}; open: {id} while the drawer shows */
+var NT={by:new Map(),open:null,ret:null,notice:null,ro:null,rv:new Map(),markT:0}; /* by: folder key -> {ok,notes,session,readOnly,error,unreadable}; open: {id} while the drawer shows */
 var NS={id:'',key:'',name:'',over:false,ret:null,doneOpen:false,sub:null,fileMsg:'',fileBusy:false}; /* spec 083 T034a: the folder's Notes screen (the chat it reads through, its folder key, where the focus goes back) */
 
 const SCHED_KEY=keyText(['mod','shift','S']); /* spec 044 FR-031: the top-bar Schedules button */
@@ -442,10 +442,16 @@ const placeVisitors=pid=>{const ids=VISITS.occupants(pid).filter(id=>{const a=by
 const isAway=a=>!a.parent&&(!!VISITS.at(a.id)||RETURNING.has(a.id));
 const taskOf=a=>{const v=a.parent?null:VISITS.at(a.id),D=window.DurbarPlaces;if(v&&(v.place===D.COFFEE||v.place===D.BANK))return taskText(a);
   if(v&&v.place===D.BOSS)return wordOf('boss-note')+' · '+taskText(a); /* spec 001 FR-034: the empty desk's small note */return v?'At '+placeLabel(v.place)+': '+visitDoing(a,v)+' · '+taskText(a):taskText(a);};
-/* spec 001 FR-036, spec 041 FR-065: the desk card's title and accessible name mask agent text before any cut (a token cut mid-way no longer
-   matches a token shape). Through DurbarSafeText (safeMask); without redact the title keeps only the name and the label drops the text (fail closed). */
-const deskMask=t=>safeMask(t); /* the one mask (DurbarSafeText, FR-065): unescaped, Markdown-aware, '' when redact is missing */
-const deskTip=a=>{const full=a.name+' · '+(a.profile?a.profile.name+' · '+a.role:a.role)+kindTag(a)+remoteTag(a)+' · '+stWord(a)+': '+taskOf(a),m=deskMask(full);
+/* spec 120 stage 2 (FR-441): agent text on the desks, cards, chips, notes and lists as the agent app sent it, with no masking. Where the window read it as
+   Markdown it still does (mdplain.js): `deskText` undoes Markdown escapes (a network path keeps its lead, spec 012 FR-513), `plainExcerpt` also makes it plain
+   (Markdown marks and `_` out, a code block as the word "code") and cuts it to n characters (no n: not cut); '' for no text. */
+const MDP=window.DurbarMdPlain||{shown:t=>String(t==null?'':t),excerpt:t=>String(t==null?'':t),plainMarks:t=>String(t==null?'':t),markHidden:t=>String(t==null?'':t)};
+/* FR-441 (review of PR 2351, Ruben's side F1): every invisible, control or direction character is shown as a visible mark (⟦U+202E⟧), in the text, tooltips and
+   accessible names alike (mdplain.js markHidden, the shared HIDDEN_CHARS) */
+const deskText=t=>MDP.shown(t);
+const shownPath=p=>MDP.markHidden(showPath(p)); /* a folder path as written, hidden characters marked */
+const plainExcerpt=(t,n)=>{const p=MDP.excerpt(t);return n==null?p:DurbarCutText.cutText(p,n);};
+const deskTip=a=>{const full=a.name+' · '+(a.profile?a.profile.name+' · '+a.role:a.role)+kindTag(a)+remoteTag(a)+' · '+stWord(a)+': '+taskOf(a),m=deskText(full);
   return DurbarCutText.cutText(m||a.name,200);};
 /* A result of addPlace/updatePlace/removePlace (or a settings read): the places and the map as they are now. Agents standing at a place that is gone
    go back to their desk at once (spec 024 FR-025); a rename or an icon change only redraws. */
@@ -455,10 +461,10 @@ function setCustomPlaces(list,map){
   if(map&&typeof map==='object')PLACE_MAP=map;
   scheduleRender();
 }
-/* spec 001 FR-036: what a visitor does at a place, in a few words: the live readout of its tool without the verb (masked, FR-031), else the
+/* spec 001 FR-036: what a visitor does at a place, in a few words: the live readout of its tool without the verb (as sent, FR-031), else the
    tool or server of the visit. */
 const VERB_RE=/^(Running|Reading|Editing|Searching|Opening|Using)\s+/;
-const PLACE_DOING=new Map(); /* agent id -> its newest tool call in a few masked words ("npm test", "github list_pull_requests") */
+const PLACE_DOING=new Map(); /* agent id -> its newest tool call in a few words ("npm test", "github list_pull_requests") */
 function visitDoing(a,v){
   const D=window.DurbarPlaces;
   if(v.place===D.COFFEE||v.place===D.BANK)return coffeeUntilWords(a)||coffeeWord(); /* spec 068: on a break, not a tool call; FR-035: the cap at the Bank */
@@ -574,7 +580,7 @@ function postboxHTML(p,box){
   const D=window.DurbarPlaces, paused=!!S.pausedAll, list=S.schedules||[], next=D.postNext(list,paused).slice(0,3);
   const today=D.lettersToday(list,paused,Date.now(),(window.DurbarSchedTemplates||{}).nextRuleRun), miss=D.postMissed(list), named=!box||box.named, long=!box||box.long;
   const line=x=>{const room=ROOMS.find(r=>folderKeyOf(r)===x.s.folder), fold=room?room.name:(String(x.s.folder||'').split(/[\\/]/).filter(Boolean).pop()||'');
-    return {short:clock(x.t)+' · '+safeExcerpt(x.s.prompt,60,''), full:clock(x.t)+' · '+fold+' · '+safeExcerpt(x.s.prompt,200,''), long:clock(x.t)+' · '+fold+' · '+safeExcerpt(x.s.prompt,60,'')};};
+    return {short:clock(x.t)+' · '+plainExcerpt(x.s.prompt,60), full:clock(x.t)+' · '+fold+' · '+plainExcerpt(x.s.prompt,200), long:clock(x.t)+' · '+fold+' · '+plainExcerpt(x.s.prompt,60)};};
   const ls=next.map(line), empty=paused?'All paused':'No letters';
   const sum=(today?today+' today':'none today')+(miss?', '+miss+' missed':'');
   const label=`${placeLabelFull(p.id)}: ${sum}. ${ls.length?'Next: '+ls.map(l=>l.full).join('; '):empty}. Open Settings > Schedules.`;
@@ -1101,16 +1107,16 @@ const DENS={
 /* spec 001 FR-029: `full` with a live-activity side panel next to each main desk comes first; it wins only when it fits (and the setting is on) */
 const CANDIDATES=[['full',3,'side'],['full',2,'side'],['full',3],['full',2],['roomy',3],['card',3],['card',1],['mini',3],['mini',1],['micro',3],['micro',1]];
 /* ---- spec 001 FR-028..FR-032: live activity on the desks. The readout comes from the main agent's own normalized events (liveact.js),
-   masked through src/shared/redact.ts (window.DurbarRedact; without it the feature stays off: fail closed). With room to spare, a fixed
+   shown as the agent app sent them (spec 120 stage 2: control codes out, no masking). With room to spare, a fixed
    side panel next to each main desk (a layout candidate, so it is used only when it fits); else the desk's text line under the name.
    Painted by textContent at most 4 times a second, never by a re-layout. ---- */
 let LIVE_SIDE=false; const SIDE_W=196, SIDE_GAP=8;
 let LIVE_PREF=(()=>{try{return localStorage.getItem('durbar.liveActivity')!=='off';}catch(e){return true;}})();
 const LIVE_MASK=(()=>{const L=window.DurbarLiveAct,R=NO_REDACT?null:window.DurbarRedact;if(!L||!R||typeof R.redact!=='function')return null;
   return {redact:t=>R.redact(t),cmd:t=>R.maskSecretCommand(t),url:t=>R.maskSecretUrl(t),home:t=>R.maskHomePaths(t)};})();
-const LIVEACT=LIVE_MASK?window.DurbarLiveAct.create({mask:LIVE_MASK}):null;
-/* spec 097 FR-317: a tool name on any chat surface (chip, its tooltip, the waiting line, a card's task) goes through the one mask; a masked name shows as `tool` */
-const shownTool=t=>LIVE_MASK&&window.DurbarLiveAct?window.DurbarLiveAct.toolName(t,LIVE_MASK):'tool'; /* no mask (redact module missing, ?noredact=1): the generic word, as a label fails closed (FR-065) */
+const LIVEACT=window.DurbarLiveAct?window.DurbarLiveAct.create():null; /* spec 120 stage 2: the readout shows the agent's text as sent; LIVE_MASK is left for the permission card's words (slice 2a-2) */
+/* spec 097 FR-317: a tool name on any chat surface (chip, its tooltip, the waiting line, a card's task) goes through the one function */
+const shownTool=t=>window.DurbarLiveAct?window.DurbarLiveAct.toolName(t):'tool'; /* spec 120 stage 2: the name as sent, control codes out */
 /* spec 097 FR-318: the words of a permission request (summary, scope labels, grant chips, why-allowed label) through the one mask; {text,hidden}. The kind is the request's, or a grant key's prefix. */
 const permKind=k=>k==='shell'||/^shell(-exact)?:/.test(k)?'shell':k==='mcp'||k==='custom-tool'||/^(mcp|custom-tool):/.test(k)?'tool':'other';
 const shownPerm=(t,kind)=>window.DurbarLiveAct?window.DurbarLiveAct.permText(t,permKind(kind),LIVE_MASK||{}):{text:'request',hidden:true,why:'unchecked'};
@@ -1138,10 +1144,9 @@ const deskLine=a=>{if(isRetrying(a))return RETRY.retryLine(a.retry); if(isCompac
 let GROW=0;
 const GR=window.DurbarProbe.GROW;
 function setGrow(el,f){if(f){el.style.setProperty('--gf',String(f));el.dataset.grow=f>=GR.TWO_LINES?'2':'1';}else{el.style.removeProperty('--gf');delete el.dataset.grow;}}
-/* the text of a grown desk: the readout with its newest sentences, else the start of the last reply (Done, Idle), else the desk text.
-   The reply is masked on the raw text before Markdown is removed (excerpt); with no working mask nothing from it shows (fail closed). */
-/* the start of the last reply, masked on the raw text, plain, cut to 600; '' without a reply or a working mask (fail closed) */
-function replyExcerpt(a){return safeExcerpt(a.lastOutput,600,'');} /* spec 041 FR-065: the one mask (safetext), then the cut; '' with no working mask */
+/* the text of a grown desk: the readout with its newest sentences, else the start of the last reply (Done, Idle), else the desk text */
+/* the start of the last reply, plain, cut to 600; '' without a reply */
+function replyExcerpt(a){return plainExcerpt(a.lastOutput,600);}
 /* does the main text of a grown desk show the last reply (a Done or Idle desk with one)? Then no reply column repeats it (FR-047) */
 const grownShowsReply=a=>!a.parent&&!liveShown(a)&&(vis(a)==='done'||vis(a)==='idle')&&!!a.lastOutput;
 function grownLine(a){
@@ -1154,11 +1159,10 @@ function grownLine(a){
    this turn, usage, context, time). Shown only when the render pass gives the card two or three columns (data-gc); hidden in the probe. */
 /* the facts of a desk in the flat office's words (FR-047), shared by the grown desk's side and the Real office zoom (spec 097 FR-312): [[label, text]] */
 function deskFacts(a,withModel){
-  /* spec 097 FR-314: each value is masked ONCE and a fact with nothing left is dropped. The tool phrase comes masked from LIVEACT (control codes out, secrets and
-     home folder out, before the cut), the rest through the one DurbarSafeText mask; no second pass over a masked text (it unescapes and garbles `~\proj\.github`). */
-  const facts=[], r=liveShown(a), put=(k,v,done)=>{const m=done?v:deskMask(v);if(typeof m==='string'&&m.trim())facts.push([k,m]);};
+  /* spec 097 FR-314: a fact with nothing left is dropped. The tool phrase comes from LIVEACT (control codes out, before the cut), the rest through deskText once */
+  const facts=[], r=liveShown(a), put=(k,v,done)=>{const m=done?v:deskText(v);if(typeof m==='string'&&m.trim())facts.push([k,m]);};
   if(withModel&&a.live&&a.info){try{const m=modelLabel(a.info).text;if(m)put('Model',m);}catch(e){}}
-  if(r&&r.tool&&LIVE_MASK)put(r.kind==='tool'?'Now':'Last tool',r.tool,true);
+  if(r&&r.tool)put(r.kind==='tool'?'Now':'Last tool',r.tool,true);
   const u=usageLong(a);
   if(u){const p=u.split(' · ');if(p.length>2){put('Usage',p.slice(0,2).join(' · '));put('Cost',p.slice(2).join(' · '));}else put('Usage',u);}
   try{const c=window.DurbarScreens&&window.DurbarScreens.ctxChip(a);if(c&&c.cls!=='unk')put('Context',c.text.replace(/^Context /,''));}catch(e){}
@@ -1168,7 +1172,7 @@ function deskFacts(a,withModel){
 }
 let RO_LOUNGE=new Set(); /* ids in the Real office's lounge row at the last model (spec 097 FR-329) */
 const realFacts=id=>{const a=byId(id);if(!a||a.parent)return [];const f=deskFacts(a,true),w=RO_LOUNGE.has(id)?loungeSum(a):'';
-  if(w){const m=deskMask(w+' · counted by Agent Durbar');if(typeof m==='string'&&m.trim())f.push(['Changed',m]);} /* the flat peek card's line, read once per reply (spec 085 FR-008) */
+  if(w){const m=deskText(w+' · counted by Agent Durbar');if(typeof m==='string'&&m.trim())f.push(['Changed',m]);} /* the flat peek card's line, read once per reply (spec 085 FR-008) */
   return f;};
 function grownSideHTML(a){
   if(a.parent)return '';
@@ -1252,23 +1256,23 @@ function moreHTML(a,hidden,d){
   return `<button class="more" data-more="${esc(a.id)}" aria-expanded="false" aria-label="Show ${hidden.length} more helpers of ${esc(a.name)}">+${hidden.length} more ${dots}</button>`;
 }
 function helperHTML(h){
-  const st=vis(h), n=helperMask(h.name)||'Helper', r=helperMask(h.role)||'Helper', t=helperMask(taskText(h)); /* spec 015 FR-021; the folder is the user's own (as on the room head) */
+  const st=vis(h), n=deskText(h.name)||'Helper', r=deskText(h.role)||'Helper', t=deskText(taskText(h)); /* spec 015 FR-021; the folder is the user's own (as on the room head) */
   return `<button class="helper is-${st}" data-id="${esc(h.id)}" aria-pressed="${ui.selected===h.id}" aria-label="${esc(n)}, helper of ${esc(byId(h.parent).name)}, ${esc(r)}, folder ${esc(roomOf(h).path)}, ${label(h)}: ${esc(t)}" title="${esc(t)}">
     ${scene(h,true)}<span class="badge ${st}">${badgeSVG(st)}</span>
     <div class="hinfo"><div class="hname">${esc(n)}</div><div class="hrole">${esc(r)}</div><div class="hst"><span class="dot ${st}"></span>${label(h)}</div></div></button>`;
 }
-/* the one set of words for a helper's accessible name and tooltip: the flat tile (helperTileHTML) and Real office's head figure (realSubs, spec 097 FR-307) both read it; `m` maps every agent-written text (the flat tile escapes it later, Real office masks it) */
+/* the one set of words for a helper's accessible name and tooltip: the flat tile (helperTileHTML) and Real office's head figure (realSubs, spec 097 FR-307) both read it; `m` maps every agent-written text (the flat tile escapes it later, Real office makes its marks plain) */
 function helperWords(h,m=x=>x){
   const p=byId(h.parent), n=m(h.name), t=m(taskText(h));
   return {name:n,aria:n+', helper of '+m(p?p.name:'')+', '+label(h)+(t?': '+t:''),tip:n+' · '+label(h)+(t?': '+t:'')};
 }
 function helperTileHTML(h){
-  const st=vis(h), n=helperMask(h.name)||'Helper', t=helperMask(taskText(h)); /* spec 015 FR-021: the one helper mask on every word it shows */
+  const st=vis(h), n=deskText(h.name)||'Helper', t=deskText(taskText(h)); /* spec 015 FR-021: one reading (deskText) of every word it shows */
   return `<button class="helper hc is-${st}" data-id="${esc(h.id)}" aria-pressed="${ui.selected===h.id}" aria-label="${esc(n)}, helper of ${esc(byId(h.parent).name)}, ${label(h)}: ${esc(t)}" title="${esc(n)} · ${label(h)}: ${esc(t)}">
     <span class="sc">${sceneC(h)}</span><span class="hi"><span class="hname">${esc(n)}</span><span class="hs st-${st}">${label(h,true)}</span></span></button>`;
 }
 /* spec 001 FR-089..FR-093 (issue 697): the expanded helper card, level 1 or 2. Same button, data-id and selectors as the tile; its lines come from
-   helpercard.js (masked, then cut, once per field change); the card is display only. */
+   helpercard.js (plain, then cut, once per field change); the card is display only. */
 function helperCardHTML(h,L){
   const st=vis(h), s=h.sub||null, p=byId(h.parent);
   const v=HXC.view({holder:h,name:h.name,parent:p?p.name:'',status:s?s.status:(st==='done'?'done':st==='error'?'failed':'running'),word:label(h),sub:s,task:h.task},L,{live:liveOn()});
@@ -1280,7 +1284,7 @@ const visitPlace=a=>{const v=a.parent?null:VISITS.at(a.id);return v?v.place:(RET
 const helperCountWords=n=>n?'. '+n+' helper'+(n>1?'s':''):'';
 function cardHTML(a,d,nSubs){
   const st=vis(a), use=usageShort(a);
-  return `<button class="desk card is-${st}${isUnread(a)?' is-unread':''}${hlIn(a,st)}${isRetrying(a)?' is-retrying':isCompacting(a)?' is-compacting':isFailing(a)?' is-failing':''}${isAway(a)?' is-away':''}" data-id="${esc(a.id)}" data-state="${st}" data-tint="${deskTint(a)}"${isAway(a)&&VISITS.at(a.id)?` data-place="${VISITS.at(a.id).place}"`:''} aria-pressed="${ui.selected===a.id}" title="${esc(deskTip(a))}${moodWords(a)}${use?' · '+use:''}${esc(lastTip(a))}${esc(wearWords(a))}" aria-label="${esc(a.name)}${chatNoWords(a)}${draftWords(a)}${unreadWords(a)}, ${esc(a.role)}${modeWords(a)}${remoteWords(a)}, folder ${esc(roomOf(a).path)}, ${esc(stWord(a))}: ${esc(deskMask(taskOf(a)))}${moodWords(a)}${helperCountWords(nSubs)}${use?'. Usage '+use:''}. Open chat panel.">
+  return `<button class="desk card is-${st}${isUnread(a)?' is-unread':''}${hlIn(a,st)}${isRetrying(a)?' is-retrying':isCompacting(a)?' is-compacting':isFailing(a)?' is-failing':''}${isAway(a)?' is-away':''}" data-id="${esc(a.id)}" data-state="${st}" data-tint="${deskTint(a)}"${isAway(a)&&VISITS.at(a.id)?` data-place="${VISITS.at(a.id).place}"`:''} aria-pressed="${ui.selected===a.id}" title="${esc(deskTip(a))}${moodWords(a)}${use?' · '+use:''}${esc(lastTip(a))}${esc(wearWords(a))}" aria-label="${esc(a.name)}${chatNoWords(a)}${draftWords(a)}${unreadWords(a)}, ${esc(a.role)}${modeWords(a)}${remoteWords(a)}, folder ${esc(roomOf(a).path)}, ${esc(stWord(a))}: ${esc(deskText(taskOf(a)))}${moodWords(a)}${helperCountWords(nSubs)}${use?'. Usage '+use:''}. Open chat panel.">
     <span class="sc">${sceneC(a)}</span>
     <span class="ci"><span class="l1">${chatNoHTML(a)}${draftHTML(a)}${unreadHTML(a)}${dialogHTML(a)}<span class="name"${nameTipAttr(a)}>${esc(a.name)}</span>${modeIcon(a)}<span class="role">${esc((a.profile?a.profile.name+" · "+a.role:a.role)+kindTag(a)+remoteTag(a))}</span><span class="stl st-${pillSt(a)}">${esc(stWord(a,true))}</span></span>    <span class="intent"${liveAttrs(a)} title="${esc(taskOf(a))}">${esc(deskLine(a))}</span>
     <span class="l3"><span class="pill st-${pillSt(a)}"${pillTip(a)}><i></i>${esc(stWord(a,true))}${pillWarn(a)}</span><span class="use"${use.endsWith(' est.')?` title="${esc(USD_TIP)}"`:''}>${capOf(a)&&use.includes(' · ')?`<span class="aiu">${useCost(use.split(' · ')[1])}</span>`:`<span class="tok">${esc(use.split(' · ')[0]||'')}</span>${use.includes(' · ')?`<span class="aiu"><span class="sep">&nbsp;· </span>${useCost(use.split(' · ')[1])}</span>`:''}`}</span></span></span>${GROW?grownSideHTML(a):''}</button>`;
@@ -1314,7 +1318,7 @@ function unitHTML(a,d){
   }
   let desk;
   if(d==='full'){
-    desk=`<button class="desk is-${st}${isUnread(a)?' is-unread':''}${hlIn(a,st)}${isAway(a)?' is-away':''}" data-id="${esc(a.id)}" data-state="${st}" data-tint="${deskTint(a)}"${isAway(a)&&VISITS.at(a.id)?` data-place="${VISITS.at(a.id).place}"`:''} aria-pressed="${ui.selected===a.id}"${lastTip(a)||wearWords(a)?` title="${esc((lastTip(a)+wearWords(a)).slice(3))}"`:''} aria-label="${esc(a.name)}${chatNoWords(a)}${draftWords(a)}${unreadWords(a)}, ${esc(a.role)}${modeWords(a)}${remoteWords(a)}, folder ${esc(roomOf(a).path)}, ${esc(stWord(a))}: ${esc(deskMask(taskOf(a)))}${moodWords(a)}${helperCountWords(nSubs)}. Open chat panel.">
+    desk=`<button class="desk is-${st}${isUnread(a)?' is-unread':''}${hlIn(a,st)}${isAway(a)?' is-away':''}" data-id="${esc(a.id)}" data-state="${st}" data-tint="${deskTint(a)}"${isAway(a)&&VISITS.at(a.id)?` data-place="${VISITS.at(a.id).place}"`:''} aria-pressed="${ui.selected===a.id}"${lastTip(a)||wearWords(a)?` title="${esc((lastTip(a)+wearWords(a)).slice(3))}"`:''} aria-label="${esc(a.name)}${chatNoWords(a)}${draftWords(a)}${unreadWords(a)}, ${esc(a.role)}${modeWords(a)}${remoteWords(a)}, folder ${esc(roomOf(a).path)}, ${esc(stWord(a))}: ${esc(deskText(taskOf(a)))}${moodWords(a)}${helperCountWords(nSubs)}. Open chat panel.">
       ${scene(a,false)}<span class="badge ${st}">${badgeSVG(st)}</span>
       <div class="info"><div class="who">${chatNoHTML(a)}${draftHTML(a)}${unreadHTML(a)}${dialogHTML(a)}<span class="name"${nameTipAttr(a)}>${esc(a.name)}</span>${modeIcon(a)}<span class="role">${esc((a.profile?a.profile.name+" · "+a.role:a.role)+kindTag(a)+remoteTag(a))}</span></div>
       <p class="task"${liveAttrs(a)} title="${esc(taskOf(a))}">${esc(deskLine(a))}</p><span class="pill st-${pillSt(a)}"${pillTip(a)}><i></i>${esc(stWord(a))}${pillWarn(a)}</span></div></button>`;    if(LIVE_SIDE)desk+=sideHTML(a);
@@ -1345,8 +1349,8 @@ function shutPlan(r){
 }
 let SHUT_PREV=null; /* ids rolled at the last render: a newly rolled agent rolls in once (FR-055), a desk that unrolls rolls out once */
 const SHUT_MARK='<svg class="sh-mark" viewBox="0 0 12 12" aria-hidden="true" focusable="false"><circle cx="6" cy="6" r="5.2" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M3.6 6.2 5.3 7.8 8.4 4.5" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-/* the reply for the couch bubble, the dream cloud and its tooltip, the peek card: masked, then cut (spec 041 FR-065); without a working mask nothing from it (fail closed) */
-function shutReply(a,n){const fb=vis(a)==='done'?'Finished.':'Ready.';return (a.lastOutput?safeExcerpt(a.lastOutput,n,fb):'')||fb;}
+/* the reply for the couch bubble, the dream cloud and its tooltip, the peek card: plain, cut */
+function shutReply(a,n){const fb=vis(a)==='done'?'Finished.':'Ready.';return (a.lastOutput?plainExcerpt(a.lastOutput,n):'')||fb;}
 /* FR-052: the lounge. Each resting agent is its own character (avatar(a): the theme's scene kit, the same person as on its desk) on a couch
    seat (recent) or a nap bed (old); a speech bubble over the couch and a dream cloud over the beds take turns (LOUNGE_TURN, FR-055). */
 let LOUNGE_TURN=0;
@@ -1475,7 +1479,7 @@ function morphParts(stage,parts){
 }
 /* spec 017 FR-031 (owner 2026-10-31: no doors): scheduled prompts that were held behind a door before the update. Never sent and never lost
    without a choice: one notice, once (Send, Discard, or Decide later: the default, and Escape), and what is undecided stays as a row in
-   Settings > Schedules. Prompts are masked first, then cut (never cut before masking); without the mask they are not shown (fail closed). */
+   Settings > Schedules. Prompts are the person's own text, shown as written and cut (spec 120 stage 2). */
 let HELD={items:[],notice:false,damaged:false,aside:false};
 const heldClean=l=>{
   const o={items:[],notice:false,damaged:false,aside:false};
@@ -1487,9 +1491,8 @@ const heldClean=l=>{
   }
   return o;
 };
-function heldLine(prompt){
-  const R=window.DurbarRedact, m=R&&typeof R.redact==='function'?R.redact(String(prompt)):null;
-  return m===null?'(hidden: masking is not available)':DurbarCutText.cutText(String(m).split(/\r?\n/).find(x=>x.trim())||'(empty)',90);
+function heldLine(prompt){ /* the person's own prompt, its first line as written (spec 120 stage 2: no mask) */
+  return DurbarCutText.cutText(MDP.markHidden(String(prompt==null?'':prompt)).split(/\r?\n/).find(x=>x.trim())||'(empty)',90);
 }
 /* the held runs per session (those whose session has gone together), in the order main lists them */
 function heldGroups(){
@@ -1559,10 +1562,10 @@ function roomSchedChip(r){
   const tip=ss.length+' schedule'+(ss.length>1?'s':'')+' for '+r.name+(off?' (paused)':next?', next run '+next:'')+'. Click to see or change them.';
   return `<button class="room-sched${off?' off':''}" type="button" data-schedroom="${esc(r.id)}" title="${esc(tip)}" aria-label="${esc(tip)}">${CLOCK_SVG}<span>${ss.length}${off?'':short?' · '+esc(short):''}</span></button>`;
 }
-/* spec 001 FR-270 (issue 1905): what the whole head says on hover and on focus: the folder's name, its path (masked, home as ~), the cost, the floor.
+/* spec 001 FR-270 (issue 1905): what the whole head says on hover and on focus: the folder's name, its path (as written, home as ~), the cost, the floor.
    FR-271: a long name is two parts, the start (cut with an ellipsis when the head is narrow) and a tail that stays, so the end of the name is always seen. */
 const pathTip=p=>{const a=Array.from(p||'');return a.length>200?'…'+a.slice(-199).join(''):a.join('');}; /* a tooltip stays within 300 characters (spec 052 FR-168); a long path loses its start, where the folder is its end */
-const headTip=r=>{const u=roomAiu(r),f=floorTagsOn()?floorById(r.floor):null; return [r.name,pathTip(deskMask(showPath(r.path))),u?u.long:'',f?'Floor: '+f.name:''].filter(Boolean).join('\n');};
+const headTip=r=>{const u=roomAiu(r),f=floorTagsOn()?floorById(r.floor):null; return [r.name,pathTip(shownPath(r.path)),u?u.long:'',f?'Floor: '+f.name:''].filter(Boolean).join('\n');};
 const nameHTML=nm=>{const t=window.DurbarCutText.nameTail(nm); if(!t)return esc(nm); return `<span class="rn-h">${esc(nm.slice(0,nm.length-t.length))}</span><span class="rn-t">${esc(t)}</span>`;};
 function roomHTML({r,mains,all,rolled},d,aw,cap){
   const al=roomAlert(r), alAttr=(al.tone==='calm'?'':` data-alert="${al.tone}"`)+(al.siren?' data-siren="1"':''), alLabel=al.siren?'. '+ALERT_WORDS:'';
@@ -1570,20 +1573,20 @@ function roomHTML({r,mains,all,rolled},d,aw,cap){
   /* spec 052 FR-006: the counts in words too (screen readers, and a tooltip for colour-blind users) */
   const dotsLabel=['waiting','error','working','done','idle'].map(k=>{const n=all.filter(a=>{const s=vis(a);return k==='working'?(s==='working'||s==='thinking'):s===k}).length;return n?n+' '+LABELS[k].toLowerCase():'';}).filter(Boolean).join(', ');
   const nmHTML=nameHTML(r.name); /* escaped inside */
-  const head=`<div class="room-head" data-tip="${esc(headTip(r))}"><span class="room-name">${nmHTML}</span>${renFolderBtn(r,true)}${al.siren&&!SIM_QUIET_HEADS.has('siren')?SIREN():''}${floorTag(r)}<span class="room-path">${esc(showPath(r.path))}</span>${(()=>{const u=SIM_QUIET_HEADS.has('aiu')?null:roomAiu(r);return u?`<button class="room-aiu" type="button" data-costview="${esc(r.id)}" title="${esc(u.tip+'\nClick for the cost by folder.')}">${esc(u.long)}</button>`:'';})()}${dotsLabel?`<span class="room-dots" role="img" aria-label="${esc(dotsLabel)}" title="${esc(dotsLabel)}">${dots}</span>`:`<span class="room-dots" aria-hidden="true">${dots}</span>`}${bridge&&bridge.newSession&&anyKindReady()&&!demoOn?`<button class="room-new" type="button" data-newsess="${esc(r.id)}" title="New session in ${esc(r.name)}" aria-label="New session in ${esc(r.name)}">+</button>`:''}${bridge&&bridge.removeFolder&&!demoOn?`<button class="room-new room-more" type="button" data-foldermenu="${esc(r.id)}" title="Folder actions: new session, schedules, rename, hide, remove" aria-label="Folder actions for ${esc(r.name)}" aria-haspopup="menu">⋯</button>`:''}${roomSchedChip(r)}${bridge&&bridge.mcpFolderState&&agents.some(x=>x.room===r.id&&!x.parent&&x.info&&feat(x,'mcp'))&&!demoOn?`<button class="room-mcp" type="button" data-mcproom="${esc(r.id)}" title="MCP extras for ${esc(r.name)}: optional servers for this folder only" aria-label="MCP extras for ${esc(r.name)}">MCP</button>`:''}${PLANT()}</div>`;
+  const head=`<div class="room-head" data-tip="${esc(headTip(r))}"><span class="room-name">${nmHTML}</span>${renFolderBtn(r,true)}${al.siren&&!SIM_QUIET_HEADS.has('siren')?SIREN():''}${floorTag(r)}<span class="room-path">${esc(shownPath(r.path))}</span>${(()=>{const u=SIM_QUIET_HEADS.has('aiu')?null:roomAiu(r);return u?`<button class="room-aiu" type="button" data-costview="${esc(r.id)}" title="${esc(u.tip+'\nClick for the cost by folder.')}">${esc(u.long)}</button>`:'';})()}${dotsLabel?`<span class="room-dots" role="img" aria-label="${esc(dotsLabel)}" title="${esc(dotsLabel)}">${dots}</span>`:`<span class="room-dots" aria-hidden="true">${dots}</span>`}${bridge&&bridge.newSession&&anyKindReady()&&!demoOn?`<button class="room-new" type="button" data-newsess="${esc(r.id)}" title="New session in ${esc(r.name)}" aria-label="New session in ${esc(r.name)}">+</button>`:''}${bridge&&bridge.removeFolder&&!demoOn?`<button class="room-new room-more" type="button" data-foldermenu="${esc(r.id)}" title="Folder actions: new session, schedules, rename, hide, remove" aria-label="Folder actions for ${esc(r.name)}" aria-haspopup="menu">⋯</button>`:''}${roomSchedChip(r)}${bridge&&bridge.mcpFolderState&&agents.some(x=>x.room===r.id&&!x.parent&&x.info&&feat(x,'mcp'))&&!demoOn?`<button class="room-mcp" type="button" data-mcproom="${esc(r.id)}" title="MCP extras for ${esc(r.name)}: optional servers for this folder only" aria-label="MCP extras for ${esc(r.name)}">MCP</button>`:''}${PLANT()}</div>`;
   if(d==='full'){
     const gap=6, pad=12;
     const sw=shutW(r,rolled), widths=mains.map(a=>unitWidth(a,d)).concat(sw?[sw]:[]); /* FR-053: the squeezed group sits in the desks' row */
     const basis=Math.min(aw,widths.reduce((x,y)=>x+y,0)+gap*(widths.length-1)+2*pad+30);
     const min=Math.max(DENS.full.cw,...widths)+2*pad+30;
-    return `<section class="room" data-room="${esc(r.id)}" data-key="room:${esc(r.id)}" data-tint="${r.tint}"${alAttr}${freshRoom(r.id)?' data-new="1"':''} style="--w:${Math.round(basis)};--min:${Math.round(min)}px" aria-label="Folder ${esc(r.name)}${(()=>{const p=deskMask(showPath(r.path));return p?', '+esc(p):'';})()}${alLabel}">${head}
+    return `<section class="room" data-room="${esc(r.id)}" data-key="room:${esc(r.id)}" data-tint="${r.tint}"${alAttr}${freshRoom(r.id)?' data-new="1"':''} style="--w:${Math.round(basis)};--min:${Math.round(min)}px" aria-label="Folder ${esc(r.name)}${(()=>{const p=shownPath(r.path);return p?', '+esc(p):'';})()}${alLabel}">${head}
       <div class="units">${roomArt()}${mains.map(a=>unitHTML(a,d)).join('')}${shuttersHTML(r,rolled)}</div></section>`;
   }
   /* compact: the room is a floor-plan zone with `cols` desk columns */
   const D=DENS[d], sw=shutW(r,rolled), over=2*D.rp+4+(sw?sw+D.gap:0); /* FR-053: the room's width counts the squeezed group */
   const cols=Math.max(1,Math.min(mains.length||1,cap,sw?Math.floor((aw-over+D.gap)/(D.cw+D.gap)):Infinity)); /* and its columns still get a whole cell each */
   const basis=cols*D.cw+(cols-1)*D.gap+over, min=D.cw+over;
-  return `<section class="room" data-room="${esc(r.id)}" data-key="room:${esc(r.id)}" data-tint="${r.tint}"${alAttr}${freshRoom(r.id)?' data-new="1"':''} style="--w:${Math.round(basis)};--min:${Math.round(min)}px" aria-label="Folder ${esc(r.name)}${(()=>{const p=deskMask(showPath(r.path));return p?', '+esc(p):'';})()}${alLabel}">${head}
+  return `<section class="room" data-room="${esc(r.id)}" data-key="room:${esc(r.id)}" data-tint="${r.tint}"${alAttr}${freshRoom(r.id)?' data-new="1"':''} style="--w:${Math.round(basis)};--min:${Math.round(min)}px" aria-label="Folder ${esc(r.name)}${(()=>{const p=shownPath(r.path);return p?', '+esc(p):'';})()}${alLabel}">${head}
     ${sw?`<div class="units has-shut">${roomArt()}<div class="units-in" style="--cols:${cols}">${mains.map(a=>unitHTML(a,d)).join('')}</div>${shuttersHTML(r,rolled)}</div>`:`<div class="units" style="--cols:${cols}">${roomArt()}${mains.map(a=>unitHTML(a,d)).join('')}</div>`}</section>`;
 }
 /* ---- keyed DOM updates: patch only what changed, so desk animations keep running ---- */
@@ -1897,7 +1900,7 @@ function loadRealOffice(){
   next(0);
 }
 function roFailed(){syncWorld();toast('The Real office could not be loaded, so the office is shown flat.',5200).classList.add('err');}
-/* the plain model Real office draws (no markup but the places' own icons): every text is already masked (deskMask = DurbarSafeText) */
+/* the plain model Real office draws (no markup but the places' own icons): agent text as sent (deskText, spec 120 stage 2) */
 /* the Alert sign of a needs-you chip in Real office (spec 097 FR-026): a warning triangle in the text colour, built here from trusted markup (the sign set of the removed meeting-room doors, spec 017, kept only for this one) */
 const ALERT_ICON='<svg viewBox="0 0 12 12" aria-hidden="true" focusable="false" data-icon="alert"><path d="M6 1.6 11 10.4H1Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/><path d="M6 4.8v2.6M6 8.9v.1" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/></svg>';
 /* spec 097 FR-322, FR-323, FR-325: a desk's context for the monitor frame's line and the plate's name: the chat header's own figure and band (DurbarScreens.ctxChip,
@@ -1915,20 +1918,16 @@ function realCtxPush(a){
 let RO_MOOD_LATE=false; /* spec 097 FR-074, FR-361 (2026-11-09 later): a look changed while hidden; its signs are drawn once visible again */
 document.addEventListener('visibilitychange',()=>{if(!document.hidden&&RO_MOOD_LATE){RO_MOOD_LATE=false;scheduleRender();}});
 function realMood(mo){return {body:mo.body,siren:mo.trouble==='ambulance'||mo.trouble==='faint'};}
-/* spec 097 FR-306, FR-307 (issue 1139): a desk's helpers for the Real office head figures, in orderedHelpers' order. The name is only in the accessible name and the tooltip (the flat tile's words: helperTileHTML), masked */
-/* spec 015 FR-021 (issue 1330): the one mask of a helper's (sub-agent's) name and task, for every surface that shows them (the Sub-agent
-   activity panel's title, task line and error, the chat block, the flat helper tile and its tooltip and aria-label, the expanded helper card).
-   Home folders become ~ (redact.ts maskHomePaths) on the RAW text first, THEN the desk mask (DurbarSafeText), never the other way: the desk
-   mask undoes Markdown escapes (`\\` -> `\`), so a UNC home `\\server\share\user` would reach maskHomePaths as `\server\share\user` and the
-   user name would show. No redact module: homeMask keeps the text and deskMask gives '' (fail closed). */
-const homeMask=t=>{const R=window.DurbarRedact;if(!R||typeof R.maskHomePaths!=='function')return t;const h=R.maskHomePaths(t);return typeof h==='string'?h:'';};
-const helperMask=t=>deskMask(homeMask(t));
-/* spec 097 FR-311 (review of PR 1322): the head figures use the one helper mask above (home folders first, on the raw text), then the Markdown marks are made plain
-   (`plainMarks`: links to their text, emphasis, code and strike marks out; the `_`, a leading `#`, `-`, `+` or `>` and the blanks kept): a link planted in a helper's name never reaches the accessible name or the +K tooltip. The desk mask keeps Markdown as written, and
-   before spec 012 FR-182 the link went only because the escaped token in the check's name sent the mask down its plain pass (review of PR 1721) */
-const roHelperMask=t=>{const m=helperMask(t);const S=window.DurbarSafeText;return m&&S&&typeof S.plainMarks==='function'?S.plainMarks(m):m;};
+/* spec 097 FR-306, FR-307 (issue 1139): a desk's helpers for the Real office head figures, in orderedHelpers' order. The name is only in the accessible name and the tooltip (the flat tile's words: helperTileHTML) */
+/* spec 015 FR-021 (issue 1330): a helper's (sub-agent's) name and task go through deskText on every surface that shows them (the Sub-agent activity panel's
+   title, task line and error, the chat block, the flat helper tile and its tooltip and aria-label, the expanded helper card); spec 120 stage 2: as sent, no home
+   folder or secret mask. The home folder mask below is the announcement mask's (FR-178) until slice 2a-2. */
+const homeMask=t=>{const R=window.DurbarRedact;if(!R||typeof R.maskHomePaths!=='function')return t;const h=R.maskHomePaths(t);return typeof h==='string'?h:'';}; /* spec 120: only the announcement mask still reads it (slice 2a-2) */
+/* spec 097 FR-311 (review of PR 1322): the head figures use deskText, then the Markdown marks are made plain (`plainMarks`: links to their text, emphasis, code and
+   strike marks out; the `_`, a leading `#`, `-`, `+` or `>` and the blanks kept), so a link in a helper's name reaches the accessible name and the +K tooltip as its text */
+const roHelperText=t=>{const m=deskText(t);return m?MDP.plainMarks(m):m;};
 function realSubs(a,stOf){
-  return orderedHelpers(a).map(h=>{const w=helperWords(h,roHelperMask);
+  return orderedHelpers(a).map(h=>{const w=helperWords(h,roHelperText);
     return {id:h.id,name:w.name||'Helper',state:stOf(h,false),label:w.aria,title:w.tip,selected:ui.selected===h.id};});
 }
 /* spec 102 delta 2026-11-14 (spec 097 FR-104): in the All floors view each folder of the Real office says which floor it stands on (id, name, number from the bottom), so a world that draws storeys can mark them; one floor shown: none */
@@ -1946,12 +1945,12 @@ function realModel(model){
     const list=m.mains.concat((m.rolled||[]).map(x=>x.a));
     const counts=['waiting','error','working','done','idle'].map(k=>{const n=m.all.filter(a=>!a.parent&&(k==='working'?(vis(a)==='working'||vis(a)==='thinking'):vis(a)===k)).length;return {state:k,n,word:LABELS[k].toLowerCase()};}).filter(c=>c.n);
     const u=SIM_QUIET_HEADS.has('aiu')?null:roomAiu(r);
-    return {id:r.id,floor:roFloor(r),keep:!!(ORDER.desks[r.path]&&ORDER.desks[r.path].length),name:r.name,path:deskMask(showPath(r.path)),tip:headTip(r),fresh:freshRoom(r.id),cost:u?u.long:'',counts,newSess:!!(bridge&&bridge.newSession&&anyKindReady()&&!demoOn),menu:!!(bridge&&bridge.removeFolder&&!demoOn),
-      agents:list.map(a=>{const v=VISITS.at(a.id),st=stOf(a,old.has(a.id)),task=deskMask(taskOf(a)),place=v?placeLabel(v.place):'',needs=st==='waiting'||st==='limit';
-        if(rolled.has(a.id)&&!v){ /* spec 097 FR-246, FR-120: in the lounge row, resting or asleep; the words of the flat lounge's peek card and label, the same masked reply (shutReply) */
+    return {id:r.id,floor:roFloor(r),keep:!!(ORDER.desks[r.path]&&ORDER.desks[r.path].length),name:r.name,path:shownPath(r.path),tip:headTip(r),fresh:freshRoom(r.id),cost:u?u.long:'',counts,newSess:!!(bridge&&bridge.newSession&&anyKindReady()&&!demoOn),menu:!!(bridge&&bridge.removeFolder&&!demoOn),
+      agents:list.map(a=>{const v=VISITS.at(a.id),st=stOf(a,old.has(a.id)),task=deskText(taskOf(a)),place=v?placeLabel(v.place):'',needs=st==='waiting'||st==='limit';
+        if(rolled.has(a.id)&&!v){ /* spec 097 FR-246, FR-120: in the lounge row, resting or asleep; the words of the flat lounge's peek card and label, the same reply (shutReply) */
           const asleep=old.has(a.id), ago=ACT.agoLong(sinceLast(a)), said=SHUT.spoken(ago), line=shutReply(a,140), who=a.profile?a.profile.name+' · '+a.role:a.role, word=asleep?'Asleep':stWord(a);
           return {id:a.id,name:a.name,role:a.role,state:st,word,task:ago?'finished '+ago:'',asleep,lounge:true,tip:word+(asleep?' · '+stWord(a):'')+(ago?' · finished '+ago:'')+(asleep?' · Lamp off':'')+'\n'+shutReply(a,300),selected:ui.selected===a.id,ren:canRenameSession(a),unread:isUnread(a),draft:hasDraft(a),away:null,awayLabel:'',
-            label:a.name+draftWords(a)+unreadWords(a)+', '+who+', folder '+deskMask(showPath(r.path))+(asleep?', asleep in the lounge':', resting in the lounge')+(said?', finished '+said:'')+': '+line+(/[.!?…]$/.test(line)?'':'.')+' Open chat panel.',helpers:helpersOf(a).map(h=>stOf(h,false))};
+            label:a.name+draftWords(a)+unreadWords(a)+', '+who+', folder '+shownPath(r.path)+(asleep?', asleep in the lounge':', resting in the lounge')+(said?', finished '+said:'')+': '+line+(/[.!?…]$/.test(line)?'':'.')+' Open chat panel.',helpers:helpersOf(a).map(h=>stOf(h,false))};
         }
         const br=v&&v.place===D.COFFEE&&BREAKS.get(a.id)&&BREAKS.get(a.id).kind!=='cap'?coffeeUntilWords(a):''; /* owner 2026-11-02: the post-it of a coffee break says until when (an app's usage window), never of Durbar's cap at the Bank */
         const mo=moodFor(a); /* spec 097 FR-360: Open office's own decision (context window, ambulance, faint; none in Serious mode) */
@@ -2028,10 +2027,10 @@ document.addEventListener('click',e=>{
     if(src)src.click();
   }
 });
-/* spec 097 FR-030..FR-035: what a monitor shows: the agent's lines (liveact.js, masked), else its last reply or task through the same steps, with
-   the status lines the state asks for; no working mask: only the status word (fail closed). Live activity off: no live lines, as in flat. */
+/* spec 097 FR-030..FR-035: what a monitor shows: the agent's lines (liveact.js, as sent), else its last reply or task through the same steps, with
+   the status lines the state asks for; no liveact.js: only the status word. Live activity off: no live lines, as in flat. */
 function realScreen(id,state,word,card){
-  /* spec 097 FR-328: the card of a lounge agent (resting or asleep) shows its masked last reply as its lines, as the flat peek card does, not the tool log; the glass of an asleep one stays dark (screenFor asleep) */
+  /* spec 097 FR-328: the card of a lounge agent (resting or asleep) shows its last reply as its lines, as the flat peek card does, not the tool log; the glass of an asleep one stays dark (screenFor asleep) */
   if(card&&(state==='asleep'||RO_LOUNGE.has(id))){const a=byId(id),reply=a&&LIVEACT&&a.lastOutput?LIVEACT.block(a.lastOutput,'reply'):[];return window.exports.screenFor(state==='asleep'?'idle':state,[],[],reply,word,false);}
   const a=byId(id), live=liveOn(), log=a&&live&&!a.parent?LIVEACT.screen(id):[];
   const ask=state==='waiting'||state==='limit'||state==='error', quiet=!live&&(state==='working'||state==='thinking'); /* the setting hid what it does: the status and bars, as flat shows no reply while it works */
@@ -2510,15 +2509,15 @@ async function csOpen(h,x,btn){
   if(x&&x.anchor)await csJump(t,x.anchor,vs);
 }
 /* FR-013 (T040, T042): the messages of the chat in order (user and agent bubbles, as the replay builds them), compared with anchorKey; a
-   head that matches nowhere shows the note instead of a wrong message. The shown text may be unmasked where main masked it, so a second
-   pass compares the page's own masking of it too. */
+   head that matches nowhere shows the note instead of a wrong message. The shown text may be unmasked where main masked it (convmask, until spec 120
+   stage 3), so a second pass compares it read through the same shared mask (mainMasked). Not shown anywhere: only compared. */
 async function csJump(t,anchor,vs){
   await chatSettled();
   if(ui.selected!==t.id)return;
   const chatEl=$('chat'), root=vs?chatEl.querySelector('.vsbody'):(chatEl.querySelector('.chat-inner')||chatEl); if(!root)return;
   const bs=[...root.querySelectorAll('.msg.user .bubble, .msg.agent .bubble')], SS=window.DurbarSessionSearch;
   let i=CSU.pickAnchor(bs.map(b=>SS.anchorKey(bubbleText(b))),anchor);
-  if(i<0)i=CSU.pickAnchor(bs.map(b=>{const m=noteBoxText(bubbleText(b));return m==null?'':SS.anchorKey(m);}),anchor);
+  if(i<0)i=CSU.pickAnchor(bs.map(b=>{const m=mainMasked(bubbleText(b));return m==null?'':SS.anchorKey(m);}),anchor);
   if(i<0){toast(CS_OLDER,5000);announce(CS_OLDER);return;}
   revealMessage(bs[i],chatEl,2000);
   focusIn(chatEl,{reveal:false});
@@ -2674,7 +2673,7 @@ const CHIPS_SHOWN=6;
    events' times) and up to OUT_SHOWN characters of output in a scrollable block, with "Show all" for the rest. The closed line stays one line. */
 const OUT_SHOWN=20000, OUT_KEEP=1000000;
 const fmtDur=ms=>ms<1000?Math.round(ms)+' ms':ms<60000?(ms/1000).toFixed(1)+' s':Math.floor(ms/60000)+' min '+Math.round(ms%60000/1000)+' s';
-/* spec 005 FR-438: the note after the line: how many characters of the masked argument the line leaves out (the chip itself opens the rest, in
+/* spec 005 FR-438: the note after the line: how many characters of the argument the line leaves out (the chip itself opens the rest, in
    its open command box), or, for an argument main sent empty, its length; text only, never a second button inside the chip's button */
 const chipNote=(more,long,cmd,cut)=>long>0?'Arguments too long to show ('+long.toLocaleString('en-US')+' characters)':(more>0||cut>0)&&cmd?more.toLocaleString('en-US')+' more character'+(more===1?'':'s')+(cut>0?' ('+cut.toLocaleString('en-US')+' not shown)':''):'';
 function makeChip({tool,kind,label,res,state,output,full,ms,more:argMore,long:argLong,cut:argCut}){
@@ -3005,7 +3004,7 @@ function wireMenu(btnId,menuId){
 /* spec 005 FR-339 (issue 1754): the parts of a question card as one line: "Heading: question / Heading: question". Pure. A part with no heading is its question alone; a blank part is left out; a heading that already ends in : ? . ! gets no second colon. */
 function joinQuestionParts(parts){return (parts||[]).map(p=>{const h=String(p&&p.head||'').replace(/\s+/g,' ').trim(),t=String(p&&p.text||'').replace(/\s+/g,' ').trim();return h&&t?h+(/[:?.!]$/.test(h)?' ':': ')+t:(t||h);}).filter(Boolean).join(' / ');}
 function requestRaw(n){const c=n.cloneNode(true);c.querySelectorAll('.note-actions,.q-opts,.q-form,.q-urlbox,.pstate,.pdiff').forEach(x=>x.remove()); /* spec 052 FR-080: the command never (notifications use this text) */c.querySelectorAll('p,div,pre,ul,ol,li,details,h1,h2,h3,h4,h5,h6').forEach(x=>x.before(' ')); /* FR-214: a space between blocks, textContent joins them ("(search_companies)Allow"); inline code gets none */const qs=[...c.querySelectorAll('.q-text')]; /* a card with 2-4 questions has one .q-text each: read them all; spec 005 FR-339: each with its heading, the parts apart */return (qs.length?joinQuestionParts(qs.map(x=>{const t=x.querySelector('.tag');const h=t?t.textContent:'';if(t){const y=x.cloneNode(true);y.querySelector('.tag').remove();return {head:h,text:y.textContent};}return {head:'',text:x.textContent};})):c.textContent).replace(/\s+/g,' ').trim().replace(/^(Needs your OK|Permission|Question from the agent|Questions from the agent):?\s*/,'');} /* spec 012 FR-178: the card's own words, unmasked: announce() masks them itself, so a command is said as the card shows it */
-function requestText(n){return safeMask(requestRaw(n));} /* spec 041 FR-065: the question is agent text; the answer bar and the inbox read it from here (announcements read requestRaw, FR-178) */let answerObs=null;
+function requestText(n){return deskText(requestRaw(n));} /* spec 120 stage 2: the question as sent (escapes undone); the answer bar and the inbox read it from here (announcements read requestRaw, FR-178) */let answerObs=null;
 /* spec 052 FR-060: the key of a permission card's button, and the one click path the bar and the keys share */
 const answerKeyOf=b=>b.dataset.act==='session'?'S':/\bdanger\b/.test(b.className)?'D':/\bprimary\b/.test(b.className)?'A':'';
 const chatKeyText=k=>keyText(KEYS.chatParts(k,IS_MAC)), chatKeyAria=k=>ariaKeys(KEYS.chatParts(k,IS_MAC)); /* FR-084: Alt+A elsewhere, ⌥⌘A on a Mac */
@@ -3017,7 +3016,7 @@ function inboxQFit(c){
   const opts=[...it[0].querySelectorAll('.q-opt')],other=it[0].querySelector('.q-other'),ok=c.querySelector(':scope > .note-actions .btn.primary'),skip=c.querySelector(':scope > .note-actions .btn.danger');
   if(it[0].querySelector('.q-opts[role="group"]')||opts.length>4||!other||!ok||opts.some(o=>(o.querySelector('.q-lbl')||o).textContent.length>40))return null;
   const qt=it[0].querySelector('.q-text').cloneNode(true),tag=qt.querySelector('.tag');if(tag)tag.remove();
-  return {opts,other,ok,skip,tag:tag?tag.textContent:'',q:safeMask(qt.textContent.replace(/\s+/g,' ').trim())};}
+  return {opts,other,ok,skip,tag:tag?tag.textContent:'',q:deskText(qt.textContent.replace(/\s+/g,' ').trim())};}
 
 function wireAnswerBar(a){
   if(answerObs){answerObs.m.disconnect();answerObs.i.disconnect();answerObs=null;}
@@ -3425,9 +3424,9 @@ function drawSlash(src){
     document.body.appendChild(el);}
   const app=kindWord(liveRoot(u.a)&&liveRoot(u.a).info&&liveRoot(u.a).info.adapterId);
   el.setAttribute('aria-label',(u.nNote?(u.cmdOn?(u.a.live?app:'Demo')+' commands and notes':'Notes'):(u.a.live?app:'Demo')+' commands'));
-  const err=src&&src.error?`<p class="sl-empty" role="presentation">Could not list commands: ${esc(safeExcerpt(src.error,120,'unknown error'))}</p>`:''; /* FR-013: masked, then cut */
+  const err=src&&src.error?`<p class="sl-empty" role="presentation">Could not list commands: ${esc(plainExcerpt(src.error,120))}</p>`:''; /* FR-013: cut */
   el.innerHTML=u.loading?'<p class="sl-empty" role="presentation">Looking for commands…</p>'
-    :u.items.length?u.items.map((x,i)=>(x.source==='note'&&(i===0||u.items[i-1].source!=='note')?'<div class="sl-grp" role="presentation">Notes</div>':'')+SLASH.optionHtml(SLASH.view(x,safeMask),i,i===u.active,slashTip(x))).join('') /* masked (FR-013) and escaped in slashsuggest.js (FR-008); notes after the commands (spec 083 FR-030) */
+    :u.items.length?u.items.map((x,i)=>(x.source==='note'&&(i===0||u.items[i-1].source!=='note')?'<div class="sl-grp" role="presentation">Notes</div>':'')+SLASH.optionHtml(SLASH.view(x,deskText),i,i===u.active,slashTip(x))).join('') /* as sent (spec 120 stage 2) and escaped in slashsuggest.js (FR-008); notes after the commands (spec 083 FR-030) */
     :err||`<p class="sl-empty" role="presentation">${u.tok.query?(u.cmdOn?'No matching commands':'No matching notes'):'No commands for this agent app here'}</p>`;
   u.input.setAttribute('aria-expanded','true');
   if(u.items.length)u.input.setAttribute('aria-activedescendant','slashOpt-'+u.active);else u.input.removeAttribute('aria-activedescendant');
@@ -3435,8 +3434,8 @@ function drawSlash(src){
   const act=document.getElementById('slashOpt-'+u.active); if(act)SCROLL.reveal(act);
 }
 /* FR-008 (review on PR 535): the row's tooltip has what an ellipsis may cut: the full name, the description and the place (a data
-   tooltip, at most 300 characters); FR-013: each part masked (DurbarSafeText), then the whole cut */
-function slashTip(x){return SLASH.tip(x,safeMask,DurbarCutText.cutText);}
+   tooltip, at most 300 characters); FR-013: each part as the list shows it (deskText), then the whole cut */
+function slashTip(x){return SLASH.tip(x,deskText,DurbarCutText.cutText);}
 /* a menu (--menu-w, design-rules.md) above the message box at its left edge, at most 8 rows (the rest scroll inside), never over the
    box (SC-003) */
 function placeSlash(el,input){
@@ -3469,12 +3468,12 @@ function slashPick(){
   const r=SLASH.insert(u.input.value,u.tok.start,end,x.name);
   u.input.value=r.value; u.input.setSelectionRange(r.caret,r.caret);
   closeSlash(); autoGrow(); u.input.focus({preventScroll:true});
-  announce('Inserted /'+SLASH.view(x,safeMask).name); /* FR-013: the read-out name is masked too */
+  announce('Inserted /'+SLASH.view(x,deskText).name);
 }
 /* ---------------- spec 083: notes (issue 699) ----------------
    A message's ⋯ saves it to its folder's notes; a drawer over the chat log lists them and puts one into the message box (never sends);
-   the "/" list offers them too. Main stores everything masked (0600); the window masks again for every display (DurbarSafeText, failing
-   closed), escapes every string and never sends a path. The pure helpers are in notes.js (window.DurbarNotes). */
+   the "/" list offers them too. Main stores everything masked (0600; until spec 120 stage 3); the window shows what main stores (spec 120 stage 2: it masks
+   nothing again), escapes every string and never sends a path. The pure helpers are in notes.js (window.DurbarNotes). */
 function notesOn(a){return !!(DN&&bridge&&bridge.notesList&&a&&a.live&&!a.parent&&typeof vsViewing!=='undefined'&&!vsViewing);}
 function notesKey(a){const r=roomOf(a),f=r&&folderOfRoom(r.id);return f?f.key:(r?r.id:a.id);}
 const notesOf=a=>(a&&NT.by.get(notesKey(a)))||null;
@@ -3486,7 +3485,7 @@ async function notesFetch(a){
   const st=r&&r.ok?{ok:true,notes:Array.isArray(r.notes)?r.notes:[],session:r.session||'',readOnly:r.readOnly||'',max:r.max||300,file:ntFileState(r.file),fileSwitch:r.fileSwitch&&typeof r.fileSwitch==='object'?{on:r.fileSwitch.on===true,disabled:typeof r.fileSwitch.disabled==='string'?r.fileSwitch.disabled:''}:null}
     :{ok:false,notes:[],session:'',unreadable:!!(r&&r.code==='unreadable'),error:String((r&&r.error)||'Notes are not available.')};
   NT.by.set(notesKey(a),st);
-  if(NT.rv.size>1500)NT.rv.clear(); if(NT.mm.size>3000)NT.mm.clear(); /* the row and masked-text caches are keyed by id and rev (a changed note is a new key), so a refetch keeps them; bounded */
+  if(NT.rv.size>1500)NT.rv.clear(); /* the row cache is keyed by id and rev (a changed note is a new key), so a refetch keeps it; bounded */
   if(ui.selected===a.id){ntCountSync(a);notesMarkSoon();}
   if(NT.open&&NT.open.id===a.id)notesPaint();
   if(nsShown()&&NS.key===notesKey(a))nsPaint(); /* spec 083 T034a: the folder's Notes screen */
@@ -3618,7 +3617,7 @@ async function notesChange(a,note,patch){
   const root=liveRoot(a);
   let r=null;try{r=await bridge.notesUpdate(root.id,note.id,note.rev,patch);}catch(e){r=null;}
   if(r&&!r.ok&&r.code==='stale'&&r.current){
-    const cur=r.current, saved=[safeMask(cur.title)||'',safeExcerpt(cur.text,300,'')||''].filter(Boolean); /* FR-008: the saved version, masked and cut */
+    const cur=r.current, saved=[deskText(cur.title)||'',plainExcerpt(cur.text,300)||''].filter(Boolean); /* FR-008: the saved version, cut */
     const k=await askDialog({title:'This note changed',body:'It was changed since you opened it (in another chat or window). Keep your change over it, or use the saved version.',lines:saved.length?['Saved version: '+saved.join(' / ')]:undefined,buttons:[{label:'Use the saved one',value:null},{label:'Keep mine',value:'mine',cls:'primary'}]});
     if(k&&k.value==='mine'){try{r=await bridge.notesUpdate(root.id,note.id,r.current.rev,patch);}catch(e){r=null;}}
     else{await notesFetch(a);return null;}
@@ -3627,8 +3626,7 @@ async function notesChange(a,note,patch){
   await notesFetch(a);return r.note||true;
 }
 async function renameNote(a,note,returnFocus){
-  const shown=noteBoxText(note.title); /* the stored title is masked once more before it is shown for editing; not shown at all when that is not possible (fail closed), like Edit… */
-  if(shown==null){toast('Could not check this note for secrets, so it was not opened.',4500).classList.add('err');return;}
+  const shown=String(note.title==null?'':note.title); /* the stored title (spec 120 stage 2: not masked again in the window) */
   const res=await askDialog({title:'Rename note',body:'A short title for this note, 1 to 80 characters.',input:{label:'Title',value:shown,max:80,focus:true,select:true,submitOnEnter:true},need:{text:true},returnFocus:returnFocus||undefined,
     buttons:[{label:'Cancel',value:null},{label:'Save',value:'ok',cls:'primary'}]});
   if(!res||res.value!=='ok'||!String(res.text||'').trim())return;
@@ -3636,8 +3634,7 @@ async function renameNote(a,note,returnFocus){
   if(r)announce('Renamed.');
 }
 async function editNote(a,note,returnFocus){
-  const shown=noteBoxText(note.text); /* the stored text is masked once more before it is shown for editing, and not shown at all when that is not possible (fail closed) */
-  if(shown==null){toast('Could not check this note for secrets, so it was not opened.',4500).classList.add('err');return;}
+  const shown=String(note.text==null?'':note.text); /* the stored text (spec 120 stage 2: not masked again in the window) */
   const res=await askDialog({title:'Edit note',body:'The note is saved with secrets masked. At most 16,000 characters.',size:'m',input:{label:'Note',value:shown,multiline:true,max:16000,focus:true},need:{text:true},returnFocus:returnFocus||undefined,
     buttons:[{label:'Cancel',value:null},{label:'Save',value:'ok',cls:'primary'}]});
   if(!res||res.value!=='ok'||!String(res.text||'').trim())return;
@@ -3654,7 +3651,7 @@ async function addNoteUi(a,returnFocus){
   if(nsShown()&&r.note)nsFocusRow(r.note.id);else if(NT.open&&r.note)notesFocusRow(r.note.id);
 }
 async function deleteNote(a,note,after){
-  const title=safeMask(note.title)||'this note';
+  const title=deskText(note.title)||'this note';
   const res=await askDialog({title:'Delete note?',body:'Delete the note "'+title+'"? This cannot be undone.',returnFocus:()=>ntRowEl(note.id)||$(ntHost().add),
     buttons:[{label:'Cancel',value:null},{label:'Delete',value:'ok',cls:'primary danger'}]});
   if(!res||res.value!=='ok')return;
@@ -3670,8 +3667,8 @@ async function deleteNote(a,note,after){
 /* ---- inserting into the message box (FR-024): never sends ---- */
 function boxUsable(){const i=$('msgInput');return !!i&&!i.disabled&&!i.readOnly&&!i.closest('.helper-ro');}
 const BOX_NO_REASON='This chat has no message box to put it in.';
-/* the stored text is masked already; it is masked once more on its way into the box, and not inserted at all when that is not possible (fail closed) */
-function noteBoxText(text){
+/* a chat message read the way main's conversation search masks it (the shared maskNoteText), for csJump's comparison only (never shown); null when it cannot be read */
+function mainMasked(text){
   try{const r=window.DurbarRedact&&window.DurbarRedact.maskNoteText;if(typeof r!=='function')return null;const m=r(String(text==null?'':text));return m&&typeof m.text==='string'?m.text:null;}catch(e){return null;}
 }
 function ntNoticeShow(n){
@@ -3683,14 +3680,14 @@ function ntNoticeShow(n){
 function ntNoticeSync(){const i=$('msgInput'),el=$('ntNotice');if(!el||!NT.notice)return;if(!i||!i.value.trim()){NT.notice=null;el.hidden=true;el.textContent='';}}
 function notesInsert(a,n,opts){
   const input=$('msgInput'); if(!input||!boxUsable()){toast(esc(BOX_NO_REASON),3500);return false;}
-  const text=noteBoxText(n.text); if(text==null){toast('Could not check this note for secrets, so it was not inserted.',4500).classList.add('err');return false;}
+  const text=String(n.text==null?'':n.text); /* the stored text, as saved (spec 120 stage 2) */
   const caret=opts&&opts.replace?null:(input.selectionStart==null?input.value.length:input.selectionStart);
   const r=opts&&opts.replace?DN.replaceWord(input.value,opts.replace.start,opts.replace.end,text):DN.insertInto(input.value,caret,text);
   input.value=r.value;input.setSelectionRange(r.caret,r.caret);autoGrow();
   ntNoticeShow(n);
   closeNotes(false);
   input.focus({preventScroll:true});
-  announce('Inserted the note "'+(safeMask(n.title)||'note')+'".');
+  announce('Inserted the note "'+(deskText(n.title)||'note')+'".');
   return true;
 }
 
@@ -3710,7 +3707,7 @@ function placeNotesDrawer(){
 }
 function noteRowHTML(n,a,tab,o){
   const nm=o&&typeof o.agentName==='string'?o.agentName:a.name; /* the screen names the agent only for its own chat's notes (T034a) */
-  const ck=n.id+'|'+n.rev+'|'+nm; let v=NT.rv.get(ck); if(!v){v=DN.rowView(n,SAFE,nm);NT.rv.set(ck,v);} /* masked once per fetched note (SC-005) */
+  const ck=n.id+'|'+n.rev+'|'+nm; let v=NT.rv.get(ck); if(!v){v=DN.rowView(n,{text:deskText,excerpt:plainExcerpt},nm);NT.rv.set(ck,v);} /* once per fetched note (SC-005) */
   const title=v.title||'Untitled note';
   const meta=[v.when,v.from].filter(Boolean).join(' · ');
   return `<div class="nt-row" role="listitem" data-id="${esc(n.id)}" tabindex="${tab?0:-1}" aria-label="${esc(title)}">`
@@ -3731,9 +3728,9 @@ function notesPaint(){
     if(st.readOnly)html+=`<p class="nt-banner" role="alert">${esc(st.readOnly)}</p>`;
     html+=ntFileHTML(st);
     const g0=DN.groups(st.notes,st.session), total0=g0.session.length+g0.folder.length;
-    const q=ntQuery(), g=q.trim()?DN.search(g0,q,NAV&&NAV.rank,memoMask):g0, total=g.session.length+g.folder.length;
+    const q=ntQuery(), g=q.trim()?DN.search(g0,q,NAV&&NAV.rank,deskText):g0, total=g.session.length+g.folder.length;
     if(!total0)html+='<p class="nt-empty">No notes yet. Save a message with its ⋯ menu, or add one.</p>';
-    else if(!total)html+=`<p class="nt-empty" role="status">${esc(DN.noMatch(q,safeMask))}</p>`; /* FR-043: names the words, masked */
+    else if(!total)html+=`<p class="nt-empty" role="status">${esc(DN.noMatch(q))}</p>`; /* FR-043: names the words */
     let first=true;
     const grp=(label,id,items)=>{if(!items.length)return '';const s=`<section class="nt-grp" aria-labelledby="${id}"><h4 id="${id}">${esc(label)}</h4><div role="list" aria-labelledby="${id}">${items.map(n=>{const h=noteRowHTML(n,a,first);first=false;return h;}).join('')}</div></section>`;return s;};
     html+=grp('This session','ntGrpS',g.session)+grp('This folder','ntGrpF',g.folder);
@@ -3772,7 +3769,7 @@ function setMark(b,role,n){
   const host=role==='user'?b.closest('.msg').querySelector('.meta'):b; if(!host)return;
   let m=host.querySelector(role==='user'?':scope > .nt-mark':':scope > .nt-mark');
   if(!n){if(m)m.remove();return;}
-  const name='Saved to notes: '+(safeMask(n.title)||'a note'); /* masked, fail closed; set as attributes, never as HTML */
+  const name='Saved to notes: '+(deskText(n.title)||'a note'); /* set as attributes, never as HTML */
   if(!m){m=document.createElement('button');m.type='button';m.className='nt-mark';m.innerHTML=NT_MARK_SVG;host.appendChild(m);}
   m.setAttribute('aria-label',name);m.title=name;m.dataset.noteid=n.id;
 }
@@ -3780,8 +3777,6 @@ document.addEventListener('click',e=>{const m=e.target.closest('.nt-mark');if(!m
 
 /* the search text: the field's own value is the only copy (a new drawer is a new, empty field), so the filter and the field cannot disagree */
 function ntQuery(){const f=$('ntSearch');return f?f.value:'';}
-/* the masked text of a note's title or text, once per string (the search reads it for every note on every keystroke; SC-005) */
-function memoMask(t){const k=String(t);let r=NT.mm.get(k);if(r===undefined){r=safeMask(k);NT.mm.set(k,r);}return r;}
 function notesFocusRow(id){
   const d=$('notesDrawer'); if(!d)return;
   const rows=[...d.querySelectorAll('.nt-row')], r=(id&&rows.find(x=>x.dataset.id===id))||rows[0];
@@ -3862,7 +3857,7 @@ async function startOverNotes(a,opener){
 function openNoteMenu(a,n,anchor,x,y,onScreen){
   closeModeMenu();
   const it=(act,label,sub,cls)=>`<button type="button" role="menuitem" data-nmact="${act}"${cls?` class="${cls}"`:''} title="${esc(sub)}"><span class="mt"><b>${esc(label)}</b><small>${esc(sub)}</small></span></button>`;
-  const m=document.createElement('div');m.id='modeMenu';m.className='mode-menu nt-menu';m.setAttribute('role','menu');m.setAttribute('aria-label','Actions for the note '+(safeMask(n.title)||''));
+  const m=document.createElement('div');m.id='modeMenu';m.className='mode-menu nt-menu';m.setAttribute('role','menu');m.setAttribute('aria-label','Actions for the note '+(deskText(n.title)||''));
   m.innerHTML=it('rename','Rename…','Change its title')+it('copy','Copy','Copy its text')
     +(n.source&&n.source.session?it('source','Open source','Go to the chat and the message it came from'):'') /* FR-046 */
     +(n.done===true?it('undone','Mark not done','Back among the notes to use'):it('done','Mark done',onScreen?'Hides it from the / suggestions and the count; it moves to Done below':'Hides it from this list, the / suggestions and the count; it stays under Done on the folder\'s Notes screen')) /* FR-045 */
@@ -3872,7 +3867,7 @@ function openNoteMenu(a,n,anchor,x,y,onScreen){
   const back=()=>{if(anchor&&document.contains(anchor))focusIn(anchor);};
   m.addEventListener('click',e=>{const t=e.target.closest('[data-nmact]');if(!t)return;closeModeMenu();const act=t.dataset.nmact;
     if(act==='rename')renameNote(a,n,anchor);
-    else if(act==='copy'){const ct=noteBoxText(n.text);if(ct==null){toast('Could not check this note for secrets, so it was not copied.',4500).classList.add('err');back();return;}navigator.clipboard.writeText(ct).then(()=>toast('Copied.',1500),()=>toast('Could not copy to the clipboard.',3000).classList.add('err'));back();}
+    else if(act==='copy'){const ct=String(n.text==null?'':n.text);navigator.clipboard.writeText(ct).then(()=>toast('Copied.',1500),()=>toast('Could not copy to the clipboard.',3000).classList.add('err'));back();}
     else if(act==='source')openNoteSource(a,n);
     else if(act==='done'||act==='undone')markNoteDone(a,n,act==='done');
     else if(act==='delete'){
@@ -4017,9 +4012,9 @@ function nsPaint(){
   else{
     if(st.readOnly)html+=`<p class="nt-banner" role="alert">${esc(st.readOnly)}</p>`;
     html+=ntFileHTML(st);
-    const f=$('nsSearch'), q=f?f.value:'', g0=NSX().groups(st.notes), g=q.trim()?NSX().filter(g0,q,DN.search,NAV&&NAV.rank,memoMask):g0;
+    const f=$('nsSearch'), q=f?f.value:'', g0=NSX().groups(st.notes), g=q.trim()?NSX().filter(g0,q,DN.search,NAV&&NAV.rank,deskText):g0;
     if(!g0.open.length&&!g0.done.length)html+=`<p class="nt-empty">${esc(NSX().EMPTY)}</p>`;
-    else if(!g.open.length&&!g.done.length)html+=`<p class="nt-empty" role="status">${esc(DN.noMatch(q,safeMask))}</p>`;
+    else if(!g.open.length&&!g.done.length)html+=`<p class="nt-empty" role="status">${esc(DN.noMatch(q))}</p>`;
     let first=true;
     const own=n=>!!(st.session&&n.source&&n.source.session===st.session); /* another session's agent may have another name: "The agent" */
     const rows=items=>items.map(n=>{const x=noteRowHTML(n,a,first,{insert:NS.over,agentName:own(n)?a.name:''});first=false;return x;}).join('');
@@ -4999,7 +4994,7 @@ let inboxTick=0;
 function closeInbox(dismiss){if($('needsPanel'))closeDoor(dismiss===true);clearInterval(inboxTick);inboxTick=0;const d=$('inboxDlg');if(!d)return;d.remove();const back=inboxBack;inboxBack=null;
   const b=back&&back.isConnected&&back.getClientRects().length&&!back.disabled?back:$('inboxBtn');if(b&&b.getClientRects().length)focusIn(b);}
 /* spec 052 FR-034: one polite live region for requests and answers (screen readers hear them; nothing visible changes) */
-let announceT=0,announceP=0;
+let announceT=0,announceP=0,ANN_AT=0; /* ANN_AT: when the one polite region was last given text (spec 106 FR-091: the brain waits for it) */
 const ANN_REQUEST=1; /* spec 005 FR-237: a request for the user's OK or an answer outranks a status within the 60 ms window */
 /* spec 012 FR-178 (issue 1419): every line goes through the helpers' masks here, the one place all announcements pass: home folders on the raw
    text first (and on its copy without hidden characters), then the desk mask, before the cut (a name can hold a token or a home folder).
@@ -5008,7 +5003,7 @@ const ANN_REQUEST=1; /* spec 005 FR-237: a request for the user's OK or an answe
    said as `[redacted]`. When masking is not possible (no module, a throw, a failed mask) a fixed line is said, never the text. */
 const ANN_UNCHECKED='A line was not read out: Durbar could not check it for secrets.';
 function annHome(s){const R=window.DurbarRedact,c=R&&typeof R.unhide==='function'?R.unhide(s):s;let w=s,h=homeMask(s);if(typeof c==='string'&&c!==s){const hc=homeMask(c);if(hc!==c){w=c;h=hc;}} /* the copy without hidden characters, when it holds a home folder */if(typeof h!=='string'||!STX||typeof STX.unesc!=='function')return h;const u=STX.unesc(w),hu=homeMask(u);return typeof hu!=='string'||hu===u||STX.unesc(h)===hu?h:'[redacted]';} /* review of PR 1484: a home folder whose name holds a Markdown escape (/home/a\_b) is cut short by the home mask as written; when the escape-undone copy holds a home folder and masks to something else, the part is said as [redacted] (never with its escapes undone, as annPart) */
-function annPart(t){const s=String(t==null?'':t);if(!s)return '';const h=annHome(s);if(typeof h!=='string'||!h)return null;const m=deskMask(h);if(typeof m!=='string'||!m||m.includes('[redaction failed]')||!STX||typeof STX.unesc!=='function')return null;const u=STX.unesc(h);return m===u?h:u===h?m:'[redacted]';}
+function annPart(t){const s=String(t==null?'':t);if(!s)return '';const h=annHome(s);if(typeof h!=='string'||!h)return null;const m=safeMask(h);if(typeof m!=='string'||!m||m.includes('[redaction failed]')||!STX||typeof STX.unesc!=='function')return null;const u=STX.unesc(h);return m===u?h:u===h?m:'[redacted]';}
 function annMask(t){try{let out='';for(const p of Array.isArray(t)?t:[t]){const o=p&&typeof p==='object',x=annPart(o?p.text:p);if(x===null)return ANN_UNCHECKED;out+=o&&p.max>0?DurbarCutText.cutText(x,p.max):x;}return out.trim()?out:'';}catch(e){return ANN_UNCHECKED;}} /* a part {text,max} is masked, then cut (the MCP request's message) */
 /* spec 012 FR-195 (issue 1419): a built toast or notice strip, masked in place with annPart (FR-178): each text node, title and aria-label; then each block read once more as one joined text (a value split across markup): the masked block is masked again as one text, and every piece of it that the joined reading of the text as built hides is masked (keepShownBy, the union; '[redacted]' without it). Fails closed: '[not checked]', never the text. Nothing is cut before the mask. */
 function liveText(s){try{const m=annPart(s);return typeof m==='string'&&(m||!s)?m:'[not checked]';}catch(e){return '[not checked]';}} /* FR-195: one text through annPart, '[not checked]' when it cannot be checked */
@@ -5016,7 +5011,7 @@ function liveMask(root,blocks){const NC='[not checked]',one=liveText;if(!root)re
 function stripMask(el){return liveMask(el,[...el.querySelectorAll('.ns-t,.aw-w')]);} /* FR-195: a notice strip's text and list items */
 /* spec 114 T012 (review of PR 2309): a note that is the only reason a send did not go is brought into view (no smooth scroll) and read out through the one live region */
 function noteSeen(n,text){if(n&&window.DurbarScroll)DurbarScroll.reveal(n,{block:'nearest'});announce(text,1);}
-function announce(text,prio){const el=$('srAnnounce');if(!el||!text)return;const said=annMask(text);if(!said)return;const p=prio||0;if(announceT&&p<announceP)return;clearTimeout(announceT);announceP=p;el.textContent='';announceT=setTimeout(()=>{announceT=0;announceP=0;el.textContent=said.slice(0,300);},60);}
+function announce(text,prio){const el=$('srAnnounce');if(!el||!text)return;const said=annMask(text);if(!said)return;const p=prio||0;if(announceT&&p<announceP)return;clearTimeout(announceT);announceP=p;el.textContent='';announceT=setTimeout(()=>{announceT=0;announceP=0;ANN_AT=Date.now();el.textContent=said.slice(0,300);},60);}
 
 /* ---- spec 052 FR-191..FR-196 (T196, T197): Your door, the Needs you queue as a panel beside the office. It reuses paintInbox() for the rows (the
    guards of FR-206..FR-213 are unchanged), needsMeOrder() for the order and NEED_SINCE for the waits. Non-modal: no backdrop, no aria-modal, a
@@ -5352,7 +5347,7 @@ function afBackToOffice(a,what){
 }
 /* ---- spec 052 FR-238..FR-241 (owner, 2026-11-09): a full-screen notice with a 3 s countdown before each automatic move, every time. It is
    askDialog() (dialog.js: focus inside, Tab wraps, Escape and the backdrop cancel, focus goes back) with its overlayClass / role / auto options;
-   said once with announce(..., ANN_REQUEST) (spec 005 FR-237); the name through deskMask. Resolves true to move, false to stay. ---- */
+   said once with announce(..., ANN_REQUEST) (spec 005 FR-237); the name through deskText. Resolves true to move, false to stay. ---- */
 let AF_NOTICE=null, AF_NOTICE_MS=3000; /* AF_NOTICE_MS: the simulator's drivers may shorten it (__durbarSimUi.afNotice) */
 const AF_ARRIVE={done:' finished',ask:' needs you',error:' has an error',limit:' reached its limit'};
 const AF_NOTICE_ART='<svg class="afn-art" viewBox="0 0 120 40" aria-hidden="true" focusable="false"><path class="afn-bubble" d="M6 8h28a4 4 0 0 1 4 4v12a4 4 0 0 1-4 4H18l-7 6v-6H6a4 4 0 0 1-4-4V12a4 4 0 0 1 4-4z"/><path class="afn-lines" d="M10 15h20M10 21h14"/><path class="afn-track" d="M44 20h32"/><circle class="afn-dot" cx="44" cy="20" r="3.5"/><path class="afn-desk" d="M84 22h34M88 22v12M114 22v12M94 8h22v11H94zM103 19v3"/></svg>';
@@ -5399,7 +5394,7 @@ function afLeaveChat(a,what,head){
      Any other guard (a dialog, a menu, the window in the background) keeps the move off, as before. */
   const typing=()=>{const sn=afSnapshot();return sn.editable&&sn.editableText;};
   const show=()=>{
-    const nm=deskMask(a.name)||'The agent';
+    const nm=safeMask(a.name)||'The agent'; /* the follow notice is spoken (FR-178, FR-238): slice 2a-2 */
     afNotice({head:head||nm+' is working on this',sub:'Taking you to the office. Auto-follow brings you back when '+(head?'they finish or need you':nm+' finishes or needs you')+'.',stay:'Stay here',
       said:(head||nm+' is working on this')+'. Taking you to the office',toOffice:true,still:()=>AFT.has(a.id)})
       .then(go=>{if(go&&AF_ON&&!AF_PAUSED&&afPanelId()===shown&&AFT.has(a.id))afBackToOffice(a,what);afTick();}); /* FR-242: finished meanwhile in this chat: stay */
@@ -5451,7 +5446,7 @@ function afDeliver(){
   const a=byId(d.id);
   if(a&&!(afPanelId()===d.id)){ /* already shown: nothing moves */
     /* FR-238, FR-239: the notice first; Stay in the office leaves the arrival delivered (in the queue, New kept) and the tracker quiet until you act */
-    const cur=afPanelId(), nm=deskMask(a.name)||'The agent', head=nm+(AF_ARRIVE[d.kind]||AF_ARRIVE.done), see=d.kind==='done'?'See if it is OK. ':'';
+    const cur=afPanelId(), nm=safeMask(a.name)||'The agent', head=nm+(AF_ARRIVE[d.kind]||AF_ARRIVE.done), see=d.kind==='done'?'See if it is OK. ':'';
     afNotice({head,sub:see+'Opening its chat.',stay:'Stay in the office',said:head+'. '+see+'Opening its chat',toOffice:false}).then(go=>{
       if(!go||!AF_ON||AF_PAUSED||afPanelId()!==cur||!byId(d.id)){afTick();return;}
       AF_AUTO=true; try{openPanel(d.id,'title');}finally{AF_AUTO=false;}
@@ -5886,7 +5881,7 @@ async function renderAwayStrip(){
   el.innerHTML='<span class="ns-ic" aria-hidden="true">i</span><span class="ns-t"><b>Since you were away</b> ('+esc(awayWords(s.awayMs))+'): '+
     (missed.length?(missed.length===1?'1 scheduled prompt':missed.length+' scheduled prompts')+' did not run while the app was closed.':'nothing was scheduled while the app was closed.')+
     (briefW?' <span class="aw-brief" title="'+esc(SSUM.briefingTip)+'">'+esc(briefW)+'</span>':'')+
-    '</span>'+(missed.length?'<span class="aw-list">'+missed.map(m=>'<span class="aw-it" data-sched="'+esc(m.id)+'"><span class="aw-w"><b>'+esc(m.folderName)+'</b>: “'+esc(safeExcerpt(m.prompt,80,''))+'”'+(m.repeats?' <small>(runs again as planned)</small>':'')+'</span>'+(bridge.runScheduleNow?'<button class="btn" type="button" data-awrun="'+esc(m.id)+'">Run missed now</button>':'')+'</span>').join('')+'</span>':'')+
+    '</span>'+(missed.length?'<span class="aw-list">'+missed.map(m=>'<span class="aw-it" data-sched="'+esc(m.id)+'"><span class="aw-w"><b>'+esc(m.folderName)+'</b>: “'+esc(plainExcerpt(m.prompt,80))+'”'+(m.repeats?' <small>(runs again as planned)</small>':'')+'</span>'+(bridge.runScheduleNow?'<button class="btn" type="button" data-awrun="'+esc(m.id)+'">Run missed now</button>':'')+'</span>').join('')+'</span>':'')+
     '<span class="ns-act"><button class="btn" type="button" data-aw="close">Dismiss</button></span>';
   stripMask(el);el.hidden=false;
   el.querySelector('[data-aw="close"]').onclick=()=>{el.hidden=true;el.innerHTML='';if(bridge.dismissSinceAway)bridge.dismissSinceAway().catch(()=>{});scheduleRender();};
@@ -6107,9 +6102,9 @@ const modeWords=a=>a&&a.live&&a.info&&!a.parent&&a.info.permMode?', '+modeNameOf
 /* spec 087 FR-009/FR-010: the OS sandbox words for the chip and the tooltips (no new word on the office card: decision Q5) */
 const SBX=window.DurbarSandboxText||null;
 const sbxWord=a=>SBX&&a&&a.info?SBX.chipWord(a.info.sandbox):'';
-const sbxTip=a=>SBX&&a&&a.info&&a.info.sandbox?SBX.tooltip(a.info.sandbox,kindWord(a.info.adapterId),safeMask):'';
+const sbxTip=a=>SBX&&a&&a.info&&a.info.sandbox?SBX.tooltip(a.info.sandbox,kindWord(a.info.adapterId)):'';
 const sbxTitle=a=>{const w=sbxWord(a);return w?' '+w+'.':'';}; /* the card's mode icon: the word only (its tooltip stays short); details on the chip and in the mode menu */
-const sbxDetails=a=>SBX&&a&&a.info&&a.info.sandbox?SBX.details(a.info.sandbox,kindWord(a.info.adapterId),safeMask):'';
+const sbxDetails=a=>SBX&&a&&a.info&&a.info.sandbox?SBX.details(a.info.sandbox,kindWord(a.info.adapterId)):'';
 const modeIcon=(a,text)=>a&&a.live&&a.info&&!a.parent&&a.info.autopilot?apModeIcon(a,text):a&&a.live&&a.info&&!a.parent&&a.info.permMode?(a.info.permMode==='allow'&&text?`<span class="modebadge" title="${esc(MODE_NAME.allow)}${a.info.permRestored?' (restored from your last run)':''}: ${esc(MODE_SHORT.allow)}.${esc(sbxTitle(a))} Right-click for options." aria-hidden="true">Allow all</span>`:`<span class="modeic mode-${a.info.permMode}" title="${esc(MODE_NAME[a.info.permMode])}${a.info.permMode==='allow'&&a.info.permRestored?' (restored from your last run)':''}: ${esc(MODE_SHORT[a.info.permMode])}.${esc(sbxTitle(a))} Right-click for options." aria-hidden="true">${MODE_IC[a.info.permMode]}</span>`):'';
 /* spec 033 SC-003 (2026-10-21, issue #454): a floor switch is timed inside the app, from the click to the end of the office render
    that shows it (that render measures the stage, so its layout is done). One User Timing entry, replaced on each switch; the
@@ -6873,9 +6868,7 @@ const EV=window.DurbarEditView;
 /* the card's task line for a tool start: "Editing app.js" for a file edit (FR-020), else "<tool> <label>" as before */
 function toolTask(e,folder,max){const lbl=editLabel(e)||toolLabel(e.args);
   if(toolKind(e.tool)==='edit'&&lbl&&!e.mcpServer)return SHORT((e.edit?EV.summary(e.edit,{running:true,folder}).text:'Editing '+EV.displayPath(lbl,folder).name),max);
-  return shownTool(e.tool)+(lbl?' '+safeToolLabel(e.tool,lbl,max):'');} /* FR-065: a command through maskSecretCommand, a URL through maskSecretUrl (the way LIVEACT masks it) */
-/* FR-024: the adapters mask before sending; the page masks again with the same module when it is loaded (window.DurbarRedact) */
-const edRed=t=>{const R=window.DurbarRedact;try{return R&&typeof R.redact==='function'?R.redact(t):t;}catch(_){return t;}};
+  return shownTool(e.tool)+(lbl?' '+labelText(lbl,max):'');} /* spec 120 stage 2: the label as sent, cut */
 const editLabel=e=>e&&e.edit&&Array.isArray(e.edit.files)&&e.edit.files[0]?String(e.edit.files[0].path||''):'';
 const EDQ=new Set();let edRaf=0;
 /* at most one paint per row per frame while the arguments stream in (FR-021) */
@@ -6922,8 +6915,8 @@ function edDiff(c,sm){
   });
   if(ed&&ed.more)rows.push({t:'more',s:'… and '+ed.more+' more file'+(ed.more===1?'':'s')});
   const n=EV.shown(rows.length,c.all),pre=d.querySelector('pre'),frag=document.createDocumentFragment();
-  rows.slice(0,n).forEach(l=>{const sp=document.createElement('span');sp.className='dl '+(l.t==='more'?'dmore':l.t);sp.textContent=edRed(l.s||' ');
-    if(l.t==='file'&&l.f&&(l.f.added||l.f.removed||l.f.diff)){sp.textContent=edRed(l.s)+'  ';sp.appendChild(edCount({added:l.f.added||0,removed:l.f.removed||0}));}
+  rows.slice(0,n).forEach(l=>{const sp=document.createElement('span');sp.className='dl '+(l.t==='more'?'dmore':l.t);sp.textContent=MDP.markHidden(l.s||' ');
+    if(l.t==='file'&&l.f&&(l.f.added||l.f.removed||l.f.diff)){sp.textContent=MDP.markHidden(l.s)+'  ';sp.appendChild(edCount({added:l.f.added||0,removed:l.f.removed||0}));}
     frag.appendChild(sp);});
   if(rows.length>n){const b=document.createElement('button');b.type='button';b.className='xall';b.textContent='Show all ('+rows.length.toLocaleString('en-US')+' lines)';frag.appendChild(b);}
   pre.replaceChildren(frag);
@@ -7018,14 +7011,14 @@ function subPaintView(v){
   const showRes=s.result&&s.result!==s.lastFinal;
   v.res.hidden=!showRes;
   if(showRes&&v.res._raw!==s.result){v.res.innerHTML='<span class="lbl">Result</span><div class="rt"></div>';mdSet(v.res.querySelector('.rt'),s.result,true);v.res._raw=s.result;}
-  v.err.hidden=!s.error; v.err.textContent=s.error?'Failed: '+helperMask(s.error):''; /* spec 015 FR-021: it can be the helper's task */
+  v.err.hidden=!s.error; v.err.textContent=s.error?'Failed: '+deskText(s.error):''; /* spec 015 FR-021: it can be the helper's task */
   v.foot.textContent=subFoot(s);
   if(v.paint)v.paint();
 }
 function subPaint(s){s.views.forEach(subPaintView);subPinPaint();}
 /* spec 005 FR-504 (issue 1143): the session's helpers in one panel just above the chat log, collapsed or expanded as one control. One row per
    helper (name, task, Running / Done / Failed in words), a click opens its transcript; hidden with none; rows are kept and updated in place,
-   so a focused row stays focused while the status changes. Same masks as the block (helperMask, homeMask, safeExcerpt). */
+   so a focused row stays focused while the status changes. The same words as the block (deskText, plainExcerpt). */
 function subPinPaint(){
   const el=document.getElementById('subPin');if(!el)return;
   const a=ui.selected?byId(ui.selected):null;
@@ -7047,8 +7040,8 @@ function subPinPaint(){
   for(const s of list){
     seen.add(s.id);let li=rows.get(s.id);
     if(!li){li=document.createElement('li');li.innerHTML='<button class="sub-toggle" type="button"><span class="sub-ic">'+SUBIC+'</span><b class="sub-name"></b><span class="sub-task"></span><span class="sub-st"></span></button>';li.dataset.sub=s.id;rows.set(s.id,li);}
-    const b=li.firstChild,nm=helperMask(s.name)||'Sub-agent',st=subStatusText(s);
-    const tk=s.status==='running'?safeExcerpt(homeMask(s.task||s.prompt),90):safeExcerpt(homeMask(s.result||s.lastFinal||s.error||s.task),110);
+    const b=li.firstChild,nm=deskText(s.name)||'Sub-agent',st=subStatusText(s);
+    const tk=s.status==='running'?plainExcerpt(s.task||s.prompt,90):plainExcerpt(s.result||s.lastFinal||s.error||s.task,110);
     const set=(q,t)=>{const x=b.querySelector(q);if(x.textContent!==t)x.textContent=t;};
     set('.sub-name',nm);set('.sub-task',tk);set('.sub-st',st);
     li.className='subpin-item '+s.status;b.dataset.subpin=s.id;b.setAttribute('aria-label','Open '+nm+', '+st);b.title="Open this sub-agent's full activity (read-only)";
@@ -7067,8 +7060,8 @@ function subBlock(s,T){
   const v=subBody(s,inn,T.chat);
   v.paint=()=>{
     el.classList.toggle('running',s.status==='running');el.classList.toggle('failed',s.status==='failed');el.classList.toggle('done',s.status==='done');
-    el.querySelector('.sub-name').textContent=helperMask(s.name)||'Sub-agent';
-    el.querySelector('.sub-task').textContent=s.status==='running'?safeExcerpt(homeMask(s.task||s.prompt),90):safeExcerpt(homeMask(s.result||s.lastFinal||s.error||s.task),110); /* spec 015 FR-021: home folders on the raw text first */
+    el.querySelector('.sub-name').textContent=deskText(s.name)||'Sub-agent';
+    el.querySelector('.sub-task').textContent=s.status==='running'?plainExcerpt(s.task||s.prompt,90):plainExcerpt(s.result||s.lastFinal||s.error||s.task,110); /* spec 015 FR-021: the helper's words as sent (spec 120 stage 2) */
     el.querySelector('.sub-st').textContent=subStatusText(s);
     el.querySelector('.sub-open').hidden=!s.card;
   };
@@ -7102,7 +7095,7 @@ function onSubEvent(a,e){
     scheduleRender();if(ui.selected===card.id||ui.selected===a.id)updatePanelHeader();return;
   }
   if(s.log.length<SUB_LOG_MAX)s.log.push(e);
-  if(e.type==='toolCall'&&e.phase==='start'){s.tools++;s.now={kind:toolKind(e.tool),tool:e.tool,label:editLabel(e)||toolLabel(e.args)};} /* spec 001 FR-089: the helper's last activity, raw; masked where it is shown (helpercard.js) */
+  if(e.type==='toolCall'&&e.phase==='start'){s.tools++;s.now={kind:toolKind(e.tool),tool:e.tool,label:editLabel(e)||toolLabel(e.args)};} /* spec 001 FR-089: the helper's last activity, raw; made plain where it is shown (helpercard.js) */
   else if(e.type==='status'&&e.intent)s.now={kind:'intent',text:e.intent};
   else if(e.type==='thinking')s.now={kind:'thinking'};
   if(e.type==='status'&&e.status==='error'){s.error=e.intent||'Error';}
@@ -7112,24 +7105,24 @@ function onSubEvent(a,e){
   subPaint(s);
   /* helper card: what it is doing right now */
   if(e.type==='thinking')setState(card,'thinking',null);
-  else if(e.type==='output')setState(card,'working',null,e.final?safeExcerpt(homeMask(e.text),100):undefined);
+  else if(e.type==='output')setState(card,'working',null,e.final?plainExcerpt(e.text,100):undefined);
   else if(e.type==='toolCall'&&e.phase==='start'){setState(card,'working',null,toolTask(e,s.parent&&s.parent.info&&s.parent.info.cwd,80));}
-  else if(e.type==='status'&&e.intent)setState(card,'working',null,safeExcerpt(homeMask(e.intent),100));
+  else if(e.type==='status'&&e.intent)setState(card,'working',null,plainExcerpt(e.intent,100));
   if(ui.selected===card.id)updatePanelHeader();
 }
 function onSubagent(a,e){
   if(subIsGone(a,e.subagentId))return; /* FR-240: a late event for a retired helper */
   const s=subRec(a,e.subagentId), card=s.card;
-  if(e.name)s.name=helperMask(e.name)||s.name; if(e.model)s.model=e.model; if(e.agentName)s.agentName=helperMask(e.agentName)||''; /* spec 041 FR-065; spec 015 FR-021: home folders first, on the raw text */
+  if(e.name)s.name=deskText(e.name)||s.name; if(e.model)s.model=e.model; if(e.agentName)s.agentName=deskText(e.agentName)||''; /* spec 015 FR-021: as sent (spec 120 stage 2) */
   if(e.task&&e.phase==='started')s.task=e.task;
   if(e.phase==='started'&&e.background===true)s.background=true; /* spec 015 FR-018: the parent's call returns at once; only this helper's own end ends it */
   if(e.durationMs)s.durationMs=e.durationMs; if(e.totalTokens)s.tokens=e.totalTokens; if(e.totalToolCalls!=null)s.tools=Math.max(s.tools,e.totalToolCalls);
   card.name=s.name;card.role=s.agentName?'Helper · '+s.agentName:'Helper';
-  if(e.phase==='started'){s.status='running';setState(card,'working',null,s.task?homeMask(s.task):'Working');} /* s.task stays raw in the record (masked where shown, FR-021) */
+  if(e.phase==='started'){s.status='running';setState(card,'working',null,s.task||'Working');}
   else{
     s.t1=Date.now();
-    if(e.phase==='failed'){s.status='failed';s.error=e.error||e.task||'Failed';setState(card,'error',null,safeExcerpt(homeMask(s.error),100));}
-    else{s.status='done';setState(card,'done','Done',safeExcerpt(homeMask(s.result||s.lastFinal||s.task),100));}
+    if(e.phase==='failed'){s.status='failed';s.error=e.error||e.task||'Failed';setState(card,'error',null,plainExcerpt(s.error,100));}
+    else{s.status='done';setState(card,'done','Done',plainExcerpt(s.result||s.lastFinal||s.task,100));}
     s.views.forEach(v=>{tEnd(v.T,{note:false});});
     subCollapse(s);
   }
@@ -7145,8 +7138,8 @@ function onTaskTool(a,e){
     const g=e.args||{};
     if(g.prompt&&!s.prompt)s.prompt=String(g.prompt);
     if(g.description&&!s.task)s.task=String(g.description);
-    if(g.agent_type&&!s.agentName)s.agentName=helperMask(String(g.agent_type))||''; /* spec 041 FR-065 */
-    if(s.name==='Sub-agent'&&s.task)s.name=SHORT(helperMask(s.task),40);
+    if(g.agent_type&&!s.agentName)s.agentName=deskText(String(g.agent_type))||''; /* spec 041 FR-065 */
+    if(s.name==='Sub-agent'&&s.task)s.name=SHORT(deskText(s.task),40);
   } else if(e.phase==='update')return; /* FR-095: an update changes no status, does not collapse the block and does not touch the card */
   else if(e.phase==='complete'&&s.background)return; /* spec 015 FR-018 (issue 1141): a background helper's call returns with a launch note, never its result or its end; only the helper's own end event (or its session stopping) ends it */
   else {
@@ -7155,7 +7148,7 @@ function onTaskTool(a,e){
     else if(s.status==='running'){s.status='done';}
     if(!s.t1)s.t1=Date.now(); /* FR-240: when it ended (the order the retirement keeps) */
     s.views.forEach(v=>tEnd(v.T,{note:false}));
-    if(s.card)setState(s.card,s.status==='failed'?'error':'done',s.status==='failed'?null:'Done',safeExcerpt(homeMask(s.result||s.error||s.task),100));
+    if(s.card)setState(s.card,s.status==='failed'?'error':'done',s.status==='failed'?null:'Done',plainExcerpt(s.result||s.error||s.task,100));
     subCollapse(s);
     subPaint(s);scheduleRender();
     subRetireCheck(a); /* FR-240: a helper ended */
@@ -7191,7 +7184,7 @@ function subRetireCheck(a){
 }
 /* One helper retired (FR-240): its card and own chat go (with the per-id state a removed agent's helpers lose), its record leaves the
    parent, its views leave their chats, and its block in the parent's chat becomes a one-line stub (name, task or result, status: the
-   texts its block already showed, masked). Tolerates chatTrim having removed the block first. */
+   texts its block already showed). Tolerates chatTrim having removed the block first. */
 function subRetire(a,s){
   if(!a||!s||s.status==='running')return false;
   const id=s.id,card=s.card;
@@ -7213,7 +7206,7 @@ function subRetire(a,s){
 function subStub(s,old){
   const el=document.createElement('div');el.className='subblk stub '+(s.status==='failed'?'failed':'done');el.dataset.sub=s.id;
   el.innerHTML=`<div class="sub-head"><div class="sub-toggle"><span class="sub-ic">${SUBIC}</span><b class="sub-name"></b><span class="sub-task"></span><span class="sub-st"></span></div></div>`;
-  for(const k of ['.sub-name','.sub-task','.sub-st']){const f=old.querySelector(k);el.querySelector(k).textContent=f?f.textContent:'';} /* what the block showed, already masked (helperMask, safeExcerpt) */
+  for(const k of ['.sub-name','.sub-task','.sub-st']){const f=old.querySelector(k);el.querySelector(k).textContent=f?f.textContent:'';} /* what the block showed (deskText, plainExcerpt) */
   old.replaceWith(el);
 }
 /* the line at the top of the parent's chat: one element, created once, its count updated; after FR-238's own line when that is there */
@@ -7237,7 +7230,7 @@ function buildSubTranscript(card,chat){
   host.appendChild(wrap);
   const body=document.createElement('div');body.className='sub-full-body';wrap.appendChild(body);
   const v=subBody(s,body,chat);
-  v.paint=()=>{wrap.querySelector('.sub-ic').innerHTML=SUBIC;wrap.querySelector('h3').textContent=helperMask(s.name)||'Sub-agent';wrap.querySelector('.sub-st').textContent=subStatusText(s);wrap.querySelector('.sub-st').className='sub-st '+s.status;wrap.querySelector('.sub-full-task').textContent=helperMask(s.task);}; /* spec 015 FR-021 (issue 1330): the task was shown raw */
+  v.paint=()=>{wrap.querySelector('.sub-ic').innerHTML=SUBIC;wrap.querySelector('h3').textContent=deskText(s.name)||'Sub-agent';wrap.querySelector('.sub-st').textContent=subStatusText(s);wrap.querySelector('.sub-st').className='sub-st '+s.status;wrap.querySelector('.sub-full-task').textContent=deskText(s.task);}; /* spec 015 FR-021 (issue 1330): the task was shown raw */
   v.paint();
   if(s.status!=='running')tEnd(v.T,{note:false});
 }
@@ -7259,9 +7252,9 @@ function closeTurn(a){
   if(t.T.chat&&t.T.chat.turn===t)t.T.chat.turn=null;
   a.turn=null;
 }
-const TASK_LOG_KEEP=500; /* spec 005 FR-239: the simulator's task log keeps the last 500 lines (check-done-desk-mask reads a few per check) */
+const TASK_LOG_KEEP=500; /* spec 005 FR-239: the simulator's task log keeps the last 500 lines (no driver reads it since spec 120 stage 2; check-done-desk-mask did) */
 function setState(a,state,label,task){
-  if(typeof task==='string')task=taskMask(task); /* spec 041 FR-065: backstop, whatever path built the line (the helper masks before cutting; this one cannot repair a cut token) */
+  if(typeof task==='string')task=taskMask(task); /* the permission line's words (spec 097 FR-318) whatever path built the line; any other line as sent (spec 120 stage 2) */
   const ch=a.state!==state||(label!==undefined&&a.label!==label)||(task!==undefined&&a.task!==task);
   const wasState=a.state;
   a.state=state; if(label!==undefined)a.label=label; if(task!==undefined)a.task=task;
@@ -7273,57 +7266,40 @@ function setState(a,state,label,task){
 }
 const SHORT=(v,n)=>DurbarCutText.cutText(v,n);
 const RED=!NO_REDACT&&window.DurbarRedact&&typeof window.DurbarRedact.redact==='function'?window.DurbarRedact:null;
-const STX=window.DurbarSafeText; /* if safetext.js did not load the page still draws, and shows no agent text */
-const SAFE=STX?STX.create({redact:RED?t=>RED.redact(t):null,cut:SHORT}):{ready:false,mask:()=>'',excerpt:(t,n,fb)=>t?(fb==null?'Finished.':fb):''}; /* spec 041 FR-065: agent text is masked on the raw text, then made plain, then cut; no redact module: neutral words, never the raw text */
-const safeExcerpt=(t,n,fb)=>SAFE.excerpt(t,n,fb),safeMask=t=>SAFE.mask(t);
-/* the tool label of a task line, masked the way the live readout (LIVEACT) masks it: a command by maskSecretCommand, a URL by maskSecretUrl, else redact; then cut */
-const TOOLMASK=RED?{redact:t=>RED.redact(t),cmd:t=>RED.maskSecretCommand(t),url:t=>RED.maskSecretUrl(t)}:{};
-const safeToolLabel=(tool,l,n)=>{const m=STX?STX.maskLabel(l,toolKind(tool),TOOLMASK):'';return m?SHORT(m,n):'';};
-/* spec 001 FR-089, FR-090: the text of an expanded helper card, through the same masking path as every other line of agent text; without safetext.js the layout never takes a level (compact tiles) */
-const HXC=window.DurbarHelperCard&&STX?window.DurbarHelperCard.create({excerpt:(t,n,fb)=>safeExcerpt(homeMask(t),n,fb),mask:t=>helperMask(t),toolLabel:(tool,l,n)=>safeToolLabel(tool,l,n),toolName:t=>shownTool(t),cut:(t,n)=>SHORT(t,n),fmtTok:n=>fmtTok(n)}):null;
-/* setState's backstop (FR-065): the task text is masked. With no redact module only Durbar's own fixed words stay (agent text is blanked) */
-const FIXED_TASK=new Set(['Ready','Thinking','Working','Finished.','Waiting for permission','Waiting for your OK on a plan','The agent asks you a question','Stopped. Ready for your next message.','Signed in again. Ready for your message.','Session ended. Send a message to resume it.','Ready. Send a message to start.','Plan rejected. Nothing was changed.','Continuing your last session…','Your last session here. It continues when you open it.']);
-const FIXED_TASK_FORMAT=/^Stopped at \$?[\d.,]+( AIU)?\. (Raise the limit to go on|Ready for your next message)\.$/; /* Durbar's own limit lines, whole string: a prefix alone would let agent text through */
-/* a permission line from an adapter ("Waiting for permission: run <command>", "Allowed: fetch <url>", ...): the part after the verb is a command or a URL, masked like a tool label (--api-key K, ?key=K) */
+const STX=window.DurbarSafeText; /* slice 2a-2's chat, spoken and permission masks (spec 120); without safetext.js those surfaces show neutral words, the desk family is unaffected */
+const SAFE=STX?STX.create({redact:RED?t=>RED.redact(t):null}):{ready:false,mask:()=>''}; /* spec 041 FR-065: the chat, spoken and permission surfaces' mask until spec 120 slice 2a-2; no redact module: '' */
+const safeMask=t=>SAFE.mask(t); /* spec 120: the chat, spoken and permission surfaces' mask until slice 2a-2 */
+/* the tool label of a task line: as sent (spec 120 stage 2), trimmed, then cut */
+const labelText=(l,n)=>{const s=MDP.markHidden(String(l==null?'':l).trim());return s?SHORT(s,n):'';}; /* hidden characters marked (FR-441) */
+/* spec 001 FR-089, FR-090: the text of an expanded helper card, through the same words as every other line of agent text (spec 120 stage 2: as sent) */
+const HXC=window.DurbarHelperCard?window.DurbarHelperCard.create({excerpt:(t,n)=>plainExcerpt(t,n),text:t=>deskText(t),toolLabel:(tool,l,n)=>labelText(l,n),toolName:t=>shownTool(t),cut:(t,n)=>SHORT(t,n),fmtTok:n=>fmtTok(n)}):null;
+/* setState's backstop (FR-065): a permission line's command or URL goes through the permission card's words (spec 097 FR-318: control characters shown; masked
+   until spec 120 slice 2a-2); any other task text as sent (deskText, spec 120 stage 2) */
+/* a permission line from an adapter ("Waiting for permission: run <command>", "Allowed: fetch <url>", ...): the part after the verb is a command or a URL */
 const PERM_LINE=/^(Waiting for permission|Denied \(read-only mode\)|Allowed for this session|Allowed|Approved|Denied): (run|fetch|write|edit|read|mcp|custom-tool)\b ?([\s\S]*)$/;
 const taskMask=t=>{
-  if(!SAFE.ready)return FIXED_TASK.has(t)||FIXED_TASK_FORMAT.test(t)||(RETRY&&RETRY.LINE_RE.test(t))?t:(/^Waiting for permission\b/.test(t)?'Waiting for permission':'');
   const p=PERM_LINE.exec(t);
-  if(p){const rest=shownPerm(p[3],p[2]==='run'?'shell':p[2]==='mcp'||p[2]==='custom-tool'?'mcp':'other').text;return p[1]+': '+p[2]+(rest?' '+rest:'');} /* spec 097 FR-318: the one permission mask (control characters shown, a split token never leaks) */
-  return SAFE.mask(t);};
-/* a working or error intent: masked and plain through the helper (a permission line is left to taskMask, which keeps its command's own characters) */
-const intentText=t=>typeof t!=='string'||!t||PERM_LINE.test(t)?t:(SAFE.ready?SAFE.excerpt(t,null,''):t);
+  if(p){const rest=shownPerm(p[3],p[2]==='run'?'shell':p[2]==='mcp'||p[2]==='custom-tool'?'mcp':'other').text;return p[1]+': '+p[2]+(rest?' '+rest:'');} /* spec 097 FR-318: the one permission text (control characters shown) */
+  return deskText(t);};
+/* a working or error intent: plain (a permission line is left to taskMask, which keeps its command's own characters) */
+const intentText=t=>typeof t!=='string'||!t||PERM_LINE.test(t)?t:plainExcerpt(t);
 const toolArg=args=>!args||typeof args!=='object'?'':String(args.path||args.pattern||args.command||args.url||args.query||args.file_path||Object.values(args).find(x=>typeof x==='string')||'');
-function toolLabel(args){return toolArg(args).replace(/\s+/g,' ').slice(0,400);}
-/* spec 005 FR-342 (issue 1974): what a tool chip shows of a call's argument (its line, its title, the open chip's command and what Copy copies),
-   masked once where the chip is fed, by the task line's own mask (safeToolLabel's STX.maskLabel with TOOLMASK: a command by maskSecretCommand,
-   a URL by maskSecretUrl, else redact), on the whole argument before any cut, in both readings: as written (line breaks kept) and flat (blanks
-   collapsed, the task line's form); the shown text hides whatever either hides (keepShownBy). When neither hides anything the chip shows the
-   argument exactly as before (line breaks kept); else the masked one-line text. Longer than the masks take (MASK_INPUT_MAX): masked up to the last
-   blank before that length. No mask (no safetext.js or redact module, ?noredact=1): '' (the chip shows the tool name only; fail closed). */
-let CHIP_MASKS=0; /* simulator drivers: how many times chipArg ran (once per start and per update that brings arguments, never per output) */
+function toolLabel(args){return toolArg(args).replace(/[^\S\u2028\u2029\ufeff]+/g,' ').slice(0,400);} /* blanks collapse, but not the hidden ones (U+2028, U+2029, U+FEFF are blanks to \s): the readers mark them, after any escape sequence is out (FR-441, spec 097 FR-031) */
+/* spec 005 FR-342 (issue 1974): what a tool chip shows of a call's argument (its line, its title, the open chip's command and what Copy copies): spec 120
+   stage 2, the argument as sent: the line is its one-line form cut at 400, the open chip's command the text with its line breaks cut at OUT_SHOWN.
+   Spec 005 FR-438: more = the one-line text past the line's 400 that the open box shows; cut = what OUT_SHOWN leaves out: counted, never dropped without a word */
 function chipArg(tool,raw){
-  CHIP_MASKS++;
-  const s0=String(raw==null?'':raw);if(!s0.trim())return {label:'',full:'',hid:false};
-  const cap=(RED&&Number(RED.MASK_INPUT_MAX))||12288;let s=s0;
-  if(s.length>cap){const b=s.slice(0,cap+1).search(/\s\S*$/);s=b>0?s.slice(0,b):'';if(!s.trim())return {label:'',full:'',hid:true};}
-  const flat=s.replace(/\s+/g,' '), k=toolKind(tool), m1=STX?STX.maskLabel(s,k,TOOLMASK):'', m2=flat===s?m1:STX?STX.maskLabel(flat,k,TOOLMASK):'';
-  if(!m1||!m2)return {label:'',full:'',hid:true};
-  /* spec 005 FR-438: more = the masked one-line text past the line's 400 that the open box shows, counted after the mask; cut = what the caps leave out
-     (the characters not read past MASK_INPUT_MAX, as received, and the masked ones past OUT_SHOWN): counted, never dropped without a word */
-  const unread=s0.length-s.length, t=flat.trim();if(m1===t&&m2===t)return {label:flat.slice(0,400),full:s.slice(0,OUT_SHOWN),hid:s!==s0,more:Math.max(0,Math.min(flat.length,OUT_SHOWN)-400),cut:unread+Math.max(0,flat.length-OUT_SHOWN)}; /* spec 005 FR-411: `hid`, something was hidden or cut (Copy then asks first) */
-  let m='';try{m=m1===m2?m1:RED.keepShownBy(m1,m2);}catch(e){m='';}if(typeof m!=='string'||!m)return {label:'',full:'',hid:true};
-  return {label:m.slice(0,400),full:m.slice(0,OUT_SHOWN),hid:true,more:Math.max(0,Math.min(m.length,OUT_SHOWN)-400),cut:unread+Math.max(0,m.length-OUT_SHOWN)};
+  const s=MDP.markHidden(String(raw==null?'':raw));if(!s.trim())return {label:'',full:''}; /* hidden characters marked (FR-441); Copy still copies main's real text */
+  const flat=s.replace(/\s+/g,' ');
+  return {label:flat.slice(0,400),full:s.slice(0,OUT_SHOWN),more:Math.max(0,Math.min(flat.length,OUT_SHOWN)-400),cut:Math.max(0,flat.length-OUT_SHOWN)};
 }
-/* a label an adapter already cut (a replayed history item: 300 characters, Codex 200 and "…"; the VS Code transcript: 300 or 200 with "…"): the cut may
-   fall inside a secret, whose head the masks no longer know, so a label the adapter cut (exactly 300 characters, or ending in "…") loses its last run
-   of non-blanks before it is masked; any other label is masked as it is */
-const cutLabel=(tool,l)=>{let x=String(l==null?'':l);if(x.length===300||(x.length>=150&&x.endsWith('\u2026'))){const b=x.search(/\s\S*$/);x=(b>0?x.slice(0,b):'')+' \u2026';}return chipArg(tool,x).label;};
-/* the chip's label and command for a toolCall event: an edit names its file (main masked the edit, FR-024; masked here again like the task line) */
-/* spec 005 FR-411: `ask`, Copy asks first (the chip's own mask hid or cut something, or main says its mask changed it). FR-438: `more` (the line
-   leaves out that many characters of the masked argument; not for an edit's file label) and `long` (main sent the argument empty because the masks
-   do not take its length: main's `argsLong`, a number only) */
-const chipArgs=e=>{const a=chipArg(e.tool,toolArg(e.args)),f=editLabel(e),n=e.argsLong,lg=Number.isSafeInteger(n)&&n>((RED&&Number(RED.MASK_INPUT_MAX))||12288)?n:0;return {label:f?chipArg(e.tool,f).label:a.label,full:a.full,more:f?0:a.more||0,cut:f?0:a.cut||0,long:f||a.label?0:lg,ask:a.hid||e.argsMasked===true};}; /* FR-438: argsLong only as a finite integer over MASK_INPUT_MAX, else ignored */
+/* the chip's label and command for a toolCall event: an edit names its file (main masked the edit, FR-024, until spec 120 stage 3) */
+/* main's limit for the arguments it sends (MASK_INPUT_MAX of src/shared/redact.ts, read through the page's `exports`): a number, not a mask; until spec 120 stage 4 */
+const ARGS_MAX=()=>{const E=window.exports;return (E&&Number(E.MASK_INPUT_MAX))||12288;};
+/* spec 005 FR-411: `ask`, Copy asks first when main says its own mask changed the argument (`argsMasked`, until spec 120 stage 3). FR-438: `more` (the line
+   leaves out that many characters of the argument; not for an edit's file label) and `long` (main sent the argument empty because its masks do not take
+   its length: main's `argsLong`, a number only) */
+const chipArgs=e=>{const a=chipArg(e.tool,toolArg(e.args)),f=editLabel(e),n=e.argsLong,lg=Number.isSafeInteger(n)&&n>ARGS_MAX()?n:0;return {label:f?chipArg(e.tool,f).label:a.label,full:a.full,more:f?0:a.more||0,cut:f?0:a.cut||0,long:f||a.label?0:lg,ask:e.argsMasked===true};}; /* FR-438: argsLong only as a finite integer over MASK_INPUT_MAX, else ignored */
 /* ---------------- AI-credit cap: chip, dialog, limit reached (spec 011) ---------------- */
 let APP_SETTINGS={};
 function capChipHTML(a){
@@ -8059,6 +8035,20 @@ const brainOn=()=>BRAIN_OVERRIDE!==null?BRAIN_OVERRIDE:BRAIN_SET;
 const BRAIN_NARROW_W=1100; /* under this window width the rail starts collapsed, not saved (T426) */
 let BRAIN_H=null, BRAIN_STATE='idle', BRAIN_WHY='', BRAIN_RAIL_OFF=null, BRAIN_EMPTY=null; const BRAIN_Q=[];
 /* FR-060: Settings > Brain motion, forced Still by Still highlights, Motion off or a low battery (reduced motion and forced colours: the dock itself) */
+/* FR-091: the brain's sentence waits while the page's region is speaking (the chat's replies and tool rows go through announce()): it counts as speaking for 3 s after its text was set */
+const BRAIN_QUIET_MS=3000;
+function brainBusy(){return announceT?BRAIN_QUIET_MS:Math.max(0,ANN_AT+BRAIN_QUIET_MS-Date.now());}
+/* FR-095: the optional "Your door: 3 items" (Settings > Brain view, off by default): when the count changes, at most every 10 s, never while typing, after the region has finished */
+let BRAIN_DOOR_SAY=false, BRAIN_TYPED_AT=0; const DOORSAY={said:null,at:null,timer:0,want:0};
+document.addEventListener('input',()=>{BRAIN_TYPED_AT=Date.now();},true);
+function brainDoorSay(count){
+  clearTimeout(DOORSAY.timer);DOORSAY.timer=0;DOORSAY.want=count;
+  if(DOORSAY.said==null||!BRAIN_DOOR_SAY){DOORSAY.said=count;return;} /* opened or switched on: what is shown is not news */
+  const ae=document.activeElement, now=Date.now(), typing=!!ae&&!!ae.matches&&ae.matches('input,textarea,select,[contenteditable=""],[contenteditable="true"]')&&now-BRAIN_TYPED_AT<window.DurbarBrainDock.TYPING_MS;
+  const p=window.DurbarBrainDock.doorPlan(DOORSAY,count,now,typing,brainBusy());
+  if(p.text){announce(p.text);DOORSAY.said=count;DOORSAY.at=now;}
+  else if(p.wait)DOORSAY.timer=setTimeout(()=>{if($('brainRail')&&BRAIN_H)brainDoorSay(DOORSAY.want);},p.wait);
+}
 function brainMotionSync(){if(!BRAIN_H)return;BRAIN_H.setMotion(BRAIN_MOTION_SET);BRAIN_H.setForceStill(STILL_HL||!MOTION||BRAIN_LOWPOWER);}
 /* FR-104: a low battery (not charging, under 20 %) from the renderer's own Battery Status API; missing or refused: nothing is assumed */
 function brainBattery(){try{if(!navigator.getBattery)return;navigator.getBattery().then(b=>{const f=()=>{BRAIN_LOWPOWER=!!b&&b.charging===false&&typeof b.level==='number'&&b.level<0.2;brainMotionSync();};f();b.addEventListener('chargingchange',f);b.addEventListener('levelchange',f);}).catch(()=>{});}catch(e){/* no API: nothing assumed */}}
@@ -8071,7 +8061,7 @@ function brainLoad(){
       const R=window.DurbarRedact,U=window.DurbarUsage,C=window.DurbarCost;
       if(NO_REDACT||!R||typeof R.redact!=='function'||!U||!C){BRAIN_STATE='failed';BRAIN_WHY='no mask';BRAIN_Q.length=0;return;} /* no masking, no brain */
       const mask=Object.assign({},R,{units:{validNano:U.validNano,AIU_USD:C.AIU_USD,money:C.money,creditsWord:'AIU',estimateWord:'Claude (est.)'}});
-      BRAIN_H=window.DurbarBrainDock.start({mask,motion:BRAIN_MOTION_SET,now:()=>Date.now(),name:id=>{const a=liveById(id)||byId(id);return a?a.name:'Agent';},folder:id=>{const a=byId(id),r=a&&roomOf(a);return r?r.path:undefined;}});
+      BRAIN_H=window.DurbarBrainDock.start({mask,motion:BRAIN_MOTION_SET,now:()=>Date.now(),say:t=>announce(t),busy:brainBusy,name:id=>{const a=liveById(id)||byId(id);return a?a.name:'Agent';},folder:id=>{const a=byId(id),r=a&&roomOf(a);return r?r.path:undefined;}});
       BRAIN_STATE=BRAIN_H?'ready':'failed';if(!BRAIN_H)BRAIN_WHY='dock refused';
       BRAIN_Q.splice(0).forEach(x=>{if(BRAIN_H)BRAIN_H.feed(x[0],x[1],x[2]);});
       brainMotionSync(); brainBattery(); brainRailSync();
@@ -8109,7 +8099,7 @@ function brainRailSync(){
   const narrow=window.innerWidth<BRAIN_NARROW_W&&!BRAIN_NARROW_OPEN;
   const open=document.body.classList.contains('panel-open')&&!!ui.selected&&!!byId(ui.selected), off=open&&(brainRailOff()||narrow);
   document.body.classList.toggle('brain-rail-off',off);
-  if(!open){if(BRAIN_H){BRAIN_H.unmount();BRAIN_H.show(null);}return;}
+  if(!open){DOORSAY.said=null;clearTimeout(DOORSAY.timer);DOORSAY.timer=0;if(BRAIN_H){BRAIN_H.unmount();BRAIN_H.show(null);}return;}
   if(!BRAIN_H){brainStart();return;}
   const p=$('panel'), head=$('panelHead');
   if(head&&!$('brainBack')){const m=head.querySelector('.ph-meta');if(m){m.insertAdjacentHTML('afterbegin','<button class="btn sm" type="button" id="brainBack" aria-controls="brainRail" aria-expanded="false" title="Show the brain and Your door" hidden>Brain</button>');$('brainBack').onclick=()=>brainRailCollapse(false);}}
@@ -8122,11 +8112,12 @@ function brainRailSync(){
   if(BRAIN_H.shown()!==root)BRAIN_H.show(root);
   brainDoorPaint();
 }
-/* the Your door section: the count and who needs you, in the agent rail's own words (railAge, railReq: masked, cut); a row opens the existing Needs you queue there */
+/* the Your door section: the count and who needs you, in the agent rail's own words (railAge, railReq: cut); a row opens the existing Needs you queue there */
 function brainDoorPaint(){
   const l=$('brailDoorL'), n=$('brailDoorN'), r=$('brainRail'); if(!l||!n||!r||!BRAIN_H)return;
   const list=needsMeOrder(), now=Date.now(), rows=list.map(x=>({id:x.id,name:nameShown(x),age:railAge(x,now),said:railAgeSaid(x,now),req:SHORT(railReq(x),200)}));
   if(n.textContent!==String(list.length))n.textContent=String(list.length);
+  brainDoorSay(list.length);
   const sig=JSON.stringify(rows);
   if(l.dataset.sig!==sig){
     const fa=document.activeElement, fk=fa&&l.contains(fa)&&fa.dataset?fa.dataset.door:null;
@@ -8153,8 +8144,8 @@ function onLiveEvent(e){
   if(e.type==='toolCall'&&e.mcpServer&&SEEN_SERVERS.size<500)SEEN_SERVERS.add(String(e.mcpServer).trim().slice(0,200));
   if(!e.agentId){ /* spec 024: only main-agent events move anyone (helper events carry an agentId) */
     if(e.type==='toolCall'){
-      /* spec 001 FR-036: what the agent does at the place, masked like the live readout (FR-031); nothing without the masking (fail closed) */
-      if(e.phase==='start'&&LIVE_MASK&&window.DurbarPlaces.classify(e,PLACE_MAP,customIds())!=='desk'){const t=window.DurbarLiveAct.phrase({kind:toolKind(e.tool),tool:e.tool,label:toolLabel(e.args)},LIVE_MASK).replace(VERB_RE,'').trim();if(t)PLACE_DOING.set(a.id,t);else PLACE_DOING.delete(a.id);}
+      /* spec 001 FR-036: what the agent does at the place, the live readout's phrase (FR-031: control codes out; spec 120 stage 2: as sent) */
+      if(e.phase==='start'&&window.DurbarLiveAct&&window.DurbarPlaces.classify(e,PLACE_MAP,customIds())!=='desk'){const t=window.DurbarLiveAct.phrase({kind:toolKind(e.tool),tool:e.tool,label:toolLabel(e.args)}).replace(VERB_RE,'').trim();if(t)PLACE_DOING.set(a.id,t);else PLACE_DOING.delete(a.id);}
       if(VISITS.onTool(a.id,e,PLACE_MAP,customIds()))scheduleRender();}
     else if(e.type==='status'){if(VISITS.onStatus(a.id,e.status))scheduleRender();}
   }
@@ -8211,12 +8202,12 @@ function onLiveEvent(e){
       setState(a,'idle',null,'Stopped. Ready for your next message.');}
     else if(e.status==='idle'){const was=a.worked;a.worked=false;closeTurn(a);if(a.pendingProfile){const p=a.pendingProfile;a.pendingProfile=undefined;applyProfile(a,p);}
       if(a.state==='error'&&a.failedTurn){/* spec 005 FR-245 (issue 1919, amended by FR-246 / issue 1920: the error already ended the turn, so the idle reads the state): the turn failed and ends here: the agent stays in Error, no Finished text, no New reply mark, no finished announcement; a working status starts the next turn */scheduleRender(); /* the turn ended with no state change: the chat's Stop and spinner, and the end said once, need a redraw */}
-      else if(was){noteCompleted(a);setState(a,'done','Done',a.lastOutput?safeExcerpt(a.lastOutput,140):'Finished.');} else setState(a,'idle',null,a.task);
+      else if(was){noteCompleted(a);setState(a,'done','Done',a.lastOutput?plainExcerpt(a.lastOutput,140):'Finished.');} else setState(a,'idle',null,a.task);
       updateCtxChip(a);maybeSuggestFresh(a);
       /* a queued switch applies when the turn ends (its model event follows at once); if none came, do not leave "Next: ..." standing */
       if(a.pendingModel){const p=a.pendingModel;setTimeout(()=>{if(a.pendingModel===p){a.pendingModel=undefined;updateModelChip(a);}},2000);}}
     else if(e.status==='error'&&e.errorKind==='auth'){closeTurn(a);a.worked=false;a.failedTurn=true;markKindSignedOut(kindOf(a));showSignInCard(a,{detail:e.intent||''});setState(a,'error',null,kindWord(kindOf(a))+' needs you to sign in again.');} /* spec 012 FR-157 */
-    else if(e.status==='error'){closeTurn(a);a.worked=false;a.failedTurn=true; /* spec 005 FR-246 (issue 1920): an error ends the turn in the chat: Send, not Stop and the spinner; a working status resumes it */addNote(chat,esc(e.intent||'Error'),true);setState(a,'error',null,gaveUp||safeExcerpt(e.intent||'Error',140,'Error'));}
+    else if(e.status==='error'){closeTurn(a);a.worked=false;a.failedTurn=true; /* spec 005 FR-246 (issue 1920): an error ends the turn in the chat: Send, not Stop and the spinner; a working status resumes it */addNote(chat,esc(e.intent||'Error'),true);setState(a,'error',null,gaveUp||plainExcerpt(e.intent||'Error',140));}
     else if(e.status==='stopped'){
       if(a.limit)settleLimit(a,'cancel');
       /* a permission still pending when the session stops is denied cleanly: no Approve/Deny left behind, grants gone */
@@ -8318,7 +8309,7 @@ async function sendLive(text,forId,opts){
   if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,r.refused==='inFlight'); noteSeen(addNote(chat,esc((r.error&&safeMask(r.error))||'Not sent.')),(r.error&&safeMask(r.error))||'Not sent.'); refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;} /* spec 114 T012 (review of PR 2309): a refusal sent nothing: the text is back in the composer (if it is still empty), the words of main are a plain note, the line shows the new preview; no Error, no "Send failed" */
   if(r&&r.notSent){mcpNotSent(a,chat,text,fromComposer,undefined,atts);return;} /* spec 058 FR-208: Stop during the MCP sign-in wait: nothing was sent */
   if(r.ok&&!(opts&&opts.coffee))afOnAccepted(a,afShown,!!(opts&&opts.several)); /* spec 052 FR-183: accepted by the agent app; a break resuming by itself is not the person's send */
-  if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '+esc((r.error&&safeMask(r.error))||'unknown error'),true); /* spec 041 FR-065 (delta 2026-10-23): the app's error is masked (shown whole, not cut); no mask: a neutral word */modeRefusalAction(a,n,r.error);noteSeen(n,'Send failed: '+((r.error&&safeMask(r.error))||'unknown error'));setState(a,'error',null,'Send failed: '+safeExcerpt(r.error,100,'unknown error'));}
+  if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '+esc((r.error&&safeMask(r.error))||'unknown error'),true); /* spec 041 FR-065 (delta 2026-10-23): the app's error is masked (shown whole, not cut); no mask: a neutral word */modeRefusalAction(a,n,r.error);noteSeen(n,'Send failed: '+((r.error&&safeMask(r.error))||'unknown error'));setState(a,'error',null,'Send failed: '+plainExcerpt(r.error,100));}
   else if(r.slash)addNote(chat,'Sent the text of <code>'+esc(DurbarCutText.cutText(safeMask(r.slash),160))+'</code> (the agent app does not load it in Durbar’s sessions).'+(r.slashNote?' '+esc(DurbarCutText.cutText(safeMask(r.slashNote),200)):'')); /* spec 073 FR-005; slashNote: masked, then cut (FR-013) */
   else if(r.slashNote)addNote(chat,esc(DurbarCutText.cutText(safeMask(r.slashNote),240))); /* spec 073 (review on PR 615): over the size cap, sent as typed; masked, then cut (FR-013) */
 }
@@ -8702,8 +8693,8 @@ function railAge(x,now){
 }
 function railAgeSaid(x,now){const t=NEED_SINCE.get(x.id);return vis(x)==='waiting'?(t==null?stWord(x,true):ATT.waitLabel(Math.max(0,now-t))):stWord(x,true)+(t==null?'':', '+ATT.waitLabel(Math.max(0,now-t)).replace(/^waiting /,'for '));}
 function railReq(x){const c=x.live||chats[x.id]?pendingCardOf(x):null;return c?requestText(c):taskText(x);} /* never builds a demo chat just to look (as attentionItems) */
-/* spec 005 FR-340 (issue 1905): a rail row's tooltip names the folder (its path masked, home as ~), on a second line; a group head's gives name and path */
-const railFolderLine=x=>{const r=roomOf(x),p=r?pathTip(deskMask(showPath(r.path))):'';return p?'\n'+esc('Folder: '+p):'';};
+/* spec 005 FR-340 (issue 1905): a rail row's tooltip names the folder (its path as written, home as ~), on a second line; a group head's gives name and path */
+const railFolderLine=x=>{const r=roomOf(x),p=r?pathTip(shownPath(r.path)):'';return p?'\n'+esc('Folder: '+p):'';};
 function railRow(x,root,now,fav){
   const st=pillSt(x),attn=st==='waiting'||st==='error'||st==='failing'||st==='retrying', sel=x.id===root, tall=needsMe(x); /* spec 052 FR-092: Failing here too; spec 034 FR-018: Retrying */
   const head=`<span class="sav" data-face="${esc(faceKey(x))}">${avatar(x,undefined,undefined,22)}</span>`, name=`<b>${esc(x.name)}${draftHTML(x)}${unreadHTML(x)}${dialogHTML(x)}</b>`;
@@ -8714,7 +8705,7 @@ function railRow(x,root,now,fav){
 const STAR_SVG='<svg viewBox="0 0 16 16" width="13" height="13" aria-hidden="true"><path d="M8 1.6l1.9 4.1 4.5.5-3.3 3.1.9 4.4L8 11.4l-4 2.3.9-4.4L1.6 6.2l4.5-.5z" fill="currentColor" stroke="currentColor" stroke-width="1.2" stroke-linejoin="round"/></svg>';
 function railRowButton(x,cls,key,who,no,head,name,tall,now,st){
   if(!tall)return `<button class="${cls}" type="button" ${key} data-tip="${no}${esc(x.name)} · ${esc(stWord(x,true))}: ${esc(taskText(x))}${railFolderLine(x)}" aria-label="${who}, ${esc(stWord(x,true))}. Open chat.">${head}<span class="stx">${name}</span><span class="sst"><span class="dot ${st}"></span><span class="sw">${esc(stWord(x,true))}</span></span></button>`;
-  const req=SHORT(railReq(x),200); /* masked first (requestText), then cut: tooltips stay within 300 characters (spec 052 FR-171) */
+  const req=SHORT(railReq(x),200); /* requestText, then cut: tooltips stay within 300 characters (spec 052 FR-171) */
   return `<button class="${cls}" type="button" ${key} data-tip="${no}${esc(x.name)} · ${esc(railAge(x,now))}: ${esc(req)}${railFolderLine(x)}" aria-label="${who}, ${esc(railAgeSaid(x,now))}: ${esc(req)}. Open chat.">${head}<span class="stx"><span class="stop">${name}<span class="sage">${esc(railAge(x,now))}</span></span><span class="sreq">${esc(req)}</span></span></button>`;
 }
 function renderRailDoor(){
@@ -8735,9 +8726,9 @@ function renderStrip(){
   const favHTML=!favs.ids.length?'':`<div class="rgrp rgfav" data-key="rgfav"><h3 class="rg-hd"><span class="rg-h rg-fh">${STAR_SVG}<span class="rg-n">Favourites</span>${favs.needN?`<span class="rg-need" title="${favs.needN} ${favs.needN===1?'needs':'need'} you">${ALERT_ICON}${favs.needN}</span>`:''}<span class="rg-c" aria-hidden="true">${favs.ids.length}</span></span></h3><div class="rg-rows" id="rgFavRows">${favs.ids.map(id=>railRow(byId(id),root,now,true)).join('')}</div></div>`;
   const rows=withFaceMemo(()=>favHTML+groups.map((g,gi)=>{
     const r=ROOMS.find(x=>x.id===g.room); if(!r)return '';
-    const shut=folds.has(r.path), n=g.ids.length, here=!!root&&g.ids.includes(root), par=pn.has(r.id)?deskMask(pn.get(r.id)):'';
+    const shut=folds.has(r.path), n=g.ids.length, here=!!root&&g.ids.includes(root), par=pn.has(r.id)?deskText(pn.get(r.id)):'';
     const need=shut&&g.needN?`<span class="rg-need" title="${g.needN} ${g.needN===1?'needs':'need'} you">${ALERT_ICON}${g.needN}</span>`:'';
-    return `<div class="rgrp" data-key="rg:${esc(r.id)}"><h3 class="rg-hd"><button class="rg-h${shut&&here?' has-sel':''}" type="button" data-rgfold="${esc(r.id)}" aria-expanded="${!shut}" aria-controls="rgRows${gi}" data-tip="${esc([r.name,pathTip(deskMask(showPath(r.path)))].filter(Boolean).join('\n'))}" aria-label="${esc(r.name)}${par?' ('+esc(par)+')':''}: ${n} ${n===1?'session':'sessions'}${g.needN?', '+g.needN+(g.needN===1?' needs':' need')+' you':''}${shut&&here?', the open chat is here':''}">${ICON('chev')}<span class="rg-n">${esc(r.name)}</span>${par?`<span class="rg-p">${esc(par)}</span>`:''}${need}<span class="rg-c" aria-hidden="true">${n}</span></button></h3><div class="rg-rows" id="rgRows${gi}"${shut?' hidden':''}>${g.ids.map(id=>railRow(byId(id),root,now,false)).join('')}</div></div>`;
+    return `<div class="rgrp" data-key="rg:${esc(r.id)}"><h3 class="rg-hd"><button class="rg-h${shut&&here?' has-sel':''}" type="button" data-rgfold="${esc(r.id)}" aria-expanded="${!shut}" aria-controls="rgRows${gi}" data-tip="${esc([r.name,pathTip(shownPath(r.path))].filter(Boolean).join('\n'))}" aria-label="${esc(r.name)}${par?' ('+esc(par)+')':''}: ${n} ${n===1?'session':'sessions'}${g.needN?', '+g.needN+(g.needN===1?' needs':' need')+' you':''}${shut&&here?', the open chat is here':''}">${ICON('chev')}<span class="rg-n">${esc(r.name)}</span>${par?`<span class="rg-p">${esc(par)}</span>`:''}${need}<span class="rg-c" aria-hidden="true">${n}</span></button></h3><div class="rg-rows" id="rgRows${gi}"${shut?' hidden':''}>${g.ids.map(id=>railRow(byId(id),root,now,false)).join('')}</div></div>`;
   }).join(''));
   morphHTML(box,rows);
   if(fk&&!box.contains(document.activeElement)){const n=box.querySelector(fk);if(n&&n.getClientRects().length)n.focus({preventScroll:true});}
@@ -10728,7 +10719,7 @@ function replayHistory(a,h,title,lead){
   for(const it of ((h&&h.items)||[])){
     if(it.type==='user'){m=null;const um=addUserMsg(chat,it.text||(it.note||it.first?'(first message)':''),(it.attachments||[]).map(x=>({name:x.name,img:x.kind==='image'})),it.ts);if((it.note||it.first)&&window.DurbarMemory){const nl=window.DurbarMemory.sentLineFor(document,it);if(nl&&um&&um.parentNode)um.parentNode.insertBefore(nl,um);}} /* spec 114 T017: a reloaded first message shows the person's own text and the one Sent first line, opening the stored text (a plain line when only the note is known) */
     else if(it.type==='output'){const b=document.createElement('div');b.className='bubble';agentMsg().appendChild(b);mdSet(b,it.text,true);}
-    else{const full=it.output||'';addChip(chipBox(),makeChip({tool:it.tool,label:cutLabel(it.tool,it.label), /* spec 005 FR-342 */res:SHORT(full||(it.failed?'failed':'ok'),60),output:full,state:it.failed?'failed':'ok'}));}
+    else{const full=it.output||'';addChip(chipBox(),makeChip({tool:it.tool,label:chipArg(it.tool,it.label).label, /* spec 005 FR-342 */res:SHORT(full||(it.failed?'failed':'ok'),60),output:full,state:it.failed?'failed':'ok'}));}
   }
   addNote(chat,(lead||'Resumed')+': '+esc((title||'earlier session').replace(/[.!?…]+$/,''))+'. New messages continue this session.');
 }
@@ -10751,7 +10742,7 @@ function leaveVsView(){
   const a=byId(ui.selected),pi=document.querySelector('#panel .panel-in'); if(pi)pi.classList.remove('viewing');
   if(a){const c=$('chat');c.replaceChildren(liveChat(a).el);c.scrollTop=1e6;ntCountSync(a);notesMarkSoon();} /* spec 083 FR-027: the read-only VS Code view hides the count; back in the chat it returns */
 }
-async function viewVs(a,key,btn,read){ /* read: simulator drivers only (check-toolchip-mask), a transcript instead of the bridge's */
+async function viewVs(a,key,btn,read){ /* read: simulator drivers only (check-toolchip-as-sent), a transcript instead of the bridge's */
   if(btn){btn.disabled=true;}
   const r=await (read?read():bridge.readVsChat(a.id,key)).catch(e=>({ok:false,error:String(e&&e.message||e)}));
   if(btn)btn.disabled=false;
@@ -10763,7 +10754,7 @@ async function viewVs(a,key,btn,read){ /* read: simulator drivers only (check-to
   for(const b of tr.blocks){
     if(b.type==='user'){am=null;addUserMsg(fake,b.text||'(attachment)',(b.attachments||[]).map(n=>({name:n,img:false})),b.ts);}
     else if(b.type==='assistant'){if(!am){am=document.createElement('div');am.className='msg agent';am.innerHTML='<div class="meta">Copilot (VS Code)</div>';body.appendChild(am);}const d=document.createElement('div');d.className='bubble';am.appendChild(d);mdSet(d,b.text,true);}
-    else if(b.type==='tool'){if(!am){am=document.createElement('div');am.className='msg agent';am.innerHTML='<div class="meta">Copilot (VS Code)</div>';body.appendChild(am);}let l=am.lastElementChild;if(!l||!l.classList.contains('chips')){l=document.createElement('div');l.className='chips';am.appendChild(l);}addChip(l,makeChip({tool:'tool',kind:'tool',label:cutLabel('tool',b.label),state:'ok'})); /* spec 005 FR-342 */}
+    else if(b.type==='tool'){if(!am){am=document.createElement('div');am.className='msg agent';am.innerHTML='<div class="meta">Copilot (VS Code)</div>';body.appendChild(am);}let l=am.lastElementChild;if(!l||!l.classList.contains('chips')){l=document.createElement('div');l.className='chips';am.appendChild(l);}addChip(l,makeChip({tool:'tool',kind:'tool',label:chipArg('tool',b.label).label,state:'ok'})); /* spec 005 FR-342 */}
     else if(b.type==='note'){const n=document.createElement('div');n.className='note err';n.textContent=b.text;body.appendChild(n);}
   }
   const c=$('chat'); c.replaceChildren(wrap); vsViewing=true; ntCountSync(a);
@@ -11026,7 +11017,7 @@ if(bridge){
   window.DurbarScreens.init({afterClose:officeOwed,handover:{ /* spec 011 FR-088: a near-limit card offers the existing dialog for a live session; found again by id at the click */
     sessions:(kind)=>agents.filter(a=>a.live&&!a.parent&&(a.info&&a.info.adapterId||'copilot')===kind&&canHandover(a)).slice(0,3).map(a=>({id:a.id,name:a.name})),
     open:(id,to)=>{const a=byId(id);if(!a||!a.live||!canHandover(a))return false;newSession(a,{summary:true,handover:true,to});return true;}
-  },autoFollow:{get:()=>AF_ON,set:v=>setAutoFollowOn(v)},railManual:{get:railManual,set:setRailManual},shutters:{get:()=>SHUT_PREF,set:setShutOn,usable:()=>!!SHUT},view:{get:officeView,set:setOfficeView,note:()=>roPeople().note&&officeView()==='real'?roPeople().note:'',world:{get:()=>roPeople().world,set:setRoWorld,list:roWorlds,defaultSet:()=>roPeople().setName}},navKey:{text:navKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.DEFAULT_COMBO)),isDefault:()=>NAV.sameCombo(NAV_KEY,NAV.DEFAULT_COMBO),set:setNavKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.sameCombo(c,SEARCH_KEY)&&!NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO)?'Already used for Search conversations.':NAV.clashOf(c,IS_MAC)},searchKey:bridge&&bridge.convSearchStart?{text:searchKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.SEARCH_COMBO)),isDefault:()=>NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO),bound:searchKeyBound,set:setSearchKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.searchClashOf(c,IS_MAC,NAV_KEY)}:null,roomName:id=>{const r=ROOMS.find(x=>x.id===id);return r?r.name:String(id||'');},refreshKinds:()=>loadKinds(true),setAccounts,density:{get:()=>DENSITY,set:setDensity},liveAct:{get:()=>LIVE_PREF,set:setLiveOn,usable:()=>!!LIVEACT},bridge,stats:STATS,esc,mask:safeMask,toast,announce,floors:{on:()=>floorsLive(),render:()=>renderFloorsSettings()},sched:{on:()=>!!bridge.listSchedules&&!demoOn,render:()=>renderSchedSettings()},onSettings:v=>{APP_SETTINGS=v||{};},onUsageReset,isSerious:()=>SERIOUS,isNotify:()=>NOTIFY,setNotify:on=>{NOTIFY=!!on;},breakResume:()=>BREAK_RESUME,setBreakResume:v=>{BREAK_RESUME=v==='ask'?'ask':'auto';},chatLinksIn:()=>CHAT_LINKS,setChatLinksIn:v=>{CHAT_LINKS=v==='system'?'system':'session';},setSerious:on=>{SERIOUS=!!on;markSerious();scheduleRender();},isMotion:()=>MOTION,setMotion:on=>{MOTION=!!on;markMotion();scheduleRender();},brainView:{on:()=>BRAIN_SET,override:()=>BRAIN_OVERRIDE,set:on=>{BRAIN_SET=!!on;brainRailSync();},motion:()=>BRAIN_MOTION_SET,setMotion:m=>{BRAIN_MOTION_SET=m==='calm'||m==='still'?m:'full';brainMotionSync();},forced:()=>{const sys=window.matchMedia&&(matchMedia('(prefers-reduced-motion: reduce)').matches||matchMedia('(forced-colors: active)').matches);return sys?'your system (reduced motion or forced colours)':STILL_HL?'Still highlights':!MOTION?'Motion off':BRAIN_LOWPOWER?'a low battery':'';}}, /* spec 106 T426: Settings > Brain view */isStillHl:()=>STILL_HL,setStillHl:on=>{STILL_HL=!!on;markStillHl();scheduleRender();},usageSince:()=>LEDGER.since(),usageOffice:()=>LEDGER.office(),costData,usageError:()=>usageSaveError,
+  },autoFollow:{get:()=>AF_ON,set:v=>setAutoFollowOn(v)},railManual:{get:railManual,set:setRailManual},shutters:{get:()=>SHUT_PREF,set:setShutOn,usable:()=>!!SHUT},view:{get:officeView,set:setOfficeView,note:()=>roPeople().note&&officeView()==='real'?roPeople().note:'',world:{get:()=>roPeople().world,set:setRoWorld,list:roWorlds,defaultSet:()=>roPeople().setName}},navKey:{text:navKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.DEFAULT_COMBO)),isDefault:()=>NAV.sameCombo(NAV_KEY,NAV.DEFAULT_COMBO),set:setNavKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.sameCombo(c,SEARCH_KEY)&&!NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO)?'Already used for Search conversations.':NAV.clashOf(c,IS_MAC)},searchKey:bridge&&bridge.convSearchStart?{text:searchKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.SEARCH_COMBO)),isDefault:()=>NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO),bound:searchKeyBound,set:setSearchKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.searchClashOf(c,IS_MAC,NAV_KEY)}:null,roomName:id=>{const r=ROOMS.find(x=>x.id===id);return r?r.name:String(id||'');},refreshKinds:()=>loadKinds(true),setAccounts,density:{get:()=>DENSITY,set:setDensity},liveAct:{get:()=>LIVE_PREF,set:setLiveOn,usable:()=>!!LIVEACT},bridge,stats:STATS,esc,toast,announce,floors:{on:()=>floorsLive(),render:()=>renderFloorsSettings()},sched:{on:()=>!!bridge.listSchedules&&!demoOn,render:()=>renderSchedSettings()},onSettings:v=>{APP_SETTINGS=v||{};},onUsageReset,isSerious:()=>SERIOUS,isNotify:()=>NOTIFY,setNotify:on=>{NOTIFY=!!on;},breakResume:()=>BREAK_RESUME,setBreakResume:v=>{BREAK_RESUME=v==='ask'?'ask':'auto';},chatLinksIn:()=>CHAT_LINKS,setChatLinksIn:v=>{CHAT_LINKS=v==='system'?'system':'session';},setSerious:on=>{SERIOUS=!!on;markSerious();scheduleRender();},isMotion:()=>MOTION,setMotion:on=>{MOTION=!!on;markMotion();scheduleRender();},brainView:{doorSay:()=>BRAIN_DOOR_SAY,setDoorSay:on=>{BRAIN_DOOR_SAY=!!on;},on:()=>BRAIN_SET,override:()=>BRAIN_OVERRIDE,set:on=>{BRAIN_SET=!!on;brainRailSync();},motion:()=>BRAIN_MOTION_SET,setMotion:m=>{BRAIN_MOTION_SET=m==='calm'||m==='still'?m:'full';brainMotionSync();},forced:()=>{const sys=window.matchMedia&&(matchMedia('(prefers-reduced-motion: reduce)').matches||matchMedia('(forced-colors: active)').matches);return sys?'your system (reduced motion or forced colours)':STILL_HL?'Still highlights':!MOTION?'Motion off':BRAIN_LOWPOWER?'a low battery':'';}}, /* spec 106 T426: Settings > Brain view */isStillHl:()=>STILL_HL,setStillHl:on=>{STILL_HL=!!on;markStillHl();scheduleRender();},usageSince:()=>LEDGER.since(),usageOffice:()=>LEDGER.office(),costData,usageError:()=>usageSaveError,
     places:window.DurbarPlaces,customPlaces:()=>CUSTOM,placeMap:()=>PLACE_MAP,placeLabel,setCustomPlaces,placeServers:()=>[...SEEN_SERVERS],setPlaceMap:m=>{PLACE_MAP=(m&&typeof m==='object')?m:{};scheduleRender();},
     applyTheme,
     applyCharacters,charPreview, /* spec 077 FR-068 */
@@ -11041,7 +11032,7 @@ if(bridge){
     /* spec 100: the dialog's and Settings' view of the figures */
     mcpCtx:id=>{const a=liveById(id);return a?{view:MCP_CTX.get(id)||null,window:mcpWindow(a),app:mcpAppWord(a)}:null;},
     mcpCtxSet:(id,v)=>mcpViewChanged(id,v),
-    shownTool, /* spec 097 FR-317: a tool name shown in Settings goes through the one mask */
+    shownTool, /* spec 097 FR-317: a tool name shown in Settings goes through the one function */
     mcpLevels:()=>mcpLevelsNow(),
     setMcpLevels:l=>mcpLevelsChanged(l),
     mcpSession:id=>{const r=LIVE.agents.find(y=>y.id===id&&y.live&&!y.parent);return r?{a:r,mcp:!!feat(r,'mcp'),o:mcpOpts(r)}:null;},
@@ -11107,7 +11098,7 @@ if(bridge){
     }).catch(()=>apply());}else apply();
   };
   if(bridge.getOrder)bridge.getOrder().then(d=>{ORDER=RO.sanitize(d);scheduleRender();}).catch(()=>{}); /* issue 677: a failed or corrupt read keeps the automatic order */
-  if(bridge.getSettings)bridge.getSettings().then(v=>{APP_SETTINGS=v||{};PLACE_MAP=(v&&v.placeMap)||{};CUSTOM=(v&&Array.isArray(v.customPlaces))?v.customPlaces:[];SERIOUS=!!(v&&v.seriousMode);markSerious();STILL_HL=!!(v&&v.stillHighlights);markStillHl();MOTION=!(v&&v.motion===false);markMotion();setAutoFollowOn(!!(v&&v.autoFollowWork===true));NOTIFY=!!(v&&v.notifyNeedsMe!==false);BREAK_RESUME=v&&v.breakResume==='ask'?'ask':'auto';CHAT_LINKS=v&&v.chatLinksIn==='system'?'system':'session';BRAIN_SET=!(v&&v.brainView===false);BRAIN_MOTION_SET=v&&(v.brainMotion==='calm'||v.brainMotion==='still')?v.brainMotion:'full';brainMotionSync();brainRailSync();themeBoot(v);}).catch(()=>{});
+  if(bridge.getSettings)bridge.getSettings().then(v=>{APP_SETTINGS=v||{};PLACE_MAP=(v&&v.placeMap)||{};CUSTOM=(v&&Array.isArray(v.customPlaces))?v.customPlaces:[];SERIOUS=!!(v&&v.seriousMode);markSerious();STILL_HL=!!(v&&v.stillHighlights);markStillHl();MOTION=!(v&&v.motion===false);markMotion();setAutoFollowOn(!!(v&&v.autoFollowWork===true));NOTIFY=!!(v&&v.notifyNeedsMe!==false);BREAK_RESUME=v&&v.breakResume==='ask'?'ask':'auto';CHAT_LINKS=v&&v.chatLinksIn==='system'?'system':'session';BRAIN_SET=!(v&&v.brainView===false);BRAIN_DOOR_SAY=!!(v&&v.brainDoorSay===true);BRAIN_MOTION_SET=v&&(v.brainMotion==='calm'||v.brainMotion==='still')?v.brainMotion:'full';brainMotionSync();brainRailSync();themeBoot(v);}).catch(()=>{});
   setInterval(()=>{if(VISITS.tick())scheduleRender();},250);
   setInterval(coffeeTick,SIM_BREAK?1000:5000); /* spec 068: resume, ask or remind when a break is due */
   agents=LIVE.agents; ROOMS=LIVE.rooms;
@@ -11122,7 +11113,7 @@ if(pendingOpen&&demoOn){openPanel(pendingOpen,false);pendingOpen=null;}
 const settleNow=()=>{if(!agentsListed||!window.__durbarSimReplayed||baselineQueued||baselineAsking)return false;if(renderQueued){renderQueued=false;renderAll();}return true;};
 /* simulator drivers load with simfreeze=1: the desk glow then holds still (FR-178: the geometry and screenshot checks measure boxes, so no zoom may be mid-way); the unread driver opts back in with hlmotion=1 to test the motion itself */
 if(SIM&&qs.get('simfreeze')==='1'&&qs.get('hlmotion')!=='1')document.documentElement.classList.add('hl-still');
-if(SIM)window.__durbarSimUi={chipArg:(t,r)=>chipArg(t,r),chipNoteOf:e=>{const a=chipArgs(e),el=makeChip({tool:e.tool,label:a.label,full:a.full,more:a.more,cut:a.cut,long:a.long}),n=el.querySelector('.argmore'),x=el.querySelector('.argcut');return {long:a.long,note:n?n.textContent:'',cutLine:x?x.textContent:'',title:el.title,full:a.full.length};}, /* spec 005 FR-438 (review of PR 2119): check-005-long-args sends bad argsLong values straight to the chip's own chipArgs and makeChip */cutLabel:(t,l)=>cutLabel(t,l),chipMasks:()=>CHIP_MASKS,replay:(id,items)=>{replayHistory(byId(id),{items},'test');return true;},vsView:(id,tr)=>viewVs(byId(id),'sim-vs',null,()=>Promise.resolve({ok:true,transcript:tr})).then(()=>true),demoTurn:(id,tools)=>{const a=byId(id);return playTurn(getChat(a),a,{think:'',tools,reply:''});},taskLabel:(t,l)=>safeToolLabel(t,String(l).replace(/\s+/g,' ').slice(0,400),100000),chipEl:(id,callId)=>{const a=byId(id),c=a&&a.turn&&a.turn.T&&a.turn.T.chipEls[callId];return c?c.el:null;}, /* spec 005 FR-342: check-toolchip-mask runs its harmless corpus through the chip's own mask and counts its calls */qMdHTML,qSafeMask:t=>safeMask(t),qNames:()=>Object.keys(Q_NAMED).map(k=>k+'='+Q_NAMED[k]), /* spec 052 (issue 1927): check-question-markdown renders a question built from invented pieces through the card's own renderer */brain:{host:()=>BRAIN_H,state:()=>BRAIN_STATE,why:()=>BRAIN_WHY,on:()=>brainOn(),override:BRAIN_OVERRIDE,queued:()=>BRAIN_Q.length}, /* spec 106 T006: check-brain-draw and check-brain-dock read the dock's frame counts */announce,renderRestoreStrip,afArrivalPrio,afTracker:{ids:()=>AFT.ids(),pending:()=>AFT.pendingList().map(v=>v.id+'|'+v.kind),quiet:()=>AFT.isQuiet,follow:id=>AFT.follow(id)}, /* spec 005 FR-237: drivers only: what Auto-follow follows, holds and whether it is quiet; follow() makes an agent followed without a hand open (which would drop the others, spec 052 FR-185) */ afNotice:{ms:v=>{AF_NOTICE_MS=Math.max(100,Number(v)||3000);return AF_NOTICE_MS;},on:v=>{setAutoFollowOn(!!v);return AF_ON;},shown:()=>!!AF_NOTICE}, /* spec 052 FR-239: drivers only: the notice's length, Auto-follow without Settings */swapCardOptions:id=>{const c=byId(id)&&pendingCardOf(byId(id));if(!c)return 0;const os=[...c.querySelectorAll('.q-opt')];os.forEach(b=>b.replaceWith(b.cloneNode(true)));return os.length;}, /* spec 052 FR-197: the live card rebuilds its options (the card stays, the old buttons are gone); a driver checks that a row's old option answers nothing */
+if(SIM)window.__durbarSimUi={chipArg:(t,r)=>chipArg(t,r),chipNoteOf:e=>{const a=chipArgs(e),el=makeChip({tool:e.tool,label:a.label,full:a.full,more:a.more,cut:a.cut,long:a.long}),n=el.querySelector('.argmore'),x=el.querySelector('.argcut');return {long:a.long,note:n?n.textContent:'',cutLine:x?x.textContent:'',title:el.title,full:a.full.length};}, /* spec 005 FR-438 (review of PR 2119): check-005-long-args sends bad argsLong values straight to the chip's own chipArgs and makeChip */replay:(id,items)=>{replayHistory(byId(id),{items},'test');return true;},vsView:(id,tr)=>viewVs(byId(id),'sim-vs',null,()=>Promise.resolve({ok:true,transcript:tr})).then(()=>true),demoTurn:(id,tools)=>{const a=byId(id);return playTurn(getChat(a),a,{think:'',tools,reply:''});},taskLabel:(t,l)=>labelText(String(l).replace(/\s+/g,' ').slice(0,400),100000),chipEl:(id,callId)=>{const a=byId(id),c=a&&a.turn&&a.turn.T&&a.turn.T.chipEls[callId];return c?c.el:null;}, /* spec 005 FR-342: check-toolchip-as-sent reads the chip's own words */qMdHTML,qSafeMask:t=>safeMask(t),qNames:()=>Object.keys(Q_NAMED).map(k=>k+'='+Q_NAMED[k]), /* spec 052 (issue 1927): check-question-markdown renders a question built from invented pieces through the card's own renderer */brain:{doorSay:n=>brainDoorSay(n),doorTimer:()=>!!DOORSAY.timer,doorReset:n=>{clearTimeout(DOORSAY.timer);DOORSAY.timer=0;DOORSAY.said=n;DOORSAY.at=null;},host:()=>BRAIN_H,state:()=>BRAIN_STATE,why:()=>BRAIN_WHY,on:()=>brainOn(),override:BRAIN_OVERRIDE,queued:()=>BRAIN_Q.length}, /* spec 106 T006: check-brain-draw and check-brain-dock read the dock's frame counts */announce,renderRestoreStrip,afArrivalPrio,afTracker:{ids:()=>AFT.ids(),pending:()=>AFT.pendingList().map(v=>v.id+'|'+v.kind),quiet:()=>AFT.isQuiet,follow:id=>AFT.follow(id)}, /* spec 005 FR-237: drivers only: what Auto-follow follows, holds and whether it is quiet; follow() makes an agent followed without a hand open (which would drop the others, spec 052 FR-185) */ afNotice:{ms:v=>{AF_NOTICE_MS=Math.max(100,Number(v)||3000);return AF_NOTICE_MS;},on:v=>{setAutoFollowOn(!!v);return AF_ON;},shown:()=>!!AF_NOTICE}, /* spec 052 FR-239: drivers only: the notice's length, Auto-follow without Settings */swapCardOptions:id=>{const c=byId(id)&&pendingCardOf(byId(id));if(!c)return 0;const os=[...c.querySelectorAll('.q-opt')];os.forEach(b=>b.replaceWith(b.cloneNode(true)));return os.length;}, /* spec 052 FR-197: the live card rebuilds its options (the card stays, the old buttons are gone); a driver checks that a row's old option answers nothing */
   chatTrimNow:()=>chatTrimPending(false), /* spec 005 FR-238: trim the chats waiting for a frame now (a burst with no frame between) */
   hiddenTrimTimer:()=>({on:!!hiddenTrimT,ms:TRIM_HIDDEN_MS}),
   helperState:(id,st)=>{const h=agents.find(x=>x.id===id&&x.parent);if(!h||!['working','thinking','waiting','error','limit','done','idle'].includes(st))return false;h.state=st==='limit'?'waiting':st;h.limit=st==='limit';h.paused=false;layoutKey='';renderAll();return true;}, /* spec 097 T335 (issue 1642): drivers only: a helper's state the simulator never sends (waiting, limit), for the kids on the desk */

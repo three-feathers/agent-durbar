@@ -66,6 +66,7 @@ const api: DurbarApi = {
   removePlace: (id) => ipcRenderer.invoke('settings:removePlace', id),
   setSeriousMode: (on) => ipcRenderer.invoke('settings:setSeriousMode', on),
   setMotion: (on) => ipcRenderer.invoke('settings:setMotion', on),
+  setBrainDoorSay: (on) => ipcRenderer.invoke('settings:setBrainDoorSay', on),
   setBrainView: (on) => ipcRenderer.invoke('settings:setBrainView', on),
   setBrainMotion: (v) => ipcRenderer.invoke('settings:setBrainMotion', v),
   setStillHighlights: (on) => ipcRenderer.invoke('settings:setStillHighlights', on),

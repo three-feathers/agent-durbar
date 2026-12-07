@@ -170,6 +170,7 @@ test:overmask
 test:maskpaths
 test:openwith
 test:liveact
+test:window-as-sent
 test:lookalike
 test:skeleton
 test:teamtemplate
@@ -330,6 +331,7 @@ test:featureinventory
 test:simversion
 test:brainpoints
 test:braindraw
+test:brainsay
 test:momentsregistry
 test:world-pack
 test:paritytick

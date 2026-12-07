@@ -526,10 +526,10 @@ module.exports = async (ctx) => {
       await must(`!!document.querySelector('#inboxDlg .inbox-row')`, 'the inbox opens instead of an answer');
       assert.strictEqual(await js(`window.__durbarSimUi.agents().filter(a=>a.id===${jsLiteral(first)})[0].state`), 'waiting', `${tag}: nothing was answered`);
       await js(`document.getElementById('inboxClose').click()`);
-      /* a planted secret in an MCP message is masked on the slip's text path (requestText) */
+      /* a slip's text path (requestText): spec 120 stage 2 slice 2a-1 (FR-441), the request's own words as sent */
       const tok = 'ghp_' + 'A1b2'.repeat(9);
-      const masked = await js(`window.__durbarSimUi.requestText(${jsLiteral('Allow ' + tok + ' to run')})`);
-      assert.ok(!masked.includes(tok.slice(4, 24)), `${tag}: a token-like value is masked in a slip's text: ${masked}`);
+      const shown = await js(`window.__durbarSimUi.requestText(${jsLiteral('Allow ' + tok + ' to run')})`);
+      assert.strictEqual(shown, 'Allow ' + tok + ' to run', `${tag}: AS-SENT a slip's text shows the request as sent: ${shown}`);
       /* Motion off (Serious mode no longer stops motion, issue 1182): no ride */
       await js(`window.__durbarSimUi.setMotion(false)`);
       const f0 = await js(`localStorage.getItem('durbar.floor')`);
