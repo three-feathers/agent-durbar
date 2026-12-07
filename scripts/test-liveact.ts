@@ -632,11 +632,11 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   }
   // the page: every permission surface calls the one function; keys, ids and scopes stay raw
   const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8').replace(/\r\n/g, '\n');
-  ok(/const shownPerm=\(t,kind\)=>window\.DurbarLiveAct\?window\.DurbarLiveAct\.permText\(t,permKind\(kind\),LIVE_MASK\|\|\{\}\):\{text:'request',hidden:true,why:'unchecked'\}/.test(app), 'the page has one permission-text function, failing closed (unchecked)');
+  ok(/const shownPerm=\(t,kind\)=>window\.DurbarLiveAct&&window\.DurbarLiveAct\.AS_SENT\?window\.DurbarLiveAct\.permText\(t,permKind\(kind\),window\.DurbarLiveAct\.AS_SENT\):\{text:'request',hidden:true,why:'unchecked'\}/.test(app), 'the page has one permission-text function, as sent (spec 120 slice 2a-2 part 2: AS_SENT), failing closed without liveact.js (unchecked)');
   const card = app.slice(app.indexOf('function showPerm('), app.indexOf('function roAskHint('));
   ok(/ps\.textContent=sumS\.text/.test(card) && !/ps\.textContent=p\.summary/.test(card), 'card text');
-  ok(/announce\(\[a\.name,' needs your OK: ',look,look\?' The request: ':'',sumS\.text,/.test(card), 'screen-reader announcement shows the masked summary (after the lookalike line, spec 003 FR-118)');
-  ok(/const pc=permCardOf\(p\), sumS=pc\.sum, scopeS=pc\.scope, broadS=pc\.broad/.test(card) && /const keyS=pc\.key;/.test(card) && /const permCardOf=p=>\{if\(window\.DurbarLiveAct&&window\.DurbarLiveAct\.permCard\)return window\.DurbarLiveAct\.permCard\(p,LIVE_MASK\|\|\{\}\)/.test(app) && /const key=q\.scopeKey\?permText\(grantText\(q\.scopeKey,q\.scopeLabel\),permKind\(String\(q\.scopeKey\)\),mask\):null/.test(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'liveact.js'), 'utf8')) && /expertScopeLabel\(gt\)/.test(card) && /cutText\(gt,window\.DurbarLookalike&&typeof window\.DurbarLookalike\.tipLen==='function'\?window\.DurbarLookalike\.tipLen\(gt\):240\)/.test(card), 'session button and its tooltip: the raw key through the one mask (spec 003 FR-118)');
+  ok(/announce\(\[a\.name,' needs your OK: ',look,look\?' The request: ':'',sumS\.text,/.test(card), 'screen-reader announcement says the card\'s summary (after the lookalike line, spec 003 FR-118)');
+  ok(/const pc=permCardOf\(p\), sumS=pc\.sum, scopeS=pc\.scope, broadS=pc\.broad/.test(card) && /const keyS=pc\.key;/.test(card) && /const permCardOf=p=>\{if\(window\.DurbarLiveAct&&window\.DurbarLiveAct\.permCard&&window\.DurbarLiveAct\.AS_SENT\)return window\.DurbarLiveAct\.permCard\(p,window\.DurbarLiveAct\.AS_SENT\)/.test(app) && /const key=q\.scopeKey\?permText\(grantText\(q\.scopeKey,q\.scopeLabel\),permKind\(String\(q\.scopeKey\)\),mask\):null/.test(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'liveact.js'), 'utf8')) && /expertScopeLabel\(gt\)/.test(card) && /cutText\(gt,window\.DurbarLookalike&&typeof window\.DurbarLookalike\.tipLen==='function'\?window\.DurbarLookalike\.tipLen\(gt\):240\)/.test(card), 'session button and its tooltip: the raw key through the one mask (spec 003 FR-118)');
   ok(/cutText\(broadS\.text,18\)/.test(card), 'any-arguments tooltip');
   // follow-up of the pre-review of PR 1317 (spec 012 FR-176): the "any arguments" scope label is built by the adapter from the command's first word, unmasked (the grant key needs it raw);
   // the page shows it only through `permText` (`broadS`, its tooltip and the scope hint), so a token-shaped first word is hidden there. Values are made up at run time.
@@ -719,12 +719,12 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   ok(/const PERM_LINE=[^\n]*\|mcp\|custom-tool\)/.test(app), 'item 2: PERM_LINE has the custom-tool verb');
   ok(/if\(p\)\{const rest=shownPerm\(p\[3\],p\[2\]==='run'\?'shell':p\[2\]==='mcp'\|\|p\[2\]==='custom-tool'\?'mcp':'other'\)\.text;/.test(app) && !/STX\.maskLabel\(p\[3\]/.test(app), 'item 2: taskMask goes through the permission mask');
   // item 3: the hidden-part warnings (mutants N3, N3b, N8, N9)
-  ok(/'\. Revoke from its chip\.'\+\(keyS\.hidden\?' '\+PERM_WHY\[keyS\.why\|\|'secret'\]\+PERM_GRANT:''\)/.test(card), 'N3: the session button tooltip carries the hidden-part warning (of the key text, spec 003 FR-118)');
-  ok(/until you end this session\.'\+\(broadS\.hidden\?' '\+PERM_WHY\[broadS\.why\|\|'secret'\]\+PERM_GRANT:''\)/.test(card), 'N3b: the any-arguments tooltip carries the hidden-part warning');
+  ok(/'\. Revoke from its chip\.'\+\(keyS\.hidden\?' '\+PERM_WHY\[keyS\.why\|\|'control'\]\+PERM_GRANT:''\)/.test(card), 'N3: the session button tooltip carries the hidden-part warning (of the key text, spec 003 FR-118)');
+  ok(/until you end this session\.'\+\(broadS\.hidden\?' '\+PERM_WHY\[broadS\.why\|\|'control'\]\+PERM_GRANT:''\)/.test(card), 'N3b: the any-arguments tooltip carries the hidden-part warning');
   const why = app.slice(app.indexOf('function whyPaint('), app.indexOf('function whyRefresh('));
   ok(/if\(wl\.hidden\)d\.sentence\+=' \(A part of the rule is hidden: '/.test(why) && /Durbar could not check its text/.test(why) && /control characters, shown as markers/.test(why), 'N8: the why-allowed sentence says a part of the rule is hidden, and why');
   const grants = app.slice(app.indexOf('function grantChipX('), app.indexOf('function closeGrants('));
-  ok((grants.match(/gLab\(g\)\.hidden\?' '\+PERM_WHY\[gLab\(g\)\.why\|\|'secret'\]:''/g) || []).length === 2, 'N9: both the chip tooltip and the list tooltip carry the hidden-part warning');
+  ok((grants.match(/gLab\(g\)\.hidden\?' '\+PERM_WHY\[gLab\(g\)\.why\|\|'control'\]:''/g) || []).length === 2, 'N9: both the chip tooltip and the list tooltip carry the hidden-part warning');
   // N15: the shell kind is found from the request's kind and from a grant key's prefix
   const pk = /const permKind=([^\n]*);/.exec(app);
   ok(!!pk, 'N15: the page has permKind');
@@ -740,8 +740,8 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   // item 5: a request whose text could not be checked: truthful copy, no Allow
   const pw = /const PERM_WHY=\{([^\n]*)\};/.exec(app);
   ok(!!pw && !/unchecked:'[^']*secret/.test(pw![1]) && /unchecked:'Durbar could not check this request/.test(pw![1]), 'item 5: the unchecked copy does not claim a secret');
-  ok(/if\(permBlind\(hwhy\)\)row\.querySelectorAll\('button:not\(\.danger\)'\)\.forEach\(b=>\{b\.disabled=true;b\.dataset\.blind='1'/.test(card), 'item 5: Allow once and the session buttons are disabled when the text could not be checked or is concealed');
-  ok(/const permBlind=w=>w==='unchecked'\|\|w==='concealed'\|\|w==='cut'/.test(app), 'round 2 item 2: unchecked, concealed and cut all block Allow');
+  ok(/if\(permBlind\(hwhy\)\)row\.querySelectorAll\('button:not\(\.danger\)'\)\.forEach\(b=>\{b\.disabled=true;b\.dataset\.blind='1'/.test(card), 'item 5: Allow once and the session buttons are disabled when the text could not be checked or is cut');
+  ok(/const permBlind=w=>w==='unchecked'\|\|w==='cut'/.test(app), 'round 2 item 2: unchecked and cut block Allow (spec 120 slice 2a-2 part 2: the window reads AS_SENT, never concealed)');
   ok(/cut:'This request is too long to show in full, so it cannot be allowed from here\.'/.test(app), 'round 3: the cut copy says it cannot be allowed from here');
   ok(/permWhy=\(\.\.\.xs\)[^\n]*return w\.includes\('cut'\)\?'cut'/.test(app), 'round 3: a cut request is the why of its card, ahead of every other label');
   ok(/hgrant=hwhy&&!permBlind\(hwhy\)&&/.test(card), 'round 2 item 2: a blocked card does not say the grant covers it');
@@ -804,7 +804,7 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
     eq(permWhy({ hidden: true, why: other }, { hidden: true, why: 'cut' }), 'cut', 'r3 item 1: cut ranks above ' + other + ' in permWhy');
     eq(permWhy({ hidden: true, why: 'cut' }, { hidden: true, why: other }), 'cut', 'r3 item 1: cut ranks above ' + other + ' whatever the order');
   }
-  ok(permBlind('cut') && permBlind('concealed') && permBlind('unchecked') && !permBlind('secret') && !permBlind('control') && !permBlind(''), 'r3: permBlind blocks cut, concealed, unchecked only');
+  ok(permBlind('cut') && permBlind('unchecked') && !permBlind('control') && !permBlind(''), 'r3: permBlind blocks cut and unchecked only (spec 120 slice 2a-2 part 2: the window reads AS_SENT, so no card is secret or concealed)');
   // item 1b: marker growth under the raw cap
   for (const [n, c] of [['LF', '\n'], ['TAB', '\t'], ['CR', '\r'], ['ZWSP', '​']] as const) {
     const r = L.permText('run echo hi' + c.repeat(9000) + '; rm -rf ./data', 'shell', hm);

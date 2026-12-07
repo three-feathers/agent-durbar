@@ -1,7 +1,7 @@
 /* Live activity on the desks (spec 001 FR-028..FR-031): one readout per main agent, built from its normalized events (thinking and
    reply deltas, tool starts), shown as the agent app sent them (spec 120 FR-441: control codes out, Markdown made plain, no masking) and repainted
-   at most 4 times a second. The permission card's words (permText, permCard, reviewable) still take the masks they are given: the window's card until
-   spec 120 slice 2a-2, main's activity row mask and the app reviewer's card check until stage 3. Pure: no DOM, time is passed in.
+   at most 4 times a second. The permission card's words (permText, permCard, reviewable) still take the masks they are given (main's activity row mask and the
+   app reviewer's card check, until stage 3); the window's card passes AS_SENT (spec 120 slice 2a-2 part 2): the words as sent, control characters as markers. Pure: no DOM, time is passed in.
    In the page: window.DurbarLiveAct (it also names the compiled redact module that exports-shim.js collected window.DurbarRedact); in Node: module.exports. */
 (function(root, api){
   if(typeof module==='object'&&module.exports) module.exports=api;
@@ -93,10 +93,22 @@
     if(k==='tool'){const j=s.split(/( › |\s+)/).map((w,i)=>i%2||!w?w:toolName(w,m)).join('');const x=ST.maskLabel(j,'other',m);return {s,out:x||null};}
     const x=ST.maskLabel(s,'other',m);return {s,out:x||null};
   }
+  /* spec 120 stage 2 slice 2a-2 part 2 (FR-441): the window's card reads its words as sent. AS_SENT is the window's only: main's callers pass their masks (stage 3),
+     and a call with no mask at all stays `unchecked` (fail closed). Not masking, so kept: the markers (PCTRL, spec 097 FR-318) and the cut (no Allow on a cut card).
+     The cut goes by code point, never inside a surrogate pair or a marker (a marker cut through goes whole): no word back-off, which a mask needed ("never half a token") */
+  const AS_SENT=Object.freeze({asSent:true});
+  const cutCp=s=>{const c=Array.from(s);if(c.length<=PERM_CAP)return {s,cut:false};let h=c.slice(0,PERM_CAP).join('');const i=h.lastIndexOf('\u27e6');if(i>=0&&i>h.lastIndexOf('\u27e7'))h=h.slice(0,i);return {s:h,cut:true};};
+  function permAsSent(raw){
+    const a=cutCp(String(raw)),r0=a.s,b=PCTRL_T.test(r0)?cutCp(r0.replace(PCTRL,pmark)):{s:r0,cut:false},cut=a.cut||b.cut;
+    const s=b.s.replace(/\s+/g,' ').trim(), ctl=b.s!==r0;
+    if(cut)return {text:s+' \u27e6cut\u27e7',hidden:true,why:'cut'};
+    return ctl?{text:s,hidden:true,why:'control'}:{text:s,hidden:false};
+  }
   function permBase(raw,kind,mask){
     const m=mask||{}, k=kind==='shell'||kind==='tool'?kind:'other', fb=why=>({text:PERM_FB[k],hidden:true,why});
     try{
       if(raw==null||raw==='')return {text:'',hidden:false};
+      if(m===AS_SENT)return permAsSent(raw);
       if(typeof m.redact!=='function')return fb('unchecked');
       let r0=String(raw),cut=false;
       if(r0.length>PERM_CAP){cut=true;r0=r0.slice(0,PERM_CAP);const i=r0.search(/\s\S*$/);r0=i>0?r0.slice(0,i):'';} /* cut at a word: never half a token */
@@ -340,5 +352,5 @@
     };
   }
   const KIND_WORD={think:'Thinking',tool:'Working',reply:'Replying'};
-  return {create,phrase,toolName,permText,permCard,reviewable,grantText,permKind,lastSentences,plain,stripAnsi,KIND_WORD,PAINT_MS,LINE_MAX,PANEL_MAX,STREAM_MAX,SCREEN_LINES,SCREEN_CHARS};
+  return {create,phrase,toolName,permText,permCard,reviewable,AS_SENT,grantText,permKind,lastSentences,plain,stripAnsi,KIND_WORD,PAINT_MS,LINE_MAX,PANEL_MAX,STREAM_MAX,SCREEN_LINES,SCREEN_CHARS};
 })());
