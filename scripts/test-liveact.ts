@@ -722,7 +722,7 @@ for (const st of ['idle', 'needs-permission', 'error', 'stopped']) {
   ok(/'\. Revoke from its chip\.'\+\(keyS\.hidden\?' '\+PERM_WHY\[keyS\.why\|\|'control'\]\+PERM_GRANT:''\)/.test(card), 'N3: the session button tooltip carries the hidden-part warning (of the key text, spec 003 FR-118)');
   ok(/until you end this session\.'\+\(broadS\.hidden\?' '\+PERM_WHY\[broadS\.why\|\|'control'\]\+PERM_GRANT:''\)/.test(card), 'N3b: the any-arguments tooltip carries the hidden-part warning');
   const why = app.slice(app.indexOf('function whyPaint('), app.indexOf('function whyRefresh('));
-  ok(/if\(wl\.hidden\)d\.sentence\+=' \(A part of the rule is hidden: '/.test(why) && /Durbar could not check its text/.test(why) && /control characters, shown as markers/.test(why), 'N8: the why-allowed sentence says a part of the rule is hidden, and why');
+  ok(/if\(wl\.hidden\)d\.sentence\+=wl\.why==='unchecked'\|\|wl\.why==='cut'\?' \(A part of the rule is hidden: '/.test(why) && /' \(The rule holds control characters, shown as markers\.\)'/.test(why) && /Durbar could not check its text/.test(why) && /control characters, shown as markers/.test(why), 'N8: the why-allowed sentence says a part of the rule is hidden, and why');
   const grants = app.slice(app.indexOf('function grantChipX('), app.indexOf('function closeGrants('));
   ok((grants.match(/gLab\(g\)\.hidden\?' '\+PERM_WHY\[gLab\(g\)\.why\|\|'control'\]:''/g) || []).length === 2, 'N9: both the chip tooltip and the list tooltip carry the hidden-part warning');
   // N15: the shell kind is found from the request's kind and from a grant key's prefix

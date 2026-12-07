@@ -95,12 +95,19 @@
   }
   /* spec 120 stage 2 slice 2a-2 part 2 (FR-441): the window's card reads its words as sent. AS_SENT is the window's only: main's callers pass their masks (stage 3),
      and a call with no mask at all stays `unchecked` (fail closed). Not masking, so kept: the markers (PCTRL, spec 097 FR-318) and the cut (no Allow on a cut card).
-     The cut goes by code point, never inside a surrogate pair or a marker (a marker cut through goes whole): no word back-off, which a mask needed ("never half a token") */
+     The cut never falls inside a surrogate pair or a marker (a marker cut through goes whole): no word back-off, which a mask needed ("never half a token") */
   const AS_SENT=Object.freeze({asSent:true});
-  const cutCp=s=>{const c=Array.from(s);if(c.length<=PERM_CAP)return {s,cut:false};let h=c.slice(0,PERM_CAP).join('');const i=h.lastIndexOf('\u27e6');if(i>=0&&i>h.lastIndexOf('\u27e7'))h=h.slice(0,i);return {s:h,cut:true};};
+  /* one pass over the request by code point, each control character turned into its ONE marker unit: the shown text stops before the unit that would take
+     the raw text or the marked text over PERM_CAP UTF-16 units (the unit lookalike.js and permLook read, so an uncut card is checked whole: review of PR 2370, 1);
+     never inside a surrogate pair or a marker, and an agent's own `⟦` is ordinary text (review of PR 2370, 2) */
   function permAsSent(raw){
-    const a=cutCp(String(raw)),r0=a.s,b=PCTRL_T.test(r0)?cutCp(r0.replace(PCTRL,pmark)):{s:r0,cut:false},cut=a.cut||b.cut;
-    const s=b.s.replace(/\s+/g,' ').trim(), ctl=b.s!==r0;
+    let rawN=0,outN=0,out='',cut=false,ctl=false;
+    for(const c of String(raw)){
+      const u=PCTRL_T.test(c)?pmark(c):c;
+      if(rawN+c.length>PERM_CAP||outN+u.length>PERM_CAP){cut=true;break;}
+      rawN+=c.length;outN+=u.length;out+=u;if(u!==c)ctl=true;
+    }
+    const s=out.replace(/\s+/g,' ').trim();
     if(cut)return {text:s+' \u27e6cut\u27e7',hidden:true,why:'cut'};
     return ctl?{text:s,hidden:true,why:'control'}:{text:s,hidden:false};
   }

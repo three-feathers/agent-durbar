@@ -378,6 +378,7 @@ const pending: Array<Promise<void>> = [];
     { const e = say('x'.repeat(295) + '\u202e' + 'yyyy'); eq(e, 'x'.repeat(295) + '…', 'ANN-CUT a mark at the 300 cut goes whole, never half of it'); }
     { const e = say({ text: 'y'.repeat(158) + '\u{1F600}' + 'zz', max: 160 }); ok(!lone(e) && e === 'y'.repeat(158) + '\u{1F600}' + '…', 'ANN-MAX-CUT an emoji at a part\'s cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
     { const e = say({ text: 'y'.repeat(155) + '\u202ezzzz', max: 160 }); eq(e, 'y'.repeat(155) + '…', 'ANN-MAX-CUT a mark at a part\'s cut goes whole'); }
+    { const e = say({ text: '\u27e6' + 'y'.repeat(200), max: 160 }); eq(e, '\u27e6' + 'y'.repeat(158) + '…', 'ANN-CUT-LIT an agent\'s own \u27e6 is ordinary text: the cut keeps the text (review of PR 2370, 2)'); }
     const mcp = String(say(['Ada', ': ', 'an MCP server asks for input. ', { text: 'y'.repeat(150) + ' ' + V.tok, max: 160 }]));
     eq(mcp, 'Ada: an MCP server asks for input. ' + CT.cutText('y'.repeat(150) + ' ' + V.tok, 160), 'ANN-MAX the MCP message is cut at its max');
     eq(say('   '), null, 'ANN a blank line is not said');
@@ -715,6 +716,7 @@ const pending: Array<Promise<void>> = [];
     const n = card({ requestId: 'p3', kind: 'mcp', summary: 'mcp srv › ' + MCP, scopeKey: 'mcp:srv/' + MCP, scopeLabel: 'srv › ' + MCP });
     eq(n.querySelector('.psum')!.textContent, 'mcp srv › ' + V.tok.slice(0, 12) + '\u27e6ESC\u27e7[0m' + V.tok.slice(12), 'PCTRL a name an escape splits: shown, the escape as its marker');
     const ph = n.querySelector('.phid'); ok(!!ph && ph.textContent!.startsWith('This request holds control characters, shown as markers'), 'PCTRL the card says it holds control characters: ' + (ph ? ph.textContent : 'no line'));
+    ok(!!ph && ph.textContent!.endsWith('covers exactly what was asked, the marked characters included.') && !/hidden part/.test(ph.textContent!), 'GRANT-WORD the grant line says the marked characters are included, never a hidden part (nothing is hidden): ' + (ph ? ph.textContent : ''));
     ok(btns(n).filter((x) => x.t !== 'Deny').every((x) => !x.dis), 'PCTRL Allow is offered on a card whose control characters are shown (nothing is hidden)');
     const m = card({ requestId: 'p4', kind: 'shell', summary: 'run ' + SH, scopeKey: 'shell-exact:' + SH, scopeLabel: 'run x' });
     eq(m.querySelector('.psum')!.textContent, 'run ' + SH.replace('\u202e', '\u27e6U+202E\u27e7'), 'PCTRL a command a direction override splits: shown, the override as its marker');
@@ -724,10 +726,25 @@ const pending: Array<Promise<void>> = [];
   { const c = card({ requestId: 'c1', kind: 'shell', summary: 'run echo ' + 'x '.repeat(6000) + '; rm -rf ./data', scopeKey: 'shell-exact:c1', scopeLabel: 'run c1' });
     const t = c.querySelector('.psum')!.textContent!; ok(t.endsWith(' \u27e6cut\u27e7') && !/rm -rf/.test(t), 'PCUT a long command is cut, with its marker: ' + t.slice(-20));
     const b = btns(c); ok(b.filter((x) => x.t !== 'Deny').every((x) => x.dis) && b.filter((x) => x.t === 'Deny').every((x) => !x.dis), 'PCUT no Allow on a cut card, Deny stays');
-    const e = 'run ' + 'a'.repeat(9995) + '\u{1F600}' + 'b'.repeat(10), r = LA.permText(e, 'shell', LA.AS_SENT);
-    ok(!lone(r.text) && r.text === 'run ' + 'a'.repeat(9995) + '\u{1F600}' + ' \u27e6cut\u27e7' && r.why === 'cut', 'PCUT-CP a one-word command over the cap is cut by code point (an emoji at the cut is whole, the text is never emptied): ' + JSON.stringify(r.text.slice(-12)));
+    const e = 'run ' + 'a'.repeat(9994) + '\u{1F600}' + 'b'.repeat(10), r = LA.permText(e, 'shell', LA.AS_SENT);
+    ok(!lone(r.text) && r.text === 'run ' + 'a'.repeat(9994) + '\u{1F600}' + ' \u27e6cut\u27e7' && r.why === 'cut', 'PCUT-CP a one-word command over the cap (10,000 UTF-16 units) is cut at a code-point boundary (an emoji at the cut is whole, the text is never emptied): ' + JSON.stringify(r.text.slice(-12)));
     const mk = 'run ' + 'a'.repeat(9990) + '\u202e' + 'b'.repeat(12), r2 = LA.permText(mk, 'shell', LA.AS_SENT);
-    eq(r2.text, 'run ' + 'a'.repeat(9990) + ' \u27e6cut\u27e7', 'PCUT-MARK a marker cut through by the cap goes whole, never half of it'); }
+    eq(r2.text, 'run ' + 'a'.repeat(9990) + ' \u27e6cut\u27e7', 'PCUT-MARK a marker cut through by the cap goes whole, never half of it');
+    /* review of PR 2370: the cap counts UTF-16 units (what lookalike.js and permLook read), so an uncut card is looked at whole */
+    { const ast = (k: number): string => 'run ' + '\u{1F600}'.repeat(k); const a = LA.permText(ast(4998), 'shell', LA.AS_SENT), b = LA.permText(ast(4999), 'shell', LA.AS_SENT);
+      ok(a.why !== 'cut' && a.text === ast(4998) && b.why === 'cut', 'PCUT-UNITS an astral text of exactly 10,000 units is whole, one emoji more is cut'); }
+    for (const [k, want] of [[4900, 'look'], [4979, 'look'], [5000, 'cut'], [5001, 'cut']] as Array<[number, string]>) {
+      const r3 = LA.permText('fetch https://x.com/' + '\u{1F600}'.repeat(k) + ' https://p\u0430ypal.com/x', 'other', LA.AS_SENT) as { why?: string; look?: { n: number; hosts: unknown[] } };
+      ok(want === 'cut' ? r3.why === 'cut' : !!r3.look && (r3.look.n > 0 || r3.look.hosts.length > 0), `PLOOK-CAP ${k} emoji before a lookalike host: ${want === 'cut' ? 'cut (no Allow)' : 'the lookalike is found'}: ${JSON.stringify([r3.why, r3.look && r3.look.n])}`); }
+    { const lit = LA.permText('\u27e6' + 'a'.repeat(10010), 'shell', LA.AS_SENT); eq(lit.text, '\u27e6' + 'a'.repeat(9999) + ' \u27e6cut\u27e7', 'PCUT-LIT an agent\'s own \u27e6 is ordinary text: the cut keeps everything before the cap'); }
+    { const g = card({ requestId: 'c2', kind: 'shell', summary: 'run ' + 'a'.repeat(9000) + '\x1b'.repeat(500), scopeKey: 'shell-exact:c2', scopeLabel: 'run c2' });
+      ok(g.querySelector('.psum')!.textContent!.endsWith(' \u27e6cut\u27e7') && btns(g).filter((x) => x.t !== 'Deny').every((x) => x.dis), 'PCUT-GROW a request under the cap raw but over it once marked is cut, no Allow'); }
+    { const note = 'n'.repeat(290) + '\u202e' + 'x'.repeat(5) + '\u{1F600}' + 'tail'.repeat(5);
+      const s2 = card({ requestId: 'c3', kind: 'shell', summary: 'run ls', scopeKey: 'shell-exact:ls', scopeLabel: 'run ls', sandboxNote: note }).querySelector('.psbx')!.textContent!;
+      eq(s2, (P.annCut as (t: string, n: number) => string)(MARK(note), 300), 'PSBX-CUT the sandbox line over 300: marked, then cut at 300 code points');
+      ok(!lone(s2) && !/\u27e6[^\u27e7]*…$/.test(s2) && s2.includes('\u27e6U+202E\u27e7'), 'PSBX-CUT no half mark and no lone surrogate at the cut: ' + JSON.stringify(s2.slice(-16))); }
+    { const note2 = 'n'.repeat(296) + '\u{1F600}' + 'tail'; const s3 = card({ requestId: 'c4', kind: 'shell', summary: 'run ls', scopeKey: 'shell-exact:ls', scopeLabel: 'run ls', sandboxNote: note2 }).querySelector('.psbx')!.textContent!;
+      ok(!lone(s3) && Array.from(s3).length <= 300, 'PSBX-CUT an emoji across the 300 cut is never split: ' + JSON.stringify(s3.slice(-6))); } }
   // lookalike letters: on the whole text, nothing in a hidden part
   { const n = card({ requestId: 'l1', kind: 'url', summary: 'fetch https://\u0435x-' + V.tok + '-y.invalid/', scopeKey: 'url:xn--x-' + V.tok.slice(4, 10).toLowerCase() + '.invalid', scopeLabel: 'fetch x.invalid' });
     ok(n.querySelector('.psum')!.textContent!.includes(V.tok) && n.querySelector('.psum')!.textContent!.includes('\u27e6U+0435 Cyrillic\u27e7'), 'PLOOK a token in a lookalike host: the token shown, the letter marked: ' + n.querySelector('.psum')!.textContent);

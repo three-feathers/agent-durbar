@@ -241,7 +241,7 @@ module.exports = async (ctx) => {
         const st = await js(`(()=>{const n=[...document.querySelectorAll('#chat .note.perm.pending')].pop();const b=[...n.querySelectorAll('.note-actions .btn')];return {allow:b.filter(x=>!/danger/.test(x.className)).map(x=>x.disabled),deny:b.filter(x=>/danger/.test(x.className)).map(x=>x.disabled),text:n.querySelector('.psum').textContent,hint:(n.querySelector('.phid')||{}).textContent||''}})()`);
         if (cut) {
           assert.ok(st.allow.length > 0 && st.allow.every(Boolean) && st.deny.length === 1 && !st.deny[0], `${w}: ${id}: no Allow on a cut card, Deny stays: ${JSON.stringify(st).slice(0, 200)}`);
-          assert.ok(!/rm -rf/.test(st.text) && st.text.endsWith(' \u27e6cut\u27e7') && /too long to show in full/.test(st.hint), `${w}: ${id}: the card shows its cut and nothing past it: ${st.text.slice(-30)} | ${st.hint}`);
+          assert.ok(!/rm -rf/.test(st.text) && st.text.endsWith(' \u27e6cut\u27e7') && /too long to show in full/.test(st.hint) && !/covers exactly/.test(st.hint), `${w}: ${id}: the card shows its cut and nothing past it: ${st.text.slice(-30)} | ${st.hint}`);
         } else {
           assert.ok(st.text === sum && st.allow.every((x) => !x) && !st.hint, `${w}: ${id}: the command is shown whole, Allow offered: ${JSON.stringify(st)}`);
         }
