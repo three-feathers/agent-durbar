@@ -1,9 +1,9 @@
 /*
  * Spec 058 FR-090..FR-096 (issue #603, T143): MCP health. A failed server's row says why in plain words (or "Failed (reason unknown)"),
- * when Agent Durbar saw it, and has Copy diagnostics (masked); the composer's MCP chip shows a dot when a server of the chat failed.
+ * when Agent Durbar saw it, and has Copy diagnostics; the composer's MCP chip shows a dot when a server of the chat failed.
  * Simulator only (no AI credits): the driver reports servers in mixed states for one running chat as `mcp` events, the way an agent
  * app's report reaches the window. In the simulator the reply does not pass through main, so a token planted in an error reaches the
- * page unmasked: Copy diagnostics must still copy no piece of it (the page's shared redact(), FR-093).
+ * page unmasked: spec 120 stage 2 slice 2a-1 (Q43): Copy diagnostics copies what the screen shows, the error as it reached the page (AS-SHOWN).
  *
  *   npm run build
  *   OUT=docs/screenshots DURBAR_USER_DATA=$(mktemp -d) DURBAR_SIM=15 DURBAR_SIM_FREEZE=1 \
@@ -15,8 +15,8 @@
  * - every failed row has "Reason: <words>" with the right words: not installed, crashed on start, disconnected later (Running first,
  *   then failed), timed out, refused, refused: needs sign-in, and "Failed (reason unknown)"; a running row has none (FR-090);
  * - each reason line shows "seen at HH:MM", the same as the page's whenText of the reply's time (FR-092);
- * - Copy diagnostics writes the server, state, reason, ISO time, transport, agent app and version and the error, and no piece of the
- *   planted token (FR-093); the same in Settings > MCP servers (the chat's row in the expander);
+ * - Copy diagnostics writes the server, state, reason, ISO time, transport, agent app and version and the error as the page shows it (FR-093,
+ *   spec 120 Q43); the same in Settings > MCP servers (the chat's row in the expander);
  * - the needs-sign-in row keeps its sign-in hint first; Copy diagnostics is a small button after Details (FR-095);
  * - text >= 10.5px, the dialog fits the window and its body scrolls (FR-096);
  * - after a report with no failure the dot goes;
@@ -78,14 +78,14 @@ module.exports = async (ctx) => {
   const clipboard = () => js(`window.__copied=null;navigator.clipboard.writeText=async t=>{window.__copied=t;};true`);
   const checkDiag = (text, name, where) => {
     assert.ok(typeof text === 'string' && text.length > 0, `${where}: something was copied`);
-    for (const want of [`Server: ${name}`, 'State: Failed', `Reason: ${WANT[name]}`, 'Transport: stdio', 'Error (masked): '])
+    for (const want of [`Server: ${name}`, 'State: Failed', `Reason: ${WANT[name]}`, 'Transport: stdio', 'Error: '])
       assert.ok(text.includes(want), `${where}: the diagnostics have "${want}"\n${text}`);
     assert.match(text, /^When \(UTC\): \d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/m, `${where}: the UTC time only`);
     assert.ok(!/local/i.test(text), `${where}: no local time (it would give away the time zone)`);
     assert.match(text, /^Agent app: \S.*$/m, `${where}: the agent app line`);
     assert.ok(!/version not known/.test(text), `${where}: the agent app's version is known in the simulator\n${text}`);
-    assert.ok(!text.includes(TOKEN) && !text.includes(TOKEN.slice(4, 16)) && !text.includes(TOKEN.slice(-12)), `${where}: no piece of the planted token\n${text}`);
-    assert.ok(text.includes('[redacted]'), `${where}: the token was masked, the rest stays readable`);
+    if (name === 'markitdown-mcp') assert.ok(text.includes(TOKEN), `${where}: AS-SHOWN the error is copied as the page shows it (spec 120 Q43)\n${text}`);
+    assert.ok(!/masked/i.test(text), `${where}: no "masked" label`);
     assert.ok(!/~\/work|\/home\/|sim-\d/.test(text), `${where}: no folder, path or agent id`);
   };
 
@@ -152,18 +152,17 @@ module.exports = async (ctx) => {
     await js(`(()=>{const b=document.querySelector('#agMcp button[data-diag="markitdown-mcp"]');b.scrollIntoView({block:'center'});b.focus();b.click();})()`);
     assert.ok(await until(`typeof window.__copied==='string'`), 'Copy diagnostics wrote to the clipboard');
     checkDiag(await js(`window.__copied`), 'markitdown-mcp', `${w} dialog`);
-    assert.ok(await until(`/Copied the diagnostics of markitdown-mcp \\(masked\\)/.test([...document.querySelectorAll('#toasts .toast')].map(x=>x.textContent).join(' '))`), 'the toast says it');
+    assert.ok(await until(`/Copied the diagnostics of markitdown-mcp\./.test([...document.querySelectorAll('#toasts .toast')].map(x=>x.textContent).join(' '))`), 'the toast says it');
     assert.ok(await js(`document.activeElement&&document.activeElement.dataset.diag==='markitdown-mcp'`), 'focus stays on the button');
     // a reason with no class but the text: playwright copies its own reason
     await clipboard();
     await js(`document.querySelector('#agMcp button[data-diag="playwright"]').click()`);
     assert.ok(await until(`typeof window.__copied==='string'`));
     assert.match(await js(`window.__copied`), /Reason: Not installed \(command not found\)/);
-    // fail closed: without the page's redact() nothing is copied
+    // spec 120 stage 2 slice 2a-1: Copy diagnostics reads no mask, so it copies without the page's redact module too
     await clipboard();
     await js(`window.__keepRedact=window.DurbarRedact;window.DurbarRedact=undefined;document.querySelector('#agMcp button[data-diag="playwright"]').click()`);
-    assert.ok(await until(`/nothing was copied/.test([...document.querySelectorAll('#toasts .toast')].map(x=>x.textContent).join(' '))`), 'no redact: a toast says nothing was copied');
-    assert.strictEqual(await js(`window.__copied`), null, 'and nothing was copied');
+    assert.ok(await until(`typeof window.__copied==='string'&&/Server: playwright/.test(window.__copied)`), 'no redact module: Copy diagnostics still copies');
     await js(`window.DurbarRedact=window.__keepRedact;true`);
     await js(`document.querySelectorAll('#toasts .toast').forEach(t=>t.remove());document.querySelector('#scrDlg .dbody').scrollTop=0;document.activeElement.blur()`);
     await shot(`058-mcp-health-${w}x${h}.png`);

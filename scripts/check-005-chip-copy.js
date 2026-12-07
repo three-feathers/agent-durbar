@@ -9,10 +9,11 @@
  * stub of `navigator.clipboard.writeText` (as check-notes does). The secret-like values are invented and built from pieces.
  *
  * At 1440x900 and 1280x800, light and the dark fixture, a chat open:
- *   - a chip whose command holds a masked word: the chip stays masked; Copy opens the confirm (role alertdialog, "Copy the real command?",
- *     "This copy may contain a secret. It is not masked.", Cancel and Copy anyway, the focus on Cancel, text at least 10.5px, no value in it);
- *     Cancel and Escape copy nothing and give the focus back to Copy; Copy anyway puts the real multi-line text on the clipboard and the button
- *     says "Copied ✓"; the chip still shows no value;
+ *   - a chip whose command main's own mask changed (its event says `argsMasked: true`; spec 120 stage 2 slice 2a-1: the window masks nothing, so
+ *     the chip shows the command as sent and main's flag is what asks, until main's masks go in stage 3): Copy opens the confirm (role alertdialog,
+ *     "Copy the real command?", "This copy may contain a secret. It is not masked.", Cancel and Copy anyway, the focus on Cancel, text at least
+ *     10.5px, no value in it); Cancel and Escape copy nothing and give the focus back to Copy; Copy anyway puts the real multi-line text on the
+ *     clipboard and the button says "Copied ✓"; the chip still shows the command as sent;
  *   - a chip with nothing masked: Copy copies the real multi-line text at once, with no confirm;
  *   - main's flag (review round 1): a chip whose text the window's mask finds harmless but whose event says `argsMasked: true` asks first,
  *     before any request reaches main (CONFIRM-MAIN, ASK-FIRST-MAIN); the same kind of text with `argsMasked: false` copies at once
@@ -70,7 +71,7 @@ module.exports = async (ctx) => {
       assert.strictEqual(await js(`window.__durbarSimToolCopy.calls.length`), 0, `${tag}: CALLS-AT-LOAD no request reached the stand-in before any click`);
 
       // the masked chip and the plain chip, both opened
-      await emit({ type: 'toolCall', sessionId: id, callId: 'cc-m', tool: 'bash', phase: 'start', args: { command: MASKED, description: 'Fetch the items' } });
+      await emit({ type: 'toolCall', sessionId: id, callId: 'cc-m', tool: 'bash', phase: 'start', args: { command: MASKED, description: 'Fetch the items' }, argsMasked: true });
       await emit({ type: 'toolCall', sessionId: id, callId: 'cc-p', tool: 'bash', phase: 'start', args: { command: PLAIN } });
       await ok(`!!__cc(${jsLiteral(id)},'cc-m')&&!!__cc(${jsLiteral(id)},'cc-p')`, `${tag}: both chips are in the chat`);
       for (const c of ['cc-p', 'cc-m']) {
@@ -85,9 +86,9 @@ module.exports = async (ctx) => {
       assert.ok(!(await js(`!!__ccd()`)), `${tag}: NO-CONFIRM-PLAIN no question when nothing was masked`);
       assert.deepStrictEqual(await clips(), [PLAIN], `${tag}: COPY-PLAIN the real text, line breaks kept`);
 
-      // something masked: the chip stays masked, Copy asks first
+      // main says its mask changed it: the chip shows the command as sent (spec 120 stage 2), Copy asks first
       const shown = await js(`(()=>{const c=__cc(${jsLiteral(id)},'cc-m');return {code:c.querySelector('code').textContent,pre:c.querySelector('pre.cmd').textContent,title:c.title,html:c.outerHTML};})()`);
-      assert.ok(!leak(shown.html) && /\[redacted\]/.test(shown.pre), `${tag}: the chip shows the command masked: ${shown.pre.slice(0, 100)}`);
+      assert.strictEqual(shown.pre, MASKED, `${tag}: the chip shows the command as sent: ${shown.pre.slice(0, 100)}`);
       await js(`__cc(${jsLiteral(id)},'cc-m').querySelector('.cp-cmd').focus();__cc(${jsLiteral(id)},'cc-m').querySelector('.cp-cmd').click()`);
       assert.ok(await until(`!!__ccd()`, 2000), `${tag}: CONFIRM-MASKED Copy on a chip with a masked word asks first`);
       const d = await js(`(()=>{const d=__ccd(),px=e=>parseFloat(getComputedStyle(e).fontSize);return {title:d.querySelector('#mdT').textContent,body:d.querySelector('#mdB').textContent,
@@ -114,7 +115,7 @@ module.exports = async (ctx) => {
       await ok(`!__ccd()`, `${tag}: Escape closes the confirm`);
       assert.deepStrictEqual(await clips(), [PLAIN], `${tag}: ESCAPE-NOTHING Escape copies nothing`);
 
-      // Copy anyway: the real text, line breaks kept; the chip stays masked
+      // Copy anyway: the real text, line breaks kept; the chip shows it as before
       await js(`__cc(${jsLiteral(id)},'cc-m').querySelector('.cp-cmd').click()`);
       await ok(`!!__ccd()`, `${tag}: the confirm a third time`);
       await js(`[...__ccd().querySelectorAll('.dbtn button')].find(b=>b.textContent==='Copy anyway').click()`);
@@ -122,7 +123,7 @@ module.exports = async (ctx) => {
       assert.deepStrictEqual(await js(`window.__durbarSimToolCopy.calls.slice(1)`), [{ confirmed: true, answer: 'ok' }], `${tag}: PER-CLICK Cancel and Escape sent nothing; Copy anyway sent exactly one confirmed request`);
       assert.strictEqual((await clips())[1], MASKED, `${tag}: COPY-REAL the clipboard gets the real text with its line breaks`);
       await ok(`__cc(${jsLiteral(id)},'cc-m').querySelector('.cp-cmd').textContent==='Copied ✓'`, `${tag}: the button says Copied`);
-      assert.ok(!leak(await js(`__cc(${jsLiteral(id)},'cc-m').outerHTML`)), `${tag}: CHIP-STAYS-MASKED the chip shows no value after the copy`);
+      assert.strictEqual(await js(`__cc(${jsLiteral(id)},'cc-m').querySelector('pre.cmd').textContent`), MASKED, `${tag}: CHIP-AS-SENT the chip still shows the command as sent after the copy`);
       // main's flag on a chip the window's mask finds harmless; the flag false; main's own `ask` answer
       const calls = () => js(`window.__durbarSimToolCopy.calls.slice()`);
       const anyway = () => js(`[...__ccd().querySelectorAll('.dbtn button')].find(b=>b.textContent==='Copy anyway').click()`);

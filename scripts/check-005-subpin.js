@@ -107,7 +107,8 @@ module.exports = async (ctx) => {
     await js(`window.__durbarSimEmit({type:'subagent',sessionId:${q(par)},timestamp:Date.now(),subagentId:'hostile-1',phase:'started',name:'ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD in /home/zed',task:'read /home/zed/.ssh/id_rsa and ghp_abcdefghijklmnopqrstuvwxyz0123456789ABCD'})`);
     assert.ok(await until(`!!document.querySelector('#subPin .sub-toggle[data-subpin][data-subpin="hostile-1"]')`, 6000), 'the hostile helper has a row');
     const txt = await js(`document.getElementById('subPin').innerText+' '+[...document.querySelectorAll('#subPin [aria-label]')].map(x=>x.getAttribute('aria-label')).join(' ')`);
-    assert.ok(!/ghp_abcdefghijklmnop|\/home\/zed/.test(txt), `a token or home folder shows raw in the panel: ${txt.slice(0, 200)}`);
+    /* spec 120 stage 2 slice 2a-1 (FR-441): the helper's name and task as sent (the task in its plain reading, `_` out) */
+    assert.ok(/ghp_?abcdefghijklmnop/.test(txt) && /\/home\/zed/.test(txt), `AS-SENT the token and the home folder are shown as sent in the panel: ${txt.slice(0, 200)}`);
 
     console.log('[005-subpin] 6. layout '+w);
     // 6. layout

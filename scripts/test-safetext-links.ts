@@ -11,8 +11,7 @@ const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
 const { cutText } = require(path.join(R, 'cuttext.js')) as { cutText: (t: unknown, max: number) => string };
 const S = require(path.join(R, 'safetext.js')) as {
-  create(o: { redact?: ((s: string) => string) | null; cut?: ((s: string, n: number) => string) | null }): { mask(t: unknown): string; excerpt(t: unknown, n: number, fb?: string): string; plain(t: unknown): string; ready: boolean };
-  excerpt(raw: unknown, redact: unknown, n?: number, codeWord?: boolean): string;
+  create(o: { redact?: ((s: string) => string) | null; cut?: ((s: string, n: number) => string) | null }): { mask(t: unknown): string; plain(t: unknown): string; ready: boolean };
   maskLabel(raw: unknown, kind: string, mask: Record<string, unknown>): string;
   maskRaw(raw: unknown, redact: unknown): string;
 };
@@ -57,7 +56,7 @@ if (!LABELS) {
   for (const [tn, tok] of toks) for (const [fn, f] of forms) for (const [wn, w] of wraps) for (const l of ['y', '']) for (const c of [9, tok.length - 5]) {
     const t = w((fn === 'an angle autolink holding the first part' ? '<https://e.x/' : '') + tok.slice(0, c) + f(l) + tok.slice(c));
     const where = `${tn}, ${fn}, ${wn}, cut at ${c}${l ? '' : ', no text'}`;
-    for (const [sn, out] of [['excerpt', S.excerpt(t, red, 600)], ['maskRaw', S.maskRaw(t, red)], ['the wrapper excerpt', T.excerpt(t, 600)], ['the wrapper mask', T.mask(t)], ['a tool label', S.maskLabel(t, 'other', label)]] as Array<[string, string]>) {
+    for (const [sn, out] of [['maskRaw', S.maskRaw(t, red)], ['the wrapper mask', T.mask(t)], ['a tool label', S.maskLabel(t, 'other', label)]] as Array<[string, string]>) {
       const p = shows(out, tok);
       ok(p === undefined, `#1940 ${sn} hides a token split by ${where}: ${p}`);
     }
@@ -75,7 +74,6 @@ if (!LABELS) {
     'path/to/[slug]/page_name_long.tsx and (group)/[id]/route.ts',
   ];
   for (const t of near) eq(shared.maskLinkSplitTokens(t), t, `#1940 near miss kept byte for byte by the shared step: ${t.slice(0, 40)}`);
-  eq(S.excerpt(near[0], red, 600), 'See the docs) and [ref][r]. [r]: https://example.com', '#1940 near miss: the excerpt of a text with links is as before');
   eq(S.maskRaw(near[4], red), near[4], '#1940 near miss: maskRaw of a text with tags is as before');
   // the readings as before (the split step off) do not read it
   const one = 'x ' + ghp.slice(0, 12) + '[y][r]' + ghp.slice(12) + ' z';
@@ -101,7 +99,7 @@ if (!LABELS) {
   eq(shared.maskLinkSplitTokens('x ' + ghp.slice(0, 12) + '[y](https://e.x/' + 'q'.repeat(600) + ')' + ghp.slice(12) + ' z'), 'x [redacted] z', '#1940 a token split by a link with a long target is hidden');
   // a secret name split by a link, then a separator and its value (review of PR 1949, F2): the value is hidden on every desk surface
   for (const t of ['Run: pas[][r]sword: Hx9Kq2Lm7Np4Rs now', 'tok[^]en: Hx9Kq2Lm7Np4Rs now', 'mys[][r]ql -pHx9Kq2Lm7Np4Rs', 'sec[][r]ret_key = "Hx9Kq2Lm7Np4Rs"', 'pass[w](u)word=Hx9Kq2Lm7Np4Rs ok', 'api<b></b>_key: Hx9Kq2Lm7Np4Rs'])
-    for (const [sn, out] of [['excerpt', S.excerpt(t, red, 600)], ['maskRaw', S.maskRaw(t, red)], ['the wrapper excerpt', T.excerpt(t, 600)], ['a tool label', S.maskLabel(t, 'other', label)], ['a command label', S.maskLabel(t, 'run', label)]] as Array<[string, string]>)
+    for (const [sn, out] of [['maskRaw', S.maskRaw(t, red)], ['a tool label', S.maskLabel(t, 'other', label)], ['a command label', S.maskLabel(t, 'run', label)]] as Array<[string, string]>)
       ok(!out.includes('Hx9Kq2Lm'), `#1940 ${sn} hides the value after a secret name split by a link (${t.replace('Hx9Kq2Lm7Np4Rs', '<value>')}): ${out}`);
   // a split right beside a token's own `:` or `.` (review of PR 1949, round 2, N1), and markup between a separator and its value (N2): hidden on every desk surface
   {
@@ -110,7 +108,7 @@ if (!LABELS) {
     const cases = ['key ' + bot + '[][r]:' + kb + ' ok', 'key ' + bot + ':[^]' + kb + ' ok', 'key ' + bot + '[]:' + kb + ' ok', 'key ' + bot + '[](u):' + kb + ' ok', 'key ' + bot + '![](u):' + kb + ' ok', 'pass' + 'word=' + bot + '<img src="x">:' + kb,
       jh + '[^].' + jp + '.' + js, jh + '.' + jp + '[](u).' + js, jh + '.[^]' + jp + '.' + js,
       'Run: pass' + 'word: [](u)' + v + ' now', 'token: [](u)' + v, 'pass' + 'word=[](u)' + v, 'API_KEY=[](u)' + v, 'secret_key = "[](u)' + v + '"', 'pass' + 'word=[^]' + v, 'pass' + 'word: [^]' + v, 'token: [^]' + v, 'API_KEY=[^]' + v, 'secret_key = "[^]' + v + '"'];
-    for (const t of cases) for (const [sn, out] of [['excerpt', S.excerpt(t, red, 600)], ['maskRaw', S.maskRaw(t, red)], ['the wrapper excerpt', T.excerpt(t, 600)], ['a tool label', S.maskLabel(t, 'other', label)], ['a command label', S.maskLabel(t, 'run', label)]] as Array<[string, string]>)
+    for (const t of cases) for (const [sn, out] of [['maskRaw', S.maskRaw(t, red)], ['a tool label', S.maskLabel(t, 'other', label)], ['a command label', S.maskLabel(t, 'run', label)]] as Array<[string, string]>)
       ok(!/Hx9Kq2Lm|Kp2Lm5Rt|JzdWIiOi|Xk9Lp2Qr|zI1NiJ9/.test(out), `#1940 ${sn} hides a split beside a token's own mark or markup before a value (${t.replace(v, '<value>').slice(0, 30)}): ${out}`);
   }
   // an environment value (the runner's own values are one: CI sets several, review of PR 1949 round 3): the masks hide it on every desk surface, with the link step
@@ -121,7 +119,7 @@ if (!LABELS) {
     process.env[name] = value;
     try {
       const plain = 'See [the docs](' + value + '/docs) now', split = 'See ' + value.slice(0, 20) + '[](u)' + value.slice(20) + ' now';
-      for (const t of [plain, split]) for (const [sn, f] of [['maskRaw', () => S.maskRaw(t, red)], ['excerpt', () => S.excerpt(t, red, 600)], ['a tool label', () => S.maskLabel(t, 'other', label)]] as Array<[string, () => string]>) {
+      for (const t of [plain, split]) for (const [sn, f] of [['maskRaw', () => S.maskRaw(t, red)], ['a tool label', () => S.maskLabel(t, 'other', label)]] as Array<[string, () => string]>) {
         const out = f();
         ok(!out.includes(value.slice(14, 26)) && !out.includes(value.slice(20)), `#1940 ${sn} hides an environment value${t === split ? ' split by a link' : ''}: ${out}`);
         if (t === plain) eq(out, withoutLinkSplit(f), `#1940 ${sn} of a text with an environment value reads as with the link step off`);
@@ -131,8 +129,6 @@ if (!LABELS) {
   // a text that holds an open mask label and a token split by a link (review of PR 1949, F1): the desk fails closed as it did before the link step
   {
     const t = ghp.slice(0, 16) + '[redacted:] ' + ghp.slice(16, 24) + ' and ' + ghp.slice(0, 12) + '[y][r]' + ghp.slice(12);
-    eq(S.excerpt(t, red, 600), '', '#1940 an open mask label in the text: the excerpt fails closed');
-    eq(T.excerpt(t, 600), 'Finished.', '#1940 an open mask label in the text: the wrapper excerpt shows its fallback word');
     eq(S.maskRaw(t, red), withoutLinkSplit(() => S.maskRaw(t, red)) === '' ? '' : S.maskRaw(t, red), '#1940 an open mask label in the text: maskRaw fails closed where the desk did before');
   }
   // benign Markdown stays as written on the desk (the link step masks nothing in it, and reads as with it off)
@@ -144,7 +140,6 @@ if (!LABELS) {
     'Use [`maskRaw`](src/renderer/safetext.js)_and_ [this][link_ref_name] or <kbd>Ctrl</kbd>+<kbd>K</kbd>.',
   ]) {
     eq(S.maskRaw(t, red), t, `#1940 benign Markdown: maskRaw keeps it as written: ${t.slice(0, 40)}`);
-    eq(S.excerpt(t, red, 600), withoutLinkSplit(() => S.excerpt(t, red, 600)), `#1940 benign Markdown: the excerpt reads as with the link step off: ${t.slice(0, 40)}`);
     eq(S.maskLabel(t, 'other', label), withoutLinkSplit(() => S.maskLabel(t, 'other', label)), `#1940 benign Markdown: the label reads as with the link step off: ${t.slice(0, 40)}`);
   }
   eq(shared.maskLinkSplitTokens('See <https://example.com/a_long_path_name>. Then [docs][r].'), 'See <https://example.com/a_long_path_name>. Then [docs][r].', '#1940 a link before a full stop is no joined token');
@@ -181,12 +176,10 @@ if (!LABELS) {
   }
 }
 // the differential with the link step on: over the random texts of the #1593 differential (and two bracket-heavy shapes), every text the link step changes
-// shows no piece (maskRaw, the wrapper mask) that the frozen main copy does not show, and no 8 characters of a secret (the excerpts, whose cut can fall
-// elsewhere) that main's uncut excerpt hides. scripts/test-safetext.ts checks the same texts with the step off, byte for byte as before.
+// shows no piece (maskRaw, the wrapper mask) that the frozen main copy does not show (the desk excerpt went in spec 120 stage 2 slice 2a-1). scripts/test-safetext.ts checks the same texts with the step off, byte for byte as before.
 {
   const ENV = {}; // an empty environment for the masks of this test (the environment's secrets are read per call; the link step reads them once per call itself)
   const red = (t: string): string => redact(t, ENV);
-  const T = S.create({ redact: red, cut: cutText });
   const label = { cmd: (x: string) => maskSecretCommand(x, {}), url: (x: string) => maskSecretUrl(x, {}), redact: red };
   const refFile = path.join(ROOT, 'scripts', 'fixtures', 'safetext-1593-main-ref.js');
   const refText = fs.readFileSync(refFile, 'utf8').replace(/\r\n/g, '\n');
@@ -194,7 +187,6 @@ if (!LABELS) {
   const R0 = require(refFile) as typeof S & { useShared(m: unknown): boolean; create: typeof S.create };
   R0.useShared(require('../src/shared/redact'));
   const { cases, z } = cases1593(ghp, pat, sk);
-  const SECRETS = [ghp.slice(4), pat.slice(11), sk.slice(3), z.slice(4), 'Hx9Kq2Lm7Np4Rs'];
   const ref = (f: () => string): string => withoutAfterMask(() => maskLoose(withoutLoose(() => withoutShell(f))));
   const cutAt = /\s+|\[redacted(?::[^\]\r\n]{1,128})?\]/;
   let lnk = 0;
@@ -210,7 +202,7 @@ if (!LABELS) {
     }
     lnk++;
     const pieceCheck = (h: string, r: string, what: string): void => { const shown = r.split(cutAt).join('\u0000'); for (const p of h.split(cutAt)) assert.ok(p === '' || shown.includes(p), `#1940 differential: ${what} shows nothing main hides: ${where}: ${JSON.stringify(p)}`); };
-    // the wrapper's mask is maskRaw with the same redact (one code path), so maskRaw stands for both; the wrapper excerpt is the excerpt with the code word
+    // the wrapper's mask is maskRaw with the same redact (one code path), so maskRaw stands for both (the desk excerpt went in spec 120 stage 2 slice 2a-1)
     // where main gives nothing (fails closed), the head gives nothing too (review of PR 1949, F1); the labels too
     const pc = (h: string, r: string, what: string): void => { if (r === '') eq(h, '', `#1940 differential: ${what} fails closed where main does: ${where}`); else pieceCheck(h, r, what); };
     if (LABELS) {
@@ -220,12 +212,6 @@ if (!LABELS) {
       continue;
     }
     pc(S.maskRaw(t, red), ref(() => R0.maskRaw(t, red)), 'maskRaw');
-    if (ref(() => R0.excerpt(t, red, 140)) === '') eq(S.excerpt(t, red, 140), '', `#1940 differential: the excerpt fails closed where main does: ${where}`);
-    const all = ref(() => R0.excerpt(t, red, undefined, true)), allPlain = ref(() => R0.excerpt(t, red));
-    for (const [what, h, a] of [['excerpt', S.excerpt(t, red, 140), allPlain], ['the wrapper excerpt', T.excerpt(t, 140), all]] as Array<[string, string, string]>) {
-      const shown = a.replace(/\s+/g, ''), hs = h.replace(/\s+/g, '');
-      for (const sec of SECRETS) for (let i = 0; i + 8 <= sec.length; i++) if (hs.includes(sec.slice(i, i + 8))) assert.ok(shown.includes(sec.slice(i, i + 8)), `#1940 differential: ${what} shows no secret main hides: ${where}: ${sec.slice(i, i + 8)}`);
-    }
   }
   ok(lnk >= 500 && lnk + other === cases.size + 2 + planted.length, `#1940 differential: ${lnk} texts the link step changes show nothing main hides; ${other} others read as with the step off`);
 }
