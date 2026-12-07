@@ -87,7 +87,7 @@ function looksSecret(raw: string): boolean {
   hiddenCache.set(key, r);
   return r;
 }
-/** A tool or server name for the file: the plain `name`, or `placeholder` when it looks like a secret. `report.masked` counts the replaced ones. */
+/** A tool or server name for the file: the plain `name` when it has the activity log's shape (`isActivityName`: name characters, at most 64) and does not look like a secret; otherwise `placeholder` (`other`), also for an empty name. `report.masked` counts the replaced ones. */
 function hideable(v: unknown, placeholder: string, report?: { masked: number }): string {
   if (typeof v !== 'string') return '';
   const n = name(v);
