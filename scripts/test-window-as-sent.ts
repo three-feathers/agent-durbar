@@ -578,15 +578,15 @@ const pending: Array<Promise<void>> = [];
   const ctx = vm.createContext({ window: win, document: doc, DurbarCutText: CT, DurbarGrantLabel: GL, Node: dom.window.Node, ANN_REQUEST: 1,
     safeMask: stub, SAFE: { mask: stub, ready: true }, STX: { maskRaw: stub, maskLabel: stub, unesc: stub }, RED: { redact: stub }, LIVE_MASK: { redact: stub, cmd: stub, url: stub, home: stub },
     ensureTurn: () => ({ T: {} }), tChips: () => box, stickyScroll() {}, liveChat: () => ({ el: box }), renderInboxBtn() {}, typingPaint() {}, focusIn() {}, toast() {}, addNote() {},
-    settleQuestion() {}, settlePerm() {}, roAskHint: () => false, AS_REVIEW: {}, ACT: { diffLines: () => ({ lines: [], more: 0 }) },
+    settlePerm() {}, setState() {}, updatePanelHeader() {}, markSkipped() {}, roAskHint: () => false, AS_REVIEW: {}, ACT: { diffLines: () => ({ lines: [], more: 0 }) },
     bridge: { answerQuestion: async (...a: unknown[]) => { answers.push(a); return { ok: true }; }, resolvePermission: (...a: unknown[]) => { perms.push(a); }, answerElicitation: async () => ({ ok: true }) } });
   vm.runInContext([one('const MDP='), one('const deskText='), one('const esc='), one('const SHORT='), one('function liveText('), one('function annCut('), one('function annLine('), one('function liveMarks('),
     one('const permKind='), one('const shownPerm='), one('const PERM_WHY='), one('const PERM_GRANT='), one('const permWhy='), one('const permBlind='), one('const grantText='), one('const permCardOf='),
     one('const hasLook='), one('const LOOK_UNCHECKED='), one('const lookLine='), upto('const expertScopeLabel=', (l) => l.endsWith('};')), block('function diffBlock('), block('function showPerm('),
     one('const gLab='), one('const gLook='), one('const PERM_LINE='), upto('const taskMask=', (l) => l.endsWith('};')),
     one('const Q_NAMED='), one('const Q_LEGACY='), block('function qNum('), one('const Q_REF='), block('function qRef('), one('const Q_URL='), one('function qDecodeRefs('), one('const qRefsLeft='),
-    one('const qOdd='), block('function qMdHTML('), block('function showQuestion('), one('const Q_SECRET='), one('let qFormSeq='), block('function elicitCheck('), block('function showElicitation('), block('function showAutoQuestion(')].join('\n')
-    + '\nannounce=(t,p)=>{said.push(annLine(t));};\nthis.P={qMdHTML,showQuestion,showElicitation,showAutoQuestion,showPerm,shownPerm,gLab,gLook,taskMask,annCut};', Object.assign(ctx, { said, announce: null }));
+    one('const qOdd='), block('function qMdHTML('), block('function showQuestion('), one('const Q_SECRET='), one('let qFormSeq='), block('function elicitCheck('), block('function showElicitation('), block('function showAutoQuestion('), block('function settleQuestion(')].join('\n')
+    + '\nannounce=(t,p)=>{said.push(annLine(t));};\nthis.P={qMdHTML,showQuestion,showElicitation,showAutoQuestion,settleQuestion,showPerm,shownPerm,gLab,gLook,taskMask,annCut};', Object.assign(ctx, { said, announce: null }));
   type Fn = (...a: unknown[]) => unknown;
   const P = (ctx as unknown as { P: Record<string, Fn> }).P;
   const tx = (h: unknown): DocumentFragment => { const t = doc.createElement('template'); t.innerHTML = String(h); return t.content; };
@@ -619,6 +619,14 @@ const pending: Array<Promise<void>> = [];
     ok(!/javascript/i.test(Array.from(f.querySelectorAll('a')).map((a) => a.getAttribute('href') || '').join(' ')), 'XSS QMD a javascript: link keeps no address');
     const g = tx(P.qMdHTML('![i](https://example.com/a.png) ' + XSS)); noMarkup(g, 'QMD (plain)'); ok((g.textContent || '').includes('<svg onload="window.__x=1"></svg>'), 'XSS QMD (plain): the tags are text');
     const h = tx(P.qMdHTML('[x](https://example.com/"><img src=x onerror=1>) and <a href="javascript:1">y</a>')); noMarkup(h, 'QMD (an address breaking out)'); }
+  // review of #2369, question (a): marks are longer than the characters they replace; the adapters' caps times the longest mark per code unit must stay under
+  // the renderer's cut, or the end of a long invisible run would be cut off (and a mark cut in half)
+  { const { MAX_QUESTION_TEXT } = require('../src/adapters/questions') as { MAX_QUESTION_TEXT: number };
+    const { MAX_ELICIT_MESSAGE } = require('../src/shared/elicit') as { MAX_ELICIT_MESSAGE: number };
+    const HC = (require('../src/shared/redact') as { HIDDEN_CHARS: RegExp }).HIDDEN_CHARS;
+    let grow = 1; for (let cp = 0; cp <= 0x10ffff; cp++) { if (cp >= 0xd800 && cp <= 0xdfff) continue; const c = String.fromCodePoint(cp); if (!HC.test(c)) continue; grow = Math.max(grow, MARK(c).length / c.length); }
+    const MAXC = (MD as unknown as { MAX_CHARS: number }).MAX_CHARS;
+    ok(grow >= 8 && Math.max(MAX_QUESTION_TEXT, MAX_ELICIT_MESSAGE) * grow <= MAXC, `CAP the adapters' caps (${MAX_QUESTION_TEXT}, ${MAX_ELICIT_MESSAGE}) times the longest mark per code unit (${grow}) stay within the renderer's ${MAXC}-character cut`); }
   // (b) the question card: header, text, options, labels, the announcement, the answer keys
   const lastCard = (): Element => box.lastElementChild as Element;
   {
@@ -638,6 +646,22 @@ const pending: Array<Promise<void>> = [];
     (o as HTMLElement).click(); (Array.from(n.querySelectorAll('.note-actions button')).find((b) => b.textContent === 'Answer') as HTMLElement).click();
     eq(answers.length ? JSON.parse(JSON.stringify((answers[0] as unknown[])[2])) : null, { [qtext]: lab }, 'QANSWER the answer is keyed by the raw question and holds the raw label (marks are for the screen only)');
   }
+  // the settled card's answer line (review of #2369, 1): the chosen label's hidden characters as marks on the screen; the answers sent stay raw
+  { const ag = { name: 'Ada' } as Record<string, unknown>, lab = 'Yes \u202eexe.txt', q = 'Pick one';
+    P.showQuestion(ag, { requestId: 'qs1', questions: [{ question: q, multiSelect: false, options: [{ label: lab }] }] }); const n = lastCard();
+    P.settleQuestion(ag, { [q]: lab }, undefined, 'qs1');
+    eq(n.querySelector('.pstate')!.textContent, ' → answered: Yes \u27e6U+202E\u27e7exe.txt', 'QSETTLED the answered line shows the chosen label with its mark, never the raw override'); }
+  // the header marks itself, not only through the card's liveMarks (review of #2369, question 3): the card built with liveMarks off
+  { vm.runInContext('this.__lm=liveMarks;liveMarks=r=>r;', ctx);
+    try { P.showQuestion({ name: 'Ada' }, { requestId: 'qh1', questions: [{ question: 'q', header: 'h \\_x ' + CC0, multiSelect: false, options: [{ label: 'a' }] }] });
+      eq(lastCard().querySelector('.q-text .tag')!.textContent, SHOWN('h \\_x ' + CC0), 'QHEAD-SELF the header tag marks itself (deskText), without the card\'s liveMarks'); }
+    finally { vm.runInContext('liveMarks=this.__lm;', ctx); } }
+  // the option tooltip is marked before its 300 cut: a mark across the cut goes whole (review of #2369, 3)
+  { const lab = 'L'.repeat(150), desc = 'd'.repeat(141) + '\u202e' + 'tail';
+    P.showQuestion({ name: 'Ada' }, { requestId: 'qt1', questions: [{ question: 'q', multiSelect: false, options: [{ label: lab, description: desc }] }] });
+    const ti = lastCard().querySelector('.q-opt')!.getAttribute('title')!;
+    eq(ti, (P.annCut as (t: string, n: number) => string)(MARK(lab + ' — ' + desc), 300), 'QOPT-CUT the option tooltip: marked, then cut at 300 code points');
+    ok(!/\u27e6[^\u27e7]*$/.test(ti) && !ti.includes('\u202e'), 'QOPT-CUT no half mark and no raw override at the cut: ' + JSON.stringify(ti.slice(-14))); }
   // (c) the Autopilot question
   { const q = 'Auto ' + V.tok + ' \\_x ' + CC0 + XSS_PLAIN; P.showAutoQuestion({ name: 'Ada' }, { questions: [{ question: q }] }); const n = lastCard();
     eq(n.querySelector('.q-text')!.textContent, SHOWN(q), 'AUTOQ the Autopilot question shows the text as sent (deskText)'); marksOk(n.querySelector('.q-text')!.textContent, 'AUTOQ'); noMarkup(n, 'AUTOQ'); }
@@ -651,6 +675,15 @@ const pending: Array<Promise<void>> = [];
     const opt = Array.from(n.querySelectorAll('option')).find((x) => x.value !== '')!; marksOk(opt.textContent, 'FORM a choice'); eq(opt.value, 'a' + CC0, 'FORM a choice\'s value is untouched (what is sent back)');
     noMarkup(n, 'FORM card'); eq(HID.filter((c) => all(n).includes(c)).length, 0, 'FORM no raw hidden character anywhere on the card');
     const s = said[said.length - 1]; ok(s.includes(V.tok.slice(0, 12)) && s.startsWith('Ada: srv'), 'FORM-ANN the MCP form\'s message is read out as the card shows it, the token included (FR-441): ' + s.slice(0, 80));
+    P.showElicitation({ name: 'Ada' }, { requestId: 'e3', elicitation: { message: 'm', source: '<img src=x onerror="window.__x=1">' + CC0, fields: [{ name: 'f', title: 'F', type: 'string' }] } });
+    noMarkup(lastCard(), 'FORM-SRC the source tag (markup inside its first 40 code points)'); ok(lastCard().querySelector('.q-text .tag')!.textContent!.startsWith('<img src=x'), 'XSS FORM-SRC the source tag shows the markup as text');
+    P.showElicitation({ name: 'Ada' }, { requestId: 'e4', elicitation: { message: 'm', url: 'https://h.test/a?q="><img src=x onerror="window.__x=1"><b>raw</b>', host: 'h.test', source: 's' } });
+    noMarkup(lastCard(), 'FORM-URL the address (markup in it)'); ok(lastCard().querySelector('.q-url')!.textContent!.includes('"><img src=x'), 'XSS FORM-URL the address shows the markup as text');
+    { const u = 'https://h.test/' + 'a'.repeat(219) + '\u202e' + 'tail';
+      P.showElicitation({ name: 'Ada' }, { requestId: 'e5', elicitation: { message: 'm', url: u, host: 'h.test', source: 's' } });
+      const t2 = lastCard().querySelector('.q-url')!.textContent!;
+      eq(t2, (P.annCut as (t: string, n: number) => string)(MARK(u), 240), 'FORM-URL-CUT the address: marked, then cut at 240 code points');
+      ok(!/\u27e6[^\u27e7]*$/.test(t2) && !t2.includes('\u202e'), 'FORM-URL-CUT no half mark and no raw override at the cut: ' + JSON.stringify(t2.slice(-14))); }
     const host = 'ex\u202eample.test', url = 'https://' + host + '/a?k=' + V.tok + '\ufeff\u2028';
     P.showElicitation({ name: 'Ada' }, { requestId: 'e2', elicitation: { message: 'Open it', url, host, source: 'srv' } }); const u = lastCard();
     ok(u.querySelector('.q-host')!.textContent === MARK(host) && u.querySelector('.q-url')!.textContent!.includes('ex\u27e6U+202E\u27e7ample.test') && u.querySelector('.q-url')!.textContent!.includes(V.tok.slice(0, 12)) && u.querySelector('.q-url')!.textContent!.includes('\u27e6U+FEFF\u27e7\u27e6U+2028\u27e7'), 'FORM-URL the host and the address show the direction override as its mark, the address as sent');
