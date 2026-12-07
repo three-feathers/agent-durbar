@@ -55,6 +55,7 @@
     "test:autopilot-reach": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-autopilot-reach.js",
     "test:autopilot-window": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-autopilot-window.js",
     "test:blogcheck": "node scripts/test-check-posts.js",
+    "test:brainsay": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainsay.js",
     "test:braindraw": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-braindraw.js",
     "test:brainloop": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainloop.js",
     "test:brainpoints": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainpoints.js",
