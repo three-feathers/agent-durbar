@@ -169,11 +169,24 @@ module.exports = async (ctx) => {
       assert.ok(await until(`document.querySelectorAll('#floorsPop [data-fl="rules"]').length===3`), `${tag} chat open: the panel has a Rules… on each row`);
       fitOk(await measure('#floorsPop'), `${tag} panel, chat open`, false);
       await shot('panel-chat');
-      await js(`document.querySelector('#floorsPop [data-fl="rules"][data-floor="ground"]').focus();true`);
+      assert.strictEqual(await js(`(()=>{let n=0;for(const e of document.querySelectorAll('#floorsPop *')){if(![...e.childNodes].some(x=>x.nodeType===3&&x.textContent.trim()))continue;if(parseFloat(getComputedStyle(e).fontSize)<10.5)n++;}return n})()`), 0, `${tag} chat open: panel text is at least 10.5px`);
+      const ctl2 = `document.activeElement.dataset.fl+'/'+document.activeElement.dataset.floor`;
+      await js(`document.getElementById('floorsBtn').focus();true`);
+      let tabs = 0; // a real Tab walk (bounded) from the Floors button to the ground row's Rules…
+      while (tabs < 60 && await js(ctl2) !== 'rules/ground') { await H.key('Tab'); tabs++; }
+      assert.strictEqual(await js(ctl2), 'rules/ground', `${tag} chat open: Tab reaches Rules… of the ground floor (${tabs} presses)`);
       await H.key('Enter');
       assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`), `${tag} chat open: Enter opens the editor`);
       await H.key('Escape'); assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag} chat open: Esc closes the editor`);
-      assert.strictEqual(await js(`document.activeElement.dataset.fl+'/'+document.activeElement.dataset.floor`), 'rules/ground', `${tag} chat open: the focus is back on the control`);
+      assert.strictEqual(await js(ctl2), 'rules/ground', `${tag} chat open: the focus is back on the control after Esc`);
+      await H.key('Enter'); assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`), `${tag} chat open: the editor opens again`);
+      await js(`[...document.querySelectorAll('#modeDlg .dbtn button')].find(b=>b.textContent==='Cancel').click();true`);
+      assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag} chat open: Cancel closes the editor`);
+      assert.strictEqual(await js(ctl2), 'rules/ground', `${tag} chat open: the focus is back on the control after Cancel`);
+      await H.key('Enter'); assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`), `${tag} chat open: the editor opens a third time`);
+      await js(`document.querySelector('#modeDlg .dbtn .primary').click();true`);
+      assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag} chat open: Save (text unchanged) closes the editor`);
+      assert.strictEqual(await js(ctl2), 'rules/ground', `${tag} chat open: the focus is back on the control after Save`);
       await panel(false);
       console.log(`[114] floors ok ${tag}`);
     }
