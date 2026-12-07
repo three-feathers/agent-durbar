@@ -8,6 +8,7 @@
  *   HDR_MUTANT=header   the tag shows the raw header (`h.textContent=deskText(String(q.header))` -> `h.textContent=String(q.header)`)   => "the header tag"
  *   HDR_MUTANT=auto     the paragraph shows the raw text (`p.textContent=deskText(String(q&&q.question||''))` -> `p.textContent=String(q&&q.question||'')`)   => "the automatic-answer question"
  *   HDR_MUTANT=html     the tag is built as HTML (`h.textContent=deskText(String(q.header))` -> `h.innerHTML=deskText(String(q.header))`)   => "no element"
+ * Pictures: `120-question-marks-<world>-<w>x<h>.png` in OUT (default: the temp folder) show the card with its marks.
  * A mutant whose line is not found fails loudly ("finds its line in app.js once"). A miss prints DRIVER FAILED (Electron still exits 0), so the npm
  * script exits non-zero unless "all checks passed" is printed.
  */
@@ -17,6 +18,7 @@ const path = require('path');
 const assert = require('assert');
 const { helpers, jsLiteral } = require('./driver-helpers');
 const MUTANT = process.env.HDR_MUTANT || '';
+const OUT = process.env.OUT || os.tmpdir();
 const WORLDS = (process.env.HDRM_WORLDS || 'flat,real').split(',');
 const PATCH = {
   header: ['h.textContent=deskText(String(q.header))', 'h.textContent=String(q.header)'],
@@ -68,6 +70,9 @@ module.exports = async (ctx) => {
     assert.ok(!r.raw, `${tag}: no raw direction override or zero-width space in any text, title or label of the chat`);
     assert.ok(!r.evil, `${tag}: no element is made from the agent's markup, nothing ran`);
     assert.ok(r.px >= 10.5, `${tag}: the header tag is legible (${r.px}px)`);
+    // a picture of the card WITH its marks (review of #2369): the question card whose header holds the direction override and the zero-width space
+    if (!MUTANT) { await js(`(()=>{const t=[...document.querySelectorAll('#chat .note.question .q-text .tag')].find(t=>t.textContent.indexOf('hdr')===0);t.closest('.note').scrollIntoView({block:'center'});return 1})()`); await settle();
+      await H.shot(path.join(OUT, `120-question-marks-${world}-${w}x${h}.png`), { prep: 'mouse' }); }
   }
   console.log('[hdr-as-sent] all checks passed');
 };

@@ -7658,7 +7658,7 @@ function settleQuestion(a,answers,action,rid,why){
   /* spec 012 FR-151: an elicitation says what the user did, never the values (they can be secrets) */
   if(Q.elicit){const acc=action==='accept';Q.st.textContent=' → '+(acc?(Q.elicit==='url'?'done':'submitted'):action==='decline'?'declined':'cancelled');Q.n.classList.add('settled',acc?'approved':'denied');
     if(a.state==='waiting')setState(a,'working',null,acc?'Answered':action==='decline'?'Declined':'Cancelled');if(a.question&&a.state==='working')setState(a,'waiting',null,'The agent asks you a question');updatePanelHeader();stickyScroll(liveChat(a));return;}
-  Q.st.textContent=answers?' → answered: '+Object.values(answers).join('; '):' → skipped';
+  Q.st.textContent=answers?' → answered: '+liveText(Object.values(answers).join('; ')):' → skipped'; /* spec 120 slice 2a-2 part 2a (FR-441): the chosen labels marked for the screen only; the answers sent stay raw */
   if(!answers)markSkipped(Q,why||Q.said);
   Q.n.classList.add('settled',answers?'approved':'denied');
   Q.done=answers?'answered':'skipped';(a.qDone||(a.qDone=new Map())).set(Q.requestId,Q);if(a.qDone.size>20)a.qDone.delete(a.qDone.keys().next().value); /* the last few settled cards: a late cancelled event can still correct one */
