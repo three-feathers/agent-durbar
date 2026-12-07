@@ -163,7 +163,7 @@ module.exports = async (ctx) => {
   const toastText = await wait(() => js(`(()=>{const t=[...document.querySelectorAll('#toasts .toast')].find(x=>/is asking/.test(x.textContent));return t?t.textContent:''})()`), 'the toast for the hidden dialog', 15000);
   assert.ok(toastText.includes('A page in') && toastText.includes(nameA) && /Delete item 1\?/.test(toastText), 'the toast names the session and shows the page text: ' + toastText);
   assert.ok(toastText.includes('<img src=x') && !(await js(`!!document.querySelector('#toasts .toast img')||window.__pwn===1`)), 'markup in the page text is plain text in the toast, never HTML: ' + toastText);
-  assert.ok(!/A1b2A1b2/.test(toastText) && !/gh[p]_/.test(toastText), 'the page text is masked in the toast: ' + toastText);
+  assert.ok(!/A1b2A1b2/.test(toastText) && !/gh[p]_/.test(toastText), 'the page text is masked in the toast (by main, hardening.ts, until spec 120 stage 3; the window\'s toast adds no mask since slice 2a-2): ' + toastText);
   await wait(async () => (await selected()) === A && (await tabSel()), "the session's chat comes forward on its Browser tab");
   await wait(() => views().length === 1 && view() === viewA, "A's view is shown next to its chat");
   await wait(() => js(`document.getElementById('tabBrowser').textContent.includes('Dialog open')`), 'the Browser tab says Dialog open');

@@ -17,7 +17,7 @@
  *   6. simnotes=secret and a user message holding a fake token: no token in the store, the drawer, the "/" list, any title or ARIA
  *      value, the message box or the announcements; the notice above the box says parts were hidden. Spec 120 stage 2 slice 2a-1: the window no longer
  *      masks a note again; a note planted raw in the store (a hand-edited file) is shown, inserted, edited, copied, renamed and named for Delete as stored
- *      (AS-STORED), while the store's own masking on save and the announcements (slice 2a-2) still hide the token.
+ *      (AS-STORED), while the store's own masking on save still hides the token; spec 120 slice 2a-2: the announcements say the note as stored too.
  * Also: + Note, Edit…, Rename…, Delete… (Cancel focused, then the next row, else the previous, else + Note), roving tabindex, a hostile
  * title is text (never HTML), the drawer covers the chat log only and fits the panel, text is at least 10.5px, the office still
  * shows 15 desks. A miss throws (DRIVER FAILED); the npm script exits non-zero unless "all checks passed" is printed.
@@ -586,13 +586,13 @@ module.exports = async (ctx) => {
     await plantRaw();
     check(await until(`[...document.querySelectorAll('#notesDrawer .nt-title')].some(t=>t.textContent.startsWith('Raw '))`, 3000), `${tag}: the planted note is listed`);
     check(await js(`[...document.querySelectorAll('#notesDrawer .nt-title')].some(t=>t.textContent===${jsLiteral('Raw ' + TOKEN)})`), `${tag}: AS-STORED the planted note's title is shown as stored`);
-    /* every way a planted raw-token note leaves the drawer gives it as stored: Insert (the box), Edit… (the field), Copy (the clipboard); the announcement is slice 2a-2's (still masked) */
+    /* every way a planted raw-token note leaves the drawer gives it as stored: Insert (the box), Edit… (the field), Copy (the clipboard), and the announcement (spec 120 slice 2a-2) */
     await js(`document.getElementById('msgInput').value='';`);
     await js(`__ntd.row("Raw ").querySelector('[data-nt="insert"]').click()`);
     check(await until(`document.getElementById('msgInput').value.includes('body')`, 3000), `${tag}: the planted note was inserted from the drawer`);
     check((await value()).includes('body ' + TOKEN + ' and more'), `${tag}: AS-STORED Insert puts the text as stored (${(await value()).slice(0, 50)})`);
     check(await until(`/Inserted the note/.test(document.getElementById('srAnnounce').textContent)`, 3000), `${tag}: the insert is announced`);
-    check(!leak(await ann()) && /\[redacted\]/.test(await ann()), `${tag}: the Insert announcement is masked (${await ann()})`);
+    check((await ann()).includes('Raw ' + TOKEN) && !/\[redacted\]/.test(await ann()), `${tag}: AS-STORED the Insert announcement names the note as stored (${await ann()})`);
     await js(`(()=>{const m=document.getElementById('msgInput');m.value='';m.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await openDrawer();
     await plantRaw(); /* opening the drawer fetched the store again: the planted note is put back */
@@ -638,10 +638,10 @@ module.exports = async (ctx) => {
     await until(`!!document.querySelector('#slashList .sl-note')`, 4000);
     check(await js(`[...document.querySelectorAll('#slashList .sl-note .sl-name')].some(n=>n.textContent.includes(${jsLiteral('Raw ' + TOKEN)}))`), `${tag}: AS-STORED the planted raw note is in the "/" list as stored`);
     check(!leak(await ann()), `${tag}: the "/" announcement has no token piece`);
-    /* the planted raw note, picked from the "/" list: the box and the announcement are masked */
+    /* the planted raw note, picked from the "/" list: the box and the announcement give it as stored (spec 120 slice 2a-2) */
     await js(`[...document.querySelectorAll('#slashList .sl-note')].find(o=>o.querySelector('.sl-name').textContent.startsWith('Raw ')).click()`);
     check(await until(`document.getElementById('msgInput').value.includes('body')`, 3000) && (await value()).includes('body ' + TOKEN), `${tag}: AS-STORED a raw note picked from the "/" list is inserted as stored (${(await value()).slice(0, 50)})`);
-    check(await until(`/Inserted the note/.test(document.getElementById('srAnnounce').textContent)`, 3000) && !leak(await ann()), `${tag}: ...and the announcement is masked (${await ann()})`);
+    check(await until(`/Inserted the note/.test(document.getElementById('srAnnounce').textContent)`, 3000) && (await ann()).includes('Raw ' + TOKEN) && !/\[redacted\]/.test(await ann()), `${tag}: AS-STORED ...and the announcement names it as stored (${await ann()})`);
     await js(`(()=>{const m=document.getElementById('msgInput');m.value='';m.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await typeChars('/');
     await until(`!!document.querySelector('#slashList .sl-note')`, 4000);

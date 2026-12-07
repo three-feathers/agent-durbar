@@ -6,7 +6,6 @@
  "test:addkey": 0.1,
  "test:agentconfirm": 0.3,
  "test:agentprofiles": 0.2,
- "test:announcemask": 1.9,
  "test:attachments": 0.1,
  "test:attention": 0.1,
  "test:authcheck": 0.3,

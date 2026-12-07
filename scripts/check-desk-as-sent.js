@@ -12,8 +12,8 @@
  * you inbox's row of an agent's error line. The answer bar repeats the question card's own words (the card is slice 2a-2's and still masks).
  * Kept from the old driver: the navigator opens with Ctrl+F (⌘F) and closes with Escape (spec 074 T043).
  * Without the redact module (`noredact=1`) and without safetext.js the desk family still shows the text (it no longer reads a mask).
- * Slice 2a-2's surfaces still mask until that slice: a permission line's command, a previous session's title and the chat's "Send failed" note
- * (simsendfail=secret); checked here so the interim state is pinned (the last two were the old driver's only checks of them; review of #2351).
+ * Slice 2a-2 part 2's surfaces still mask until that part: a permission line's command (checked here so the interim state is pinned). Slice 2a-2 part 1:
+ * a previous session's title, the chat's "Send failed" note (simsendfail=secret) and a runtime title show the text as sent, hidden characters as marks.
  * At 1440x900 and 1280x800. A miss prints DRIVER FAILED (Electron still exits 0), so the npm script exits non-zero unless "all checks passed" is printed.
  */
 const assert = require('assert');
@@ -111,18 +111,18 @@ module.exports = async (ctx) => {
     assert.strictEqual(ns.st, 'undefined', 'safetext.js was blocked');
     assert.ok(ns.desks >= 15 && ns.done.some((t) => t.includes('Token check: ' + GHP_PLAIN)), `NOSAFETEXT: the office draws and done desks show the reply: ${JSON.stringify({ d: ns.desks, done: ns.done.slice(0, 2) })}`);
   } finally { ctx.win.webContents.session.webRequest.onBeforeRequest(null); } // always removed (a later driver must answer every request)
-  // 8. slice 2a-2's surfaces this driver checked before spec 120 (as check-done-desk-mask): still masked until that slice (review of #2351, R9)
-  //    a. the previous-sessions list: a session title is agent text (masked through `safeMask` until 2a-2)
+  // 8. slice 2a-2 part 1's surfaces this driver checked before spec 120 (as check-done-desk-mask): now as sent
+  //    a. the previous-sessions list: a session title is agent text, shown as sent (deskText)
   await H.load({ w: 1440, h: 900, query: { simreply: 'secrets' }, ready: 'fit' });
   await js(`(()=>{const d=[...document.querySelectorAll('#stage .desk[data-id]')].find(x=>/Ada/.test(x.innerText));d.click();})()`);
   await until(`!!document.getElementById('prevBtn')&&!document.getElementById('prevBtn').hidden`);
   if (!(await js(`!!document.querySelector('#prev .prev-row')`))) await js(`document.getElementById('prevBtn').click()`);
   await until(`document.querySelectorAll('#prevLists .prev-row').length>=2`);
-  await until(`[...document.querySelectorAll('#prevLists .prev-t')].some(e=>/\\[redacted\\]/.test(e.textContent))`).catch(() => {});
+  await until(`[...document.querySelectorAll('#prevLists .prev-t')].some(e=>e.textContent.includes(${jsLiteral(GHP)}))`).catch(() => {});
   const titles = await js(`[...document.querySelectorAll('#prevLists .prev-t')].map(e=>e.textContent).join(' | ')`);
-  assert.ok(/\[redacted\]/.test(titles) && !titles.includes(GHP) && !titles.includes(GHP_PLAIN), 'PREV-2a-2 a previous session title is still masked until slice 2a-2: ' + titles.slice(0, 200));
+  assert.ok(titles.includes(GHP) && !/\[redacted\]/.test(titles), 'PREV a previous session title is shown as sent: ' + titles.slice(0, 200));
   await back();
-  //    b. the chat's "Send failed" note (simsendfail=secret): the app's error, masked until 2a-2
+  //    b. the chat's "Send failed" note (simsendfail=secret): the app's error as sent (escapes undone, as the desk reads it)
   await H.load({ w: 1440, h: 900, query: { simsendfail: 'secret' }, ready: 'fit' });
   const sid = await js(`(()=>{const a=window.__durbarSimUi.agents().find(x=>!x.parent&&x.live);return a?a.id:''})()`);
   assert.ok(sid, 'sendfail: a live agent');
@@ -132,7 +132,37 @@ module.exports = async (ctx) => {
   await js(`(()=>{const m=document.getElementById('msgInput');m.focus();m.value='hello';m.dispatchEvent(new Event('input',{bubbles:true}));document.getElementById('sendBtn').click();})()`);
   assert.ok(await until(`[...document.querySelectorAll('#chat .note')].some(n=>/Send failed/.test(n.textContent))`, 6000), 'sendfail: a "Send failed" note');
   const note = await js(`[...document.querySelectorAll('#chat .note')].filter(n=>/Send failed/.test(n.textContent)).map(n=>n.textContent).join(' | ')`);
-  assert.ok(/\[redacted\]/.test(note) && /refused the message/.test(note), 'SENDFAIL-2a-2 the "Send failed" note keeps the error, still masked until slice 2a-2: ' + note.slice(0, 200));
+  assert.ok(note.includes(GHP) && !/\[redacted\]/.test(note) && /refused the message/.test(note), 'SENDFAIL the "Send failed" note shows the error as sent: ' + note.slice(0, 200));
+  //    c. a runtime title with hidden characters (applyTitle, through the page's own event handler): the chat's header, its label and the desk show the marks
+  await emit({ type: 'title', sessionId: sid, timestamp: Date.now(), title: 'Fix ' + GHP + ' report\u202etxt a\u200bb' });
+  const head = await until(`(()=>{const h=document.getElementById('panelTitle');return !!h&&(h.textContent+' '+(h.title||'')).includes('\u27e6U+202E\u27e7')})()`, 5000);
+  const hv = await js(`(()=>{const h=document.getElementById('panelTitle'),c=document.getElementById('chat'),d=document.querySelector('#stage .desk[data-id='+JSON.stringify(${jsLiteral(sid)})+']');return {t:h.textContent,tip:h.title,chat:c?c.getAttribute('aria-label')||'':'',desk:d?(d.getAttribute('aria-label')||'')+' '+(d.title||''):''}})()`);
+  assert.ok(head && hv.t.includes(GHP) && ['\u27e6U+202E\u27e7', '\u27e6U+200B\u27e7'].every((m) => hv.t.includes(m) && hv.chat.includes(m)) && !/[\u202e\u200b]/.test(hv.t + hv.tip + hv.chat + hv.desk), 'TITLE a runtime title shows as sent with its hidden characters as marks in the chat header and its label, no raw character on the desk: ' + JSON.stringify(hv).slice(0, 300));
   await back();
+  //    d. pictures of slice 2a-2 part 1 at both sizes, in Open and Real office: a runtime title with marks on the floor and in the chat header, the restore strip
+  for (const [w, h] of [[1440, 900], [1280, 800]]) for (const view of ['open', 'real']) {
+    await H.load({ w, h, query: { simreply: 'secrets', ...(view === 'real' ? { officeview: 'real' } : {}) }, ready: 'fit' });
+    const id = await js(`(()=>{const a=window.__durbarSimUi.agents().find(x=>!x.parent&&x.live&&!x.alias);return a?a.id:''})()`);
+    assert.ok(id, `${w} ${view}: a live agent without a name of its own`);
+    await emit({ type: 'title', sessionId: id, timestamp: Date.now(), title: 'Fix report\u202etxt a\u200bb' });
+    assert.ok(await until(`window.__durbarSimUi.agents().find(x=>x.id===${jsLiteral(id)}).name.includes('\u27e6U+202E\u27e7')`, 5000), `${w} ${view}: TITLE-PIC the name holds the marks`);
+    await js(`window.__durbarSimUi.renderRestoreStrip();0`);
+    await H.shot(path.join(OUT, `120-2a2-office-${view}-${w}x${h}.png`), { tag: '2a2-office' });
+    if (view === 'real') { /* the hover card of the agent whose starting title is the long planted text: its head keeps two one-line rows (realoffice.css .ro-zh) */
+      const long = await js(`(()=>{const a=window.__durbarSimUi.agents().find(x=>!x.parent&&x.live&&/Token check/.test(x.name));if(!a)return null;const d=document.querySelector('#stage [data-id='+JSON.stringify(a.id)+']');if(!d)return null;const r=d.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+      assert.ok(long, `${w} real: the long-titled agent's desk`);
+      for (const k of [0, 1, 2]) { ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: long.x + k, y: long.y + k }); await ctx.sleep(80); }
+      assert.ok(await until(`!!document.querySelector('.ro-zoom .ro-zh b')&&/Token check/.test(document.querySelector('.ro-zoom .ro-zh b').textContent)`, 5000), `${w} real: the hover card opens on the long-titled agent`);
+      const hd = await js(`(()=>{const h=document.querySelector('.ro-zoom .ro-zh');return {fit:h.scrollHeight<=h.clientHeight+1,rows:[...h.children].map(c=>c.getClientRects().length===0||c.getBoundingClientRect().height<=20)}})()`);
+      assert.ok(hd.fit && hd.rows.every(Boolean), `${w} real: HOVER-HEAD the card's head keeps one line per field, no overlap with the facts: ${JSON.stringify(hd)}`);
+      await H.shot(path.join(OUT, `120-2a2-hover-${w}x${h}.png`), { tag: '2a2-hover' });
+      ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: 4, y: h - 4 }); await ctx.sleep(200);
+    }
+    await js(`(()=>{const d=document.querySelector('#stage [data-id='+JSON.stringify(${jsLiteral(id)})+']');if(d)d.click();})()`);
+    if (await until(`document.body.classList.contains('panel-open')`, 5000)) {
+      await H.shot(path.join(OUT, `120-2a2-chat-${view}-${w}x${h}.png`), { tag: '2a2-chat' });
+      await back();
+    }
+  }
   console.log('[desk-as-sent] all checks passed');
 };

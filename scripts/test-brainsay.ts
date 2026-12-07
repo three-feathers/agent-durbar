@@ -92,7 +92,7 @@ const mask = R;
 // ---- the wiring, from the sources (CRLF-safe)
 {
   const app = src('src', 'renderer', 'app.js'), dock = src('src', 'renderer', 'brainview', 'dock.js'), css = src('src', 'renderer', 'brainview', 'brain.css');
-  assert.ok(/announceT=0;announceP=0;ANN_AT=Date\.now\(\);el\.textContent=said/.test(app), 'announce() records when the one region was given text (the brain waits for it)');
+  assert.ok(/announceT=0;announceP=0;ANN_AT=Date\.now\(\);el\.textContent=annCut\(said,300\)/.test(app), 'announce() records when the one region was given text (the brain waits for it)');
   assert.ok(/say:t=>announce\(t\),busy:brainBusy/.test(app), 'the dock says through announce() and waits through brainBusy()');
   assert.ok(/function brainBusy\(\)\{return announceT\?BRAIN_QUIET_MS:/.test(app), 'a text about to be set counts as speaking too');
   assert.ok(!/ANN_ASSERTIVE|aria-live="assertive"/.test(dock), 'FR-091: nothing assertive in the dock');

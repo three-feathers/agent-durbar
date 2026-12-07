@@ -17,9 +17,8 @@
  *   - with the entries fetched, the list opens in under 100 ms (SC-002);
  *   - a dark user theme: the same geometry; screenshots;
  *   - simslash=secret (spec 073 FR-013, issue #608): a folder skill and a command with fake token shapes in the name, hint,
- *     description and place, split by Markdown, escaped, and one at the tooltip's 300-character cut: no raw token (not even 6
- *     characters of one) in the announcement or the "Sent the text of" note (slice 2a-2's, still masked); spec 120 stage 2 slice 2a-1: the list's
- *     rows and tooltips show the entries as sent (AS-SENT).
+ *     description and place, split by Markdown, escaped, and one at the tooltip's 300-character cut; spec 120 stage 2 slices 2a-1 and 2a-2: the list's
+ *     rows and tooltips, the announcement and the "Sent the text of" note show the entries as sent (AS-SENT).
  * A miss throws (DRIVER FAILED); the npm script exits non-zero unless "all checks passed" is printed.
  */
 const path = require('path');
@@ -221,25 +220,25 @@ module.exports = async (ctx) => {
     check(m.names[0] === '/' + ghp && m.names.includes('/deploy-check'), `secret: AS-SENT the rows ${m.names.slice(0, 3).join()}`);
     const tip = await js(`document.getElementById('slashOpt-1').getAttribute('title')`);
     check(!!leak(tip) && tip.length <= 300, `secret: AS-SENT the long tooltip shows the entry as sent, within 300 characters ${tip.length}: ${tip.slice(-60)}`);
-    /* Tab inserts the real name (it must match the file), and the read-out is masked */
+    /* Tab inserts the real name (it must match the file), and the read-out says it as sent (spec 120 slice 2a-2) */
     await key('Tab');
     check(await value() === '/' + ghp + ' ', 'secret: Tab did not insert the real name');
     await until(`/Inserted/.test(document.getElementById('srAnnounce').textContent)`, 2000);
     const ann = await js(`document.getElementById('srAnnounce').textContent`);
-    check(/Inserted \/\[redacted\]/.test(ann) && !leak(ann), `secret: the announcement ${ann.slice(0, 80)}`);
-    /* sending it: the "Sent the text of" note names the place masked */
+    check(ann.includes('Inserted /' + ghp) && !/\[redacted\]/.test(ann), `secret: AS-SENT the announcement ${ann.slice(0, 80)}`);
+    /* sending it: the "Sent the text of" note names the place as sent (spec 120 slice 2a-2) */
     await typeChars('go');
     await key('Return');
     check(await until(`[...document.querySelectorAll('#panel .note')].some(n=>/Sent the text of/.test(n.textContent))`, 5000), 'secret: no "Sent the text of" note');
     const note = await js(`[...document.querySelectorAll('#panel .note')].filter(n=>/Sent the text of/.test(n.textContent)).map(n=>n.textContent+' '+(n.getAttribute('title')||'')).join(' | ')`);
-    check(!leak(note) && /\[redacted\]/.test(note), `secret: the note ${note.slice(0, 120)}`);
+    check(!!leak(note) && !/\[redacted\]/.test(note), `secret: AS-SENT the note ${note.slice(0, 120)}`);
     /* a prompt file whose ${input:NAME} is token-shaped: the send's note (r.slashNote) echoes it (review of PR #614) */
     await until(`(()=>{const v=e=>!!e&&e.getClientRects().length>0;return v(document.getElementById('sendBtn'))})()`, 15000);
     await js(`(()=>{const m=document.getElementById('msgInput');m.focus();m.value='/token-input go';m.setSelectionRange(15,15);m.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await key('Return');
     check(await until(`[...document.querySelectorAll('#panel .note')].some(n=>/token-input\.prompt\.md/.test(n.textContent)&&/left as written/.test(n.textContent))`, 5000), 'secret: no note for the prompt file');
     const pnote = await js(`[...document.querySelectorAll('#panel .note')].filter(n=>/token-input/.test(n.textContent)).map(n=>n.textContent).join(' | ')`);
-    check(!leak(pnote) && /\[redacted\]/.test(pnote), `secret: the prompt file's note ${pnote.slice(0, 200)}`);
+    check(!!leak(pnote) && !/\[redacted\]/.test(pnote), `secret: AS-SENT the prompt file's note (main's slashNote, as sent: spec 120 slice 2a-2) ${pnote.slice(0, 200)}`);
   }
   console.log('[slash-suggest] screenshots in ' + OUT);
   assert.deepStrictEqual(fails, [], fails.join('\n'));
