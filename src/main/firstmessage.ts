@@ -230,6 +230,15 @@ function changedByMask(block: string, open: string, body: string, close: string)
   if (!block.endsWith('\n' + close)) return DROP_CLOSE;
   return block === [open, body, close].join('\n') ? undefined : DROP_BODY;
 }
+/**
+ * Spec 114 T018 (review): true when the chain would drop this part (masking would rewrite its opening line, body or closing line; a stand-in nonce is used). A part the chain drops is never sent
+ * and never recorded, so the stale compare leaves it out too: both sides count the same parts.
+ */
+export function partDropped(part: ChainPart): boolean {
+  const n = standInNonce(0);
+  const c = firstMessageChain([part], { nonce: () => n });
+  return !c || changedByMask(c.blocks[0], part.open(n), part.body, part.close(n)) !== undefined;
+}
 const slotOf = (agentId: string, updated: boolean): string => (updated ? agentId + '\u0000updated' : agentId);
 const noNonce = (): string => { throw new Error('no nonce is drawn at send'); };
 

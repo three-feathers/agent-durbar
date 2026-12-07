@@ -68,8 +68,15 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   saidNotShown: ['memory', "q.textContent=sd;host.appendChild(q);", "q.textContent=sd;"],
   saidAsHtml: ['memory', "q.textContent=sd;", "q.innerHTML=sd;"],
   staleNameHtml: ['memory', "const t=typeof n==='string'&&n!==''?safeText(n):null;", "const t=typeof n==='string'&&n!==''?n:null;"],
-  staleNoteRepeats: ['app', 'const chat=liveChat(a);staleClear(chat);', 'const chat=liveChat(a);'],
+  staleNoteRepeats: ['app', "  staleClear(chat);\n  if(v.kind==='none')", "  if(v.kind==='none')"],
   staleAddTwice: ['memory', 'add.addEventListener(\'click\',()=>{if(used)return;used=true;', 'add.addEventListener(\'click\',()=>{'],
+  dismissKeepsNote: ['app', "box=>{const had=!!(box&&box.contains&&box.contains(document.activeElement));staleClear(chat);", "box=>{const had=!!(box&&box.contains&&box.contains(document.activeElement));"],
+  dismissKeepsArmed: ['app', "staleLast.delete(a.id);if(updatedArmed.delete(a.id)&&ui.selected===a.id)refreshMemNote(a);if(had)", "staleLast.delete(a.id);if(had)"],
+  askNotCalled: ['app', "function staleStart(){staleFlush();if(bridge.rulesStaleAsk)", "function staleStart(){staleFlush();if(false&&bridge.rulesStaleAsk)"],
+  noneKeepsArmed: ['app', "if(v.kind==='none'){staleLast.delete(a.id);updatedArmed.delete(a.id);", "if(v.kind==='none'){staleLast.delete(a.id);"],
+  askingKeepsArmed: ['app', "  if(updatedArmed.delete(a.id)&&ui.selected===a.id)refreshMemNote(a); /* a note that asks again", "  if(false)refreshMemNote(a); /* a note that asks again"],
+  focusLostOnReplace: ['app', "if(had){const b=el.querySelector&&el.querySelector('button');", "if(false){const b=el.querySelector&&el.querySelector('button');"],
+  unknownChatDropped: ['app', "if(!a){if(v.kind!=='none'){", "if(!a){if(false){"],
   staleNoUndo: ['memory', "un.addEventListener('click',()=>{if(used)return;used=true;paint(false);if(typeof onUndo==='function')onUndo(box);});", "un.addEventListener('click',()=>{});"],
   staleNoWhy: ['app', 'staleShow(last,window.DurbarMemory.STALE_WORDS.noAdd)', 'staleShow(last)'],
   staleNoFocus: ['app', 'p.then(focusComposerLine)', 'p.then(()=>undefined)'],
@@ -509,7 +516,69 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     ok(SRC.app.includes('staleShow(last,window.DurbarMemory.STALE_WORDS.noAdd)'), 'T018: an armed preview that comes back empty brings the note back and says why');
     ok(SRC.app.includes('const p=refreshMemNote(a);if(p&&p.then)p.then(focusComposerLine);') && SRC.app.includes("if(had){const i=$('msgInput');"), 'T018: Add moves focus to the composer line, Dismiss to the message box');
     ok(SRC.app.includes('bridge.rulesStaleAsk'), 'T018: a reloaded window asks for the notes it missed');
-    ok(SRC.app.includes('const chat=liveChat(a);staleClear(chat);'), 'T018: a push replaces the chat\'s note first');
+    // spec 114 T018 (review): behaviour of the window's stale-note code, the real text of app.js run against a small fake page
+    {
+      const at = SRC.app.indexOf('const staleLast=new Map();'), end = SRC.app.indexOf('if(window.DurbarMemory&&bridge.onRulesStale)');
+      ok(at > 0 && end > at, 'the stale block is in app.js');
+      class FN {
+        children: FN[] = []; parentNode: FN | null = null; className = ''; type = ''; disabled = false; attrs: Record<string, string> = {}; handlers: Array<() => void> = []; private t = '';
+        constructor(public tag: string, private doc: { activeElement: FN | null }) {}
+        get textContent(): string { return this.t + this.children.map((c) => c.textContent).join(''); }
+        set textContent(v: string) { this.children.forEach((c) => { c.parentNode = null; }); this.children = []; this.t = v; }
+        appendChild(c: FN): FN { c.parentNode = this; this.children.push(c); return c; }
+        removeChild(c: FN): FN { const i = this.children.indexOf(c); if (i >= 0) this.children.splice(i, 1); c.parentNode = null; return c; }
+        setAttribute(k: string, v: string): void { this.attrs[k] = v; } getAttribute(k: string): string | null { return k in this.attrs ? this.attrs[k] : null; }
+        addEventListener(_e: string, f: () => void): void { this.handlers.push(f); }
+        click(): void { if (!this.disabled) for (const f of [...this.handlers]) f(); }
+        focus(): void { this.doc.activeElement = this; }
+        contains(n: FN | null): boolean { return n === this || this.children.some((c) => c.contains(n)); }
+        querySelector(sel: string): FN | null { if (sel !== 'button') return null; for (const c of this.children) { if (c.tag === 'button') return c; const d = c.querySelector(sel); if (d) return d; } return null; }
+      }
+      const world = (): { s: Record<string, any>; doc: { activeElement: FN | null; createElement(t: string): FN; querySelector(q: string): FN | null }; agents: Map<string, any>; armed: Set<string>; log: string[]; input: FN } => { // eslint-disable-line @typescript-eslint/no-explicit-any
+        const doc: { activeElement: FN | null; createElement(t: string): FN; querySelector(q: string): FN | null } = { activeElement: null, createElement: (t) => new FN(t, doc), querySelector: () => null };
+        const input = new FN('textarea', doc); const agents = new Map<string, any>(); const armed = new Set<string>(); const log: string[] = []; const ui = { selected: 'A' }; // eslint-disable-line @typescript-eslint/no-explicit-any
+        const mk = (id: string): void => { agents.set(id, { id, live: true, chat: { el: new FN('div', doc) } }); };
+        mk('A');
+        const asks: number[] = [];
+        const f = new Function('byId', 'liveChat', 'ui', 'refreshMemNote', 'updatedArmed', 'stickyScroll', 'noteSeen', 'window', 'document', '$', 'bridge', SRC.app.slice(at, end) + '\n;return {staleShow,staleClear,staleLast,stalePending,staleStart,staleFlush};');
+        const s = f((id: string) => agents.get(id), (a: any) => a.chat, ui, (a: any) => { log.push('refresh:' + a.id + ':' + (armed.has(a.id) ? 'armed' : 'plain')); return Promise.resolve(); }, armed, () => undefined, () => undefined, { DurbarMemory: M }, doc, (id: string) => (id === 'msgInput' ? input : null), { rulesStaleAsk: () => { asks.push(1); log.push('ask'); return Promise.resolve({ ok: true }); } }); // eslint-disable-line @typescript-eslint/no-explicit-any
+        return { s: Object.assign(s, { mk, asks, ui }), doc, agents, armed, log, input };
+      };
+      M.init({ ...BASE });
+      const w = world(); const A = w.agents.get('A'); const btns = (): string[] => (A.chat.staleEl ? A.chat.staleEl.children.filter((c: FN) => c.tag === 'button').map((c: FN) => c.textContent) : []);
+      w.s.staleShow({ agentId: 'A', kind: 'changed' });
+      eq(A.chat.el.children.length, 1, 'a push puts one note in the chat'); eq(btns(), ['Add the updated rules to my next message', 'Dismiss'], 'asking: Add and Dismiss');
+      w.s.staleShow({ agentId: 'A', kind: 'changed' }); eq(A.chat.el.children.length, 1, 'a second push replaces it, never a second note');
+      // Add arms; a second change repaints an asking note and the arming goes with it (the Updated rules must not go against a note that asks again)
+      A.chat.staleEl.children[1].click();
+      ok(w.armed.has('A') && btns().join() === 'Do not add', 'Add arms the chat'); ok(w.log.includes('refresh:A:armed'), 'and refreshes the composer line for the Updated rules');
+      w.log.length = 0;
+      w.s.staleShow({ agentId: 'A', kind: 'changed' });
+      ok(!w.armed.has('A'), 'a note that asks again is not armed'); eq(btns(), ['Add the updated rules to my next message', 'Dismiss'], 'asking again'); ok(w.log.includes('refresh:A:plain'), 'the composer line is refreshed without the Updated rules');
+      // Dismiss removes the note, clears the arming and refreshes
+      w.armed.add('A'); w.log.length = 0;
+      A.chat.staleEl.children[2].focus(); A.chat.staleEl.children[2].click();
+      eq(A.chat.el.children.length, 0, 'Dismiss removes the note'); ok(!w.armed.has('A'), 'Dismiss clears the arming'); ok(w.log.includes('refresh:A:plain'), 'and refreshes the line'); ok(w.doc.activeElement === w.input, 'focus goes to the message box');
+      // none removes the note and the arming
+      w.s.staleShow({ agentId: 'A', kind: 'moved', from: 'Personal', to: 'Client A' }); w.armed.add('A');
+      w.s.staleShow({ agentId: 'A', kind: 'none' });
+      eq(A.chat.el.children.length, 0, 'none removes the note'); ok(!w.armed.has('A'), 'none clears the arming');
+      // a replacement note keeps keyboard focus on its first button
+      w.s.staleShow({ agentId: 'A', kind: 'changed' }); A.chat.staleEl.children[1].focus();
+      w.s.staleShow({ agentId: 'A', kind: 'moved', from: 'Personal', to: 'Client A' });
+      ok(w.doc.activeElement === A.chat.staleEl.children[1] && (w.doc.activeElement as FN).textContent === 'Add the updated rules to my next message', 'focus stays on the first button of the replacement note');
+      w.s.staleShow({ agentId: 'A', kind: 'none' });
+      // a chat that is not live gets no note
+      A.live = false; w.s.staleShow({ agentId: 'A', kind: 'changed' }); eq(A.chat.el.children.length, 0, 'a chat that is not live gets no note'); A.live = true;
+      // startup: a push for a chat the window does not know yet is kept; the ask comes after the list
+      w.s.staleShow({ agentId: 'B', kind: 'changed' }); ok(w.s.stalePending.has('B'), 'a push for an unknown chat is kept');
+      w.log.length = 0; w.s.mk('B'); w.s.staleStart(); await new Promise((r) => setTimeout(r, 5));
+      eq(w.agents.get('B').chat.el.children.length, 1, 'once the chat is known its note is shown'); ok(!w.s.stalePending.has('B'), 'and no longer pending'); eq(w.s.asks.length, 1, 'the ask goes to main once the list is there');
+      ok(/agentsListed=true;if\(window\.DurbarMemory\)staleStart\(\)/.test(SRC.app), 'the ask is made after the agent list loaded, not before');
+      ok(!/bridge\.onRulesStale\(v=>staleShow\(v\)\);if\(bridge\.rulesStaleAsk\)/.test(SRC.app), 'and not at subscription time');
+      M.init({ ...BASE });
+    }
+    ok(SRC.app.includes("  staleClear(chat);\n  if(v.kind==='none')"), 'T018: a push replaces the chat\'s note first');
     // spec 114 T015 (R3): the open text is capped and scrolls inside itself, so the message box stays in the window
     ok(/\.mem-note-text\{[^}]*max-height:min\(24vh,200px\);overflow:auto/.test(SRC.styles), 'the open text is capped in height and scrolls');
     // PART_ORDER here is the one of src/shared/rulesframe.ts

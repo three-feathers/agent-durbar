@@ -253,7 +253,7 @@ function simTeamsApi(qs: URLSearchParams): Pick<DurbarApi, 'teamsList' | 'teamsP
  * `rulesipc.ts`; `test:rules-ui` runs both on the same inputs). A page address `simrules=on` seeds general rules and rules on the ground floor; `simrules=blocked`
  * seeds the same with every save refused (a file in the way); `simrules=setAside` starts empty and says once that a bad file was moved aside. Nothing is sent.
  */
-function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: (id: string) => void; generalText: () => string | undefined } & Pick<DurbarApi, 'rulesGet' | 'rulesPut' | 'onRulesChanged' | 'onRulesStale' | 'rulesStaleAsk'> {
+function simRulesApi(qs: URLSearchParams, floors: () => string[], changed?: () => void): { dropFloor: (id: string) => void; generalText: () => string | undefined } & Pick<DurbarApi, 'rulesGet' | 'rulesPut' | 'onRulesChanged'> {
   type Entry = { text: string; from?: 'file'; send?: boolean };
   type View = import('../shared/rules').RulesState;
   type Check = {
@@ -284,7 +284,7 @@ function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: 
     if (mode === 'blocked') s.blocked = true;
     return s;
   };
-  const push = async (): Promise<void> => { const c = await loadCheck(); if (c) for (const cb of [...subs]) cb(state(c)); simStale.check(); /* spec 114 T018 */ };
+  const push = async (): Promise<void> => { const c = await loadCheck(); if (c) for (const cb of [...subs]) cb(state(c)); changed?.(); /* spec 114 T018: the stale note check, given by the caller (this function stands alone) */ };
   return {
     rulesGet: async () => {
       const c = await loadCheck();
@@ -309,8 +309,6 @@ function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: 
       return { ok: true, state: state(c) };
     },
     onRulesChanged: (cb) => { subs.push(cb); return () => { const i = subs.indexOf(cb); if (i >= 0) subs.splice(i, 1); }; },
-    onRulesStale: (cb) => { simStale.subs.push(cb); return () => { const i = simStale.subs.indexOf(cb); if (i >= 0) simStale.subs.splice(i, 1); }; }, // spec 114 T018
-    rulesStaleAsk: async () => { simStale.told.clear(); simStale.check(); return { ok: true }; }, // a reload asks again; nothing is sent
     /** a deleted floor takes its rules (FR-002) */
     dropFloor: (id) => { if (byFloor.delete(id)) void push(); },
     /** spec 114 T015: the general rules text the composer line previews and the simulated send carries */
@@ -355,7 +353,7 @@ function simNoteTake(agentId: string, opts?: { typed?: boolean; noteId?: string 
   if (kept.some((b) => b[0] === 'general') && p.rules !== undefined) simStale.got.set(agentId, p.rules); // spec 114 T018: what this chat got
   return { text: kept.map((b) => b[1]).join('\n\n'), parts: kept.map((b) => b[0]) };
 }
-function simMemoryApi(qs: URLSearchParams): Pick<DurbarApi, 'memoryStatus' | 'memoryPick' | 'memoryApply' | 'memorySetOn' | 'memoryStop' | 'onMemoryChanged' | 'firstMessagePreview' | 'rulesSkip'> {
+function simMemoryApi(qs: URLSearchParams): Pick<DurbarApi, 'memoryStatus' | 'memoryPick' | 'memoryApply' | 'memorySetOn' | 'memoryStop' | 'onMemoryChanged' | 'firstMessagePreview' | 'rulesSkip' | 'onRulesStale' | 'rulesStaleAsk'> {
   const FOLDER = '~/notes/brain';
   // page address `simmemory=on|notfound|refusedstate` seeds the saved folder (Settings shows each state; T007's driver); `refused` and `remote` shape the pick
   let seed = qs.get('simmemory'); // a seeded state ends at the first Choose + confirm or Stop (a live action is the truth from then on)
@@ -372,6 +370,8 @@ function simMemoryApi(qs: URLSearchParams): Pick<DurbarApi, 'memoryStatus' | 'me
   const push = (): void => { for (const cb of [...subs]) cb(status()); };
   simNote.usable = () => status().state === 'on';
   return {
+    onRulesStale: (cb) => { simStale.subs.push(cb); return () => { const i = simStale.subs.indexOf(cb); if (i >= 0) simStale.subs.splice(i, 1); }; }, // spec 114 T018
+    rulesStaleAsk: async () => { simStale.told.clear(); simStale.check(); return { ok: true }; }, // a reload asks again; nothing is sent
     memoryStatus: async () => status(),
     firstMessagePreview: async (agentId, opts) => {
       if (opts && opts.updated === true) { // spec 114 T018: the Updated rules frame, general rules only, for a chat whose rules changed since it got them
@@ -3097,7 +3097,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
       return [...open, ...earlier, ...vs];
     });
     const { forgetFolder: simNotesForget, ...simNotesCalls } = simNotesApi(simQuery, (id) => { const s = sims.find((x) => x.info.id === id); return s ? { key: s.info.workspaceFile || s.info.cwd, name: (s.info as AgentInfo & { roomName?: string }).roomName ?? s.info.name, session: simQuery.get('simresumeid') ? 'resume-' + s.info.id : s.info.id } : undefined; }); // spec 083 FR-060 (simresumeid=1: the saved session id is not the agent's id, as with a Codex thread id)
-    const { dropFloor: simRulesDrop, generalText: simRulesText, ...simRulesCalls } = simRulesApi(simQuery, () => floorsList.map((f) => f.id)); simNote.rules = simRulesText; // spec 114 T006
+    const { dropFloor: simRulesDrop, generalText: simRulesText, ...simRulesCalls } = simRulesApi(simQuery, () => floorsList.map((f) => f.id), () => simStale.check()); simNote.rules = simRulesText; // spec 114 T006
     const { simPins, ...simCharacters_ } = simCharactersApi(simQuery, () => sims.map((x) => x.info.workspaceFile || x.info.cwd)); // spec 096 FR-070
     const capApi: Partial<DurbarApi> = {
       ...simCharacters_,

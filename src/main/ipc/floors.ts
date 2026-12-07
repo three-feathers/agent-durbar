@@ -39,7 +39,12 @@ export function register(deps: FloorsIpcDeps): void {
   ipcHandle('floors:order', () => folderStore()?.order() ?? emptyOrder());
   ipcHandle('floors:setOrder', (_e, doc: unknown) => folderStore()?.setOrder(doc) ?? emptyOrder());
   ipcHandle('floors:create', (_e, name: unknown) => floorsResult(folderStore()?.createFloor(name)));
-  ipcHandle('floors:rename', (_e, id: unknown, name: unknown) => floorsResult(folderStore()?.renameFloor(id, name)));
+  ipcHandle('floors:rename', (_e, id: unknown, name: unknown) => {
+    const r = folderStore()?.renameFloor(id, name);
+    const out = floorsResult(r);
+    if (r?.ok) deps.rulesStale?.check(); // spec 114 T018: the floor's name is inside its rules part, so a rename changes what a chat got: the note comes at once
+    return out;
+  });
   ipcHandle('floors:reorder', (_e, ids: unknown) => floorsResult(folderStore()?.reorderFloors(ids)));
   ipcHandle('floors:delete', (_e, id: unknown) => {
     deps.rulesStale?.snapshot(); // the deleted floor's name is still wanted by the "moved" note

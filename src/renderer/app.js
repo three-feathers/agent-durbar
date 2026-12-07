@@ -8968,23 +8968,35 @@ if(window.DurbarProfileEditor)window.DurbarProfileEditor.init({bridge,askDialog,
 if(window.DurbarMemory)window.DurbarMemory.init({bridge,sim:!!SIM,askDialog,esc:s=>esc(s),unhide:t=>window.DurbarRedact.unhide(t),announce:(t)=>announce(t)}); /* spec 116 T007 */
 /* spec 114 T018 (FR-026, FR-027, Q2 b): the quiet note in a chat that already got the rules; main pushes `rules:stale` once per change and sends nothing. One note element per chat (a new push replaces it, a repaint never adds one); the button asks for the Updated rules chain in the composer line, the person sees the exact text before Send. */
 const staleLast=new Map(); /* the last note each chat was told (changed or moved), to bring it back when an armed preview comes back empty */
+const stalePending=new Map(); /* a push for a chat the window does not know yet (the agent list has not arrived): kept, shown by staleStart / staleFlush */
 function staleClear(chat){if(chat&&chat.staleEl){if(chat.staleEl.parentNode)chat.staleEl.parentNode.removeChild(chat.staleEl);chat.staleEl=null;}}
 function focusComposerLine(){const sm=document.querySelector('#memNote summary')||$('msgInput');if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});} /* the focused button of the note is gone: the composer line, as paintNotePreview does */
 function staleShow(v,said){
   const M=window.DurbarMemory;if(!M||!v||typeof v!=='object'||typeof v.agentId!=='string')return;
-  const a=byId(v.agentId);if(!a||!a.live)return;
-  const chat=liveChat(a);staleClear(chat);
+  const a=byId(v.agentId);
+  if(!a){if(v.kind!=='none'){if(stalePending.size>=100)stalePending.delete(stalePending.keys().next().value);stalePending.set(v.agentId,v);}else stalePending.delete(v.agentId);return;}
+  if(!a.live)return;
+  stalePending.delete(a.id);
+  const chat=liveChat(a);
+  const had=!!(chat.staleEl&&chat.staleEl.contains&&chat.staleEl.contains(document.activeElement)); /* a new push replaces the note: keyboard focus stays on the new one */
+  staleClear(chat);
   if(v.kind==='none'){staleLast.delete(a.id);updatedArmed.delete(a.id);if(ui.selected===a.id)refreshMemNote(a);return;}
+  if(updatedArmed.delete(a.id)&&ui.selected===a.id)refreshMemNote(a); /* a note that asks again is not armed: the composer line drops the Updated rules */
   const el=M.staleNote(document,v,
     box=>{updatedArmed.add(a.id);if(ui.selected===a.id){const p=refreshMemNote(a);if(p&&p.then)p.then(focusComposerLine);}},
-    box=>{const had=!!(box&&box.contains&&box.contains(document.activeElement));staleClear(chat);staleLast.delete(a.id);if(had){const i=$('msgInput');if(i&&i.focus)i.focus({preventScroll:true});}},
+    box=>{const had=!!(box&&box.contains&&box.contains(document.activeElement));staleClear(chat);staleLast.delete(a.id);if(updatedArmed.delete(a.id)&&ui.selected===a.id)refreshMemNote(a);if(had){const i=$('msgInput');if(i&&i.focus)i.focus({preventScroll:true});}},
     box=>{updatedArmed.delete(a.id);if(ui.selected===a.id)refreshMemNote(a);},
     said);
   if(!el)return;
   staleLast.set(a.id,v);
-  chat.el.appendChild(el);chat.staleEl=el;stickyScroll(chat);noteSeen(el,M.staleSentence(v)+(said?' '+said:''));
+  chat.el.appendChild(el);chat.staleEl=el;
+  if(had){const b=el.querySelector&&el.querySelector('button');if(b&&b.focus)b.focus({preventScroll:true});}
+  stickyScroll(chat);noteSeen(el,M.staleSentence(v)+(said?' '+said:''));
 }
-if(window.DurbarMemory&&bridge.onRulesStale){bridge.onRulesStale(v=>staleShow(v));if(bridge.rulesStaleAsk)Promise.resolve().then(()=>bridge.rulesStaleAsk()).catch(()=>null);} /* the window asks once for the notes it may have missed (a reload) */
+/* the pushes kept for chats that are known now are shown; then main is asked for the notes the window may have missed (a reload) */
+function staleFlush(){for(const [id,v] of [...stalePending]){if(byId(id)){stalePending.delete(id);staleShow(v);}}}
+function staleStart(){staleFlush();if(bridge.rulesStaleAsk)Promise.resolve().then(()=>bridge.rulesStaleAsk()).catch(()=>null);}
+if(window.DurbarMemory&&bridge.onRulesStale)bridge.onRulesStale(v=>staleShow(v));
 if(window.DurbarMemory&&bridge.onMemoryChanged)bridge.onMemoryChanged(()=>{const a=byId(ui.selected);if(a)refreshMemNote(a);}); /* spec 116 T009: a changed memory changes the note */
 /* spec 114 T007, T008: general and floor rules (rules.js): the editor, Settings > General rules and the Rules… control of a floor row; a change repaints the floor rows */
 if(window.DurbarRules){window.DurbarRules.init({bridge,askDialog,announce:(t)=>announce(t),floors:()=>FLOORS?FLOORS.floors:[],onChange:()=>{renderFloorsPanel();renderFloorsSettings();}});void window.DurbarRules.start();}
@@ -11122,7 +11134,7 @@ if(bridge){
   if(bridge.onAgentTitle)bridge.onAgentTitle(e=>{const a=liveById(e&&e.id);if(a)applyTitle(a,e.title);}); /* spec 059 FR-180: a restored desk's title from the app's listing; not an event, so no last activity */
   /* spec 061: a folder's own agent setup is shown when its agent joins the office (once per folder in this run) */
   if(window.DurbarFolderSetup){window.DurbarFolderSetup.init({bridge,esc,toast:(t,ms)=>toast(esc(t),ms),onRules:map=>{for(const id of Object.keys(map)){const a=liveById(id);if(!a||!a.info)continue;a.info.folderRules=map[id]||undefined;const c=$('modeChip'),sel=ui.selected&&liveRoot(byId(ui.selected)||a);if(c&&sel&&sel.id===a.id)setModeChip(c,a);}}});}
-  bridge.listAgents().then(l=>{l.forEach(addLiveAgent);agentsListed=true;renderFilter();if(bridge.floorsState)bridge.floorsState().then(applyFloors).catch(()=>{});renderRestoreStrip();
+  bridge.listAgents().then(l=>{l.forEach(addLiveAgent);agentsListed=true;if(window.DurbarMemory)staleStart(); /* spec 114 T018: the notes are asked for only now that the chats are known */renderFilter();if(bridge.floorsState)bridge.floorsState().then(applyFloors).catch(()=>{});renderRestoreStrip();
     restoreUi();renderAwayStrip(); /* spec 052 FR-087 / FR-089 */
     renderCrashStrip(); /* spec 006 FR-041 */
     void mcpLaunchStart(); /* spec 058 FR-199 */

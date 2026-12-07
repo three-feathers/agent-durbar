@@ -26,6 +26,11 @@ const MUTANTS: Record<string, { mod?: string; file?: string; from: string; to: s
   askKeepsNotified: { mod: 'main/rulesstale', from: 'notified.clear();', to: '', section: 'reload' },
   firstFramesOverwritten: { mod: 'main/folders', from: 'let parts = old.parts.map((p) => ({ ...p }));', to: 'let parts = [];', section: 'first' },
   noRulesLeftIgnored: { mod: 'main/rulesstale', from: 'if (e.current === undefined && !had.length)', to: 'if (!had.length)', section: 'norules' },
+  droppedPartCounted: { mod: 'main/rulesstale', from: 'if (part && !(0, firstmessage_1.partDropped)(part))', to: 'if (part)', section: 'masked' },
+  oldKeyRecordKept: { mod: 'main/folders', from: '{ ...found, parts: [], keyId: undefined, floor: undefined }', to: 'found', section: 'unknown' },
+  replaceKeepsSkipped: { mod: 'main/folders', from: '|| old.skipped || old.keyId !== stamp.keyId', to: '|| old.keyId !== stamp.keyId', section: 'none' },
+  movedNameRaw: { mod: 'main/rulesstale', from: "from: oneLine(names.get(e.floor) ?? '')", to: "from: (names.get(e.floor) ?? '')", section: 'moved' },
+  renameNoCheck: { file: 'src/main/ipc/floors.ts', from: "if (r?.ok) deps.rulesStale?.check(); // spec 114 T018: the floor's name is inside", to: "if (false) deps.rulesStale?.check(); // spec 114 T018: the floor's name is inside", section: 'rename' },
   noteEveryRepaint: { mod: 'main/rulesstale', from: 'if (notified.get(id) === s.sig)', to: 'if (false)', section: 'once' },
   keyIdIgnored: { mod: 'main/rulesstale', from: 'e.keyId !== key', to: 'false', section: 'unknown' },
 };
@@ -68,6 +73,7 @@ const fstore = load('main/folders');
 let checks = 0;
 let failed = 0;
 const ok = (c: unknown, m: string): void => { checks++; assert.ok(c, m); };
+const eq0 = (a: unknown, b: unknown, m: string): void => { checks++; assert.strictEqual(a, b, m); };
 async function section(name: string, fn: () => Promise<void> | void): Promise<void> {
   try { await fn(); } catch (e) { failed++; console.error(`SECTION ${name} FAILED: ${(e as Error).message}`); }
 }
@@ -125,6 +131,7 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       ok(!JSON.stringify(e).includes(KEY_A.toString('hex')), 'the key itself is never on the record');
       key = KEY_B;
       ok(fm.digestKeyId() !== e.keyId, 'another key has another id');
+      eq0(fm.digestKeyId(Buffer.alloc(32, 7)), '614d1b4e', 'the key id of a fixed key is pinned: HMAC(key, "durbar-key-id"), 8 hex, not a slice of the key');
       key = KEY_A;
       const file = fs.readFileSync(path.join(dir, 'keyid.json'), 'utf8');
       ok(!file.includes(KEY_A.toString('hex')), 'the key is not in the folder file');
@@ -179,6 +186,12 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       delete q.names.f1; delete q.rules.floors.f1; q.floorOf[q.ws] = 'f2';
       q.stale.check();
       ok(q.pushes.length === 1 && q.pushes[0].kind === 'moved' && q.pushes[0].from === 'Client A', 'the floor that was deleted is still named');
+      // a floor name with a line break or separator is one line in the note
+      const nm = rig(dir, 'moved4');
+      nm.names.f1 = 'Cli\u2028ent\nA';
+      sendFirst(nm, 'A');
+      nm.stale.snapshot(); nm.floorOf[nm.ws] = 'f2'; nm.stale.check();
+      ok(nm.pushes.length === 1 && nm.pushes[0].from === 'Cli ent A', 'the old floor name is one line: ' + JSON.stringify(nm.pushes[0]?.from));
       // two floors without rules: nothing the chat got differs, so no note
       const z = rig(dir, 'moved3');
       z.rules.floors = {};
@@ -198,6 +211,8 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       ok(r.store.recordFirstSent(r.ws, 'C', 'general', fm.partDigestOf(rsrc.rulesSources({ state: () => ({ general: { text: 'Answer in short plain sentences.', from: 'own', send: true, chars: 1, lines: 1 }, floors: [] }), floorOf: () => undefined })[0].build('C')), { keyId: fm.digestKeyId() }), 'a part recorded');
       const c = r.store.firstSentOf(r.ws, 'C');
       ok(c.skipped === true && c.parts.length > 0 && c.keyId === fm.digestKeyId(), 'a skipped record that holds parts under this key id');
+      ok(r.store.replaceFirstSent(r.ws, 'C', [], '0123456789abcdef', { keyId: fm.digestKeyId() }) === false, 'an Updated send never rewrites a skipped record');
+      ok(r.store.firstSentOf(r.ws, 'C').skipped === true && !r.store.firstSentOf(r.ws, 'C').parts.some((x: { kind: string }) => x.kind === 'updated'), 'and leaves it as it was');
       const skipOnly = rig(dir, 'none2');
       skipOnly.live.add('B');
       skipOnly.store.skipFirstSent(skipOnly.ws, 'B');
@@ -224,6 +239,11 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       ok(r.store.firstSentOf(r.ws, 'A').keyId === undefined, 'a later write does not make it known');
       r.stale.check();
       ok(r.pushes.length === 0, 'a record without a key id gets no note');
+      // a record under another key id starts again: its digests mean nothing under this key
+      r.store.recordFirstSent(r.ws, 'K', 'general', '0123456789abcdef', { keyId: 'aaaaaaaa' });
+      r.store.recordFirstSent(r.ws, 'K', 'floor', 'fedcba9876543210', { keyId: 'bbbbbbbb' });
+      const k = r.store.firstSentOf(r.ws, 'K');
+      ok(k.keyId === 'bbbbbbbb' && k.parts.length === 1 && k.parts[0].kind === 'floor', 'a record under another key id is not kept: it starts again under the new one');
       // a record of another key
       const q = rig(dir, 'unknown2');
       sendFirst(q, 'A');
@@ -329,6 +349,33 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       ok(after.pushes.length === 2, 'the startup ask covers it');
       const main = source('src/main/main.ts');
       ok(main.includes('live: () => [...agents.keys()],') && !/live: \(\) => \[\.\.\.agents\.values\(\)\]\.filter\(\(a\) => router\.forAgent\(a\.id\)\?\.isLive/.test(main), 'main does not limit the walk to live sessions');
+    });
+
+    await section('rename', () => {
+      const r = rig(dir, 'rename');
+      sendFirst(r, 'A');
+      r.names.f1 = 'Client B';
+      r.stale.check(); // floors:rename runs the check
+      ok(r.pushes.length === 1 && r.pushes[0].kind === 'changed', 'a renamed floor is a change at once (its name is inside the floor rules part)');
+      const floors = source('src/main/ipc/floors.ts');
+      const at = floors.indexOf("ipcHandle('floors:rename'");
+      ok(at > 0 && floors.slice(at, at + 500).includes('if (r?.ok) deps.rulesStale?.check();'), 'floors:rename runs the stale check');
+    });
+
+    await section('masked', () => {
+      const r = rig(dir, 'masked');
+      const secret = 'ghp' + '_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8'; // built at run time: a secret-shaped test value
+      r.rules.general = 'Use this token: ' + secret;
+      const p = r.first.preview('A');
+      ok(p && p.parts.join() === 'floor', 'masking drops the general part from the first message: ' + JSON.stringify(p && p.parts));
+      r.first.take('A', p.id).commit();
+      r.stale.check(); r.stale.check();
+      ok(r.pushes.length === 0, 'a part masking dropped at the first send is not counted: no note that never clears');
+      r.rules.floors.f1 = 'Changed floor words.';
+      r.stale.check();
+      ok(r.pushes.length === 1 && r.pushes[0].kind === 'changed', 'a real change still gives the note');
+      const u = r.first.preview('A', { updated: true });
+      ok(u && u.parts.join() === 'updated' && !u.text.includes(secret) && u.text.includes('Changed floor words.'), 'the update leaves the dropped part out too');
     });
 
     await section('reload', () => {

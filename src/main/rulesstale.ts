@@ -7,7 +7,7 @@
 import { updatedPart } from '../shared/rulesframe';
 import type { Author } from '../shared/rulesframe';
 import type { ChainPart, FirstSource } from './firstmessage';
-import { partDigestOf } from './firstmessage';
+import { partDigestOf, partDropped } from './firstmessage';
 import type { folderFirstSent, RulesSourceDeps } from './rulessource';
 import { authorOf, rulesEntry } from './rulessource';
 
@@ -44,7 +44,7 @@ export function rulesStale(d: StaleDeps): { check(): void; snapshot(): void; ask
     for (const s of d.rules) {
       if (s.kind !== 'general' && s.kind !== 'floor') continue;
       const part = s.build(agentId);
-      if (part) out.push({ kind: s.kind, digest: partDigestOf(part) });
+      if (part && !partDropped(part)) out.push({ kind: s.kind, digest: partDigestOf(part) }); // a part the chain drops (masking) was never sent: not counted
     }
     return out.sort((a, b) => (a.kind < b.kind ? -1 : 1));
   };
@@ -96,9 +96,10 @@ export function rulesStale(d: StaleDeps): { check(): void; snapshot(): void; ask
     const f = rulesEntry(d.src, 'floor', agentId);
     const ga = g ? authorOf(g.e) : undefined;
     const fa = f ? authorOf(f.e) : undefined;
+    const sendable = (kind: 'general' | 'floor'): boolean => { const p = d.rules.find((x) => x.kind === kind)?.build(agentId); return !!p && !partDropped(p); }; // a part the chain drops is left out of the update too
     const blocks: string[] = [];
-    if (g && ga && g.e.text.trim() !== '') blocks.push('General rules:\n' + g.e.text);
-    if (f && fa && f.e.text.trim() !== '') blocks.push(`Floor rules for "${oneLine(f.name ?? '')}":\n` + f.e.text);
+    if (g && ga && g.e.text.trim() !== '' && sendable('general')) blocks.push('General rules:\n' + g.e.text);
+    if (f && fa && f.e.text.trim() !== '' && sendable('floor')) blocks.push(`Floor rules for "${oneLine(f.name ?? '')}":\n` + f.e.text);
     const author: Author = (g && ga === 'imported') || (f && fa === 'imported') ? 'imported' : 'you';
     return { body: blocks.length ? blocks.join('\n\n') : 'No rules apply to this chat now.', author };
   };
