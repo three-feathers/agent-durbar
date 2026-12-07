@@ -9,6 +9,7 @@
  *   - a loop is left running when nothing happens (FR-103); a frame draws more points than the largest lit lobe (FR-102);
  *   - Still (the button, by keyboard) or reduced motion (emulated) starts an animation frame loop (SC-004); a hidden page draws a frame; forced colours keep it still.
  *   - the Prehistoric cave skin (T027, #1219; labels "cave skin: ...", both sizes): on only in the cave; pebble discs, never squares; the palette read from the cave's tokens; the same geometry, sizes and masked texts as Flat and the Photo office; text 12 px and 4.5:1, lobes 3:1 on the box.
+ *   - the Photo office skin (T020, #1275; labels "photo skin: ...", both sizes): on only in the Photo office; round clay beads, never squares; the palette read from the Photo page's tokens; the same geometry, sizes and masked texts as Flat and the cave; text 12 px and 4.5:1, lobes 3:1.
  *   - the Retro arcade skin (spec 106 FR-110..FR-112, T020; checked at both sizes, labels "arcade skin: ..."): on only in the arcade world (Flat and the Photo office stay neutral);
  *     points drawn as squares, never discs; the box's font is the arcade's display font; palette read from the arcade's tokens and different from the neutral one;
  *     and the geometry is IDENTICAL to the neutral skin: the same points (count and positions), the canvas size, the box's width and corner, every text size, and the masked texts.
@@ -18,7 +19,7 @@ const os = require('os');
 const fs = require('fs');
 const path = require('path');
 const assert = require('assert');
-const { helpers, jsLiteral } = require('./driver-helpers');
+const { helpers, jsLiteral, CHECK_DARK, CHECK_DARK_QUERY } = require('./driver-helpers');
 
 const OUT = process.env.SHOTS_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-106-brain-'));
 const SIZES = [[1440, 900], [1280, 800]];
@@ -238,7 +239,7 @@ module.exports = async (ctx) => {
     assert.strictEqual(arc.skin, 'arcade', 'arcade skin: applied in the arcade world (' + tag + ')');
     assert.strictEqual(arc.dom, 'arcade', 'arcade skin: the box says which skin it wears');
     assert.strictEqual(flat.skin, 'neutral', 'arcade skin: not applied in Flat');
-    assert.strictEqual(photo.skin, 'neutral', 'arcade skin: not applied in the Photo office (world ' + photo.world + ')');
+    assert.strictEqual(photo.skin, 'photo', 'arcade skin: the Photo office wears its own skin, not the arcade one (world ' + photo.world + ')');
     assert.notStrictEqual(photo.world, 'retro', 'arcade skin: the Photo load is not the arcade');
     assert.strictEqual(arc.shape, 'square', 'arcade skin: point shape is square');
     // an arc-drawn point (a disc) dies at the next label first (no fillRect calls); the arc count after it is the second assert for the same fault
@@ -287,15 +288,60 @@ module.exports = async (ctx) => {
     const caveSmall = await js(`[...document.querySelectorAll('.bv, .bv *')].filter(e=>[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())).map(e=>parseFloat(getComputedStyle(e).fontSize)).filter(s=>s<12)`);
     assert.deepStrictEqual(caveSmall, [], 'cave skin: every text of the brain is at least 12 px (FR-097)');
     // contrast against the real colours the page shows (FR-098): the text on the box and on the card at 4.5:1, each lobe colour on the box at 3:1
-    const contrast = await js(`(()=>{const rgb=(c)=>{const m=String(c).match(/[\\d.]+/g).map(Number);return m.length>3&&m[3]===0?null:m.slice(0,3);},lum=(a)=>{const f=a.map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)});return 0.2126*f[0]+0.7152*f[1]+0.0722*f[2];},ratio=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);};
+    const contrastNow = () => js(`(()=>{const rgb=(c)=>{const m=String(c).match(/[\\d.]+/g).map(Number);return m.length>3&&m[3]===0?null:m.slice(0,3);},lum=(a)=>{const f=a.map(v=>{v/=255;return v<=0.03928?v/12.92:Math.pow((v+0.055)/1.055,2.4)});return 0.2126*f[0]+0.7152*f[1]+0.0722*f[2];},ratio=(a,b)=>{const x=lum(a),y=lum(b);return (Math.max(x,y)+0.05)/(Math.min(x,y)+0.05);};
       const box=document.querySelector('.bv'),bs=getComputedStyle(box),bg=rgb(bs.backgroundColor),card=getComputedStyle(box.querySelector('.bv-card')),cg=rgb(card.backgroundColor);
       const cv=document.createElement('canvas').getContext('2d'),norm=(c)=>{cv.fillStyle='#000';cv.fillStyle=c;const h=cv.fillStyle;return [1,3,5].map(i=>parseInt(h.slice(i,i+2),16));};
       const cols=window.__durbarSimUi.brain.host().draw.colors();
       return {text:ratio(rgb(bs.color),bg),card:ratio(rgb(card.color),cg),opaque:bs.backgroundColor,lobes:Object.fromEntries(Object.entries(cols).map(([k,v])=>[k,ratio(norm(v),bg)]))};})()`);
+    const contrast = await contrastNow();
     assert.ok(contrast.text >= 4.5, 'cave skin: the box text is 4.5:1 on the box: ' + contrast.text.toFixed(2));
     assert.ok(contrast.card >= 4.5, 'cave skin: the card text is 4.5:1 on the card: ' + contrast.card.toFixed(2));
     for (const [k, r] of Object.entries(contrast.lobes)) assert.ok(r >= 3, 'cave skin: the ' + k + ' lobe colour is 3:1 on the box: ' + r.toFixed(2));
     console.log(`[106-brain] ${tag}: cave skin ok (text ${contrast.text.toFixed(1)}:1, lobes ${Object.values(contrast.lobes).map((r) => r.toFixed(1)).join('/')})`);
+    // ---- the Photo office skin (spec 106 T020, issue #1275): colours and point shape only (clay beads); same geometry, texts and sizes as Flat
+    const ph = await measure({ officeview: 'real' }, 'Photo office');
+    assert.ok(await js(`!!document.querySelector('#stage .ro[data-world="photo"]')`), 'photo skin: the Photo office is the one drawn (a pass elsewhere would prove nothing)');
+    await H.shot(path.join(OUT, `106-brain-photo-${tag}.png`), { prep: 'calm', keepActions: true });
+    assert.strictEqual(ph.world, 'photo', 'photo skin: html[data-world] is photo');
+    assert.strictEqual(ph.skin, 'photo', 'photo skin: applied in the Photo office (' + tag + ')');
+    assert.strictEqual(ph.dom, 'photo', 'photo skin: the box says which skin it wears');
+    assert.strictEqual(flat.skin, 'neutral', 'photo skin: Flat keeps the neutral skin');
+    assert.strictEqual(ph.shape, 'pebble', 'photo skin: point shape is a round bead');
+    assert.ok(ph.real.arcs >= ph.real.basePoints && ph.real.basePoints > 1000, 'photo skin: the base layer is drawn as discs by the context itself (' + ph.real.arcs + ' arc calls for ' + ph.real.basePoints + ' points)');
+    assert.strictEqual(ph.real.rects, 0, 'photo skin: no point is drawn as a square (' + ph.real.rects + ' fillRect calls on the base layer at ' + tag + ')');
+    assert.notStrictEqual(ph.colors, flat.colors, 'photo skin: the palette differs from the neutral one');
+    assert.deepStrictEqual(JSON.parse(ph.colors).occipital, ph.tok[1], 'photo skin: the occipital lobe wears the page --tone-info-ink token');
+    assert.deepStrictEqual(JSON.parse(ph.colors).port, ph.tok[6], 'photo skin: the port lobe wears the Photo --sel-border token (' + ph.tok[6] + ')');
+    assert.deepStrictEqual(JSON.parse(ph.colors).stem, ph.tok[5], 'photo skin: the stem wears the Photo --focus token');
+    assert.strictEqual(ph.font, flat.font, 'photo skin: the font is not changed (070 D2)');
+    for (const [n, o] of [['Flat', flat], ['the cave', cave]]) {
+      assert.deepStrictEqual(ph.geo, o.geo, 'photo skin: same points, canvas and point size as ' + n + ' (' + tag + ')');
+      assert.strictEqual(ph.box, o.box, 'photo skin: the box keeps its width and corner, as in ' + n + ': ' + ph.box + ' vs ' + o.box);
+      assert.strictEqual(ph.canvasBox, o.canvasBox, 'photo skin: the canvas keeps its size and place, as in ' + n);
+      assert.deepStrictEqual(ph.fontSizes, o.fontSizes, 'photo skin: every text keeps its size, as in ' + n);
+      assert.strictEqual(ph.texts, o.texts, 'photo skin: the masked texts are identical to ' + n);
+      assert.strictEqual(ph.border, o.border, 'photo skin: the frame keeps its width');
+    }
+    const phSmall = await js(`[...document.querySelectorAll('.bv, .bv *')].filter(e=>[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())).map(e=>parseFloat(getComputedStyle(e).fontSize)).filter(s=>s<12)`);
+    assert.deepStrictEqual(phSmall, [], 'photo skin: every text of the brain is at least 12 px (FR-097)');
+    const pc = await contrastNow();
+    assert.ok(pc.text >= 4.5, 'photo skin: the box text is 4.5:1 on the box: ' + pc.text.toFixed(2));
+    assert.ok(pc.card >= 4.5, 'photo skin: the card text is 4.5:1 on the card: ' + pc.card.toFixed(2));
+    for (const [k, r] of Object.entries(pc.lobes)) assert.ok(r >= 3, 'photo skin: the ' + k + ' lobe colour is 3:1 on the box: ' + r.toFixed(2));
+    // the same office under the dark user theme: the Photo world's tokens replace the theme's colours, so the skin, the geometry and the contrast must hold (picture: 106-brain-photo-dark-<size>)
+    const phd = await measure({ officeview: 'real', ...CHECK_DARK_QUERY }, 'Photo office, dark theme');
+    assert.strictEqual(await js(`window.THEME.current().id`), CHECK_DARK.id, 'photo skin (dark theme): the run is on the dark fixture theme (the Photo world paints its own page over it)');
+    assert.strictEqual(phd.world, 'photo', 'photo skin (dark theme): the Photo office is the one drawn');
+    await H.shot(path.join(OUT, `106-brain-photo-dark-${tag}.png`), { prep: 'calm', keepActions: true });
+    assert.strictEqual(phd.skin, 'photo', 'photo skin (dark theme): applied (' + tag + ')');
+    assert.deepStrictEqual(phd.geo, ph.geo, 'photo skin (dark theme): same points, canvas and point size as the light theme');
+    assert.strictEqual(phd.box, ph.box, 'photo skin (dark theme): the box keeps its width and corner');
+    assert.deepStrictEqual(phd.fontSizes, ph.fontSizes, 'photo skin (dark theme): every text keeps its size');
+    assert.strictEqual(phd.texts, ph.texts, 'photo skin (dark theme): the masked texts are identical');
+    const pcd = await contrastNow();
+    assert.ok(pcd.text >= 4.5 && pcd.card >= 4.5, 'photo skin (dark theme): text 4.5:1 on the box and card: ' + pcd.text.toFixed(2) + ' / ' + pcd.card.toFixed(2));
+    for (const [k, r] of Object.entries(pcd.lobes)) assert.ok(r >= 3, 'photo skin (dark theme): the ' + k + ' lobe colour is 3:1 on the box: ' + r.toFixed(2));
+    console.log(`[106-brain] ${tag}: photo skin ok (text ${pc.text.toFixed(1)}:1, lobes ${Object.values(pc.lobes).map((r) => r.toFixed(1)).join('/')})`);
     console.log(`[106-brain] ${tag}: ok`);
   }
   console.log('[106-brain] screenshots in ' + OUT);
