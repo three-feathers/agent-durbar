@@ -88,6 +88,7 @@ import { missingChecker } from './mcpcmdcheck';
 import { mergeLoginPath, nodeLoginPathDeps, readLoginShellPath } from './loginpath';
 import { renameOp, titleSyncOf } from './sessionnames';
 import { adapterForAdd, createRouter, previousSessionsOf } from '../adapters/router';
+import { hideHeldInEvent, setHeldSource } from './heldvalues';
 import { assistedOnEvent, endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithFirstMessage, startGuardOp, stopTurnOp, validMode } from './agentops';
 import type { OpsDeps, StartGuardDeps } from './agentops';
 import { adapterOf } from './folders';
@@ -252,7 +253,7 @@ router.setEventGuard(eventShape); // spec 010 FR-035: every event checked before
 /** Spec 076 section O (issue #602): each agent app's own organization policy, read by its adapter, cached 60 s. */
 const orgPolicies = new OrgPolicyCache({ ids: () => registry.list().map((d) => d.id), adapter: (id) => (registry.has(id) ? router.instance(id) : undefined) });
 /** Spec 076 FR-203: the start guard's deps; advice is shown once the session has started (a toast in the window). */
-const orgGuard: StartGuardDeps = { refusal: (id, ask) => orgPolicies.refusal(id, ask), advice: (id, ask) => orgPolicies.advice(id, ask), onNote: (text, id) => toRenderer('agents:orgNote', { id, text }) };
+const orgGuard: StartGuardDeps = { refusal: (id, ask) => orgPolicies.refusal(id, ask), advice: (id, ask) => orgPolicies.advice(id, ask), onNote: (text, id) => toRenderer('agents:orgNote', { id, text }), held: () => allHeldValues() };
 const agents = new OfficeMap<string, AgentInfo>(() => getMemoryOps()?.recheck()); // spec 116 T008: the one hook for "an office folder was added or removed"
 /** Spec 069: the agent apps' own user-level MCP lists (read live; written only after the window's per-file confirmation). */
 const globalLists = new GlobalLists(() => globalFiles({ CLAUDE_CONFIG_DIR: process.env.CLAUDE_CONFIG_DIR, CODEX_HOME: process.env.CODEX_HOME, ...dev }, os.homedir()));
@@ -325,7 +326,10 @@ const toRenderer = (channel: string, payload: unknown): void => {
 /** Spec 019 FR-022: the masked copy of an `mcp` event, built once per event; every path out of main (window, debug sink) uses it. */
 /** Spec 005 FR-342 (main half): masks a call's arguments once per arguments object and stops at once for a call that went over the budget. */
 const toolArgsMasker = createToolArgsMasker();
-const outward = (e: AgentEvent): AgentEvent => maskMcpEvent(e, e.type === 'mcp' || (e.type === 'toolCall' && ((e.phase !== 'start' && e.mcpServer) || e.edit || e.args !== undefined)) ? mcp.secretValuesFor(e.sessionId) : [], toolArgsMasker); // spec 005 FR-024: edits too; FR-342: arguments too
+/** Spec 120 FR-449: every held value of every session (the folder extras, Claude Code's list, the Copilot CLI list); `failText` and the start guard hide them in error text. */
+const allHeldValues = (): string[] => [...agents.keys()].flatMap((id) => mcp.secretValuesFor(id));
+setHeldSource(allHeldValues);
+const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(maskMcpEvent(e, e.type === 'mcp' || (e.type === 'toolCall' && ((e.phase !== 'start' && e.mcpServer) || e.edit || e.args !== undefined)) ? mcp.secretValuesFor(e.sessionId) : [], toolArgsMasker), (id) => mcp.secretValuesFor(id)); // spec 005 FR-024: edits too; FR-342: arguments too; spec 120 FR-449: status and subagent error text
 /**
  * Spec 099: main's Autopilot. `AUTOPILOT_WIRED` is false, so in the default build it refuses to turn on and no surface offers it (spec *Changes*, Phase 3 gate).
  * The other half is the test-only switch, which a packaged build cannot open.

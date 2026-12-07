@@ -5,6 +5,8 @@ import { classifyMcpCall } from '../shared/mcpcall';
 import type { EditInfo } from '../shared/edits';
 import { MASK_INPUT_MAX, ShownRef, cut, hiddenSpans, keepShownWithinRef, shownRef, maskHomePaths, maskNoteText, maskSecretArgs, maskSecretCommand, maskSecretUrl, redact, secretFlag } from '../shared/redact';
 
+import { hideHeld } from './heldvalues';
+
 export const MCP_ERROR_MAX_CHARS = 300;
 
 /**
@@ -120,7 +122,7 @@ export const MCP_CARD_MAX_CHARS = 50_000;
 export function maskMcpText(text: unknown, values: readonly string[] = [], max?: number): string | undefined {
   if (text === undefined || text === null) return undefined;
   let s = typeof text === 'string' ? text : String(text);
-  for (const v of values) if (v.length >= 4 && s.includes(v)) s = s.split(v).join('[redacted]');
+  s = hideHeld(s, values); // FR-449: one loop, `••••••`
   s = redact(s); // env values and token shapes on the whole text: linear, about 7 ms per MB
   s = maskHomePaths(s); // spec 058 FR-093 (review on PR #630): `/home/<user>`, `C:\\Users\\<user>` -> `~`, so no user name leaves main
   if (max !== undefined) s = cut(s, max);

@@ -1,0 +1,2 @@
+- **A start or error text no longer shows a value you hold in an MCP server** (spec 120): when an agent app refused to start (for example Codex quoting the session's MCP settings), when any error was shown in the window, or when a status line or a failed helper's error repeated an environment or header value of your MCP servers, the exact value now shows as `••••••` and the rest of the text stays as sent. If Durbar cannot check the values, it shows a fixed sentence instead of the text. Checked with unit tests (no real session).
+  Security: yes
