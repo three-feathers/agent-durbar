@@ -70,6 +70,9 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   staleNameHtml: ['memory', "const t=typeof n==='string'&&n!==''?safeText(n):null;", "const t=typeof n==='string'&&n!==''?n:null;"],
   staleNoteRepeats: ['app', "  staleClear(chat);\n  if(v.kind==='none')", "  if(v.kind==='none')"],
   staleAddTwice: ['memory', 'add.addEventListener(\'click\',()=>{if(used)return;used=true;', 'add.addEventListener(\'click\',()=>{'],
+  pendingNeverFlushed: ['app', 'if(byId(id)){stalePending.delete(id);staleShow(v);}', 'if(false){stalePending.delete(id);staleShow(v);}'],
+  renamedNoSentence: ['memory', "if(st.kind==='renamed')return 'This chat got", "if(false)return 'This chat got"],
+  renamedRawInWindow: ['memory', "return 'This chat got the rules of '+name(st.from)+'; that floor is now called '+name(st.to)+'.';", "return 'This chat got the rules of '+st.from+'; that floor is now called '+st.to+'.';"],
   pendingKeepsNone: ['app', 'else stalePending.delete(v.agentId);return;}', 'return;}'],
   dismissKeepsNote: ['app', "box=>{const had=!!(box&&box.contains&&box.contains(document.activeElement));staleClear(chat);", "box=>{const had=!!(box&&box.contains&&box.contains(document.activeElement));"],
   dismissKeepsArmed: ['app', "staleLast.delete(a.id);if(updatedArmed.delete(a.id)&&ui.selected===a.id)refreshMemNote(a);if(had)", "staleLast.delete(a.id);if(had)"],
@@ -499,6 +502,8 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
         const n2 = M.staleNote(sdoc, { kind: 'moved', from: 'Personal', to: '<i>Client A</i>' }, () => undefined, () => undefined) as SEl;
         eq(n2.children[0].textContent, 'This chat got the rules of Personal; its folder is now on <i>Client A</i>.', 'the moved note names both floors, as text'); ok(!(n2.children[0] as SEl).innerHTMLSet, 'never innerHTML');
         eq((M.staleNote(sdoc, { kind: 'renamed', from: 'Personal', to: '<b>Client A</b>' }, () => undefined, () => undefined) as SEl).children[0].textContent, 'This chat got the rules of Personal; that floor is now called <b>Client A</b>.', 'the renamed note names the old and the new name, as text');
+        eq((M.staleNote(sdoc, { kind: 'renamed', from: 'a\u202eb', to: 'Client A' }, () => undefined, () => undefined) as SEl).children[0].textContent, 'This chat got the rules of another floor; that floor is now called Client A.', 'a renamed name with a bidi override is replaced, never shown');
+        ok(!/\u202e/.test((M.staleNote(sdoc, { kind: 'renamed', from: 'Personal', to: 'Client\u202e A' }, () => undefined, () => undefined) as SEl).children[0].textContent), 'a bidi override in the new name never reaches the note (line breaks are made one line by main, section rename of test:rulesstale)');
         const n3 = M.staleNote(sdoc, { kind: 'changed' }, () => undefined, () => undefined, () => undefined, M.STALE_WORDS.noAdd) as SEl;
         eq(n3.children.map((c) => c.textContent), ['The rules changed since this chat got them.', 'The updated rules could not be added to your next message.', 'Add the updated rules to my next message', 'Dismiss'], 'an empty preview: the note says why and keeps its buttons');
         eq((M.staleNote(sdoc, { kind: 'moved', from: 'a\u202eb', to: '' }, () => undefined, () => undefined) as SEl).children[0].textContent, 'This chat got the rules of another floor; its folder is now on another floor.', 'a name that is not safe to show is replaced');
@@ -577,6 +582,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       w.s.staleShow({ agentId: 'C', kind: 'none' }); ok(!w.s.stalePending.has('C'), 'a later none drops the kept push');
       w.s.mk('C'); w.s.staleFlush(); eq(w.agents.get('C').chat.el.children.length, 0, 'a note main already cleared is not shown when the chat becomes known');
       w.s.staleShow({ agentId: 'D', kind: 'renamed', from: 'Personal', to: 'Client A' }); w.s.mk('D'); w.s.staleFlush();
+      eq(w.agents.get('D').chat.el.children.length, 1, 'a push kept for an unknown chat is shown once the chat is known');
       eq(w.agents.get('D').chat.el.children[0].children[0].textContent, 'This chat got the rules of Personal; that floor is now called Client A.', 'the rename note says the floor was renamed');
       // startup: a push for a chat the window does not know yet is kept; the ask comes after the list
       w.s.staleShow({ agentId: 'B', kind: 'changed' }); ok(w.s.stalePending.has('B'), 'a push for an unknown chat is kept');

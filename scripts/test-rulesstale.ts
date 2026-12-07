@@ -31,6 +31,8 @@ const MUTANTS: Record<string, { mod?: string; file?: string; from: string; to: s
   replaceKeepsSkipped: { mod: 'main/folders', from: '|| old.skipped || old.keyId !== stamp.keyId', to: '|| old.keyId !== stamp.keyId', section: 'none' },
   movedNameRaw: { mod: 'main/rulesstale', from: "from: oneLine(names.get(e.floor) ?? '')", to: "from: (names.get(e.floor) ?? '')", section: 'moved' },
   renameNoCheck: { file: 'src/main/ipc/floors.ts', from: "if (r?.ok) deps.rulesStale?.check(); // spec 114 T018: the floor's name is inside", to: "if (false) deps.rulesStale?.check(); // spec 114 T018: the floor's name is inside", section: 'rename' },
+  renameIgnoresGeneral: { mod: 'main/rulesstale', from: ' && hg === fg;', to: ';', section: 'rename' },
+  renamedNameRaw: { mod: 'main/rulesstale', from: 'from: oneLine(was), to: oneLine(now.name)', to: 'from: was, to: now.name', section: 'rename' },
   renamedAsChanged: { mod: 'main/rulesstale', from: 'isRenameOnly(agentId, was, had, fresh)', to: 'false', section: 'rename' },
   noRulesWhileMasked: { mod: 'main/rulesstale', from: '...(blocks.length || hadDropped.length ? [] : neverHad)]', to: ']', section: 'masked' },
   droppedInUpdatedBody: { mod: 'main/rulesstale', from: '[...blocks, ...hadDropped,', to: '[...blocks,', section: 'masked' },
@@ -365,6 +367,17 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       sendFirst(q, 'A');
       q.stale.snapshot(); q.names.f1 = 'Client B'; q.rules.floors.f1 = 'Other floor words.'; q.stale.check();
       ok(q.pushes.length === 1 && q.pushes[0].kind === 'changed', 'a rename together with a text change is plain "changed"');
+      // a rename together with a change of the general rules: the general change must not hide behind "that floor is now called"
+      const g = rig(dir, 'rename3');
+      sendFirst(g, 'A');
+      g.stale.snapshot(); g.names.f1 = 'Client B'; g.rules.general = 'Different general rules.'; g.stale.check();
+      ok(g.pushes.length === 1 && g.pushes[0].kind === 'changed', 'a rename plus a general rules change is plain "changed": ' + JSON.stringify(g.pushes[0]));
+      // the names in a renamed note are one line (a line break or a separator becomes a space), as in the moved note
+      const n = rig(dir, 'rename4');
+      n.names.f1 = 'Cli\u2028ent\nA';
+      sendFirst(n, 'A');
+      n.stale.snapshot(); n.names.f1 = 'New\u2029Na\nme'; n.stale.check();
+      ok(n.pushes.length === 1 && n.pushes[0].kind === 'renamed' && n.pushes[0].from === 'Cli ent A' && n.pushes[0].to === 'New Na me', 'the renamed names are one line: ' + JSON.stringify(n.pushes[0]));
       const floors = source('src/main/ipc/floors.ts');
       const at = floors.indexOf("ipcHandle('floors:rename'");
       ok(at > 0 && floors.slice(at, at + 500).includes('if (r?.ok) deps.rulesStale?.check();') && floors.slice(at, at + 500).includes('deps.rulesStale?.snapshot();'), 'floors:rename snapshots the old name and runs the stale check');
