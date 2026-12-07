@@ -5016,12 +5016,14 @@ const ANN_REQUEST=1; /* spec 005 FR-237: a request for the user's OK or an answe
    visible mark (mdplain.js markHidden, the shared HIDDEN_CHARS; joiners a script needs stay). A line may come as parts ([name, rest]); a part {text,max} is
    marked, then cut (the MCP request's message); the whole line is cut at 300 in announce. */
 function liveText(s){return MDP.markHidden(s==null?'':String(s));} /* one text: as written, hidden characters marked */
-function annLine(t){let out='';for(const p of Array.isArray(t)?t:[t]){const o=p!==null&&typeof p==='object',x=liveText(o?p.text:p);out+=o&&p.max>0?DurbarCutText.cutText(x,p.max):x;}return out.trim()?out:'';}
+/* a cut by code point (DurbarCutText: never inside a surrogate pair), that never leaves half of a visible mark (`⟦U+20…`): a mark cut through goes whole */
+function annCut(t,n){const s=String(t==null?'':t).replace(/\s+/g,' ').trim(),c=DurbarCutText.cutText(s,n);if(c===s)return c;const h=c.slice(0,-1),i=h.lastIndexOf('\u27e6');return i>h.lastIndexOf('\u27e7')?h.slice(0,i).trimEnd()+'…':c;}
+function annLine(t){let out='';for(const p of Array.isArray(t)?t:[t]){const o=p!==null&&typeof p==='object',x=liveText(o?p.text:p);out+=o&&p.max>0?annCut(x,p.max):x;}return out.trim()?out:'';}
 /* a built toast or notice strip (spec 012 FR-195): each text node, title and aria-label with its hidden characters marked; nothing is cut or hidden */
 function liveMarks(root){if(!root)return root;const w=(root.ownerDocument||document).createTreeWalker(root,4),ns=[];while(w.nextNode())ns.push(w.currentNode);for(const t of ns){const v=t.nodeValue,m=v?liveText(v):v;if(m!==v)t.nodeValue=m;}for(const e of [root,...root.querySelectorAll('[title],[aria-label]')])for(const k of ['title','aria-label']){const v=e.getAttribute(k),m=v?liveText(v):v;if(m!==v)e.setAttribute(k,m);}return root;}
 /* spec 114 T012 (review of PR 2309): a note that is the only reason a send did not go is brought into view (no smooth scroll) and read out through the one live region */
 function noteSeen(n,text){if(n&&window.DurbarScroll)DurbarScroll.reveal(n,{block:'nearest'});announce(text,1);}
-function announce(text,prio){const el=$('srAnnounce');if(!el||!text)return;const said=annLine(text);if(!said)return;const p=prio||0;if(announceT&&p<announceP)return;clearTimeout(announceT);announceP=p;el.textContent='';announceT=setTimeout(()=>{announceT=0;announceP=0;ANN_AT=Date.now();el.textContent=said.slice(0,300);},60);}
+function announce(text,prio){const el=$('srAnnounce');if(!el||!text)return;const said=annLine(text);if(!said)return;const p=prio||0;if(announceT&&p<announceP)return;clearTimeout(announceT);announceP=p;el.textContent='';announceT=setTimeout(()=>{announceT=0;announceP=0;ANN_AT=Date.now();el.textContent=annCut(said,300);},60);}
 
 /* ---- spec 052 FR-191..FR-196 (T196, T197): Your door, the Needs you queue as a panel beside the office. It reuses paintInbox() for the rows (the
    guards of FR-206..FR-213 are unchanged), needsMeOrder() for the order and NEED_SINCE for the waits. Non-modal: no backdrop, no aria-modal, a
@@ -7544,7 +7546,7 @@ function showQuestion(a,e){
   row.appendChild(ok);row.appendChild(skip);n.appendChild(row);
   a.question={requestId:e.requestId,n,row,st};(a.qs||(a.qs=new Map())).set(e.requestId,a.question); /* spec 052 FR-178: every open question by request id (two can be open at once) */
   tChips(t.T).appendChild(n);stickyScroll(liveChat(a));
-  announce([a.name,' asks: ',String((qs[0]&&qs[0].question)||'')||'a question'],ANN_REQUEST); /* spec 012 FR-178: the question as the card shows it; announce masks it */renderInboxBtn();
+  announce([a.name,' asks: ',(()=>{const q0=n.querySelector('.q-md');return q0?q0.textContent.replace(/\s+/g,' ').trim():'';})()||'a question'],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of #2367, R2): the card's own words (qMdHTML, which still masks until part 2), so nothing is said that the card hides */renderInboxBtn();
 }
 /* ---------- MCP elicitation (spec 012 FR-151): a form in the question card, or an https page opened only after a click.
    Text only, never HTML; values are never logged or shown afterwards. Main checks the answer again before the agent gets it. ---------- */
@@ -7649,7 +7651,7 @@ function showElicitation(a,e){
   n.appendChild(row);
   a.question={requestId:e.requestId,n,row,st,elicit:isUrl?'url':'form'};(a.qs||(a.qs=new Map())).set(e.requestId,a.question);
   tChips(t.T).appendChild(n);stickyScroll(liveChat(a));
-  announce([a.name,': ',R.source?R.source+' ':'an MCP server ',isUrl?'asks you to open a page on ':'asks for input',isUrl?(R.host||'the web'):'','. ',{text:R.message||'',max:160}],ANN_REQUEST); /* spec 012 FR-178: the message as the card shows it, masked by announce before its 160-character cut */renderInboxBtn();
+  announce([a.name,': ',R.source?R.source+' ':'an MCP server ',isUrl?'asks you to open a page on ':'asks for input',isUrl?(R.host||'the web'):'','. ',{text:qb.textContent.replace(/\s+/g,' ').trim(),max:160}],ANN_REQUEST); /* spec 012 FR-178; spec 120 slice 2a-2 part 1 (review of #2367, R2): the card's own words (qMdHTML, which still masks until part 2), then the 160-character cut */renderInboxBtn();
 }
 /* spec 052 FR-178: why a question ended unanswered, in words for the card's tooltip (codes only, from the adapter's event or this window; never text of the question) */
 const SKIP_WHY={user:'you pressed Skip',stop:'the turn was stopped',interrupt:'the turn was stopped',reconnect:'the agent app was reconnected',exit:'the agent app ended',unreadable:'the agent app ended the question without an answer',aborted:'the agent app reported the turn as aborted'};
