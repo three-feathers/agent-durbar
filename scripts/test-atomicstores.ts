@@ -173,6 +173,13 @@ function profileScenarios(mod: unknown): void {
     assert.ok(fs.existsSync(dead), `${t}: a visible look-alike in the agent folder is not swept`); n++;
     fs.rmSync(dead);
   }
+  { // the save goes through `atomicOps.rename` (the seam), once, from the hidden temp to the file
+    const a = mk('seam.agent.md', 'x\n', 0o644);
+    const real = pf.atomicOps.rename; const seen: string[] = [];
+    pf.atomicOps.rename = (x: string, y: string) => { seen.push(`${path.basename(x)}>${path.basename(y)}`); real(x, y); };
+    try { save(a.id, 'y\n'); } finally { pf.atomicOps.rename = real; }
+    assert.ok(seen.length === 1 && /^\.seam\.agent\.md\.[0-9a-f]{12}\.tmp>seam\.agent\.md$/.test(seen[0]), `${t}: the save goes through atomicOps.rename (${seen.join(',')})`); n++;
+  }
 }
 
 try {
@@ -261,6 +268,7 @@ try {
     const PW = /\(0, atomicwrite_1\.atomicWriteSync\)\(file, data, \{ \.\.\.\(0, atomicwrite_1\.nodeAtomicIo\)\(\), renameSync: \(from, to\) => exports\.atomicOps\.rename\(from, to\) \}, \{ mode, tmp: ([^;]*?) \}\);/;
     const PM: { name: string; to: string; says: string; posixOnly?: boolean }[] = [
       { name: 'hand-rolled write back (no Windows retry)', to: '{ const t = $1; fs.writeFileSync(t, data, { flag: "wx", mode }); try { exports.atomicOps.rename(t, file); } catch (e) { try { fs.unlinkSync(t); } catch {} throw e; } }', says: 'FR-514 profilefiles: a busy rename is retried once on Windows' },
+      { name: 'rename called directly, not through atomicOps.rename', to: '(0, atomicwrite_1.atomicWriteSync)(file, data, { ...(0, atomicwrite_1.nodeAtomicIo)(), renameSync: (from, to) => fs.renameSync(from, to) }, { mode, tmp: $1 });', says: 'FR-514 profilefiles: the save goes through atomicOps.rename' },
       { name: 'mode 0600', to: '(0, atomicwrite_1.atomicWriteSync)(file, data, { ...(0, atomicwrite_1.nodeAtomicIo)(), renameSync: (from, to) => exports.atomicOps.rename(from, to) }, { mode: 0o600, tmp: $1 });', says: 'FR-514 profilefiles: the file keeps its mode', posixOnly: true },
       { name: 'the helper default temp name (visible, swept)', to: '(0, atomicwrite_1.atomicWriteSync)(file, data, { ...(0, atomicwrite_1.nodeAtomicIo)(), renameSync: (from, to) => exports.atomicOps.rename(from, to) }, { mode });', says: 'FR-514 profilefiles: the temp name is hidden' },
     ];
