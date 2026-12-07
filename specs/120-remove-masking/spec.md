@@ -483,6 +483,8 @@ Measured on `origin/main` at `96f93d37e`; written before the code, then built in
 
 `[KNOWN GAP]` (review of #2367, Ruben's side 7; there before this PR): part 2's remaining masked lines of the permission card, the sandbox line (`psbx`) and the scope line (`pscope`), have no masking test at all, and a bypass of the question header's mask that keeps the `safeMask(` count is caught only by the Electron driver `check-question-header-mask`. Part 2 removes those masks; its tests are as-sent tests of the same lines.
 
+`[KNOWN GAP]` (review of #2367, round 2): the guard that no announcement reads a display copy of a request or the raw question is a text scan of each `announce(` argument; raw text handed in through a variable (`const t=requestText(c);announce(t)`) is not caught. The deleted `test-announce-mask.ts` had the same limit.
+
 **Tests that go with their surfaces (T559 part):** `scripts/test-announce-mask.ts` (spec 012 FR-178) and `scripts/test-live-mask.ts` (FR-195 and FR-197's sink table) test only masks this part removes; their checks of behaviour that stays (the 300 cut, priority, blank lines, every announcement through one function, the request lines' parts, every toast and strip through one point) move to section 12. `test-sessionname.ts`'s FR-197 block reads the new definitions.
 
 `[KNOWN GAP]` **Specs whose wording still names a mask this part removes**, for T566's dated deltas (stage 5): spec 012 FR-178, FR-195, FR-197 (and its gap-class list in `secret-coverage.md`), spec 052 FR-238 (the follow notice "through the mask"), spec 041 FR-065 (titles and send errors masked). Only their `test:` references were changed here, since the files they named are gone.

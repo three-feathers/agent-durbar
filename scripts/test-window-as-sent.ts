@@ -368,9 +368,9 @@ const pending: Array<Promise<void>> = [];
     eq(long, CT.cutText('x'.repeat(290) + ' ' + V.tok, 300), 'ANN the line is cut at 300 (by code point, with …)');
     /* review of #2367, R3: the cuts never split a surrogate pair or a visible mark */
     const lone = (t: unknown): boolean => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(String(t));
-    { const e = say('x'.repeat(299) + '\u{1F600}' + 'y'); ok(!lone(e) && e === 'x'.repeat(299) + '…', 'ANN-CUT an emoji at the 300 cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
+    { const e = say('x'.repeat(298) + '\u{1F600}' + 'yy'); ok(!lone(e) && e === 'x'.repeat(298) + '\u{1F600}' + '…', 'ANN-CUT an emoji at the 300 cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
     { const e = say('x'.repeat(295) + '\u202e' + 'yyyy'); eq(e, 'x'.repeat(295) + '…', 'ANN-CUT a mark at the 300 cut goes whole, never half of it'); }
-    { const e = say({ text: 'y'.repeat(159) + '\u{1F600}z', max: 160 }); ok(!lone(e) && e === 'y'.repeat(159) + '…', 'ANN-MAX-CUT an emoji at a part\'s cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
+    { const e = say({ text: 'y'.repeat(158) + '\u{1F600}' + 'zz', max: 160 }); ok(!lone(e) && e === 'y'.repeat(158) + '\u{1F600}' + '…', 'ANN-MAX-CUT an emoji at a part\'s cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
     { const e = say({ text: 'y'.repeat(155) + '\u202ezzzz', max: 160 }); eq(e, 'y'.repeat(155) + '…', 'ANN-MAX-CUT a mark at a part\'s cut goes whole'); }
     const mcp = String(say(['Ada', ': ', 'an MCP server asks for input. ', { text: 'y'.repeat(150) + ' ' + V.tok, max: 160 }]));
     eq(mcp, 'Ada: an MCP server asks for input. ' + CT.cutText('y'.repeat(150) + ' ' + V.tok, 160), 'ANN-MAX the MCP message is cut at its max');
@@ -629,7 +629,7 @@ function sourceChecks(nl: string, tag: string): void {
   ok(/announce\(\[a\.name,' needs your OK: ',look,look\?' The request: ':'',sumS\.text,/.test(app), `${tag}: GUARD the permission line says the card's words (sumS.text, still masked until part 2)`);
   ok(/announce\(\[a\.name,' asks: ',\(\(\)=>\{const q0=n\.querySelector\('\.q-md'\)/.test(app), `${tag}: GUARD the question line says the card's words (.q-md, still masked until part 2)`);
   /* review of #2367, R1: the lines that name a session through nameShown (which marks), counted, so a label that reads the name raw instead fails here */
-  eq(lines0(app, nl).filter((l) => /\bnameShown\(/.test(l)).length, 20, `${tag}: app.js lines that call nameShown (20: the chat's labels and menus, the answer bar, Your door, the notices)`);
+  eq((app.match(/\bnameShown\(/g) || []).length, 26, `${tag}: app.js calls of nameShown (26: the chat's labels and menus, the answer bar, Your door, the schedule dialog, the notices)`);
   ok(/\{text:qb\.textContent\.replace\(\/\\s\+\/g,' '\)\.trim\(\),max:160\}\],ANN_REQUEST\)/.test(app), `${tag}: the MCP request line passes the card's own words as a {text,max} part`);
   for (const head of ['const MDP=', 'const deskText=', 'const plainExcerpt=', 'const labelText=', 'const HXC=', 'const intentText=', 'const shownTool=', 'const LIVEACT=', 'function replyExcerpt(', 'function shutReply(', 'function requestText(', 'const roHelperText=', 'const sbxTip=', 'const sbxDetails=', 'function heldLine(', 'function chipArg(', 'const chipArgs=']) {
     const i = app.indexOf('\n' + head); assert.ok(i >= 0, `${tag}: app.js has ${head}`);
