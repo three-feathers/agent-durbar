@@ -40,6 +40,16 @@ function setSearchKey(c){
   try{if(c&&!NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO))localStorage.setItem(SEARCHKEY_KEY,JSON.stringify(SEARCH_KEY));else localStorage.removeItem(SEARCHKEY_KEY);}catch(e){}
   csBoxTitle();
 }
+/* spec 106 FR-094: the Brain view shortcut, default Ctrl+Shift+B (⇧⌘B), the third key of the same recorder (Settings > Keyboard); kept for this window.
+   A Go to key saved on the same combination before it existed wins: Brain view then has no shortcut, and Settings says so. */
+const BRAINKEY_KEY='durbar.brainKey';
+let BRAIN_KEY=(()=>{try{return NAV.loadBrainCombo(localStorage.getItem(BRAINKEY_KEY),IS_MAC,SEARCH_KEY);}catch(e){return Object.assign({},NAV.BRAIN_COMBO);}})();
+const brainKeyParts=()=>NAV.comboParts(BRAIN_KEY), brainKeyText=()=>keyText(brainKeyParts()), brainKeyBound=()=>!NAV.sameCombo(BRAIN_KEY,NAV_KEY)&&!NAV.sameCombo(BRAIN_KEY,SEARCH_KEY);
+const brainKeyOwn=c=>NAV.sameCombo(c,BRAIN_KEY)&&!NAV.sameCombo(BRAIN_KEY,NAV.BRAIN_COMBO)?'Already used for Brain view.':''; /* a custom Brain key: Go to and Search may not take it (its default is in the clash list) */
+function setBrainKey(c){
+  BRAIN_KEY=c?{mod:!!c.mod,ctrl:!!c.ctrl,alt:!!c.alt,shift:!!c.shift,code:c.code}:Object.assign({},NAV.BRAIN_COMBO);
+  try{if(c&&!NAV.sameCombo(BRAIN_KEY,NAV.BRAIN_COMBO))localStorage.setItem(BRAINKEY_KEY,JSON.stringify(BRAIN_KEY));else localStorage.removeItem(BRAINKEY_KEY);}catch(e){}
+}
 /* FR-011: chat numbers, per session id, lowest free number; kept on this computer (ids only) outside the simulator and the demo */
 const CHATNO_KEY='durbar.chatNo';
 let CHATNO={}, CHATNO_FOR=null;
@@ -4743,6 +4753,12 @@ document.addEventListener('keydown',e=>{
     if(csAvailable()&&![...document.querySelectorAll(MODAL_SEL)].some(d=>!d.closest('#palDlg,#kbdDlg'))){e.preventDefault();closeKbdHelp();closePalette(false);csFocusBox();}
     return;
   }
+  /* spec 106 FR-094: the Brain view shortcut (Settings > Keyboard; default Ctrl+Shift+B, ⇧⌘B) opens the right rail if it is collapsed and focuses the dock, from anywhere, text fields included
+     (it types nothing); not while any modal dialog is open (074 FR-025), the ? sheet and the palette too. The second press (In front, T016) is not built: it does nothing yet. */
+  if(!navRecording&&brainKeyBound()&&NAV.comboMatches(e,BRAIN_KEY,IS_MAC)){
+    if(!modalOpen()){e.preventDefault();if(!e.repeat)brainShortcut();} /* a held key says nothing again */
+    return;
+  }
   if(mod&&!e.shiftKey&&!e.altKey&&(e.key==='k'||e.key==='K'||e.code==='KeyK')){e.preventDefault();closeKbdHelp();openPalette();return;}
   /* spec 052 FR-164: Ctrl+O adds a folder, Ctrl+Shift+O a VS Code workspace (the same code path as the buttons; spec 093 Q1 = a: Ctrl+O
      is Add existing directly, while + Folder first asks whether to add or create). On a Mac the
@@ -5543,6 +5559,7 @@ function palActions(){
     {label:'Show or hide previous sessions',kw:'previous earlier sessions chats history resume list collapse expand',keys:keyLabels(PREV_KEYS),run:togglePrevByKey,ok:()=>{const b=$('prevBtn'),x=$('prev');return !!b&&!!x&&!x.hidden&&!vsViewing;}}, /* spec 006 FR-036 */
     {label:'Notes',hint:'Saved messages and ideas of this folder',kw:'notes saved messages ideas drawer insert keep',keys:keyLabels(NOTES_KEYS),run:()=>toggleNotes(byId(ui.selected)),ok:()=>!!ui.selected&&!!$('notesDrawer')&&notesOn(byId(ui.selected))}, /* spec 083 */
     {label:'Search conversations',hint:'Find text in every open and earlier session',kw:'search find conversation text messages history earlier previous sessions grep',...(searchKeyBound()?{keys:keyLabels(searchKeyParts())}:{}),run:()=>{closePalette(false);csFocusBox();},ok:csAvailable}, /* spec 095 FR-003: it only focuses the box */
+    {label:'Brain view',hint:'Open the brain beside this chat and move focus to it',kw:'brain view dock tools lobes rail focus',...(brainKeyBound()?{keys:keyLabels(brainKeyParts())}:{}),run:()=>{closePalette(false);brainShortcut();},ok:()=>brainOn()&&!!ui.selected&&document.body.classList.contains('panel-open')}, /* spec 106 FR-094 */
     {label:'Keyboard shortcuts',kw:'keys shortcuts help hotkeys',keys:['?'],run:openKbdHelp},
     {label:'Reset the office order',hint:'Rooms, desks and places go back to the automatic order',kw:'reorder rearrange order reset arrange drag sequence',run:resetOrder,ok:()=>!RO.isEmpty(ORDER)}, /* issue 677 */
     {label:'Go to… (navigator)',hint:'Floor, folder, agent or a chat by number',kw:'navigator go jump floor folder chat number spotlight',keys:keyLabels(navKeyParts()),run:()=>openPalette({nav:true}),nav:true}, /* spec 074 FR-015 */
@@ -5701,6 +5718,7 @@ function openKbdHelp(back){
     [keyLabels(['mod','K']),'Command palette: agents, folders and actions'],
     [keyLabels(navKeyParts()),'Go to: floor, folder, agent or a chat by number (change it in Settings)'], /* spec 074 FR-015 */
     ...(searchKeyBound()?[[keyLabels(searchKeyParts()),'Search conversations: the text of every open and earlier session (change it in Settings)']]:[]), /* spec 095 FR-003 */
+    ...(brainKeyBound()?[[keyLabels(brainKeyParts()),'Brain view: open the brain beside the chat and focus it (change it in Settings)']]:[]), /* spec 106 FR-094 */
     [keyLabels(['mod','O']),'Add an existing folder'], /* spec 052 FR-164; spec 093: + Folder also offers to create one */
     [keyLabels(['mod','shift','O']),'Add a VS Code workspace'],
     [['I'],'Needs you inbox',keyLabels(['mod','shift','A'])],
@@ -8064,7 +8082,7 @@ function brainLoad(){
       BRAIN_H=window.DurbarBrainDock.start({mask,motion:BRAIN_MOTION_SET,now:()=>Date.now(),say:t=>announce(t),busy:brainBusy,name:id=>{const a=liveById(id)||byId(id);return a?a.name:'Agent';},folder:id=>{const a=byId(id),r=a&&roomOf(a);return r?r.path:undefined;}});
       BRAIN_STATE=BRAIN_H?'ready':'failed';if(!BRAIN_H)BRAIN_WHY='dock refused';
       BRAIN_Q.splice(0).forEach(x=>{if(BRAIN_H)BRAIN_H.feed(x[0],x[1],x[2]);});
-      brainMotionSync(); brainBattery(); brainRailSync();
+      brainMotionSync(); brainBattery(); brainRailSync(); {const w=BRAIN_FOCUS_WANT;BRAIN_FOCUS_WANT='';if(w&&w===ui.selected&&brainOn())brainFocusDock();}
       return;
     }
     const sc=document.createElement('script');sc.src=files[i];sc.onload=()=>next(i+1);sc.onerror=()=>{BRAIN_STATE='failed';BRAIN_WHY='script '+files[i];BRAIN_Q.length=0;};document.head.appendChild(sc);
@@ -8090,8 +8108,24 @@ function brainRailCollapse(off){
   brainRailSync();
   const f=off?$('brainBack'):$('brailHide'); if(f&&f.getClientRects().length)focusIn(f);
 }
+/* spec 106 FR-094: the shortcut. Brain view off or no chat open: the polite region says why and nothing moves. Otherwise the rail opens if collapsed (the
+   header button's own path) and focus goes to the dock's first stop, Legend (FR-092); the dock may still be loading: it is focused once it is mounted. */
+let BRAIN_FOCUS_WANT=''; /* the id of the chat the shortcut was pressed in while the dock was loading: one shot for that chat only */
+function brainFocusDock(){
+  const f=document.querySelector('#brainRail [data-bv="legend"]'); if(!f||!f.getClientRects().length)return false;
+  focusIn(f); return true;
+}
+function brainShortcut(){
+  if(!brainOn()){announce('Brain view is off. Turn it on in Settings.');return;}
+  if(!document.body.classList.contains('panel-open')||!ui.selected||!byId(ui.selected)){announce('Open a chat to see its brain.');return;}
+  const r=$('brainRail'), hidden=!r||document.body.classList.contains('brain-rail-off');
+  BRAIN_FOCUS_WANT='';
+  if(hidden)brainRailCollapse(false);
+  if(!brainFocusDock()&&BRAIN_STATE!=='failed')BRAIN_FOCUS_WANT=ui.selected; /* not ready yet (loading): brainLoad focuses it, for this chat, once */
+}
 /* the rail with a chat open: built after openPanel's innerHTML (which drops it), the dock moved into it, the open chat's agent shown (a helper's chat: its parent, FR-007) */
 function brainRailSync(){
+  if(!brainOn()||BRAIN_STATE==='failed'||!document.body.classList.contains('panel-open'))BRAIN_FOCUS_WANT=''; /* off, failed or no chat: no pending focus */
   if(!brainOn()){ /* turned off (Settings): the rail and its button go, the chat gets its width back; nothing more is drawn */
     document.body.classList.remove('brain-rail-off');const r0=$('brainRail'),b0=$('brainBack');if(r0)r0.remove();if(b0)b0.remove();
     if(BRAIN_H){BRAIN_H.unmount();BRAIN_H.show(null);}return;
@@ -11017,7 +11051,7 @@ if(bridge){
   window.DurbarScreens.init({afterClose:officeOwed,handover:{ /* spec 011 FR-088: a near-limit card offers the existing dialog for a live session; found again by id at the click */
     sessions:(kind)=>agents.filter(a=>a.live&&!a.parent&&(a.info&&a.info.adapterId||'copilot')===kind&&canHandover(a)).slice(0,3).map(a=>({id:a.id,name:a.name})),
     open:(id,to)=>{const a=byId(id);if(!a||!a.live||!canHandover(a))return false;newSession(a,{summary:true,handover:true,to});return true;}
-  },autoFollow:{get:()=>AF_ON,set:v=>setAutoFollowOn(v)},railManual:{get:railManual,set:setRailManual},shutters:{get:()=>SHUT_PREF,set:setShutOn,usable:()=>!!SHUT},view:{get:officeView,set:setOfficeView,note:()=>roPeople().note&&officeView()==='real'?roPeople().note:'',world:{get:()=>roPeople().world,set:setRoWorld,list:roWorlds,defaultSet:()=>roPeople().setName}},navKey:{text:navKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.DEFAULT_COMBO)),isDefault:()=>NAV.sameCombo(NAV_KEY,NAV.DEFAULT_COMBO),set:setNavKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.sameCombo(c,SEARCH_KEY)&&!NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO)?'Already used for Search conversations.':NAV.clashOf(c,IS_MAC)},searchKey:bridge&&bridge.convSearchStart?{text:searchKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.SEARCH_COMBO)),isDefault:()=>NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO),bound:searchKeyBound,set:setSearchKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.searchClashOf(c,IS_MAC,NAV_KEY)}:null,roomName:id=>{const r=ROOMS.find(x=>x.id===id);return r?r.name:String(id||'');},refreshKinds:()=>loadKinds(true),setAccounts,density:{get:()=>DENSITY,set:setDensity},liveAct:{get:()=>LIVE_PREF,set:setLiveOn,usable:()=>!!LIVEACT},bridge,stats:STATS,esc,toast,announce,floors:{on:()=>floorsLive(),render:()=>renderFloorsSettings()},sched:{on:()=>!!bridge.listSchedules&&!demoOn,render:()=>renderSchedSettings()},onSettings:v=>{APP_SETTINGS=v||{};},onUsageReset,isSerious:()=>SERIOUS,isNotify:()=>NOTIFY,setNotify:on=>{NOTIFY=!!on;},breakResume:()=>BREAK_RESUME,setBreakResume:v=>{BREAK_RESUME=v==='ask'?'ask':'auto';},chatLinksIn:()=>CHAT_LINKS,setChatLinksIn:v=>{CHAT_LINKS=v==='system'?'system':'session';},setSerious:on=>{SERIOUS=!!on;markSerious();scheduleRender();},isMotion:()=>MOTION,setMotion:on=>{MOTION=!!on;markMotion();scheduleRender();},brainView:{doorSay:()=>BRAIN_DOOR_SAY,setDoorSay:on=>{BRAIN_DOOR_SAY=!!on;},on:()=>BRAIN_SET,override:()=>BRAIN_OVERRIDE,set:on=>{BRAIN_SET=!!on;brainRailSync();},motion:()=>BRAIN_MOTION_SET,setMotion:m=>{BRAIN_MOTION_SET=m==='calm'||m==='still'?m:'full';brainMotionSync();},forced:()=>{const sys=window.matchMedia&&(matchMedia('(prefers-reduced-motion: reduce)').matches||matchMedia('(forced-colors: active)').matches);return sys?'your system (reduced motion or forced colours)':STILL_HL?'Still highlights':!MOTION?'Motion off':BRAIN_LOWPOWER?'a low battery':'';}}, /* spec 106 T426: Settings > Brain view */isStillHl:()=>STILL_HL,setStillHl:on=>{STILL_HL=!!on;markStillHl();scheduleRender();},usageSince:()=>LEDGER.since(),usageOffice:()=>LEDGER.office(),costData,usageError:()=>usageSaveError,
+  },autoFollow:{get:()=>AF_ON,set:v=>setAutoFollowOn(v)},railManual:{get:railManual,set:setRailManual},shutters:{get:()=>SHUT_PREF,set:setShutOn,usable:()=>!!SHUT},view:{get:officeView,set:setOfficeView,note:()=>roPeople().note&&officeView()==='real'?roPeople().note:'',world:{get:()=>roPeople().world,set:setRoWorld,list:roWorlds,defaultSet:()=>roPeople().setName}},navKey:{text:navKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.DEFAULT_COMBO)),isDefault:()=>NAV.sameCombo(NAV_KEY,NAV.DEFAULT_COMBO),set:setNavKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.sameCombo(c,SEARCH_KEY)&&!NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO)?'Already used for Search conversations.':brainKeyOwn(c)||NAV.clashOf(c,IS_MAC)},searchKey:bridge&&bridge.convSearchStart?{text:searchKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.SEARCH_COMBO)),isDefault:()=>NAV.sameCombo(SEARCH_KEY,NAV.SEARCH_COMBO),bound:searchKeyBound,set:setSearchKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>brainKeyOwn(c)||NAV.searchClashOf(c,IS_MAC,NAV_KEY)}:null,brainKey:{text:brainKeyText,textOf:c=>keyText(NAV.comboParts(c)),defText:()=>keyText(NAV.comboParts(NAV.BRAIN_COMBO)),isDefault:()=>NAV.sameCombo(BRAIN_KEY,NAV.BRAIN_COMBO),bound:brainKeyBound,set:setBrainKey,recording:on=>{navRecording=!!on;},fromEvent:e=>NAV.comboFromEvent(e,IS_MAC),clash:c=>NAV.brainClashOf(c,IS_MAC,NAV_KEY,searchKeyBound()?SEARCH_KEY:null)},roomName:id=>{const r=ROOMS.find(x=>x.id===id);return r?r.name:String(id||'');},refreshKinds:()=>loadKinds(true),setAccounts,density:{get:()=>DENSITY,set:setDensity},liveAct:{get:()=>LIVE_PREF,set:setLiveOn,usable:()=>!!LIVEACT},bridge,stats:STATS,esc,toast,announce,floors:{on:()=>floorsLive(),render:()=>renderFloorsSettings()},sched:{on:()=>!!bridge.listSchedules&&!demoOn,render:()=>renderSchedSettings()},onSettings:v=>{APP_SETTINGS=v||{};},onUsageReset,isSerious:()=>SERIOUS,isNotify:()=>NOTIFY,setNotify:on=>{NOTIFY=!!on;},breakResume:()=>BREAK_RESUME,setBreakResume:v=>{BREAK_RESUME=v==='ask'?'ask':'auto';},chatLinksIn:()=>CHAT_LINKS,setChatLinksIn:v=>{CHAT_LINKS=v==='system'?'system':'session';},setSerious:on=>{SERIOUS=!!on;markSerious();scheduleRender();},isMotion:()=>MOTION,setMotion:on=>{MOTION=!!on;markMotion();scheduleRender();},brainView:{doorSay:()=>BRAIN_DOOR_SAY,setDoorSay:on=>{BRAIN_DOOR_SAY=!!on;},on:()=>BRAIN_SET,override:()=>BRAIN_OVERRIDE,set:on=>{BRAIN_SET=!!on;brainRailSync();},motion:()=>BRAIN_MOTION_SET,setMotion:m=>{BRAIN_MOTION_SET=m==='calm'||m==='still'?m:'full';brainMotionSync();},forced:()=>{const sys=window.matchMedia&&(matchMedia('(prefers-reduced-motion: reduce)').matches||matchMedia('(forced-colors: active)').matches);return sys?'your system (reduced motion or forced colours)':STILL_HL?'Still highlights':!MOTION?'Motion off':BRAIN_LOWPOWER?'a low battery':'';}}, /* spec 106 T426: Settings > Brain view */isStillHl:()=>STILL_HL,setStillHl:on=>{STILL_HL=!!on;markStillHl();scheduleRender();},usageSince:()=>LEDGER.since(),usageOffice:()=>LEDGER.office(),costData,usageError:()=>usageSaveError,
     places:window.DurbarPlaces,customPlaces:()=>CUSTOM,placeMap:()=>PLACE_MAP,placeLabel,setCustomPlaces,placeServers:()=>[...SEEN_SERVERS],setPlaceMap:m=>{PLACE_MAP=(m&&typeof m==='object')?m:{};scheduleRender();},
     applyTheme,
     applyCharacters,charPreview, /* spec 077 FR-068 */

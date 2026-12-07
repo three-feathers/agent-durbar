@@ -10,7 +10,9 @@
  *     is said while the person types (focus in an editable field, input in the last 2 s) or is said when off (FR-095);
  *   - under forced colours (emulated) the dock keeps a background image or a shadow, the text is not on the system background at 4.5:1, the brain is not Still (FR-096);
  *   - under protanopia, deuteranopia or tritanopia (emulated) a failed step is not the words "failed" in the card and the sentence, or the lit lobe has no word (FR-016, FR-096).
- * `BRAIN_A11Y_MUTANT=<name>` is for the mutant runs (spec delta 2026-12-07): `ring` takes the ring off the Legend button; `ann` makes the page say every step.
+ * `BRAIN_A11Y_MUTANT=<name>` is for the mutant runs (spec delta 2026-12-07): `ring` takes the ring off the Legend button; `ann` makes the page say every step; `nokey` presses no Ctrl+Shift+B (T009's shortcut steps must then fail).
+ *   - (T009, FR-094) real Ctrl/⌘+Shift+B presses: the key does not open a collapsed rail and focus Legend (ring and all) from the message box, moves on a second press, acts under the palette,
+ *     the ? sheet lacks the row, Settings > Keyboard lacks the third row or a refusal names no owner, or a rebind or Reset does not take (Flat, both sizes).
  * Pictures (looked at by the author): <SHOTS_OUT>/106-a11y-<world>-<w>x<h>.png (the focus ring on Legend, Latest steps and a lobe word), 106-a11y-forced-<world>-<w>x<h>.png
  */
 const os = require('os');
@@ -173,6 +175,108 @@ module.exports = async (ctx) => {
 
       console.log(`[106-a11y] ${tag}: Tab order ${order.join(' > ')}, ring ${Math.min(...stops.map((s) => s.ringRatio))}:1 at the least, sentences paced, forced colours and colour blindness ok`);
     }
+  }
+
+  // ---- FR-094 (T009, spec 074's recorder): Ctrl+Shift+B / ⌘⇧B by real key presses, Flat, both sizes
+  const MAC = process.platform === 'darwin', MOD = MAC ? 'meta' : 'control';
+  const flatChat = async (w, h) => {
+    await H.load({ w, h, query: { sim: '2', simfreeze: '1' }, ready: `document.querySelectorAll('#stage .desk[data-id]').length>=2`, readyMs: 30000 });
+    await openChat(await js(`document.querySelector('#stage .desk[data-id]').dataset.id`));
+  };
+  const onLegend = `(()=>{const e=document.activeElement;return !!e&&e.dataset.bv==='legend'&&!!e.closest('#brainRail')&&e.getClientRects().length>0;})()`;
+  const railOff = `document.body.classList.contains('brain-rail-off')`;
+  const collapse = async () => { await js(`document.getElementById('brailHide').click()`); await must(railOff, 'the rail collapsed'); };
+  for (const [w, h] of SIZES) {
+    const tag = `shortcut-${w}x${h}`;
+    await flatChat(w, h);
+    await js(`window.__errs=[];addEventListener('error',e=>window.__errs.push(String(e.message)));0`);
+    // collapsed, focus in the message box: the key opens the rail and focuses Legend
+    await collapse();
+    await js(`document.getElementById('msgInput').focus()`);
+    await recordRegion();
+    if (MUTANT !== 'nokey') await H.key('B', [MOD, 'shift'], { char: 'never', pause: 150 });
+    await must(`!${railOff}&&${onLegend}`, `Ctrl/⌘+Shift+B opens the collapsed rail and focuses Legend from the message box in ${tag}`, 4000);
+    const ring = await stopInfo();
+    assert.ok(ring && ring.ringWidth >= 2 && ring.ringRatio >= 3 && ring.inside && !ring.covered, `the focused Legend has its ring in ${tag}: ${JSON.stringify(ring)}`);
+    await H.shot(path.join(OUT, `106-key-${w}x${h}.png`), { prep: 'calm', tag: '106-key' });
+    // a second press with the focus already there: nothing moves (In front is T016)
+    await H.key('B', [MOD, 'shift'], { char: 'never', pause: 150 });
+    assert.ok(await js(onLegend) && !(await js(railOff)), `a second press leaves the focus on Legend in ${tag}`);
+    // the rail open, focus elsewhere: only the focus moves
+    await js(`document.getElementById('msgInput').focus()`);
+    await H.key('B', [MOD, 'shift'], { char: 'never', pause: 150 });
+    assert.ok(await js(onLegend), `with the rail open the key focuses Legend in ${tag}`);
+    // not under a modal dialog (the palette is aria-modal): nothing happens, the rail stays collapsed
+    await collapse();
+    await H.key('K', [MOD], { char: 'never', pause: 200 });
+    await must(`!!document.getElementById('palDlg')`, `the palette in ${tag}`);
+    await H.key('B', [MOD, 'shift'], { char: 'never', pause: 250 });
+    assert.ok(await js(railOff) && await js(`!!document.getElementById('palDlg')`), `under the palette the key does nothing in ${tag}`);
+    await H.key('Escape', [], { char: 'never', pause: 150 });
+    await must(`!document.getElementById('palDlg')`, `the palette closed in ${tag}`);
+    // the ? sheet lists the key and the palette has the action
+    await js(`document.getElementById('kbdHelpBtn').click()`);
+    await must(`!!document.getElementById('kbdDlg')`, `the ? sheet in ${tag}`);
+    const sheet = (await js(`document.getElementById('kbdDlg').textContent`)).replace(/\s+/g, '');
+    assert.ok(sheet.includes((MAC ? '⇧⌘B' : 'CtrlShiftB') + 'Brainview:') || sheet.includes((MAC ? '⌘⇧B' : 'CtrlShiftB') + 'Brainview:'), `the ? sheet lists Brain view with its key in ${tag}: ${sheet.slice(0, 200)}`);
+    await H.key('Escape', [], { char: 'never', pause: 150 });
+    await must(`!document.getElementById('kbdDlg')`, `the sheet closed in ${tag}`);
+    assert.deepStrictEqual(await js(`window.__errs`), [], `no page error in ${tag}`);
+    console.log(`[106-key] ${tag}: opens the collapsed rail, focuses Legend with its ring, quiet under a dialog, listed in the ? sheet`);
+  }
+  // Brain view off or no chat: the region says why, nothing moves
+  {
+    await flatChat(1440, 900);
+    await js(`document.getElementById('backBtn').click()`);
+    await must(`!document.body.classList.contains('panel-open')`, 'the office');
+    await recordRegion();
+    await H.key('B', [MOD, 'shift'], { char: 'never', pause: 200 });
+    await must(`window.__ann.some(a=>a.text==='Open a chat to see its brain.')`, 'no chat: the region says why', 3000);
+  }
+  // Settings > Keyboard: the third row, Change… and Reset through the one recorder, refusals with their owner, the new key works and the old one does not
+  {
+    await flatChat(1440, 900);
+    await js(`document.getElementById('backBtn').click()`);
+    await must(`!document.body.classList.contains('panel-open')`, 'the office');
+    await js(`document.getElementById('settingsBtn').click()`);
+    await must(`!!document.getElementById('bvKeyRec')`, 'Settings > Keyboard > Brain view shortcut');
+    const defKey = MAC ? '⇧⌘B' : 'Ctrl+Shift+B';
+    assert.strictEqual(await H.text('#bvKeyNow'), defKey, 'the default is shown');
+    assert.strictEqual(await js(`document.getElementById('bvKeyReset').disabled`), true, 'Reset is off at the default');
+    await js(`document.getElementById('bvKeyRec').focus();document.getElementById('bvKeyRec').click()`);
+    const refuse = async (k, mods, re, what) => {
+      await H.key(k, mods, { char: 'never', pause: 150 });
+      assert.ok(await H.until(`new RegExp(${jsLiteral(re.source)}).test(document.getElementById('bvKeyMsg').textContent)`, 3000), `${what} is refused with its owner (${await H.text('#bvKeyMsg')})`);
+    };
+    await refuse('K', [MOD], /command palette/, 'Ctrl/⌘+K');
+    await refuse('F', [MOD, 'shift'], /Search conversations/, 'Ctrl/⌘+Shift+F');
+    await refuse('A', [MOD, 'shift'], /Needs you/, 'Ctrl/⌘+Shift+A');
+    await H.key('L', [MOD, 'shift'], { char: 'never', pause: 200 });
+    assert.ok(/^Saved/.test(await H.text('#bvKeyMsg')) && /L$/.test(await H.text('#bvKeyNow')), 'Ctrl/⌘+Shift+L is saved');
+    assert.strictEqual(await js(`document.getElementById('bvKeyReset').disabled`), false, 'Reset is on after a change');
+    await js(`document.getElementById('keyH').scrollIntoView({block:'center'})`);
+    await H.shot(path.join(OUT, '106-key-settings.png'), { prep: 'calm', tag: '106-key' });
+    // Go to cannot take the new Brain key, and the Brain key is refused as Go to's
+    await js(`document.getElementById('navKeyRec').focus();document.getElementById('navKeyRec').click()`);
+    await H.key('L', [MOD, 'shift'], { char: 'never', pause: 150 });
+    assert.ok(/Brain view/.test(await H.text('#navKeyMsg')), `Go to refuses the Brain key (${await H.text('#navKeyMsg')})`);
+    await H.key('Escape', [], { char: 'never', pause: 150 });
+    await js(`document.getElementById('scrClose').click()`);
+    await must(`!document.getElementById('bvKeyRec')`, 'Settings closed');
+    await openChat(await js(`document.querySelector('#stage .desk[data-id]').dataset.id`));
+    await collapse();
+    await H.key('B', [MOD, 'shift'], { char: 'never', pause: 250 });
+    assert.ok(await js(railOff), 'the old key does nothing after a rebind');
+    await H.key('L', [MOD, 'shift'], { char: 'never', pause: 150 });
+    await must(`!${railOff}&&${onLegend}`, 'the new key opens the rail and focuses Legend', 4000);
+    await js(`document.getElementById('backBtn').click()`);
+    await must(`!document.body.classList.contains('panel-open')`, 'the office');
+    await js(`document.getElementById('settingsBtn').click()`);
+    await must(`!!document.getElementById('bvKeyReset')&&!document.getElementById('bvKeyReset').disabled`, 'Settings again');
+    await js(`document.getElementById('bvKeyReset').click()`);
+    assert.strictEqual(await H.text('#bvKeyNow'), defKey, 'Reset brings the default back');
+    await js(`document.getElementById('scrClose').click()`);
+    console.log('[106-key] Settings > Keyboard: third row, refusals name their owner, rebind and Reset work');
   }
 
   // ---- FR-095: Your door's count, said only when switched on (Flat, 1440x900: the count's words and pacing do not depend on the world)
