@@ -1,1 +1,0 @@
-- **The Brain view driver no longer fails on a laptop with a low battery** (spec 106, T700): the check now stubs the battery and tests the low-power rule on purpose.

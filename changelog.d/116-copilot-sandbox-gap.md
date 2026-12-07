@@ -1,1 +1,0 @@
-- **Copilot cannot read the office memory folder in Read-only and Ask first (known gap)** (spec 116, T620): the first real run on a Mac showed Copilot's own sandbox refusing the read, because Durbar's sandbox settings do not list the memory folder. It is written down in the limits; the fix is not made yet.
