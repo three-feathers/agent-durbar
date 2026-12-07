@@ -63,5 +63,8 @@
   let given=null;
   const useShared=m=>{if(given||!m||!(m.HIDDEN_CHARS instanceof RegExp))return false;given=m;HID=null;return true;};
   const hasShared=()=>{const m=given||shared();return !!(m&&m.HIDDEN_CHARS instanceof RegExp);};
-  return {unesc,plainKeep,plain,plainMarks,excerpt,shown,markHidden,mark,useShared,hasShared};
+  /* terminal escape sequences (spec 097 FR-031, moved here from liveact.js, one definition): the screen drops them, and so does a Copy (spec 120 FR-447) */
+  const TERMINAL=/\x1b\[[0-?]*[ -\/]*[@-~]?|\x9b[0-?]+[ -\/]*[@-~]|\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?|\x9d[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[^\x1b\x9c]*(?:\x1b\\|\x9c)?|\x1b[ -\/]*[0-~]?/g;
+  const stripTerminal=t=>String(t==null?'':t).replace(TERMINAL,'');
+  return {TERMINAL,stripTerminal,unesc,plainKeep,plain,plainMarks,excerpt,shown,markHidden,mark,useShared,hasShared};
 }));

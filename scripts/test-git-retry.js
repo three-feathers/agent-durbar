@@ -38,25 +38,39 @@ function capture(fn) {
   return { err, out, log };
 }
 
+/** The hang timeout: a stand-in counts its call only after node has started, so the helper's timer must outlast a cold start (a busy Windows runner took over 1.5 s). Measure the start-up (slowest of 3) and scale; a quiet machine keeps 1500 ms. */
+function hangTimeoutMs() {
+  let slowest = 0;
+  for (let i = 0; i < 3; i++) {
+    const t0 = Date.now();
+    const [exe, script] = standIn(['ok']).cmd;
+    require('child_process').execFileSync(exe, [script], { input: '', stdio: ['pipe', 'pipe', 'ignore'] });
+    slowest = Math.max(slowest, Date.now() - t0);
+  }
+  return Math.min(20000, Math.max(1500, 8 * slowest));
+}
+
+const T = hangTimeoutMs();
+
 function cases(helper) {
   const { gitRun } = helper;
   const args = ['hash-object', '-w', '--stdin'];
   // 1: first call times out, second succeeds -> success, one log line naming the subcommand, two calls, the same input twice
   let s = standIn(['hang', 'ok']);
-  let r = capture(() => gitRun(tmp, args, { input: 'payload', gitCmd: s.cmd, timeoutMs: 1500 }));
+  let r = capture(() => gitRun(tmp, args, { input: 'payload', gitCmd: s.cmd, timeoutMs: T }));
   assert.ok(!r.err && String(r.out).trim() === 'blob-sha', 'FR-488 retry: a timeout then success returns the second answer');
   assert.strictEqual(s.count(), 2, 'FR-488 retry: the call count is 2 when the first call times out and the second succeeds');
-  assert.strictEqual(r.log, 'git-index-helper: git hash-object timed out after 1500 ms (killed); retrying once (FR-488)\n', 'FR-488 retry: one stderr line names the subcommand');
+  assert.strictEqual(r.log, `git-index-helper: git hash-object timed out after ${T} ms (killed); retrying once (FR-488)\n`, 'FR-488 retry: one stderr line names the subcommand');
   assert.strictEqual(s.inputs(), 'payload|payload|', 'FR-488 retry: the retry resends the same stdin');
   // 2: both time out -> the FR-095 error, unchanged text, exactly 2 calls (capped)
   s = standIn(['hang']);
-  r = capture(() => gitRun(tmp, args, { input: 'x', gitCmd: s.cmd, timeoutMs: 1500 }));
-  assert.ok(r.err && r.err.code === 'ETIMEDOUT' && r.err.message === 'git hash-object timed out after 1500 ms (killed)', 'FR-488 cap: two timeouts fail with the FR-095 text');
+  r = capture(() => gitRun(tmp, args, { input: 'x', gitCmd: s.cmd, timeoutMs: T }));
+  assert.ok(r.err && r.err.code === 'ETIMEDOUT' && r.err.message === `git hash-object timed out after ${T} ms (killed)`, 'FR-488 cap: two timeouts fail with the FR-095 text');
   assert.strictEqual(s.count(), 2, 'FR-488 cap: the call count is 2 when both time out (one retry only)');
   assert.strictEqual(r.log.split('\n').filter(Boolean).length, 1, 'FR-488 cap: one log line, not one per attempt');
   // 3: a non-timeout failure -> no retry, the original error
   s = standIn(['fail', 'ok']);
-  r = capture(() => gitRun(tmp, args, { input: 'x', gitCmd: s.cmd, timeoutMs: 1500 }));
+  r = capture(() => gitRun(tmp, args, { input: 'x', gitCmd: s.cmd, timeoutMs: T }));
   assert.ok(r.err && r.err.status === 3 && /boom/.test(String(r.err.stderr)), 'FR-488 other: an exit code is thrown as it is');
   assert.strictEqual(s.count(), 1, 'FR-488 other: the call count is 1 for a non-timeout failure (no retry)');
   assert.strictEqual(r.log, '', 'FR-488 other: nothing is logged');

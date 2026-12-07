@@ -230,7 +230,7 @@
   }
   /* spec 097 FR-031: terminal control codes never reach a screen: CSI, OSC, DCS and the like, control characters and text-direction overrides.
      Stripped BEFORE masking: an escape inside a token (gh<ESC>[0mp_...) would hide it from the mask and be glued back by the strip. */
-  const ANSI=/\x1b\[[0-?]*[ -\/]*[@-~]?|\x9b[0-?]+[ -\/]*[@-~]|\x1b\][^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)?|\x9d[^\x07\x1b\x9c]*(?:\x07|\x1b\\|\x9c)|(?:\x1b[P^_X]|[\x90\x98\x9e\x9f])[^\x1b\x9c]*(?:\x1b\\|\x9c)?|\x1b[ -\/]*[0-~]?/g;
+  const ANSI=MP.TERMINAL||/\x1b[^\n]*|[\x80-\x9f]/g; /* the terminal sequences: ONE definition, `TERMINAL` of mdplain.js (also what Copy diagnostics drops, spec 120 FR-447); without mdplain.js (never in the page) it fails closed: every ESC-led run to the line end and every C1 control goes */
   const CTRL=/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f\u00ad\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g;
   const stripAnsi=t=>String(t==null?'':t).replace(ANSI,'').replace(/\r\n?/g,'\n').replace(CTRL,'');
   /* spec 120 FR-441 (review of #2351, Ruben's side F1, F2): what the window shows of a readout, monitor line, phrase or tool name: terminal sequences out (spec 097

@@ -1066,3 +1066,12 @@ No new FR: FR-100 already lists what makes a worktree REMOVABLE; this adds one c
 
 - **Owner decision (Paco, 2026-11-22, terminal, relayed by his agent):** `scripts/test-trusted-content.ts`, the suite that runs `scripts/check-trusted-copies.js` and pins the trusted-list readers (FR-092, #1535), gets the same CODEOWNERS owners as `scripts/prereview-*.ts`, so that a PR without an owner cannot remove the copy check's assertion. `package.json`'s `test:trustedcontent` line is not code-owned: owning `package.json` would put every new suite behind an owner; the suite stays in `scripts/test-suites.txt`, so the required `npm test` runs it.
 - One rule in, one rule out (FR-063): no rule text changes; one CODEOWNERS line is added.
+
+## Changes 2026-12-07
+
+### 2026-12-07: `test:gitretry` hang timeout scales with the measured node start-up (FR-488 test, T643 follow-up)
+
+*Why:* on #2355 (Windows run, `Build and test (windows-latest)` part 1/2) the mutant `retry on any error` died at `FR-488 cap: the call count is 2 when both time out` with `1 !== 2`. The stand-in child counts its call with `appendFileSync` only after node has started, and the test's `timeoutMs` was a fixed 1500; a cold node start on a busy Windows runner can exceed that, so the second `hang` child was killed before it counted. The same race could hit the retry case and the unmutated run. Test-only: no `src/` change, no change to FR-488 itself.
+
+- Amends the tests of FR-488 (no new requirement, no new number) `[IMPLEMENTED]` `test:`: `scripts/test-git-retry.js` measures the stand-in's cold start first (three runs of an `ok` stand-in, the slowest taken) and sets the hang `timeoutMs` to `max(1500, 8 x start-up)`, capped at 20000. On a quiet machine this stays 1500 ms (no slower); on a slow or loaded one the timeout grows with the measured start-up, so the stand-in always counts before the helper's timer fires. The expected log line and error text use the same value. The mutants and their pins (`FR-488 cap`, `FR-488 other`, `FR-488 retry`) are unchanged.
+  - `[KNOWN GAP]` Not verified on Windows: the cause is read from the CI log and the test source, and shown on Linux under CPU stress only. A start-up that is fast when measured and then slows past 8x is still possible, and would show as the same `1 !== 2`.
