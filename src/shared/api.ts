@@ -240,6 +240,7 @@ export interface AppSettingsView {
   /** Spec 106 FR-060 (T426). */
   brainView?: boolean;
   brainMotion?: 'full' | 'calm' | 'still';
+  brainDoorSay?: boolean;
   /** Spec 001 FR-192: desk highlights keep the glow and the New badge but no motion. */
   stillHighlights?: boolean;
   /** Auto-follow work (spec 052 FR-182): off by default. */
@@ -1138,6 +1139,7 @@ export interface DurbarApi {
   /** Turn Still highlights (no motion) on or off (spec 001 FR-192). */
   setMotion?(on: boolean): Promise<{ ok: boolean; motion?: boolean }>;
   setBrainView?(on: boolean): Promise<{ ok: boolean; brainView?: boolean }>;
+  setBrainDoorSay?(on: boolean): Promise<{ ok: boolean; brainDoorSay?: boolean }>;
   setBrainMotion?(v: 'full' | 'calm' | 'still'): Promise<{ ok: boolean; brainMotion?: 'full' | 'calm' | 'still' }>;
   setStillHighlights?(on: boolean): Promise<{ ok: boolean; stillHighlights?: boolean }>;
   /** Turn Auto-follow work on or off (spec 052 FR-182). `ok: false` (nothing changed, the value in force is returned as `autoFollowWork`) for a value that is not a boolean or a save that failed; no `error` text. */

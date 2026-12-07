@@ -58,6 +58,7 @@
     "test:braindraw": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-braindraw.js",
     "test:brainloop": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainloop.js",
     "test:brainpoints": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainpoints.js",
+    "test:brainsay": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainsay.js",
     "test:brainstate": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainstate.js",
     "test:brainsurface": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainsurface.js",
     "test:broadfolder": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-broadfolder.js",

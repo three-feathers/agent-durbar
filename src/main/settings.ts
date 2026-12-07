@@ -244,6 +244,19 @@ export class SettingsStore {
     return this.commit(next) ? { ok: true, value: v } : { ok: false, value: this.brainMotion };
   }
 
+  /** Spec 106 FR-095 (T007): the optional "Your door: N items" announcement; off by default, only `true` is written. */
+  get brainDoorSay(): boolean {
+    return this.s.brainDoorSay === true;
+  }
+
+  setBrainDoorSay(v: unknown): Saved<boolean> {
+    if (typeof v !== 'boolean') return { ok: false, value: this.brainDoorSay };
+    const next: AppSettings = { ...this.s };
+    if (v) next.brainDoorSay = true;
+    else delete next.brainDoorSay;
+    return this.commit(next) ? { ok: true, value: v } : { ok: false, value: this.brainDoorSay };
+  }
+
   /** Only a real boolean changes it. `ok` only when the write reached disk; `value` the one in force. */
   setMotion(v: unknown): Saved<boolean> {
     if (typeof v !== 'boolean') return { ok: false, value: this.motion };
