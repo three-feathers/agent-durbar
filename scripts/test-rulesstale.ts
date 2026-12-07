@@ -31,6 +31,9 @@ const MUTANTS: Record<string, { mod?: string; file?: string; from: string; to: s
   replaceKeepsSkipped: { mod: 'main/folders', from: '|| old.skipped || old.keyId !== stamp.keyId', to: '|| old.keyId !== stamp.keyId', section: 'none' },
   movedNameRaw: { mod: 'main/rulesstale', from: "from: oneLine(names.get(e.floor) ?? '')", to: "from: (names.get(e.floor) ?? '')", section: 'moved' },
   renameNoCheck: { file: 'src/main/ipc/floors.ts', from: "if (r?.ok) deps.rulesStale?.check(); // spec 114 T018: the floor's name is inside", to: "if (false) deps.rulesStale?.check(); // spec 114 T018: the floor's name is inside", section: 'rename' },
+  renamedAsChanged: { mod: 'main/rulesstale', from: 'isRenameOnly(agentId, was, had, fresh)', to: 'false', section: 'rename' },
+  noRulesWhileMasked: { mod: 'main/rulesstale', from: '...(blocks.length || hadDropped.length ? [] : neverHad)]', to: ']', section: 'masked' },
+  droppedInUpdatedBody: { mod: 'main/rulesstale', from: '[...blocks, ...hadDropped,', to: '[...blocks,', section: 'masked' },
   noteEveryRepaint: { mod: 'main/rulesstale', from: 'if (notified.get(id) === s.sig)', to: 'if (false)', section: 'once' },
   keyIdIgnored: { mod: 'main/rulesstale', from: 'e.keyId !== key', to: 'false', section: 'unknown' },
 };
@@ -354,12 +357,17 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
     await section('rename', () => {
       const r = rig(dir, 'rename');
       sendFirst(r, 'A');
+      r.stale.snapshot(); // floors:rename snapshots the old name first
       r.names.f1 = 'Client B';
       r.stale.check(); // floors:rename runs the check
-      ok(r.pushes.length === 1 && r.pushes[0].kind === 'changed', 'a renamed floor is a change at once (its name is inside the floor rules part)');
+      ok(r.pushes.length === 1 && r.pushes[0].kind === 'renamed' && r.pushes[0].from === 'Client A' && r.pushes[0].to === 'Client B', 'a renamed floor is a change at once, and the note says the floor was renamed: ' + JSON.stringify(r.pushes[0]));
+      const q = rig(dir, 'rename2');
+      sendFirst(q, 'A');
+      q.stale.snapshot(); q.names.f1 = 'Client B'; q.rules.floors.f1 = 'Other floor words.'; q.stale.check();
+      ok(q.pushes.length === 1 && q.pushes[0].kind === 'changed', 'a rename together with a text change is plain "changed"');
       const floors = source('src/main/ipc/floors.ts');
       const at = floors.indexOf("ipcHandle('floors:rename'");
-      ok(at > 0 && floors.slice(at, at + 500).includes('if (r?.ok) deps.rulesStale?.check();'), 'floors:rename runs the stale check');
+      ok(at > 0 && floors.slice(at, at + 500).includes('if (r?.ok) deps.rulesStale?.check();') && floors.slice(at, at + 500).includes('deps.rulesStale?.snapshot();'), 'floors:rename snapshots the old name and runs the stale check');
     });
 
     await section('masked', () => {
@@ -375,7 +383,34 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       r.stale.check();
       ok(r.pushes.length === 1 && r.pushes[0].kind === 'changed', 'a real change still gives the note');
       const u = r.first.preview('A', { updated: true });
-      ok(u && u.parts.join() === 'updated' && !u.text.includes(secret) && u.text.includes('Changed floor words.'), 'the update leaves the dropped part out too');
+      ok(u && Array.isArray(u.parts) && u.parts.join() === 'updated' && !u.text.includes(secret) && u.text.includes('Changed floor words.'), 'the update leaves the dropped part out too');
+      // the chat got "Answer briefly." and the general rules now hold text masking drops: the update must NOT say "no rules" (nor go): the chain drops it with its reason
+      const m = rig(dir, 'masked2');
+      m.rules.floors = {}; m.rules.general = 'Answer briefly.';
+      sendFirst(m, 'A');
+      m.rules.general = 'Use this token: ' + secret;
+      m.stale.check();
+      ok(m.pushes.length === 1 && m.pushes[0].kind === 'changed', 'the check says the rules changed');
+      const mu = m.first.preview('A', { updated: true });
+      ok(mu && mu.none === true && Array.isArray(mu.dropped) && mu.dropped.length === 1 && mu.dropped[0].kind === 'updated' && mu.parts === undefined && mu.text === undefined, 'the update is dropped with the chain\'s own reason, never sent as "no rules": ' + JSON.stringify(mu));
+      ok(!JSON.stringify(mu).includes('No rules apply'), 'no "no rules" text');
+      // masking left out the only text there is (the chat never got it): still never "no rules"
+      const m3 = rig(dir, 'masked4');
+      m3.rules.general = 'Use this token: ' + secret;
+      sendFirst(m3, 'A'); // only the floor part went
+      m3.rules.floors = {};
+      m3.stale.check();
+      ok(m3.pushes.length === 1 && m3.pushes[0].kind === 'changed', 'the floor rules went: a change');
+      const mu3 = m3.first.preview('A', { updated: true });
+      ok(mu3 && mu3.none === true && Array.isArray(mu3.dropped) && !JSON.stringify(mu3).includes('No rules apply'), 'the update is dropped, never "no rules", while masked text exists');
+      // and with a floor that still has rules, the dropped general part the chat had is not silently left out either
+      const m2 = rig(dir, 'masked3');
+      m2.rules.general = 'Answer briefly.';
+      sendFirst(m2, 'A');
+      m2.rules.general = 'Use this token: ' + secret;
+      m2.stale.check();
+      const mu2 = m2.first.preview('A', { updated: true });
+      ok(mu2 && mu2.none === true && Array.isArray(mu2.dropped), 'a part the chat had that masking drops now drops the whole update, even with other parts');
     });
 
     await section('reload', () => {

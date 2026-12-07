@@ -40,6 +40,7 @@ export function register(deps: FloorsIpcDeps): void {
   ipcHandle('floors:setOrder', (_e, doc: unknown) => folderStore()?.setOrder(doc) ?? emptyOrder());
   ipcHandle('floors:create', (_e, name: unknown) => floorsResult(folderStore()?.createFloor(name)));
   ipcHandle('floors:rename', (_e, id: unknown, name: unknown) => {
+    deps.rulesStale?.snapshot(); // the old name is wanted by the "renamed" note
     const r = folderStore()?.renameFloor(id, name);
     const out = floorsResult(r);
     if (r?.ok) deps.rulesStale?.check(); // spec 114 T018: the floor's name is inside its rules part, so a rename changes what a chat got: the note comes at once

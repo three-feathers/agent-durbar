@@ -278,8 +278,9 @@
   function staleSentence(st){
     if(!st||typeof st!=='object')return '';
     if(st.kind==='changed')return STALE_WORDS.changed;
-    if(st.kind!=='moved')return '';
+    if(st.kind!=='moved'&&st.kind!=='renamed')return '';
     const name=n=>{const t=typeof n==='string'&&n!==''?safeText(n):null;return t===null||t===''?STALE_WORDS.floor:t;};
+    if(st.kind==='renamed')return 'This chat got the rules of '+name(st.from)+'; that floor is now called '+name(st.to)+'.';
     return 'This chat got the rules of '+name(st.from)+'; its folder is now on '+name(st.to)+'.';
   }
   /* spec 114 T018: the note element (a quiet chat note) or null. Two states, painted in place in the same box: asking (the sentence, *Add the updated rules to my next message*, Dismiss) and armed (the
