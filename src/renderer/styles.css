@@ -138,6 +138,7 @@ body.has-bridge #liveBar{display:flex}
 .note .btn{margin:0}
 .note.perm{max-width:100%;align-self:stretch}
 .chips>.note.perm{box-sizing:border-box;flex:1 1 100%} /* a full line of the wrapping chip row only: in the message column a 100% basis is a height and stretched the card (spec 068 FR-415) */
+.note.perm .psum{white-space:pre-wrap} /* spec 120 slice 2a-2 part 2b (review of PR 2370): runs of spaces in a request shown as written (only plain spaces are left: every other blank is a marker) */
 .note.perm.settled{background:var(--note);border-color:var(--line)}
 .note.perm.settled.denied{background:var(--bad-bg);border-color:var(--tone-bad-line)}
 /* questions from the agent (spec 012 FR-130) */

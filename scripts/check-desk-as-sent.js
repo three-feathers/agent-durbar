@@ -12,7 +12,7 @@
  * you inbox's row of an agent's error line. The answer bar repeats the question card's own words (as sent since slice 2a-2 part 2a).
  * Kept from the old driver: the navigator opens with Ctrl+F (⌘F) and closes with Escape (spec 074 T043).
  * Without the redact module (`noredact=1`) and without safetext.js the desk family still shows the text (it no longer reads a mask).
- * Slice 2a-2 part 2's surfaces still mask until that part: a permission line's command (checked here so the interim state is pinned). Slice 2a-2 part 1:
+ * Slice 2a-2 part 2b: a permission line's command is shown as sent (it was pinned as masked until then). Slice 2a-2 part 1:
  * a previous session's title, the chat's "Send failed" note (simsendfail=secret) and a runtime title show the text as sent, hidden characters as marks.
  * At 1440x900 and 1280x800. A miss prints DRIVER FAILED (Electron still exits 0), so the npm script exits non-zero unless "all checks passed" is printed.
  */
@@ -76,10 +76,10 @@ module.exports = async (ctx) => {
     await emit({ type: 'status', sessionId: m2, timestamp: Date.now(), status: 'working', intent: 'Using ' + GHP + ' and ' + SK });
     const st2 = await js(`window.__durbarSimUi.agents().find(x=>x.id===${jsLiteral(m2)}).task`);
     assert.ok(st2.includes(GHP_PLAIN) && st2.includes(SK), `${tag}: TASK the working intent is stored as sent (plain): ${JSON.stringify(st2)}`);
-    // 4. slice 2a-2 still masks a permission line's command until that slice
+    // 4. slice 2a-2 part 2b: a permission line's command as sent (the permission card's words, liveact.js AS_SENT)
     await emit({ type: 'status', sessionId: m3, timestamp: Date.now(), status: 'needs-permission', intent: 'Waiting for permission: run curl --api-key ' + KEY + ' https://example.test/a' });
     const st3 = await js(`window.__durbarSimUi.agents().find(x=>x.id===${jsLiteral(m3)}).task`);
-    assert.ok(/^Waiting for permission: run /.test(st3) && !st3.includes(KEY), `${tag}: PERM-2a-2 the permission line is still masked until slice 2a-2: ${JSON.stringify(st3)}`);
+    assert.ok(st3 === 'Waiting for permission: run curl --api-key ' + KEY + ' https://example.test/a', `${tag}: PERM-2a-2 the permission line shows the command as sent: ${JSON.stringify(st3)}`);
     // 5. the Needs you inbox (an agent's error line as sent) and the answer bar
     await emit({ type: 'question', sessionId: m2, timestamp: Date.now(), phase: 'asked', requestId: 'q-sent', questions: [{ question: 'Shall I keep ' + SK + ' in the file?', header: 'Keys', multiSelect: false, options: [{ label: 'Yes' }, { label: 'No' }] }] });
     await js(`document.getElementById('inboxBtn').click()`);

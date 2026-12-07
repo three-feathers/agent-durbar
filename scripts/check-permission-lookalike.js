@@ -31,7 +31,7 @@ module.exports = async (ctx) => {
     const ask = (requestId, kind, summary, extra) => emit({ type: 'status', status: 'needs-permission', intent: 'Waiting', permission: Object.assign({ requestId, kind, summary, state: 'pending' }, extra) });
     const card = () => js(`(()=>{const n=[...document.querySelectorAll('#chat .note.perm.pending')].pop();if(!n)return null;n.scrollIntoView({block:'nearest'});const p=n.querySelector('.plook');
       const r=p&&p.getBoundingClientRect(),R=n.getBoundingClientRect(),cs=p&&getComputedStyle(p),acts=n.querySelector('.note-actions'),de=document.documentElement;
-      return {sum:(n.querySelector('.psum')||{}).textContent||'',text:p?p.textContent:'',px:p?parseFloat(cs.fontSize):0,whole:!!p&&p.scrollWidth<=p.clientWidth+0.5&&cs.textOverflow!=='ellipsis'&&cs.display!=='none',
+      return {ws:n.querySelector('.psum')?getComputedStyle(n.querySelector('.psum')).whiteSpace:'',sum:(n.querySelector('.psum')||{}).textContent||'',text:p?p.textContent:'',px:p?parseFloat(cs.fontSize):0,whole:!!p&&p.scrollWidth<=p.clientWidth+0.5&&cs.textOverflow!=='ellipsis'&&cs.display!=='none',
         inside:!!p&&r.left>=R.left-0.5&&r.right<=R.right+0.5&&r.bottom<=R.bottom+0.5,before:!!p&&!!acts&&!!(p.compareDocumentPosition(acts)&Node.DOCUMENT_POSITION_FOLLOWING),
         noScroll:de.scrollWidth<=innerWidth&&de.scrollHeight<=innerHeight,
         buttons:[...n.querySelectorAll('.note-actions button')].map(b=>({t:b.textContent,title:b.title||'',disabled:b.disabled,act:b.dataset.act||''}))}})()`);
@@ -54,6 +54,7 @@ module.exports = async (ctx) => {
     assert.ok(c1.text.startsWith('Lookalike letters: "exampl\u0435\u27e6U+0435 Cyrillic\u27e7" has U+0435, a Cyrillic letter, not the Latin one.') && c1.text.includes('host is xn--exampl-8of.invalid:'), `${w}: scenario 1: the line: ${c1.text}`);
     assert.strictEqual((c1.buttons.find((b) => b.act === 'session') || {}).t, 'Allow \u201cfetch xn--exampl-8of.invalid\u201d for this session', `${w}: scenario 1: the session button names the key`);
     allEnabled(c1, 'scenario 1');
+    assert.strictEqual(c1.ws, 'pre-wrap', `${w}: the summary keeps runs of spaces as sent (white-space: pre-wrap, spec 120 slice 2a-2 part 2b)`);
     legible(c1, 'scenario 1');
     const said = await until(`window.__ann.some(t=>t.includes(' needs your OK: Lookalike letters: "exampl\\u0435\\u27e6U+0435 Cyrillic\\u27e7"'))`, 3000);
     const ann = await js('window.__ann');
@@ -129,8 +130,9 @@ module.exports = async (ctx) => {
     } finally {
       await js(`window.DurbarLookalike=window.__lookSaved;0`);
     }
-    // fix round 2 (#1300 re-review): a token masked inside a host: no part of it on the card, its line, the announcement, the card's text or the tooltip
-    const G = 'ghp' + '_' + 'Q7'.repeat(18), PARTS = /ghp_|Q7Q7|7Q7Q/;
+    // fix round 2 (#1300 re-review), spec 120 slice 2a-2 part 2 (FR-441): a token inside a lookalike host is shown as sent (no mask), on the card, its line,
+    // the announcement and the card's text; the line names the lookalike letter of the shown host and says nothing of a hidden part (nothing is hidden)
+    const G = 'ghp' + '_' + 'Q7'.repeat(18);
     for (const [rid, kind, summary, host] of [['look-h-' + w, 'url', 'fetch https://еx-' + G + '-y.invalid/', 'еx-' + G + '-y.invalid'], ['look-hs-' + w, 'shell', 'run curl https://еx-' + G + '-y.invalid/', '']]) {
       await js(`window.__ann=[];0`);
       const extra = kind === 'url' ? { scopeKey: 'url:' + new URL('https://' + host + '/').host, scopeLabel: 'fetch ' + new URL('https://' + host + '/').host } : { scopeKey: 'shell-exact:' + summary.slice(4), scopeLabel: 'run ' + summary.slice(4, 31) + '…' };
@@ -138,8 +140,8 @@ module.exports = async (ctx) => {
       assert.ok(await until(`!!document.querySelector('#chat .note.perm.pending .plook')`, 8000), `${w}: ${kind}: a token in a host: the line`);
       await until(`window.__ann.length>0`, 3000);
       const seen = await js(`(()=>{const n=[...document.querySelectorAll('#chat .note.perm.pending')].pop();return {card:n.textContent,line:n.querySelector('.plook').textContent,titles:[...n.querySelectorAll('button')].map(b=>b.title+' '+b.textContent+' '+(b.getAttribute('aria-label')||'')).join(' '),req:window.__durbarSimUi.requestText(n.textContent),ann:window.__ann.join(' ')};})()`);
-      for (const [where, text] of Object.entries(seen)) assert.ok(!PARTS.test(text), `${w}: ${kind}: no part of the masked token in the ${where}: ${text}`);
-      assert.ok(seen.line.includes('There are lookalike letters in the hidden part too.'), `${w}: ${kind}: the hidden part is said: ${seen.line}`);
+      for (const where of ['card', 'req', 'ann']) assert.ok(seen[where].includes(G), `${w}: ${kind}: the token is shown as sent in the ${where}: ${seen[where].slice(0, 160)}`);
+      assert.ok(seen.line.startsWith('Lookalike letters:') && seen.line.includes('U+0435') && !/hidden part/.test(seen.line), `${w}: ${kind}: the line names the letter, no hidden part: ${seen.line}`);
       allEnabled(await card(), kind + ' token in a host');
       await deny();
     }
