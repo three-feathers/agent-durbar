@@ -445,10 +445,10 @@ console.log('braindraw: page load ok');
     const mqForced = { matches: false, listeners: [] as Fn[], addEventListener: (_: string, f: Fn) => { mqForced.listeners.push(f); } };
     const doc: { hidden: boolean; body: { classes: Set<string>; [k: string]: unknown }; [k: string]: unknown } = { hidden: false, hasFocus: () => true, body: { appendChild: () => undefined, classes: new Set<string>(), classList: { contains(c: string) { return (doc.body.classes as Set<string>).has(c); } } }, createElement: () => fakeEl(), addEventListener: (k: string, f: Fn) => { (docL[k] = docL[k] || []).push(f); } };
     const observers: { cb: Fn; target: unknown }[] = [];
-    const rootEl = { nodeType: 1, dataset: {} as Record<string, string> };
+    const rootEl = { nodeType: 1, dataset: {} as Record<string, string>, tokens: {} as Record<string, string> };
     doc.documentElement = rootEl;
     const win = {
-      DurbarBrainSkins: load(path.join(DIR, 'skins.js')), getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      DurbarBrainSkins: load(path.join(DIR, 'skins.js')), getComputedStyle: () => ({ getPropertyValue: (n: string) => rootEl.tokens[n] || '' }),
       MutationObserver: class { constructor(public cb: Fn) { /* nothing */ } observe(target: unknown): void { observers.push({ cb: this.cb, target }); } },
       exports: { ...BS, ...SF }, DurbarBrainDraw: D, performance: { now: () => clock }, devicePixelRatio: 1,
       matchMedia: (q: string) => (q.includes('reduced') ? mqReduce : q.includes('forced') ? mqForced : { matches: false, addEventListener: () => undefined }),
@@ -701,6 +701,21 @@ console.log('braindraw: page load ok');
     assert.strictEqual(p.host.draw.skin(), 'arcade', 'live world: switching to the arcade repaints in the arcade skin without a reload');
     assert.strictEqual(p.host.draw.colors().frontal, '#ffc35c', 'live world: the colours are the arcade ones after the switch');
     assert.strictEqual(attr(), 'arcade', 'live world: the box says which skin it wears');
+    // to and from the Photo office (T020): the page's tokens are what the skin reads, so each world gets its own
+    p.rootEl.tokens = { '--tone-info-ink': '#2f5a7a', '--focus': '#9a5b12', '--sel-border': '#b07a3c' };
+    p.rootEl.dataset.world = 'photo'; mine.forEach((o) => o.cb());
+    assert.strictEqual(p.host.draw.skin(), 'photo', 'live world: switching to the Photo office repaints in the photo skin without a reload');
+    assert.strictEqual(p.host.draw.colors().occipital, '#2f5a7a', 'live world: the occipital lobe is the Photo page token after the switch');
+    assert.strictEqual(p.host.draw.colors().port, '#b07a3c', 'live world: the port lobe is the Photo --sel-border after the switch');
+    assert.strictEqual(attr(), 'photo', 'live world: the box says it wears the photo skin');
+    p.rootEl.tokens = {}; p.rootEl.dataset.world = 'cave'; mine.forEach((o) => o.cb());
+    assert.strictEqual(p.host.draw.skin(), 'cave', 'live world: Photo to the cave repaints in the cave skin');
+    assert.strictEqual(attr(), 'cave', 'live world: the box wears the cave skin after leaving the Photo office');
+    assert.notStrictEqual(p.host.draw.colors().port, '#b07a3c', 'live world: no Photo colour is left after leaving it');
+    p.rootEl.dataset.world = 'retro'; mine.forEach((o) => o.cb());
+    p.rootEl.dataset.world = 'photo'; p.rootEl.tokens = { '--sel-border': '#b07a3c' }; mine.forEach((o) => o.cb());
+    assert.strictEqual(p.host.draw.skin(), 'photo', 'live world: the arcade to the Photo office repaints in the photo skin');
+    assert.strictEqual(p.host.draw.colors().port, '#b07a3c', 'live world: the arcade colours are gone after the switch to Photo'); p.rootEl.tokens = {};
     p.rootEl.dataset.world = 'flat'; mine.forEach((o) => o.cb());
     assert.strictEqual(p.host.draw.skin(), 'neutral', 'live world: leaving the arcade goes back to neutral');
     assert.strictEqual(p.host.draw.colors().frontal, '#e0a458', 'live world: the neutral colours are back');

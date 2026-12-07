@@ -9,7 +9,7 @@
  *   - a loop is left running when nothing happens (FR-103); a frame draws more points than the largest lit lobe (FR-102);
  *   - Still (the button, by keyboard) or reduced motion (emulated) starts an animation frame loop (SC-004); a hidden page draws a frame; forced colours keep it still.
  *   - the Prehistoric cave skin (T027, #1219; labels "cave skin: ...", both sizes): on only in the cave; pebble discs, never squares; the palette read from the cave's tokens; the same geometry, sizes and masked texts as Flat and the Photo office; text 12 px and 4.5:1, lobes 3:1 on the box.
- *   - the Photo office skin (T020, #1275; labels "photo skin: ...", both sizes): on only in the Photo office; round clay beads, never squares; the palette read from the Photo page's tokens; the same geometry, sizes and masked texts as Flat and the cave; text 12 px and 4.5:1, lobes 3:1.
+ *   - the Photo office skin (T020, #1275; labels "photo skin: ...", both sizes): on only in the Photo office; round clay beads, never squares; the palette read from the Photo page's tokens; the same geometry, sizes and masked texts as Flat and the cave; text 12 px and 4.5:1, lobes 3:1 as token colours; the box look per world, and a live switch out and back.
  *   - the Retro arcade skin (spec 106 FR-110..FR-112, T020; checked at both sizes, labels "arcade skin: ..."): on only in the arcade world (Flat and the Photo office stay neutral);
  *     points drawn as squares, never discs; the box's font is the arcade's display font; palette read from the arcade's tokens and different from the neutral one;
  *     and the geometry is IDENTICAL to the neutral skin: the same points (count and positions), the canvas size, the box's width and corner, every text size, and the masked texts.
@@ -222,11 +222,13 @@ module.exports = async (ctx) => {
       const m = await js(`(()=>{const b=document.querySelector('.bv'),cv=b.querySelector('canvas'),r=b.getBoundingClientRect(),cr=cv.getBoundingClientRect(),host=window.__durbarSimUi.brain.host(),st=host.stats(),
         pr=document.createElement('span');pr.style.fontFamily='var(--ui-display)';document.body.appendChild(pr);const disp=getComputedStyle(pr).fontFamily;pr.remove();
         const inh=getComputedStyle(document.body).fontFamily,cs=getComputedStyle(b);
+        const probe=(prop,tok)=>{const e=document.createElement('i');e.style.cssText='position:fixed;'+prop+':var('+tok+')';document.body.appendChild(e);const v=getComputedStyle(e).getPropertyValue(prop);e.remove();return v;};
+        const look=(c)=>({bg:c.backgroundColor,bd:c.borderTopColor,sh:c.boxShadow});
         return {world:document.documentElement.dataset.world||'',ui:document.documentElement.dataset.ui||'',skin:st.skin,shape:st.shape,rects:st.pointRects,arcs:st.pointArcs,dom:b.getAttribute('data-skin'),geo:host.draw.geometry(),
           font:cs.fontFamily,disp,inh,fontSizes:[...b.querySelectorAll('*')].filter(e=>[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())).map(e=>e.className+'='+getComputedStyle(e).fontSize),
           box:[r.width,Math.round(r.right),Math.round(r.bottom)].join(','),canvasBox:[cr.width,cr.height,Math.round(cr.left-r.left)].join(','),
           texts:['.bv-title','.bv-lobe','.bv-sentence','.bv-c2'].map(q=>b.querySelector(q).textContent).join('|')+'|'+b.getAttribute('aria-label'),
-          colors:JSON.stringify(host.draw.colors?host.draw.colors():null),border:cs.borderTopWidth,
+          colors:JSON.stringify(host.draw.colors?host.draw.colors():null),border:cs.borderTopWidth,look:look(cs),tk2:Object.fromEntries(['--surface','--surface-2','--line','--line-2'].map(n=>[n,probe('background-color',n)]).concat([['--shadow-pop',probe('box-shadow','--shadow-pop')],['--shadow-card',probe('box-shadow','--shadow-card')]])),
           tok:['--tone-warn-ink','--tone-info-ink','--tone-ok-ink','--tone-bad-ink','--tone-idea-ink','--focus','--sel-border'].map(n=>getComputedStyle(document.documentElement).getPropertyValue(n).trim())};})()`);
       return { ...m, real };
     };
@@ -322,12 +324,36 @@ module.exports = async (ctx) => {
       assert.strictEqual(ph.texts, o.texts, 'photo skin: the masked texts are identical to ' + n);
       assert.strictEqual(ph.border, o.border, 'photo skin: the frame keeps its width');
     }
+    // the box's own look (background, border colour, shadow) per world: the Photo block must not reach any other world, and each skin wears its own tokens (a leaking rule changes one of these)
+    const look = (m) => JSON.stringify(m.look);
+    assert.strictEqual(ph.look.bg, ph.tk2['--surface'], 'photo skin: the box is the Photo --surface');
+    assert.strictEqual(ph.look.bd, ph.tk2['--line-2'], 'photo skin: the frame is the Photo --line-2');
+    assert.strictEqual(ph.look.sh, ph.tk2['--shadow-card'], 'photo skin: the shadow is the Photo --shadow-card');
+    assert.strictEqual(arc.look.bg, arc.tk2['--surface'], 'arcade box: background unchanged (the arcade --surface)');
+    assert.strictEqual(arc.look.bd, arc.tk2['--line'], 'arcade box: border colour unchanged (the arcade --line)');
+    assert.strictEqual(arc.look.sh, arc.tk2['--shadow-pop'], 'arcade box: shadow unchanged (the arcade --shadow-pop)');
+    assert.strictEqual(cave.look.bg, cave.tk2['--surface-2'], 'cave box: background unchanged (the cave --surface-2)');
+    assert.strictEqual(cave.look.bd, cave.tk2['--line-2'], 'cave box: border colour unchanged (the cave --line-2)');
+    assert.strictEqual(cave.look.sh, cave.tk2['--shadow-pop'], 'cave box: shadow unchanged (the cave --shadow-pop)');
+    assert.strictEqual(flat.look.sh, 'none', 'Flat box: no shadow (no Photo rule reaches Flat)');
+    for (const [n, o] of [['Flat', flat], ['the cave', cave], ['the arcade', arc]]) assert.notStrictEqual(look(ph), look(o), 'photo skin: the box look differs from ' + n);
     const phSmall = await js(`[...document.querySelectorAll('.bv, .bv *')].filter(e=>[...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim())).map(e=>parseFloat(getComputedStyle(e).fontSize)).filter(s=>s<12)`);
     assert.deepStrictEqual(phSmall, [], 'photo skin: every text of the brain is at least 12 px (FR-097)');
     const pc = await contrastNow();
     assert.ok(pc.text >= 4.5, 'photo skin: the box text is 4.5:1 on the box: ' + pc.text.toFixed(2));
     assert.ok(pc.card >= 4.5, 'photo skin: the card text is 4.5:1 on the card: ' + pc.card.toFixed(2));
-    for (const [k, r] of Object.entries(pc.lobes)) assert.ok(r >= 3, 'photo skin: the ' + k + ' lobe colour is 3:1 on the box: ' + r.toFixed(2));
+    for (const [k, r] of Object.entries(pc.lobes)) assert.ok(r >= 3, 'photo skin: the ' + k + ' lobe token colour (full alpha; dense lobes pile up to it) is 3:1 on the box: ' + r.toFixed(2));
+    // live switch out of the Photo office and back (the page keeps running): Flat's box has no Photo look, then the Photo look comes back
+    const boxNow = () => js(`(()=>{const c=getComputedStyle(document.querySelector('.bv'));return {skin:document.querySelector('.bv').getAttribute('data-skin'),bg:c.backgroundColor,bd:c.borderTopColor,sh:c.boxShadow};})()`);
+    await js(`window.THEME.setWorld(null);0`);
+    await must(`document.querySelector('.bv').getAttribute('data-skin')==='neutral'`, 'the neutral skin after leaving the Photo office');
+    const leftPhoto = await boxNow();
+    assert.strictEqual(leftPhoto.sh, 'none', 'photo skin: leaving the Photo office live leaves no Photo shadow on the box');
+    assert.notStrictEqual(leftPhoto.bg, ph.look.bg, 'photo skin: leaving the Photo office live leaves no Photo background on the box');
+    await js(`window.THEME.setWorld('photo');0`);
+    await must(`document.querySelector('.bv').getAttribute('data-skin')==='photo'`, 'the photo skin after coming back');
+    const backPhoto = await boxNow();
+    assert.deepStrictEqual({ bg: backPhoto.bg, bd: backPhoto.bd, sh: backPhoto.sh }, ph.look, 'photo skin: coming back live restores the Photo box look');
     // the same office under the dark user theme: the Photo world's tokens replace the theme's colours, so the skin, the geometry and the contrast must hold (picture: 106-brain-photo-dark-<size>)
     const phd = await measure({ officeview: 'real', ...CHECK_DARK_QUERY }, 'Photo office, dark theme');
     assert.strictEqual(await js(`window.THEME.current().id`), CHECK_DARK.id, 'photo skin (dark theme): the run is on the dark fixture theme (the Photo world paints its own page over it)');
