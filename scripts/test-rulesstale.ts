@@ -18,7 +18,9 @@ import type { FolderStore } from '../src/main/folders';
 void (0 as unknown as [typeof rulesStale, FirstMessage, typeof folderFirstSent, FolderStore]);
 
 const COMPILED = path.join(__dirname, '..', 'src');
-const MUTANTS: Record<string, { mod: string; from: string; to: string; section: string }> = {
+const MUTANTS: Record<string, { mod?: string; file?: string; from: string; to: string; section: string }> = {
+  restoredSkipped: { file: 'src/main/main.ts', from: 'live: () => [...agents.keys()],', to: 'live: () => [...agents.values()].filter((a) => router.forAgent(a.id)?.isLive(a.id) === true).map((a) => a.id),', section: 'restored' },
+  emptyCurrentLost: { mod: 'main/folders', from: 'const cur = parseCurrent(o.current);', to: 'const cur = ((x) => (x && x.length ? x : undefined))(parseCurrent(o.current));', section: 'norules' },
   autoSend: { mod: 'main/rulesstale', from: 'notified.set(id, s.sig);', to: 'notified.set(id, s.sig); d.record.replace(id, s.fresh, "0123456789abcdef");', section: 'push' },
   noteForSkipped: { mod: 'main/rulesstale', from: '!e || e.skipped || !key', to: '!e || !key', section: 'none' },
   askKeepsNotified: { mod: 'main/rulesstale', from: 'notified.clear();', to: '', section: 'reload' },
@@ -49,6 +51,15 @@ function load(mod: string): any {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   return require(file);
 }
+/** a repo source text, with the mutant applied when it names this file */
+function source(rel: string): string {
+  let t = fs.readFileSync(path.join(__dirname, '..', '..', rel), 'utf8').replace(/\r\n/g, '\n');
+  if (M && M.file === rel) {
+    if (t.split(M.from).length - 1 !== 1) { console.error(`MUTATION DID NOT APPLY: ${mutantName}`); process.exit(99); }
+    t = t.split(M.from).join(M.to);
+  }
+  return t;
+}
 const fm = load('main/firstmessage');
 const rsrc = load('main/rulessource');
 const stale = load('main/rulesstale');
@@ -71,7 +82,7 @@ interface Rig {
   store: any; rec: ReturnType<typeof folderFirstSent>; first: any; stale: ReturnType<typeof rulesStale>; pushes: Array<{ agentId: string; kind: string; from?: string; to?: string }>;
   rules: { general: string; floors: Record<string, string> }; floorOf: Record<string, string>; names: Record<string, string>; ws: string; live: Set<string>;
 }
-function rig(dir: string, name: string): Rig {
+function rig(dir: string, name: string, sidOf: (id: string) => string = (id) => id): Rig {
   const ws = path.join(dir, name);
   const store = new fstore.FolderStore(path.join(dir, name + '.json'));
   store.load();
@@ -79,7 +90,7 @@ function rig(dir: string, name: string): Rig {
   const r = { general: 'Answer in short plain sentences.', floors: { f1: 'Floor words for Client A.', f2: 'Other words for Personal.' } as Record<string, string> };
   const floorOf: Record<string, string> = { [ws]: 'f1' };
   const names: Record<string, string> = { f1: 'Client A', f2: 'Personal' };
-  const rec = rsrc.folderFirstSent({ store: () => store, target: (id: string) => ({ ws, sid: id }), keyId: () => fm.digestKeyId(), floorIdOf: (w: string) => floorOf[w] });
+  const rec = rsrc.folderFirstSent({ store: () => store, target: (id: string) => ({ ws, sid: sidOf(id) }), keyId: () => fm.digestKeyId(), floorIdOf: (w: string) => floorOf[w] });
   const src = {
     state: () => ({ general: { text: r.general, from: 'own', send: true, chars: 1, lines: 1 }, floors: Object.entries(r.floors).filter(([, t]) => t !== '').map(([floor, text]) => ({ floor, text, from: 'own', send: true, chars: 1, lines: 1 })) }),
     floorOf: () => ({ id: floorOf[ws], name: names[floorOf[ws]] }),
@@ -287,6 +298,9 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       ok(u && /No rules apply to this chat now\./.test(u.text), 'the no-rules frame');
       r.first.take('A', u.id).commit();
       ok(r.store.firstSentOf(r.ws, 'A').current.length === 0, 'the record says the chat has no rules now');
+      const disk = new fstore.FolderStore(path.join(dir, 'norules.json')); disk.load();
+      const de = disk.firstSentOf(r.ws, 'A');
+      ok(de.current !== undefined && de.current.length === 0, 'read back from disk the record still says no rules (an empty list is kept)');
       const n = r.pushes.length;
       r.stale.check();
       ok(r.pushes.length === n, 'nothing to say while no rules exist');
@@ -299,23 +313,42 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       ok(fp === undefined || fp.none === true, 'the first message never goes again');
     });
 
+    await section('restored', () => {
+      // a chat that was running (agent id 'chat-1', Codex thread 'thread-1'), then Durbar restarted: the restored, not started chat has the saved id 'thread-1' as its id, and the session id falls back to it
+      const first = rig(dir, 'restored', (id) => (id === 'chat-1' ? 'thread-1' : id));
+      first.live.clear(); first.live.add('chat-1');
+      sendFirst(first, 'chat-1');
+      ok(first.store.firstSentOf(first.ws, 'thread-1') !== undefined, 'the record is keyed by the thread id');
+      const after = rig(dir, 'restored'); // the next run: same folder file, the chat is `thread-1`, nothing is live
+      after.live.clear(); after.live.add('thread-1');
+      ok(after.store.firstSentOf(after.ws, 'thread-1') !== undefined, 'the restored chat finds its record by its own id');
+      after.rules.general = 'Changed while Durbar was closed.';
+      after.stale.check();
+      ok(after.pushes.length === 1 && after.pushes[0].agentId === 'thread-1' && after.pushes[0].kind === 'changed', 'the restored chat gets its note before its first message');
+      after.stale.ask();
+      ok(after.pushes.length === 2, 'the startup ask covers it');
+      const main = source('src/main/main.ts');
+      ok(main.includes('live: () => [...agents.keys()],') && !/live: \(\) => \[\.\.\.agents\.values\(\)\]\.filter\(\(a\) => router\.forAgent\(a\.id\)\?\.isLive/.test(main), 'main does not limit the walk to live sessions');
+    });
+
     await section('reload', () => {
       const r = rig(dir, 'reload');
       r.live.clear();
       sendFirst(r, 'A');
       r.rules.general = 'Changed while away.';
       r.stale.check();
-      ok(r.pushes.length === 0, 'a chat that is not live has no note');
+      ok(r.pushes.length === 0, 'a chat outside the walked set has no note');
       r.live.add('A'); r.stale.check();
-      ok(r.pushes.length === 1 && r.pushes[0].kind === 'changed', 'it gets its note when its session is live');
+      ok(r.pushes.length === 1 && r.pushes[0].kind === 'changed', 'it gets its note once it is walked');
       r.stale.check();
       ok(r.pushes.length === 1, 'once');
       r.stale.ask();
       ok(r.pushes.length === 2 && r.pushes[1].agentId === 'A', 'a reloaded window asks again and gets the note once');
       r.stale.ask();
       ok(r.pushes.length === 3, 'every ask answers (the window has forgotten), nothing is sent');
-      const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
+      const main = source('src/main/main.ts');
       ok(main.includes('rulesStaleCheck.check(); // spec 114 T018: a restored chat is live now'), 'main checks when a session becomes live');
+      ok(main.includes('live: () => [...agents.keys()],'), 'main walks every main chat, a restored one that has not started too');
       ok(main.includes('rulesStaleAsk: () => rulesStaleCheck.ask()'), 'main answers the window\'s ask');
       const pre = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'preload', 'preload.ts'), 'utf8');
       ok(pre.includes("rulesStaleAsk: () => ipcRenderer.invoke('rules:staleAsk')"), 'the preload has the ask');

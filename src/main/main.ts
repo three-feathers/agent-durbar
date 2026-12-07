@@ -1079,7 +1079,7 @@ const getRulesChain = (): { sources: FirstSource[]; stale: ReturnType<typeof rul
       floorOf: (id) => { const a = agents.get(id); const f = a ? folderStore?.floorOfFolder(wsKey(a)) : undefined; const n = f ? folderStore?.floors().floors.find((x) => x.id === f)?.name : undefined; return f && n !== undefined ? { id: f, name: n } : undefined; },
     };
     const sources = rulesSources(src);
-    const stale = rulesStale({ rules: sources, src, record: firstSentRecord, live: () => [...agents.values()].filter((a) => router.forAgent(a.id)?.isLive(a.id) === true).map((a) => a.id), floors: () => folderStore?.floors().floors ?? [], push: (v) => toRenderer('rules:stale', v) });
+    const stale = rulesStale({ rules: sources, src, record: firstSentRecord, live: () => [...agents.keys()], /* every main chat, a restored one that has not started too: the record is keyed by its saved session id (Codex: the thread id, `resumeIdFor` falls back to it) */ floors: () => folderStore?.floors().floors ?? [], push: (v) => toRenderer('rules:stale', v) });
     rulesChain = { sources: [...sources, stale.source], stale };
   }
   return rulesChain;
