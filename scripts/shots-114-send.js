@@ -138,9 +138,24 @@ module.exports = async (ctx) => {
     assert.ok(await until(`document.body.innerText.includes('Release notes for v0.3')`), `${world} ${w}: the title the frame was taken off shows`);
     const FRAME = /\[(General|Floor) rules|Memory note [0-9a-f]|from Agent Durbar/;
     assert.ok(!FRAME.test(await js(`document.body.innerText`)), `${world} ${w}: no frame in the office rows`);
-    await openAgent(world);
-    const seen = await js(`[document.getElementById('panelTitle')?.innerText||'',document.getElementById('msgInput')?.placeholder||'',document.body.innerText].join('|')`);
-    assert.ok(!FRAME.test(seen), `${world} ${w}: no frame in the chat header, placeholder or messages (${seen.slice(0, 120)})`);
+    // every agent is opened in turn: the one whose frame was taken off (it shows the words after it) and the frame-only one (it shows its folder name)
+    const sel = world !== 'flat' ? '#stage .ro .ro-plate[data-id]' : '#stage .desk[data-id]';
+    const ids = await js(`[...document.querySelectorAll(${jsLiteral(sel)})].filter(x=>!/needs your|asks you|waiting/i.test(x.innerText)).map(x=>x.dataset.id)`);
+    assert.ok(ids.length >= 5, `${world} ${w}: agents to open (${ids.length})`);
+    const heads = [];
+    for (const id of ids) {
+      await js(`(()=>{const d=document.querySelector(${jsLiteral(sel + '[data-id="' + id + '"]')});if(d)d.click();return !!d})()`);
+      assert.ok(await until(`document.body.classList.contains('panel-open')&&!!document.getElementById('msgInput')`), `${world} ${w}: the chat of ${id} opens`);
+      const seen = await js(`({head:(document.getElementById('panelTitle')?.innerText||'').trim(),ph:document.getElementById('msgInput')?.placeholder||'',all:document.body.innerText,html:document.body.innerHTML})`);
+      assert.ok(!FRAME.test(seen.head + '|' + seen.ph + '|' + seen.all), `${world} ${w}: no frame in the header, placeholder or text of ${id} (${seen.head.slice(0, 80)})`);
+      assert.ok(seen.head.length > 0 && seen.ph.length > 0, `${world} ${w}: ${id} still shows a name (the folder's, when the title was only a frame)`);
+      assert.ok(!/\[General rules|from Agent Durbar/.test(seen.html.replace(/<style[\s\S]*?<\/style>/g, '')), `${world} ${w}: no frame in the page markup of ${id}`);
+      heads.push(seen.head + '|' + seen.ph);
+      await H.key('Escape');
+      await until(`!document.body.classList.contains('panel-open')`);
+    }
+    assert.ok(heads.some((x) => x.includes('Release notes for v0.3')), `${world} ${w}: the agent whose title began with the frame shows the words after it (${heads.join(' ; ').slice(0, 300)})`);
+    assert.ok(!heads.every((x) => x.includes('Release notes')), 'other agents are unchanged');
     await shot('frame-title');
   }
   console.log('[114] send PASS ' + worlds.map((x) => x[0]).join(','));

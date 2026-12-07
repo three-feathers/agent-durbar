@@ -25,7 +25,9 @@ const COMPILED = path.join(__dirname, '..', 'src');
 const MUTANTS: Record<string, { mod: string; from: string; to: string; section: string }> = {
   titleNotStripped: { mod: 'shared/vendortitle', from: 'return stripped ? t : raw;', to: 'return raw;', section: 'helper' },
   claudeSummaryNotStripped: { mod: 'adapters/claudeHistory', from: 'named = (0, vendortitle_1.vendorTitle)(o.summary);', to: 'named = o.summary;', section: 'history' },
-  inLoopCutCheckRemoved: { mod: 'shared/vendortitle', from: 'if (isCutOpening(t) !== undefined && openingAt(t) === undefined)', to: 'if (false)', section: 'helper' },
+  afterLoopCheckRemoved: { mod: 'shared/vendortitle', from: 'if (isCutOpening(t) !== undefined || openingAt(t) !== undefined)', to: 'if (false)', section: 'helper' },
+  ellipsisNotCut: { mod: 'shared/vendortitle', from: "const t = raw.replace(/(?:\\u2026|\\.{3}|\\s)+$/u, '');", to: 'const t = raw;', section: 'helper' },
+  nameReadNotStripped: { mod: 'adapters/copilot', from: 'cleanSessionTitle)((0, vendortitle_1.vendorTitle)(r?.name))', to: 'cleanSessionTitle)(r?.name)', section: 'copilotname' },
   simCopyAnyClose: { mod: 'src:sim', from: "const c = '[End of ' + m[1].toLowerCase() + ' ' + m[2] + ']';", to: "const c = '[End of';", section: 'parity' }, // rewrites the simulator's text in memory
   noFolderFallback: { mod: 'adapters/map', from: "return title ? this.emit({ type: 'title', title }) : undefined;", to: "return this.emit({ type: 'title', title: title ?? '' });", section: 'mapper' },
 };
@@ -81,6 +83,14 @@ section('helper', () => {
   assert.strictEqual(vendorTitle(GENERAL + '\n\n[Memory note 1a2b'), '');
   assert.strictEqual(vendorTitle(GENERAL + '\n\n' + noteOpen(N).slice(0, 60)), '');
   assert.strictEqual(vendorTitle(GENERAL + '\n\n' + noteOpen(N)), '');
+  // a title cut with an ellipsis, or a space, still shows no frame
+  for (const t of [`[General rules ${N.slice(0, 7)}\u2026`, `[General rules ${N.slice(0, 7)}...`, `${generalOpen(N).slice(0, 40)}\u2026`, `[General rules ${N} from Agent Du\u2026`, `[General rules ${N} from Agent Durbar...`, '[General rules ', '[Floor rules 1a2b ', '[Memory\u2026', `${GENERAL}\n\n[Memory note 1a2b\u2026`]) assert.strictEqual(vendorTitle(t), '', `cut with a mark: ${t.slice(0, 40)}`);
+  for (const t of ['\u2026', '...', 'Fix it\u2026', 'Fix [General rules...']) assert.strictEqual(vendorTitle(t), t, `an ellipsis alone is not a frame: ${t}`);
+  // nine frames: the ninth never shows, whole or cut
+  const nine = Array.from({ length: 9 }, () => GENERAL).join('\n\n');
+  assert.strictEqual(vendorTitle(nine), '');
+  assert.strictEqual(vendorTitle(nine + '\n\nSay hi'), '');
+  assert.strictEqual(vendorTitle(Array.from({ length: 8 }, () => GENERAL).join('\n\n') + '\n\nSay hi'), 'Say hi');
   // a closing line with another code or another part does not close it: nothing of the person's is there
   assert.strictEqual(vendorTitle(generalOpen(N) + '\nbody\n' + rulesClose('general', 'f'.repeat(16)) + ' hi'), '');
   assert.strictEqual(vendorTitle(generalOpen(N) + '\nbody\n' + rulesClose('floor', N) + ' hi'), '');
@@ -131,6 +141,29 @@ section('history', () => {
   assert.strictEqual(previousSessionsFor(meta({ summary: generalOpen(N), name: 'My own name' }) as never, '/example.invalid/a')[0].title, 'My own name');
 });
 
+const copilotDone = ((): Promise<void> => {
+  // Copilot's own name, read after a resume (copilot.ts askTitle), through the fake SDK client; the mutant is put in the module cache under the real path
+  const copilotFile = require.resolve(path.join(COMPILED, 'adapters/copilot.js')); // eslint-disable-line @typescript-eslint/no-var-requires
+  const copilotMod = load('adapters/copilot');
+  require.cache[copilotFile] = { id: copilotFile, filename: copilotFile, loaded: true, exports: copilotMod } as unknown as NodeJS.Module;
+  const fakes = require(path.join(__dirname, 'fakes', 'copilot-sdk.js')); // eslint-disable-line @typescript-eslint/no-var-requires
+  const dir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'durbar-vtitle-')); // eslint-disable-line @typescript-eslint/no-var-requires
+  const ask = async (name: string, id: string): Promise<string[]> => {
+    const fake = new fakes.FakeClient(); fake.nameAnswer = name;
+    const ad = new fakes.TestAdapter(fake); const titles: string[] = [];
+    ad.onEvent((e: { type: string; title?: string }) => { if (e.type === 'title' && e.title) titles.push(e.title); });
+    await ad.start({ workspace: dir, model: 'auto', resumeSessionId: id });
+    await new Promise((r) => setTimeout(r, 20));
+    return titles;
+  };
+  return (async () => {
+    assert.deepStrictEqual(await ask(generalOpen(N).slice(0, 120), 'old-1'), [], 'a name that is only a frame start gives no title (folder name)');
+    assert.deepStrictEqual(await ask(GENERAL + '\n\nSay hi', 'old-2'), ['Say hi']);
+    assert.deepStrictEqual(await ask('Review PR 121', 'old-3'), ['Review PR 121']);
+    fs.rmSync(dir, { recursive: true, force: true });
+  })().catch((e) => { console.error('FAIL in section copilotname: ' + (e as Error).message); process.exit(1); });
+})();
+
 section('parity', () => {
   // the simulator's copy (src/renderer/sim.ts) and the helper give the same answer on the same fixtures
   let sim = fs.readFileSync(path.join(__dirname, '..', '..', 'src/renderer/sim.ts'), 'utf8');
@@ -138,9 +171,9 @@ section('parity', () => {
   if (sm && sm.mod === 'src:sim') { if (sim.split(sm.from).length !== 2) { console.error('MUTATION DID NOT APPLY: ' + mutantName); process.exit(99); } sim = sim.replace(sm.from, sm.to); }
   const m = /const simVendorTitle = (\(raw: string\): string => \{[^\n]*\});/.exec(sim);
   assert.ok(m, 'the simulator keeps its copy in one line');
-  const simVT = new Function('return ' + m![1].replace(/\(raw: string\): string/, '(raw)').replace(/\/\*[\s\S]*$/, '').replace(/;\s*$/, ''))() as (s: string) => string; // eslint-disable-line no-new-func
+  const simVT = new Function('return ' + m![1].replace(/: (?:string|boolean)\b/g, '').replace(/\/\*[\s\S]*$/, '').replace(/;\s*$/, ''))() as (s: string) => string; // eslint-disable-line no-new-func
   const OTHER = 'f'.repeat(16);
-  const fixtures = [GENERAL, GENERAL + '\n\nSay hi', frame(floorOpen(N, 'Client A'), 'floor') + ' Fix it', generalOpen(N), generalOpen(N).slice(0, 120), `[General rules ${N.slice(0, 15)} from Agent Durbar. x`, `[General rules ${N.toUpperCase()} from Agent Durbar. x`,
+  const fixtures = [`[General rules ${N.slice(0, 7)}\u2026`, `[General rules ${N.slice(0, 7)}...`, `[General rules ${N} from Agent Du\u2026`, `[General rules ${N} from Agent Durbar...`, '[General rules ', GENERAL + '\n\n[Memory note 1a2b\u2026', '\u2026', 'Fix it...', Array.from({ length: 9 }, () => GENERAL).join('\n\n') + ' hi', GENERAL, GENERAL + '\n\nSay hi', frame(floorOpen(N, 'Client A'), 'floor') + ' Fix it', generalOpen(N), generalOpen(N).slice(0, 120), `[General rules ${N.slice(0, 15)} from Agent Durbar. x`, `[General rules ${N.toUpperCase()} from Agent Durbar. x`,
     generalOpen(N) + '\nbody\n' + rulesClose('general', OTHER) + ' hi', generalOpen(N) + '\nbody\n' + rulesClose('floor', N) + ' hi', GENERAL + '\n\n' + noteOpen(N), GENERAL + '\n\n' + note + '\n\nFix it', 'Fix the General rules page', 'Hello'];
   for (const f of fixtures) assert.strictEqual(simVT(f), vendorTitle(f), `the simulator's copy agrees on: ${f.slice(0, 50)}`);
 });
@@ -166,6 +199,7 @@ section('wiring', () => {
   assert.ok(/simtitles/.test(src('src/renderer/app.js')) && /'frame'/.test(src('src/renderer/app.js')), 'the page address simtitles=frame reaches the simulator');
 });
 
+void copilotDone.then(() => {
 if (!mutantName && process.argv[1] === __filename) {
   for (const name of Object.keys(MUTANTS)) {
     const r = spawnSync(process.execPath, [__filename], { env: Object.assign({}, process.env, { VTITLE_MUTANT: name }), encoding: 'utf8', timeout: 120000 });
@@ -174,3 +208,4 @@ if (!mutantName && process.argv[1] === __filename) {
   }
   console.log('vendortitle OK');
 }
+});
