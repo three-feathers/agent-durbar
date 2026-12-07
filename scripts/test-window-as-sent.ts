@@ -376,6 +376,14 @@ function sourceChecks(nl: string, tag: string): void {
   ok(/const HXC=window\.DurbarHelperCard\?window\.DurbarHelperCard\.create\(\{excerpt:\(t,n\)=>plainExcerpt\(t,n\),text:t=>deskText\(t\),toolLabel:\(tool,l,n\)=>labelText\(l,n\),toolName:t=>shownTool\(t\),/.test(app), `${tag}: app.js helper cards read deskText, plainExcerpt, labelText and shownTool`);
   { const mw = src('mcpwords.js'), di = mw.slice(mw.indexOf('function diagnostics('), mw.indexOf("}catch(err){return '';}", mw.indexOf('function diagnostics(')));
     ok(!/\bplain\(|hiddenRuns|markHidden|HIDDEN/.test(di), `${tag}: RAW-SRC mcpwords.js diagnostics neither flattens nor marks hidden characters (the marks are for the screen only)`); }
+  { /* FAIL-CLOSED: liveact.js without mdplain.js still never shows a raw terminal sequence (review of #2363) */
+    const code = read('liveact.js');
+    const ctx = vm.createContext({ self: {} as Record<string, unknown> });
+    vm.runInContext(code, ctx);
+    const LA = (ctx as unknown as { self: { DurbarLiveAct: { stripAnsi(t: string): string } } }).self.DurbarLiveAct;
+    const out = LA.stripAnsi('a\x1b[2Jb \x1b]0;title\x07c \x9b31md e\x1b');
+    ok(!/[\x1b\x9b]/.test(out) && !/\[2J|title/.test(out) && out.startsWith('a'), `${tag}: FAIL-CLOSED liveact.js without mdplain.js shows no raw terminal sequence: ${JSON.stringify(out)}`);
+  }
   ok(/const ANSI=MP\.TERMINAL/.test(src('liveact.js')) && /TERMINAL_OUT/.test(src('mcpwords.js')), `${tag}: ESC-SRC the terminal sequences have one definition (mdplain.js TERMINAL), read by liveact.js and Copy diagnostics`);
   ok(!/\bmask\s*:/.test(src('helpercard.js')) && !/\bD\.mask\b/.test(src('helpercard.js')), `${tag}: helpercard.js reads no injected mask`);
   // the notes drawer, the "/" list and the answer bar no longer call safeMask; what still does is slice 2a-2's (counted, so a new caller fails)
