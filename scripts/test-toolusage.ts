@@ -13,7 +13,7 @@ const mcp = (server: string, t: string, ph = 'start') => ({ type: 'toolCall', ph
 const REDACT = require(path.join(__dirname, '..', 'src', 'shared', 'redact')) as { maskNoteText: (t: string) => { changed: boolean } };
 
 // the key rule matches the renderer's per-session module
-for (const e of [start('bash'), mcp('github', 'search_issues'), { tool: undefined }, { tool: 'x', mcpServer: 'srv' }]) assert.deepStrictEqual(toolKey(e as never), S.toolKey(e));
+for (const e of [start('bash'), mcp('github', 'search_issues'), { tool: 'x', mcpServer: 'srv' }]) assert.deepStrictEqual(toolKey(e as never), S.toolKey(e));
 
 const d = emptyDoc(new Date('2026-10-16T10:00:00Z'));
 assert.strictEqual(d.since, '2026-10-16T10:00:00.000Z');

@@ -2,7 +2,7 @@ import { createHash } from 'crypto';
 import { isObj } from './guards';
 import { stripAnsi } from './harnesssetup';
 import { maskNoteText } from './redact';
-import { isActivityName } from './activity';
+import { isActivityName } from './toolname';
 /**
  * "All time" tool usage (spec 020): cumulative counts that are kept on disk across restarts.
  * Pure (no Electron; `crypto` only for the verdict cache key) so the main process, the simulator and the tests share it.
@@ -54,15 +54,16 @@ const name = (v: unknown): string => (typeof v === 'string' ? v.replace(/[\u0000
 
 /**
  * Spec 020 FR-033 (issue #1291): a tool or MCP server name that looks like a secret (an MCP server chooses the names) is never stored.
- * It is kept under one fixed placeholder per kind, so the counts stay right and the number of keys stays bounded, and the file holds no
+ * It is kept under the one fixed word `other` (spec 120 T550, 2026-12-07; before, one placeholder per kind), so the counts stay right and the number of keys stays bounded, and the file holds no
  * token and nothing derived from one (no hash). The mask is the shared one the notes and outgoing messages use (`maskNoteText`: values
  * that hidden characters, an escape or Markdown marks split, then `redact`); the text with its ANSI and OSC sequences cut out is tried too (a
  * sequence with a terminator, cut out of the middle of a token, leaves it whole). Either finding a secret hides the name. A name the mask
- * cannot judge (it throws) is hidden too.
+ * cannot judge (it throws) is hidden too. Before this mask, `hideable` applies the shape rule (`isActivityName`, at most 64 name characters): a name outside it is `other`
+ * too, and so is an empty name (no tool name at all). A real tool literally named `other` shares that row.
  */
 export const HIDDEN_TOOL = 'other';
 export const HIDDEN_SERVER = 'other';
-const NAME_LOOK = 4096; // longer names are judged on their first 4096 characters, then cut to MAX_NAME as before
+const NAME_LOOK = 4096; // longer names are judged on their first 4096 characters, a name over 64 characters never reaches the mask: it is `other` first
 /* Verdict cache (review of #1294): keyed by the SHA-256 (hex) of the judged slice, so no name text, secret or not, stays in memory; at most 500
    entries, each a boolean; a throw is never cached. A repeated hostile name is judged once, not once per event. */
 const hiddenCache = new Map<string, boolean>();
@@ -115,10 +116,10 @@ const okKey = (k: string): boolean => !!k && !FORBIDDEN.has(k);
 export function toolKey(ev: { tool?: unknown; mcpServer?: unknown; mcpTool?: unknown }): { key: string; source: 'builtin' | 'mcp'; server: string; name: string } {
   const server = serverName(ev.mcpServer);
   if (server) {
-    const n = toolName(ev.mcpTool) || toolName(ev.tool) || '?';
+    const n = toolName(ev.mcpTool) || toolName(ev.tool) || HIDDEN_TOOL;
     return { key: `mcp:${server}/${n}`, source: 'mcp', server, name: n };
   }
-  const n = toolName(ev.tool) || '?';
+  const n = toolName(ev.tool) || HIDDEN_TOOL;
   return { key: `builtin:${n}`, source: 'builtin', server: '', name: n };
 }
 

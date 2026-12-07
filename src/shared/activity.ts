@@ -11,6 +11,7 @@
  * or a wrong caller never stores a command, URL, path, argument or pace reason.
  */
 import { cut, redact } from './redact';
+import { NAME } from './toolname';
 import { LOOP_END_WORDS, isLoopDefaultWhy } from './looppace';
 
 export const ACTIVITY_MAX_ROWS = 5000;
@@ -50,11 +51,6 @@ export const isPermissionDecision = (d: unknown): boolean => (PERMISSION_DECISIO
 const KIND_WORDS: Record<string, string> = { shell: 'Command', url: 'Web address', write: 'File write', read: 'File read', mcp: 'MCP tool', 'custom-tool': 'Custom tool' };
 /** D4: the first word of an older row's summary (`summarize` in `src/adapters/permissions.ts`) and its kind. */
 const OLD_FIRST_WORDS: Record<string, string> = { run: 'shell', fetch: 'url', write: 'write', read: 'read', mcp: 'mcp', 'custom-tool': 'custom-tool' };
-/** A tool name as MCP names them: letters, digits, `_`, `.`, `-`; nothing else is taken as a name. */
-const NAME = '[A-Za-z0-9_.-]{1,64}';
-/** Spec 120 FR-443 / T550: whether a whole string is a name in the activity log's shape (the usage file keeps only such names). */
-const WHOLE_NAME = new RegExp(`^${NAME}$`);
-export const isActivityName = (v: unknown): v is string => typeof v === 'string' && WHOLE_NAME.test(v);
 const MCP_SUMMARY = new RegExp(`^mcp (?:(${NAME}) › )?(${NAME})$`);
 const CUSTOM_SUMMARY = new RegExp(`^custom-tool (${NAME})$`);
 const PERM_ACTION = new RegExp(`^(Command|Web address|File write|File read|MCP tool|Custom tool|Request)(?: (${NAME}(?: › ${NAME})?))?(?: · (\\d{1,9}) characters?)?$`);
