@@ -7474,7 +7474,7 @@ function qMdHTML(raw){
   const r0=String(raw==null?'':raw), s0=qDecodeRefs(r0), plain=t=>'<p>'+esc(deskText(t))+'</p>';
   if(s0==null)return plain(r0); /* references nested past any sane depth: the text as written */
   const s=MDP.markHidden(s0);
-  if(!window.DurbarMD||/!\[/.test(s)||qRefsLeft(s))return plain(s0); /* an image: the card needs none, and loads nothing */
+  if(!window.DurbarMD||!window.DurbarMdPlain||/!\[/.test(s)||qRefsLeft(s))return plain(s0); /* an image: the card needs none, and loads nothing; without mdplain.js nothing is marked and qOdd cannot see a hidden character, so no Markdown and no link (fail closed) */
   const tp=document.createElement('template');tp.innerHTML=window.DurbarMD.render(s); /* inert: nothing in a template loads or runs */
   const els=[...tp.content.querySelectorAll('*')];
   els.forEach(e=>e.removeAttribute('title'));
