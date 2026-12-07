@@ -214,7 +214,7 @@ assert.ok(/types C/.test(whyDv) && /Copy/.test(whyDv), `Dvorak Ctrl+C is refused
 whyDv = N.clashOf(N.comboFromEvent({ code: 'KeyS', key: 'o', metaKey: true }, true)!, true);
 assert.ok(/types O/.test(whyDv) && /Add folder/.test(whyDv), `Dvorak ⌘O (position S, free there) is refused as Add folder: got "${whyDv}"`);
 assert.ok(!('typed' in N.comboFromEvent({ code: 'KeyJ', key: 'j', ctrlKey: true }, false)!), 'QWERTY: no typed letter when it is the position');
-assert.ok(ok(N.comboFromEvent({ code: 'KeyB', key: 'X', ctrlKey: true, shiftKey: true }, false)!, false), 'Dvorak Ctrl+Shift+X (position B) is free');
+assert.ok(ok(N.comboFromEvent({ code: 'KeyG', key: 'X', ctrlKey: true, shiftKey: true }, false)!, false), 'Dvorak Ctrl+Shift+X (position G; B is Brain view, spec 106) is free');
 const ctrlI: Combo = { mod: true, code: 'KeyI' };
 assert.ok(N.comboMatches({ code: 'KeyI', key: 'i', ctrlKey: true }, ctrlI, false), 'QWERTY: Ctrl+I matches');
 assert.ok(!N.comboMatches(dvC, ctrlI, false), 'Dvorak: the press types C, so Copy keeps it');
@@ -320,6 +320,69 @@ function scanHandler(raw: string): number {
   const N3 = require(tmp) as typeof N;
   fs.unlinkSync(tmp);
   assert.strictEqual(N3.clashOf(F, false), '', 'mutation: with the row removed, Ctrl+Shift+F is free for Go to (the check above would fail)');
+}
+
+// ---- spec 106 FR-094: Ctrl+Shift+B (⇧⌘B) is Brain view, the third key of this recorder: Go to and Search cannot record it, a Go to saved on it is kept, its own rules ----
+{
+  const NB = N as typeof N & { BRAIN_COMBO: Combo; brainClashOf(c: Combo, mac: boolean, goTo?: Combo | null, search?: Combo | null): string; loadBrainCombo(j: unknown, mac: boolean): Combo; searchClashOf(c: Combo, mac: boolean, goTo?: Combo): string };
+  const Bk = { mod: true, ctrl: false, alt: false, shift: true, code: 'KeyB' };
+  const G = { mod: true, ctrl: false, alt: false, shift: true, code: 'KeyG' };
+  for (const mac of [false, true]) {
+    assert.strictEqual(N.clashOf(Bk, mac), 'Already used for Brain view.', `${mac ? 'Mac' : 'Windows/Linux'}: the Go to recorder refuses Ctrl+Shift+B`);
+    assert.strictEqual(NB.searchClashOf(Bk, mac), 'Already used for Brain view.', `${mac ? 'Mac' : 'Windows/Linux'}: the Search recorder refuses it too`);
+    assert.strictEqual(NB.brainClashOf(Bk, mac), '', `${mac ? 'Mac' : 'Windows/Linux'}: Brain view may use its own default`);
+  }
+  assert.deepStrictEqual(NB.BRAIN_COMBO, Bk, 'the default is Ctrl+Shift+B / ⇧⌘B');
+  assert.deepStrictEqual(N.comboParts(NB.BRAIN_COMBO), ['shift', 'mod', 'B'], 'its label parts');
+  assert.deepStrictEqual(N.loadCombo(JSON.stringify(Bk), false), Bk, 'a Go to saved on Ctrl+Shift+B before Brain view existed is kept (SAVED_BEFORE)');
+  assert.deepStrictEqual(NB.loadBrainCombo(null, false), Bk);
+  assert.deepStrictEqual(NB.loadBrainCombo('{bad', true), Bk);
+  assert.deepStrictEqual(NB.loadBrainCombo(JSON.stringify({ mod: true, code: 'KeyK' }), false), Bk, 'a taken combination falls back to the default');
+  assert.deepStrictEqual(NB.loadBrainCombo(JSON.stringify({ mod: true, shift: true, code: 'KeyG' }), false), G, 'an own choice is kept');
+  assert.strictEqual(NB.brainClashOf(G, false, G), 'Already used for Go to.', 'never the Go to key');
+  assert.strictEqual(NB.brainClashOf(G, false, null, G), 'Already used for Search conversations.', 'never a custom Search key');
+  assert.strictEqual(NB.brainClashOf({ mod: true, shift: true, code: 'KeyF' }, false), 'Already used for Search conversations.', 'nor the Search default');
+  assert.strictEqual(NB.brainClashOf({ mod: true, code: 'KeyK' }, false), 'Already used for the command palette.');
+  assert.ok(/Add Ctrl or Alt/.test(NB.brainClashOf({ code: 'KeyB' }, false)), 'a key alone is refused');
+  assert.ok(/Add ⌘, ⌃ or ⌥/.test(NB.brainClashOf({ code: 'KeyB' }, true)), 'a key alone is refused on a Mac');
+  // matching: by position and letter; the press is the key with the shortcut modifier and Shift, nothing else
+  const press = (mac: boolean, x: Ev = {}): Ev => Object.assign({ code: 'KeyB', key: 'B', shiftKey: true }, mac ? { metaKey: true } : { ctrlKey: true }, x);
+  for (const mac of [false, true]) {
+    assert.ok(N.comboMatches(press(mac), Bk, mac), `${mac ? 'Mac' : 'Windows/Linux'}: the press matches`);
+    assert.ok(!N.comboMatches(press(mac, { shiftKey: false }), Bk, mac), 'without Shift it is not the shortcut');
+    assert.ok(!N.comboMatches(press(mac, { altKey: true }), Bk, mac), 'with Alt it is not');
+    assert.ok(!N.comboMatches(press(mac, { isComposing: true }), Bk, mac), 'while composing it is not');
+  }
+  assert.ok(!N.comboMatches(press(true, { metaKey: false, ctrlKey: true }), Bk, true), 'on a Mac Control+Shift+B is not ⌘⇧B');
+  // the wiring, from the sources (CRLF-safe): one handler beside Go to and Search, the modal guard, the recorder's third row, the sheet and the palette
+  const lf = (t: string): string => t.replace(/\r\n/g, '\n');
+  const navSrc = lf(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'navigator.js'), 'utf8'));
+  const appSrc = lf(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8'));
+  const scrSrc = lf(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'screens.js'), 'utf8'));
+  const takenOk = (t: string): boolean => /\['mod\+shift\+KeyB','Brain view'\]/.test(t);
+  const handlerOk = (t: string): boolean => /if\(!navRecording&&brainKeyBound\(\)&&NAV\.comboMatches\(e,BRAIN_KEY,IS_MAC\)\)\{\n\s*if\(!modalOpen\(\)\)\{e\.preventDefault\(\);brainShortcut\(\);\}\n\s*return;/.test(t);
+  const rowOk = (t: string): boolean => /wireKeyRec\(\{rec:'bvKeyRec',msg:'bvKeyMsg',now:'bvKeyNow',reset:'bvKeyReset'\},X\.brainKey,/.test(t);
+  const sheetOk = (t: string): boolean => /\.\.\.\(brainKeyBound\(\)\?\[\[keyLabels\(brainKeyParts\(\)\),'Brain view:/.test(t);
+  const palOk = (t: string): boolean => /\{label:'Brain view',[^\n]*keys:keyLabels\(brainKeyParts\(\)\)/.test(t);
+  const toOk = (t: string): boolean => /:brainKeyOwn\(c\)\|\|NAV\.clashOf\(c,IS_MAC\)/.test(t) && /clash:c=>brainKeyOwn\(c\)\|\|NAV\.searchClashOf\(c,IS_MAC,NAV_KEY\)/.test(t);
+  assert.ok(takenOk(navSrc), 'TAKEN has the Brain view row');
+  assert.ok(handlerOk(appSrc), 'the keydown handler has the Brain view line with the modal guard (no second shortcut path)');
+  assert.ok(rowOk(scrSrc), 'Settings > Keyboard wires the third row through wireKeyRec');
+  assert.ok(sheetOk(appSrc), 'the ? sheet lists it');
+  assert.ok(palOk(appSrc), 'the palette lists it');
+  assert.ok(toOk(appSrc), 'Go to and Search refuse a custom Brain key');
+  assert.strictEqual((appSrc.match(/NAV\.comboMatches\(e,BRAIN_KEY/g) || []).length, 1, 'one place matches the Brain key');
+  // mutants, each killed at its own assert
+  assert.ok(!takenOk(navSrc.replace(/\n\s*\['mod\+shift\+KeyB','Brain view'\],[^\n]*/, '')), 'mutant: no TAKEN row is caught');
+  assert.ok(!handlerOk(appSrc.replace('if(!modalOpen()){e.preventDefault();brainShortcut();}', '{e.preventDefault();brainShortcut();}')), 'mutant: no modal guard is caught');
+  assert.ok(!handlerOk(appSrc.replace('!navRecording&&brainKeyBound()&&NAV.comboMatches(e,BRAIN_KEY', 'NAV.comboMatches(e,BRAIN_KEY')), 'mutant: fires while recording and when unbound is caught');
+  assert.ok(!rowOk(scrSrc.replace("wireKeyRec({rec:'bvKeyRec'", "wireKeyRecX({rec:'bvKeyRec'")), 'mutant: a second recorder is caught');
+  assert.ok(!sheetOk(appSrc.replace("'Brain view: open", "'Brain open")) && !palOk(appSrc.replace("{label:'Brain view',", "{label:'Brain',")), 'mutants: sheet and palette rows are caught');
+  const mutN = path.join(require('os').tmpdir(), 'durbar-nav-mut-b-' + process.pid + '.js');
+  fs.writeFileSync(mutN, navSrc.replace(/\n\s*\['mod\+shift\+KeyB','Brain view'\],[^\n]*/, ''));
+  const N4 = require(mutN) as typeof N;
+  fs.unlinkSync(mutN);
+  assert.strictEqual(N4.clashOf(Bk, false), '', 'mutation: with the row removed, Ctrl+Shift+B is free for Go to (the refusal above would fail)');
 }
 
 // ---- saved shortcut ----
