@@ -1,5 +1,5 @@
 /**
- * Spec 060 FR-496, FR-497 and FR-499 (#1620, slices B, C and D): `daily.ts` (AppStateStore), `mcpcosts.ts`, `summarydays.ts`, `usagetotalsstore.ts`, `usagestore.ts`
+ * Spec 060 FR-496, FR-497, FR-499 and FR-514 (#1620, slices B, C, D and E: `profilefiles.ts` has its own block below): `daily.ts` (AppStateStore), `mcpcosts.ts`, `summarydays.ts`, `usagetotalsstore.ts`, `usagestore.ts`
  * (B) and `settings.ts`, `folders.ts`, `doormigrate.ts` (C), the character record rename in `charstore.ts` and the MCP key file in `mcp/auth.ts` (D) write their file through `atomicWriteSync` (src/main/atomicwrite.ts) instead of a hand-rolled temp-and-rename. Real file system in a temp folder; the
  * Windows retry runs with a forced `win32` platform and a rename that fails once. Mutants (compiled copy, `mutation did not apply` on a no-op,
  * CRLF-safe, the require cache cleared before each load) each die at their own pin text. No credits. `npm run test:atomicstores`.
@@ -114,6 +114,67 @@ function scenarios(c: Case, mod: unknown): void {
   }
 }
 
+/** FR-514 (slice E): `saveProfileFile` of `profilefiles.ts` writes the user's agent profile file through `atomicWriteSync` (the file keeps its mode, the temp name stays hidden, `atomicOps.rename` is the one rename step). Real folder in a temp dir. */
+function profileScenarios(mod: unknown): void {
+  const pf = mod as typeof import('../src/main/profilefiles');
+  const t = 'FR-514 profilefiles';
+  const ws = path.join(root, `ws${++seq}`), agents = path.join(ws, '.github', 'agents');
+  fs.mkdirSync(agents, { recursive: true });
+  const env = { home: path.join(root, 'nohome'), claudeConfigDir: path.join(root, 'nocfg') };
+  const dirs = pf.profileDirs([ws], env);
+  const mk = (name: string, text: string, mode: number): { file: string; id: string } => {
+    const file = path.join(agents, name);
+    fs.writeFileSync(file, text);
+    if (posix) fs.chmodSync(file, mode);
+    return { file, id: pf.fileIdOf(file) };
+  };
+  const save = (id: string, text: string): { ok: boolean } => {
+    const r = pf.readProfileFile(dirs, id);
+    if (!r.ok) throw new Error('read');
+    return pf.saveProfileFile(dirs, id, text, r.sha256, false);
+  };
+  { // a plain save: the new bytes, the old mode kept (0640 stays 0640), no temp file left
+    const a = mk('plain.agent.md', 'old\n', 0o640);
+    assert.ok(save(a.id, 'new text\n').ok, `${t}: a plain save works`); n++;
+    assert.strictEqual(fs.readFileSync(a.file, 'utf8'), 'new text\n', `${t}: a plain save writes the new text`); n++;
+    if (posix) assert.strictEqual(fs.statSync(a.file).mode & 0o777, 0o640, `${t}: the file keeps its mode`); n++;
+    assert.deepStrictEqual(tmps(agents), [], `${t}: no temp file is left after a save`); n++;
+  }
+  { // a rename that fails for good (EXDEV): the save fails, the old file is whole, no temp is left
+    const a = mk('exdev.agent.md', 'whole\n', 0o644);
+    const real = realFs.renameSync;
+    realFs.renameSync = (() => { throw Object.assign(new Error('cross-device'), { code: 'EXDEV' }); }) as typeof fs.renameSync;
+    let ok = true;
+    try { ok = save(a.id, 'lost\n').ok; } finally { realFs.renameSync = real; }
+    assert.ok(!ok, `${t}: a failed rename is a failed save`); n++;
+    assert.strictEqual(fs.readFileSync(a.file, 'utf8'), 'whole\n', `${t}: a failed write leaves the old file whole`); n++;
+    assert.deepStrictEqual(tmps(agents), [], `${t}: a failed write leaves no temp file`); n++;
+  }
+  { // Windows: a busy rename is retried once, after a pause
+    const a = mk('busy.agent.md', 'before\n', 0o644);
+    const real = realFs.renameSync; let calls = 0;
+    realFs.renameSync = ((x: fs.PathLike, y: fs.PathLike) => { if (++calls === 1) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return real(x, y); }) as typeof fs.renameSync;
+    let ok = false;
+    try { ok = withWin32(() => save(a.id, 'after\n').ok); } finally { realFs.renameSync = real; }
+    assert.ok(ok && fs.readFileSync(a.file, 'utf8') === 'after\n', `${t}: a busy rename is retried once on Windows and the file is written`); n++;
+    assert.strictEqual(calls, 2, `${t}: exactly one retry (${calls} renames)`); n++;
+    assert.deepStrictEqual(tmps(agents), [], `${t}: no temp file after the retry`); n++;
+  }
+  { // the temp name stays hidden while the write is in flight, and the helper's visible sweep does not touch the folder
+    const a = mk('hidden.agent.md', 'x\n', 0o644);
+    const seen: string[] = [];
+    const real = realFs.renameSync;
+    realFs.renameSync = ((x: fs.PathLike, y: fs.PathLike) => { seen.push(path.basename(String(x))); return real(x, y); }) as typeof fs.renameSync;
+    try { save(a.id, 'y\n'); } finally { realFs.renameSync = real; }
+    assert.ok(seen.length === 1 && /^\.hidden\.agent\.md\.[0-9a-f]{12}\.tmp$/.test(seen[0]), `${t}: the temp name is hidden (${seen.join(',')})`); n++;
+    const dead = path.join(agents, `hidden.agent.md.2147483646.0123456789ab.tmp`);
+    fs.writeFileSync(dead, 'z');
+    save(a.id, 'w\n');
+    assert.ok(fs.existsSync(dead), `${t}: a visible look-alike in the agent folder is not swept`); n++;
+    fs.rmSync(dead);
+  }
+}
+
 try {
   for (const c of CASES) scenarios(c, require(path.join(srcDir, c.mod)));
   { // FR-499: the key file's random temp name (here fixed by an injected random) already taken: a link there is unlinked, never followed; a folder there fails the write
@@ -137,6 +198,7 @@ try {
     assert.strictEqual(fs.readFileSync(path.join(tmpName(dirCase.file), 'keep.txt'), 'utf8'), 'content', 'FR-499 mcpauth: that folder is left alone'); n++;
     assert.ok(!fs.existsSync(dirCase.file), 'FR-499 mcpauth: and no key file is written'); n++;
   }
+  profileScenarios(require(path.join(srcDir, 'profilefiles')));
   console.log(`atomicstores: ${n} asserts ok`);
 
   // mutants: each restores or breaks one thing; each must die at its own pin text
@@ -195,6 +257,28 @@ try {
     assert.ok(msg.includes(m.says), `mutant NOT killed by its pin text: ${m.store}: ${m.name} (got: ${msg || 'no failure'}; wanted: ${m.says})`);
   }
   console.log(`atomicstores: ${MUT.length} mutants killed at their pin text`);
+  { // FR-514 profilefiles: each mutant dies at its own pin text
+    const PW = /\(0, atomicwrite_1\.atomicWriteSync\)\(file, data, \{ \.\.\.\(0, atomicwrite_1\.nodeAtomicIo\)\(\), renameSync: \(from, to\) => exports\.atomicOps\.rename\(from, to\) \}, \{ mode, tmp: ([^;]*?) \}\);/;
+    const PM: { name: string; to: string; says: string; posixOnly?: boolean }[] = [
+      { name: 'hand-rolled write back (no Windows retry)', to: '{ const t = $1; fs.writeFileSync(t, data, { flag: "wx", mode }); try { exports.atomicOps.rename(t, file); } catch (e) { try { fs.unlinkSync(t); } catch {} throw e; } }', says: 'FR-514 profilefiles: a busy rename is retried once on Windows' },
+      { name: 'mode 0600', to: '(0, atomicwrite_1.atomicWriteSync)(file, data, { ...(0, atomicwrite_1.nodeAtomicIo)(), renameSync: (from, to) => exports.atomicOps.rename(from, to) }, { mode: 0o600, tmp: $1 });', says: 'FR-514 profilefiles: the file keeps its mode', posixOnly: true },
+      { name: 'the helper default temp name (visible, swept)', to: '(0, atomicwrite_1.atomicWriteSync)(file, data, { ...(0, atomicwrite_1.nodeAtomicIo)(), renameSync: (from, to) => exports.atomicOps.rename(from, to) }, { mode });', says: 'FR-514 profilefiles: the temp name is hidden' },
+    ];
+    for (const m of PM) {
+      if (m.posixOnly && process.platform === 'win32') continue;
+      const srcJs = fs.readFileSync(path.join(srcDir, 'profilefiles.js'), 'utf8');
+      const mfile = path.join(srcDir, 'profilefiles.mutant.js');
+      const mutated = srcJs.replace(PW, m.to);
+      if (mutated === srcJs) throw new Error(`mutation did not apply: profilefiles: ${m.name}`);
+      fs.writeFileSync(mfile, mutated);
+      delete require.cache[mfile];
+      let msg = '';
+      try { profileScenarios(require(mfile)); } catch (e) { msg = (e as Error).message; }
+      finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+      assert.ok(msg.includes(m.says), `mutant NOT killed by its pin text: profilefiles: ${m.name} (got: ${msg || 'no failure'}; wanted: ${m.says})`);
+    }
+    console.log(`atomicstores: ${PM.length} profilefiles mutants killed at their pin text`);
+  }
 } finally {
   fs.rmSync(root, { recursive: true, force: true }); // also on a red run
 }
