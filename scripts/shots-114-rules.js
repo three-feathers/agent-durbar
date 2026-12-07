@@ -189,6 +189,22 @@ module.exports = async (ctx) => {
       await open(w, h, { ...base, simrules: 'setAside' }, world);
       assert.ok(await until(`!!document.getElementById('rlAside')`), `${tag}: setAside says so`);
       assert.ok(await js(`document.getElementById('rlView').textContent.trim()==='No general rules.'`), `${tag}: setAside starts empty`);
+      // T020 (FR-013): the same section with a chat open beside it: the chat stays, the section fits, keyboard only, the focus returns to Edit…
+      await H.load({ w, h, query: { simfloors: '1', ...base, simrules: 'on' }, ready: world === 'real' ? readyReal : retro ? readyRetro : `!!document.getElementById('stage')`, settle: false });
+      await js(`(()=>{const d=document.querySelector('#stage .ro .ro-plate[data-id], #stage .desk[data-id]');if(d)d.click();return !!d})()`);
+      assert.ok(await until(`document.body.classList.contains('panel-open')&&!!document.getElementById('msgInput')`), `${tag}: the chat is open`);
+      await H.click('#settingsBtn');
+      assert.ok(await until(`!!document.querySelector('#rulesBox #rlEdit')`), `${tag}: with the chat open, Settings has General rules`);
+      await js(`document.getElementById('rlH').scrollIntoView({block:'start'});document.getElementById('rlEdit').focus();true`);
+      const co = await js(`(()=>{const b=document.getElementById('rulesBox'),r=b.getBoundingClientRect();let min=99;for(const e of b.querySelectorAll('*')){if(![...e.childNodes].some(n=>n.nodeType===3&&n.textContent.trim()))continue;min=Math.min(min,parseFloat(getComputedStyle(e).fontSize));}
+        return {min,over:b.scrollWidth>b.clientWidth+1,page:document.scrollingElement.scrollWidth>innerWidth+1,right:r.right<=innerWidth}})()`);
+      assert.ok(co.min >= 10.5 && !co.over && !co.page && co.right, `${tag} chat open: text >= 10.5px and no sideways overflow ${JSON.stringify(co)}`);
+      await shot('chat-section');
+      await H.key('Enter');
+      assert.ok(await until(`!!document.querySelector('#modeDlg .dlg.l .rl-ed')`) && await activeId() === 'rlText', `${tag} chat open: Enter opens the editor on the text`);
+      await H.key('Escape');
+      assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag} chat open: Esc closes the editor`);
+      assert.strictEqual(await activeId(), 'rlEdit', `${tag} chat open: the focus returns to Edit…`);
       console.log(`[114] rules ok ${tag}`);
     }
     // a small window: the control focused near the end of the editor lies above the sticky Cancel/Save bar (WCAG 2.4.11)

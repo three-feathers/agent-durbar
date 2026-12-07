@@ -161,6 +161,20 @@ module.exports = async (ctx) => {
       await H.key('Escape'); assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag}: Esc closes the editor`);
       assert.strictEqual(await js(`document.activeElement.dataset.fl+'/'+document.activeElement.dataset.floor`), 'rules/ground', `${tag}: the focus is back on the panel's control`);
       await panel(false);
+      // T020 (FR-070): the Floors panel with a chat open: the control is named, nothing overflows, Esc returns the focus to the control
+      await load(w, h, { ...base, simfloors: '1', simrules: 'on' }, world);
+      await js(`(()=>{const d=document.querySelector('#stage .ro .ro-plate[data-id], #stage .desk[data-id]');if(d)d.click();return !!d})()`);
+      assert.ok(await until(`document.body.classList.contains('panel-open')&&!!document.getElementById('msgInput')`), `${tag}: the chat is open`);
+      await panel(true);
+      assert.ok(await until(`document.querySelectorAll('#floorsPop [data-fl="rules"]').length===3`), `${tag} chat open: the panel has a Rules… on each row`);
+      fitOk(await measure('#floorsPop'), `${tag} panel, chat open`, false);
+      await shot('panel-chat');
+      await js(`document.querySelector('#floorsPop [data-fl="rules"][data-floor="ground"]').focus();true`);
+      await H.key('Enter');
+      assert.ok(await until(`!!document.querySelector('#modeDlg .rl-ed')`), `${tag} chat open: Enter opens the editor`);
+      await H.key('Escape'); assert.ok(await until(`!document.querySelector('#modeDlg')`), `${tag} chat open: Esc closes the editor`);
+      assert.strictEqual(await js(`document.activeElement.dataset.fl+'/'+document.activeElement.dataset.floor`), 'rules/ground', `${tag} chat open: the focus is back on the control`);
+      await panel(false);
       console.log(`[114] floors ok ${tag}`);
     }
     console.log(`[114] floors PASS ${world}`);
