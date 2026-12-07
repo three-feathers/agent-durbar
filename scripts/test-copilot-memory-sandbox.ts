@@ -42,8 +42,14 @@ function checks(f: typeof copilotSandboxConfig): void {
     assert.ok(!noDeny.userPolicy.filesystem.readonlyPaths.includes(broad), `${broad} dropped without denied_paths`);
     assert.strictEqual(noDeny.userPolicy.filesystem.deniedPaths, undefined);
   }
-  // a path with `..` never goes in (the caller's sandboxRoots drops it; the config does not pass one on either)
-  assert.ok(!run(f, { mode: 'ask', extraRead: [`${HOME}/${HOME_SECRETS[0]}/../x/..`] })!.userPolicy.filesystem.readonlyPaths.some((p) => p.includes('..') && p.includes(HOME_SECRETS[0])), 'a `..` into a credential folder is not granted');
+  // a raw `..` straight into the config (not through sandboxRoots): resolved to what it names and filtered, never passed on raw
+  for (const host of [FULL, NODENY]) {
+    const rp = run(f, { mode: 'ask', host, extraRead: [`${HOME}/x/../${HOME_SECRETS[0]}`, '/work/../..', '/a/../../b/..', 'relative/dir', `${HOME}/<memory>/../<memory>`] })!.userPolicy.filesystem.readonlyPaths;
+    assert.ok(rp.every((p) => !p.includes('..')), `no raw .. in readonlyPaths: ${rp.join(',')}`);
+    assert.ok(!rp.includes(`${HOME}/${HOME_SECRETS[0]}`), 'the credential folder named through a .. is dropped');
+    assert.ok(!rp.includes('relative/dir'), 'a relative path is dropped');
+    assert.ok(rp.includes(MEM), 'a .. that stays inside is resolved and kept');
+  }
   // a memory folder that is also a root: once, with the root's grant
   const ask = run(f, { mode: 'ask', roots: ['/work/p'], extraRead: ['/work/p', MEM] })!;
   assert.deepStrictEqual(ask.userPolicy.filesystem.readwritePaths, ['/work/p'], 'Ask first: the root stays writable, once');
@@ -72,6 +78,11 @@ const mutants: Record<string, typeof copilotSandboxConfig> = {
   },
   memorySkipsSecretFilter: (i) => {
     const c = copilotSandboxConfig(i);
+    if (c) c.userPolicy.filesystem.readonlyPaths = [...c.userPolicy.filesystem.readonlyPaths, ...(i.extraRead ?? [])];
+    return c;
+  },
+  extraNotNormalised: (i) => {
+    const c = copilotSandboxConfig({ ...i, extraRead: undefined });
     if (c) c.userPolicy.filesystem.readonlyPaths = [...c.userPolicy.filesystem.readonlyPaths, ...(i.extraRead ?? [])];
     return c;
   },

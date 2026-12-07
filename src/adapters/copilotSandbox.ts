@@ -147,7 +147,10 @@ export function copilotSandboxConfig(i: { mode: PermissionMode | string; roots: 
   };
   const roots = i.roots.filter(keep);
   const rootKeys = new Set(roots.map((r) => keyOf(r, i.platform)));
-  const extra = (i.extraRead ?? []).filter((r) => !rootKeys.has(keyOf(r, i.platform)) && keep(r));
+  // in depth: each entry is normalised here too (a raw `x/../.ssh` is resolved to what it names and then filtered; a relative or odd one is dropped)
+  const extra = (i.extraRead ?? [])
+    .map((r) => normalizeRoot(r)?.path)
+    .filter((r): r is string => r !== undefined && !rootKeys.has(keyOf(r, i.platform)) && keep(r));
   const deniedPaths = denied
     ? [...(ask ? roots.flatMap((r) => [joinAs(r, '.git', 'hooks'), joinAs(r, '.git', 'config')]) : []), ...secretAll]
     : undefined;
