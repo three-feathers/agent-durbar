@@ -1432,6 +1432,8 @@ export interface DurbarApi {
   rulesPut?(scope: string, text: string): Promise<RulesPutResult>;
   onRulesChanged?(cb: (v: RulesState) => void): () => void;
   /** Spec 114 T018 (FR-026, FR-027): the rules of a chat that already got them are not what it was given (`changed`), or its folder is on another floor now (`moved`, with the floor names, the person's own); `none` clears the note. Pushed once per change; nothing is sent by it. */
+  /** Spec 114 T018: the window asks main to say `rules:stale` again for every chat that needs the note (after a reload); sends nothing. */
+  rulesStaleAsk?(): Promise<{ ok: boolean }>;
   onRulesStale?(cb: (v: { agentId: string; kind: 'changed' | 'moved' | 'none'; from?: string; to?: string }) => void): () => void;
   /** Spec 066: answer a proposed plan (window only). */
   resolvePlan?(id: string, requestId: string, answer: { kind: 'approve' | 'reject' | 'revise'; feedback?: string }): Promise<{ ok: boolean; error?: string }>;

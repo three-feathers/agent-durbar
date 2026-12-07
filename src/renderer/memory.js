@@ -20,7 +20,7 @@
   /* spec 114 T019 (FR-023): the Send rules switch of the composer line, state in words */
   const RULES_WORDS={label:'Send rules',on:'On: the rules go with your next message.',wait:'Off: saving this choice...',off:'Rules not sent in this chat. It stays off here; a new chat sends them.'};
   /* spec 114 T018 (FR-026, FR-027): the quiet chat note for a chat that already got the rules; nothing is sent by it. The floor names are the person's own (set with textContent after `safeText`). */
-  const STALE_WORDS={changed:'The rules changed since this chat got them.',add:'Add the updated rules to my next message',dismiss:'Dismiss',armed:'The updated rules go with your next message.',floor:'another floor'};
+  const STALE_WORDS={changed:'The rules changed since this chat got them.',add:'Add the updated rules to my next message',dismiss:'Dismiss',armed:'The updated rules go with your next message.',undo:'Do not add',noAdd:'The updated rules could not be added to your next message.',label:'Rules changed',floor:'another floor'};
   const NOTE_WORDS={preview:'Sent with your next message: ',lead:'This is what the agent reads first:'};
   /* spec 114 T015 (FR-024): the composer line names the parts of the first-message chain that will go, in the order they go. PART_ORDER is a copy of `PART_ORDER` in
      `src/shared/rulesframe.ts` (the window cannot import it; `test:firstchain` keeps the two equal); `updated` is the Updated rules frame, which goes alone and first. */
@@ -282,21 +282,37 @@
     const name=n=>{const t=typeof n==='string'&&n!==''?safeText(n):null;return t===null||t===''?STALE_WORDS.floor:t;};
     return 'This chat got the rules of '+name(st.from)+'; its folder is now on '+name(st.to)+'.';
   }
-  /* spec 114 T018: the note element (a quiet chat note with two buttons) or null. `onAdd` asks for the Updated rules chain in the composer line; `onDismiss` clears the note. Each fires once. */
-  function staleNote(doc,st,onAdd,onDismiss){
+  /* spec 114 T018: the note element (a quiet chat note) or null. Two states, painted in place in the same box: asking (the sentence, *Add the updated rules to my next message*, Dismiss) and armed (the
+     sentence "The updated rules go with your next message." and *Do not add*, which undoes it). `onAdd(box)` runs after the box is armed; `onUndo(box)` after it is asking again; `onDismiss(box)`
+     leaves the removal to the caller. `said` is one more plain sentence (why an armed preview came back empty). Each button fires once per painting. Focus: a button that had focus and is replaced by Do not add
+     is not handled here (the caller moves it to the composer line); Do not add puts it on Add. */
+  function staleNote(doc,st,onAdd,onDismiss,onUndo,said){
     if(!shown())return null;
-    const said=staleSentence(st);if(said==='')return null;
-    const box=doc.createElement('div');box.className='note mem-stale';box.setAttribute('role','group');
-    const t=doc.createElement('span');t.className='mem-stale-text';t.textContent=said;box.appendChild(t);
-    const add=doc.createElement('button');add.type='button';add.className='mem-stale-add';add.textContent=STALE_WORDS.add;
-    const x=doc.createElement('button');x.type='button';x.className='mem-stale-x';x.textContent=STALE_WORDS.dismiss;
-    let used=false;
-    add.addEventListener('click',()=>{if(used)return;used=true;add.disabled=true;x.disabled=true;if(typeof onAdd==='function')onAdd(box);});
-    x.addEventListener('click',()=>{if(used)return;used=true;if(typeof onDismiss==='function')onDismiss(box);});
-    box.appendChild(add);box.appendChild(x);return box;
+    const sentence=staleSentence(st);if(sentence==='')return null;
+    const box=doc.createElement('div');box.className='note mem-stale';box.setAttribute('role','group');box.setAttribute('aria-label',STALE_WORDS.label);
+    const mk=(tag,cls,t)=>{const e=doc.createElement(tag);e.className=cls;e.textContent=t;if(tag==='button')e.type='button';return e;};
+    const hasFocus=()=>!!(doc.activeElement&&typeof box.contains==='function'&&box.contains(doc.activeElement));
+    function paint(armed,extra){
+      const had=hasFocus();
+      box.textContent='';
+      let used=false;
+      if(armed){
+        box.appendChild(mk('span','mem-stale-text',STALE_WORDS.armed));
+        const un=mk('button','mem-stale-undo',STALE_WORDS.undo);
+        un.addEventListener('click',()=>{if(used)return;used=true;paint(false);if(typeof onUndo==='function')onUndo(box);});
+        box.appendChild(un);return;
+      }
+      box.appendChild(mk('span','mem-stale-text',sentence));
+      const sd=typeof extra==='string'&&extra!==''?safeText(extra):null;
+      if(sd!==null)box.appendChild(mk('span','mem-stale-said',sd));
+      const add=mk('button','mem-stale-add',STALE_WORDS.add),x=mk('button','mem-stale-x',STALE_WORDS.dismiss);
+      add.addEventListener('click',()=>{if(used)return;used=true;paint(true);if(typeof onAdd==='function')onAdd(box);});
+      x.addEventListener('click',()=>{if(used)return;used=true;if(typeof onDismiss==='function')onDismiss(box);});
+      box.appendChild(add);box.appendChild(x);
+      if(had&&typeof add.focus==='function')add.focus({preventScroll:true});
+    }
+    paint(false,said);return box;
   }
-  /* spec 114 T018: after the button the note says where the text is (the composer line shows it), with no buttons */
-  function staleArmed(box){if(!box||!box.ownerDocument)return;box.textContent='';const t=box.ownerDocument.createElement('span');t.className='mem-stale-text';t.textContent=STALE_WORDS.armed;box.appendChild(t);}
   /* T009 / T017: the plain line with nothing to open: a note item with no `first`, or a `first` whose text fails safeText (R3: labelled from its kinds) */
   function sentLineBare(doc,kinds){
     if(!shown())return null;
@@ -313,5 +329,5 @@
     }
     return it.note?sentLineBare(doc):null;
   }
-  return {WORDS,NOTE_WORDS,RULES_WORDS,STALE_WORDS,staleSentence,staleNote,staleArmed,PART_ORDER,partsLine,sentLabel,paintNotePreview,sentLine,sentLineBare,sentLineFor,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
+  return {WORDS,NOTE_WORDS,RULES_WORDS,STALE_WORDS,staleSentence,staleNote,PART_ORDER,partsLine,sentLabel,paintNotePreview,sentLine,sentLineBare,sentLineFor,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
 })());

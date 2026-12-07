@@ -581,6 +581,7 @@ async function ensureLive(a: AgentInfo, opts: { quiet?: boolean } = {}): Promise
       noteStartRoots.begin(a.id, a);
       a.lazy = false;
       a.resumeLast = undefined;
+      rulesStaleCheck.check(); // spec 114 T018: a restored chat is live now: its note, if its rules changed while it was away
     })();
     starting.set(a.id, p);
     void p.finally(() => starting.delete(a.id)).catch(() => undefined);
@@ -1083,7 +1084,7 @@ const getRulesChain = (): { sources: FirstSource[]; stale: ReturnType<typeof rul
   }
   return rulesChain;
 };
-const rulesStaleCheck = { check: () => { try { getRulesChain()?.stale.check(); } catch { /* the note is only a note */ } }, snapshot: () => { try { getRulesChain()?.stale.snapshot(); } catch { /* as above */ } } };
+const rulesStaleCheck = { ask: () => { try { getRulesChain()?.stale.ask(); } catch { /* the note is only a note */ } }, check: () => { try { getRulesChain()?.stale.check(); } catch { /* the note is only a note */ } }, snapshot: () => { try { getRulesChain()?.stale.snapshot(); } catch { /* as above */ } } };
 const getFirstMessage = (): FirstMessage | undefined => (SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([
   ...(getRulesChain()?.sources ?? []),
   memorySource({
@@ -1094,7 +1095,7 @@ const getFirstMessage = (): FirstMessage | undefined => (SIMULATOR ? undefined :
     sent: noteSentStore(),
   }),
 ], { skipped: (id) => firstSentRecord.skipped(id) })));
-registerMemoryIpc({ getOps: getMemoryOps, firstMessagePreview: (id, opts) => (agents.has(id) ? getFirstMessage()?.preview(id, opts) : undefined), rulesSkip: (id) => (agents.has(id) ? firstSentRecord.skip(id) : { ok: false }) });
+registerMemoryIpc({ getOps: getMemoryOps, firstMessagePreview: (id, opts) => (agents.has(id) ? getFirstMessage()?.preview(id, opts) : undefined), rulesSkip: (id) => (agents.has(id) ? firstSentRecord.skip(id) : { ok: false }), rulesStaleAsk: () => rulesStaleCheck.ask() });
 registerOrgPolicyIpc({ view: () => orgPolicies.view() });
 registerSelfUpdateIpc({ getSelfUpdater: () => selfUpdater }); // spec 118 FR-024: version-only channels
 registerAdaptersIpc({ adaptersList });

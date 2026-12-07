@@ -140,6 +140,18 @@ module.exports = async (ctx) => {
     assert.strictEqual(await js(`document.querySelectorAll('#chat .mem-stale').length`), 1, 'a second change replaces the note, never a second one');
     await js(`document.querySelector('#chat .mem-stale .mem-stale-add').click();true`);
     assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), `${w}: the composer line shows the updated rules`);
+    assert.ok(await until(`document.activeElement===document.querySelector('#memNote summary')`), 'focus moved to the composer line, not lost to the page');
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-stale .mem-stale-text').textContent`), 'The updated rules go with your next message.');
+    assert.strictEqual(await js(`[...document.querySelectorAll('#chat .mem-stale button')].map(b=>b.textContent).join('|')`), 'Do not add', 'armed: only Do not add');
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-stale').getAttribute('aria-label')`), 'Rules changed');
+    await shot('stale-armed');
+    // Do not add: the line goes, the note asks again, focus is on Add
+    await js(`document.querySelector('#chat .mem-stale .mem-stale-undo').focus();document.querySelector('#chat .mem-stale .mem-stale-undo').click();true`);
+    assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'Do not add: the composer line is gone');
+    assert.strictEqual(await js(`[...document.querySelectorAll('#chat .mem-stale button')].map(b=>b.textContent).join('|')`), 'Add the updated rules to my next message|Dismiss', 'the note has its buttons back');
+    assert.ok(await js(`document.activeElement===document.querySelector('#chat .mem-stale .mem-stale-add')`), 'focus is on Add');
+    await js(`document.querySelector('#chat .mem-stale .mem-stale-add').click();true`);
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), 'Add again: the line is back');
     assert.strictEqual(await js(summary), 'Sent with your next message: updated rules');
     const upd = await js(`document.querySelector('#memNote pre').textContent`);
     assert.ok(/^\[Updated rules [0-9a-f]{16} from Agent Durbar\./.test(upd) && upd.includes('two ideas per line') && /\[End of updated rules [0-9a-f]{16}\]$/.test(upd), 'the line holds the Updated rules frame with the new text');

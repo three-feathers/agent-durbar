@@ -253,7 +253,7 @@ function simTeamsApi(qs: URLSearchParams): Pick<DurbarApi, 'teamsList' | 'teamsP
  * `rulesipc.ts`; `test:rules-ui` runs both on the same inputs). A page address `simrules=on` seeds general rules and rules on the ground floor; `simrules=blocked`
  * seeds the same with every save refused (a file in the way); `simrules=setAside` starts empty and says once that a bad file was moved aside. Nothing is sent.
  */
-function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: (id: string) => void; generalText: () => string | undefined } & Pick<DurbarApi, 'rulesGet' | 'rulesPut' | 'onRulesChanged' | 'onRulesStale'> {
+function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: (id: string) => void; generalText: () => string | undefined } & Pick<DurbarApi, 'rulesGet' | 'rulesPut' | 'onRulesChanged' | 'onRulesStale' | 'rulesStaleAsk'> {
   type Entry = { text: string; from?: 'file'; send?: boolean };
   type View = import('../shared/rules').RulesState;
   type Check = {
@@ -310,6 +310,7 @@ function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: 
     },
     onRulesChanged: (cb) => { subs.push(cb); return () => { const i = subs.indexOf(cb); if (i >= 0) subs.splice(i, 1); }; },
     onRulesStale: (cb) => { simStale.subs.push(cb); return () => { const i = simStale.subs.indexOf(cb); if (i >= 0) simStale.subs.splice(i, 1); }; }, // spec 114 T018
+    rulesStaleAsk: async () => { simStale.told.clear(); simStale.check(); return { ok: true }; }, // a reload asks again; nothing is sent
     /** a deleted floor takes its rules (FR-002) */
     dropFloor: (id) => { if (byFloor.delete(id)) void push(); },
     /** spec 114 T015: the general rules text the composer line previews and the simulated send carries */

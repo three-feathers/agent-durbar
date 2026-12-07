@@ -33,7 +33,7 @@ const MAX_NAME = 80;
 const oneLine = (s: string): string => s.replace(/[\u0000-\u001f\u007f\u0085\u2028\u2029]/g, ' ').slice(0, MAX_NAME);
 const MAX_PLANS = 200;
 
-export function rulesStale(d: StaleDeps): { check(): void; snapshot(): void; source: FirstSource } {
+export function rulesStale(d: StaleDeps): { check(): void; snapshot(): void; ask(): void; source: FirstSource } {
   const names = new Map<string, string>(); // floor id -> name, remembered so a floor that was just deleted can still be named
   const notified = new Map<string, string>(); // agent id -> the signature of the change that was pushed
   const snapshot = (): void => {
@@ -54,8 +54,9 @@ export function rulesStale(d: StaleDeps): { check(): void; snapshot(): void; sou
     const e = d.record.entry(agentId)?.entry;
     const key = d.record.keyId();
     if (!e || e.skipped || !key || e.keyId !== key) return undefined; // unknown records never get a note (keyIdIgnored)
-    const had = e.parts.filter((p) => p.kind === 'general' || p.kind === 'floor');
-    if (!had.length) return undefined;
+    // the rules the chat has now: what an Updated rules send set (`current`, `[]` = it was told no rules apply), else the first message's parts; a record with neither got no rules part
+    const had = e.current ?? e.parts.filter((p) => p.kind === 'general' || p.kind === 'floor');
+    if (e.current === undefined && !had.length) return undefined;
     const fresh = freshOf(agentId);
     if (!fresh) return undefined;
     const same = fresh.length === had.length && fresh.every((f) => had.some((h) => h.kind === f.kind && h.digest === f.digest));
@@ -129,5 +130,7 @@ export function rulesStale(d: StaleDeps): { check(): void; snapshot(): void; sou
     },
     release(key) { claimed.delete(key); },
   };
-  return { check, snapshot, source };
+  /** The window (re)started or asked again: forget what was said and say it again for every chat that still needs the note (a reload, a restored chat). */
+  const ask = (): void => { notified.clear(); check(); };
+  return { check, snapshot, ask, source };
 }

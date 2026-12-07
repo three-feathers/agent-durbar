@@ -2800,7 +2800,7 @@ function refreshMemNote(a,said){
   if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}
   if(!host||!M||!M.shown()||!a||!a.live||!bridge.firstMessagePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
   const my=a.id;
-  Promise.resolve().then(()=>bridge.firstMessagePreview(my,updatedArmed.has(my)?{updated:true}:undefined)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(updatedArmed.has(my)&&!(r&&typeof r.id==='string'))updatedArmed.delete(my); /* spec 114 T018: nothing to add any more (the rules match again) */if(M.paintNotePreview(host,r,said,bridge.rulesSkip?()=>{Promise.resolve().then(()=>bridge.rulesSkip(my)).catch(()=>null).then(k=>{if(ui.selected===my)refreshMemNote(byId(my)||a,k&&k.ok?undefined:'Could not turn off Send rules for this chat. The rules may already have gone.');});}:undefined)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
+  return Promise.resolve().then(()=>bridge.firstMessagePreview(my,updatedArmed.has(my)?{updated:true}:undefined)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(updatedArmed.has(my)&&!(r&&typeof r.id==='string')){updatedArmed.delete(my);const last=staleLast.get(my);if(last)staleShow(last,window.DurbarMemory.STALE_WORDS.noAdd);} /* spec 114 T018: nothing can be added (masking dropped the part, or the rules match again): the note comes back with its buttons and says so */if(M.paintNotePreview(host,r,said,bridge.rulesSkip?()=>{Promise.resolve().then(()=>bridge.rulesSkip(my)).catch(()=>null).then(k=>{if(ui.selected===my)refreshMemNote(byId(my)||a,k&&k.ok?undefined:'Could not turn off Send rules for this chat. The rules may already have gone.');});}:undefined)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
 }
 async function sendMessage(text,forId,typed){
   const a=byId(forId||ui.selected); if(!a)return;
@@ -8971,17 +8971,24 @@ if(window.DurbarProfileEditor)window.DurbarProfileEditor.init({bridge,askDialog,
 /* spec 111 T009: the member editor reads the page's own app, model, permission and character helpers, at the time it opens (KINDS and the model lists load later than this line) */
 if(window.DurbarMemory)window.DurbarMemory.init({bridge,sim:!!SIM,askDialog,esc:s=>esc(s),unhide:t=>window.DurbarRedact.unhide(t),announce:(t)=>announce(t)}); /* spec 116 T007 */
 /* spec 114 T018 (FR-026, FR-027, Q2 b): the quiet note in a chat that already got the rules; main pushes `rules:stale` once per change and sends nothing. One note element per chat (a new push replaces it, a repaint never adds one); the button asks for the Updated rules chain in the composer line, the person sees the exact text before Send. */
+const staleLast=new Map(); /* the last note each chat was told (changed or moved), to bring it back when an armed preview comes back empty */
 function staleClear(chat){if(chat&&chat.staleEl){if(chat.staleEl.parentNode)chat.staleEl.parentNode.removeChild(chat.staleEl);chat.staleEl=null;}}
-function staleShow(v){
+function focusComposerLine(){const sm=document.querySelector('#memNote summary')||$('msgInput');if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});} /* the focused button of the note is gone: the composer line, as paintNotePreview does */
+function staleShow(v,said){
   const M=window.DurbarMemory;if(!M||!v||typeof v!=='object'||typeof v.agentId!=='string')return;
   const a=byId(v.agentId);if(!a||!a.live)return;
   const chat=liveChat(a);staleClear(chat);
-  if(v.kind==='none'){updatedArmed.delete(a.id);if(ui.selected===a.id)refreshMemNote(a);return;}
-  const el=M.staleNote(document,v,box=>{updatedArmed.add(a.id);M.staleArmed(box);if(ui.selected===a.id)refreshMemNote(a);},()=>staleClear(chat));
+  if(v.kind==='none'){staleLast.delete(a.id);updatedArmed.delete(a.id);if(ui.selected===a.id)refreshMemNote(a);return;}
+  const el=M.staleNote(document,v,
+    box=>{updatedArmed.add(a.id);if(ui.selected===a.id){const p=refreshMemNote(a);if(p&&p.then)p.then(focusComposerLine);}},
+    box=>{const had=!!(box&&box.contains&&box.contains(document.activeElement));staleClear(chat);staleLast.delete(a.id);if(had){const i=$('msgInput');if(i&&i.focus)i.focus({preventScroll:true});}},
+    box=>{updatedArmed.delete(a.id);if(ui.selected===a.id)refreshMemNote(a);},
+    said);
   if(!el)return;
-  chat.el.appendChild(el);chat.staleEl=el;stickyScroll(chat);noteSeen(el,M.staleSentence(v));
+  staleLast.set(a.id,v);
+  chat.el.appendChild(el);chat.staleEl=el;stickyScroll(chat);noteSeen(el,M.staleSentence(v)+(said?' '+said:''));
 }
-if(window.DurbarMemory&&bridge.onRulesStale)bridge.onRulesStale(staleShow);
+if(window.DurbarMemory&&bridge.onRulesStale){bridge.onRulesStale(v=>staleShow(v));if(bridge.rulesStaleAsk)Promise.resolve().then(()=>bridge.rulesStaleAsk()).catch(()=>null);} /* the window asks once for the notes it may have missed (a reload) */
 if(window.DurbarMemory&&bridge.onMemoryChanged)bridge.onMemoryChanged(()=>{const a=byId(ui.selected);if(a)refreshMemNote(a);}); /* spec 116 T009: a changed memory changes the note */
 /* spec 114 T007, T008: general and floor rules (rules.js): the editor, Settings > General rules and the Rules… control of a floor row; a change repaints the floor rows */
 if(window.DurbarRules){window.DurbarRules.init({bridge,askDialog,announce:(t)=>announce(t),floors:()=>FLOORS?FLOORS.floors:[],onChange:()=>{renderFloorsPanel();renderFloorsSettings();}});void window.DurbarRules.start();}

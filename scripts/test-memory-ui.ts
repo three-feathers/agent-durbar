@@ -70,6 +70,9 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   staleNameHtml: ['memory', "const t=typeof n==='string'&&n!==''?safeText(n):null;", "const t=typeof n==='string'&&n!==''?n:null;"],
   staleNoteRepeats: ['app', 'const chat=liveChat(a);staleClear(chat);', 'const chat=liveChat(a);'],
   staleAddTwice: ['memory', 'add.addEventListener(\'click\',()=>{if(used)return;used=true;', 'add.addEventListener(\'click\',()=>{'],
+  staleNoUndo: ['memory', "un.addEventListener('click',()=>{if(used)return;used=true;paint(false);if(typeof onUndo==='function')onUndo(box);});", "un.addEventListener('click',()=>{});"],
+  staleNoWhy: ['app', 'staleShow(last,window.DurbarMemory.STALE_WORDS.noAdd)', 'staleShow(last)'],
+  staleNoFocus: ['app', 'p.then(focusComposerLine)', 'p.then(()=>undefined)'],
   stalePreviewAlways: ['app', 'firstMessagePreview(my,updatedArmed.has(my)?{updated:true}:undefined)', 'firstMessagePreview(my,{updated:true})'],
   lineStaysAfterSend: ['app', 'if(noteId&&!(r&&r.refused)){if(r&&r.ok)updatedArmed.delete(a.id);refreshMemNote(a);}', ''],
   refusalNoSaid: ['app', "refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;}", 'refreshMemNote(a);return;}'],
@@ -471,19 +474,26 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       ok(!/rules later/.test(open(M.sentLine(sdoc, TXT, ['memory']) as SEl).body), 'the memory note alone: no sentence about changing the rules'); ok(/changing the rules later does not change it/.test(open(M.sentLine(sdoc, TXT, ['floor', 'memory']) as SEl).body), 'with rules: the sentence stays');
       // R5: the Updated rules frame keeps its words
       eq(M.sentLabel(['updated']), 'Updated rules sent', 'updated rules: FR-050 words'); eq((M.sentLine(sdoc, TXT, ['updated']) as SEl).children[0].textContent, 'Updated rules sent', 'the line says it');
-      // spec 114 T018 (FR-026, FR-027): the rules changed note, with floor names as text; the button asks once, dismiss clears once
+      // spec 114 T018 (FR-026, FR-027): the rules changed note, with floor names as text; Add arms it, Do not add undoes it, Dismiss clears once
       {
-        const adds: unknown[] = []; const dismissed: unknown[] = [];
-        const n1 = M.staleNote(sdoc, { kind: 'changed' }, (b: unknown) => adds.push(b), (b: unknown) => dismissed.push(b)) as SEl;
+        const log: string[] = [];
+        const n1 = M.staleNote(sdoc, { kind: 'changed' }, () => log.push('add'), () => log.push('dismiss'), () => log.push('undo')) as SEl;
         eq(n1.children[0].textContent, 'The rules changed since this chat got them.', 'the changed note words');
         eq(n1.children[1].textContent, 'Add the updated rules to my next message', 'the button words'); ok(n1.children[1].tag === 'button' && n1.children[1].type === 'button', 'a real button');
-        n1.children[1].click(); n1.children[1].click(); eq(adds.length, 1, 'the button asks once'); eq(dismissed.length, 0, 'and does not dismiss');
-        const n2 = M.staleNote(sdoc, { kind: 'moved', from: 'Personal', to: '<i>Client A</i>' }, () => undefined, (b: unknown) => dismissed.push(b)) as SEl;
+        eq(n1.attrs['aria-label'], 'Rules changed', 'the group has a name');
+        const add = n1.children[1]; add.click(); add.click();
+        eq(log.join(), 'add', 'the button asks once');
+        eq(n1.children.map((c) => c.textContent), ['The updated rules go with your next message.', 'Do not add'], 'armed: the sentence and Do not add (no Add, no Dismiss)');
+        const undo = n1.children[1]; undo.click(); undo.click();
+        eq(log.join(), 'add,undo', 'Do not add undoes once');
+        eq(n1.children.map((c) => c.textContent), ['The rules changed since this chat got them.', 'Add the updated rules to my next message', 'Dismiss'], 'back to asking, with both buttons');
+        n1.children[2].click(); n1.children[2].click(); eq(log.join(), 'add,undo,dismiss', 'dismiss clears once');
+        const n2 = M.staleNote(sdoc, { kind: 'moved', from: 'Personal', to: '<i>Client A</i>' }, () => undefined, () => undefined) as SEl;
         eq(n2.children[0].textContent, 'This chat got the rules of Personal; its folder is now on <i>Client A</i>.', 'the moved note names both floors, as text'); ok(!(n2.children[0] as SEl).innerHTMLSet, 'never innerHTML');
-        n2.children[2].click(); n2.children[2].click(); eq(dismissed.length, 1, 'dismiss clears once');
+        const n3 = M.staleNote(sdoc, { kind: 'changed' }, () => undefined, () => undefined, () => undefined, M.STALE_WORDS.noAdd) as SEl;
+        eq(n3.children.map((c) => c.textContent), ['The rules changed since this chat got them.', 'The updated rules could not be added to your next message.', 'Add the updated rules to my next message', 'Dismiss'], 'an empty preview: the note says why and keeps its buttons');
         eq((M.staleNote(sdoc, { kind: 'moved', from: 'a\u202eb', to: '' }, () => undefined, () => undefined) as SEl).children[0].textContent, 'This chat got the rules of another floor; its folder is now on another floor.', 'a name that is not safe to show is replaced');
         eq(M.staleNote(sdoc, { kind: 'none' }, () => undefined, () => undefined), null, 'none is no note'); eq(M.staleNote(sdoc, null, () => undefined, () => undefined), null, 'a bad shape is no note');
-        M.staleArmed(n1 as unknown as { ownerDocument: unknown; textContent: string; appendChild(c: SEl): SEl }); 
       }
       // an item with a note and no usable `first`: the plain line, no button; a malformed `first` never throws
       for (const bad of [undefined, null, 5, 'x', {}, { kinds: 'memory', text: TXT }, { kinds: [1], text: TXT }, { kinds: ['memory'] }, { kinds: ['memory'], text: 7 }, { kinds: ['memory'], text: '' }, { kinds: ['memory'], text: 'a\u202eb' }]) {
@@ -494,8 +504,11 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       M.init({ ...BASE });
     }
     ok(SRC.app.includes('sentLine(document,r.sentFirst.text,r.sentFirst.parts)'), 'the window gives the sent line the parts that went');
-    ok(SRC.app.includes('bridge.onRulesStale(staleShow)') && SRC.app.includes('staleClear(chat);') && SRC.app.includes('firstMessagePreview(my,updatedArmed.has(my)?{updated:true}:undefined)'), 'T018: the window shows the stale note and asks for the Updated rules preview only after the button');
+    ok(SRC.app.includes('bridge.onRulesStale(v=>staleShow(v))') && SRC.app.includes('staleClear(chat);') && SRC.app.includes('firstMessagePreview(my,updatedArmed.has(my)?{updated:true}:undefined)'), 'T018: the window shows the stale note and asks for the Updated rules preview only after the button');
     ok(SRC.app.split('M.staleNote(').length - 1 === 1 && /chat\.el\.appendChild\(el\);chat\.staleEl=el;/.test(SRC.app), 'T018: one note element per chat, replaced by a new push (a repaint never adds one)');
+    ok(SRC.app.includes('staleShow(last,window.DurbarMemory.STALE_WORDS.noAdd)'), 'T018: an armed preview that comes back empty brings the note back and says why');
+    ok(SRC.app.includes('const p=refreshMemNote(a);if(p&&p.then)p.then(focusComposerLine);') && SRC.app.includes("if(had){const i=$('msgInput');"), 'T018: Add moves focus to the composer line, Dismiss to the message box');
+    ok(SRC.app.includes('bridge.rulesStaleAsk'), 'T018: a reloaded window asks for the notes it missed');
     ok(SRC.app.includes('const chat=liveChat(a);staleClear(chat);'), 'T018: a push replaces the chat\'s note first');
     // spec 114 T015 (R3): the open text is capped and scrolls inside itself, so the message box stays in the window
     ok(/\.mem-note-text\{[^}]*max-height:min\(24vh,200px\);overflow:auto/.test(SRC.styles), 'the open text is capped in height and scrolls');

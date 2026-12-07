@@ -83,7 +83,11 @@ export type FirstSentKind = 'general' | 'floor' | 'updated';
  * `keyId` (spec 114 T018): the short non-secret id of the digest key that made `parts` (`digestKeyId`, `src/main/firstmessage.ts`); a record with none, or another one, is "unknown" for the
  * stale check. `floor`: the id of the floor the folder was on when the rules went (for the "moved" note). `updated` parts are the Updated rules frames sent later (newest last, at most `MAX_UPDATED_PARTS`).
  */
-export interface FirstSentEntry { id: string; parts: Array<{ kind: FirstSentKind; digest: string }>; skipped?: true; keyId?: string; floor?: string }
+export interface FirstSentEntry {
+  id: string; parts: Array<{ kind: FirstSentKind; digest: string }>; skipped?: true; keyId?: string; floor?: string;
+  /** T018 review: the digests of the rules the chat has NOW (general, floor), set by an Updated rules send; `[]` = it was told no rules apply. Absent = `parts` (the first message) are current. `parts` stay the first frames the history gate matches (FR-051). */
+  current?: Array<{ kind: 'general' | 'floor'; digest: string }>;
+}
 
 export interface SessionMode {
   id: string;
@@ -171,6 +175,20 @@ function addPart(parts: FirstSentEntry['parts'], kind: FirstSentKind, digest: st
   }
   return [...parts.filter((y) => y.kind !== kind), { kind, digest }];
 }
+/** A saved `current` list: general and floor digests only, one per kind; `[]` is kept (it says "no rules"); anything else malformed is absent. */
+function parseCurrent(v: unknown): FirstSentEntry['current'] {
+  if (!Array.isArray(v)) return undefined;
+  const out: NonNullable<FirstSentEntry['current']> = [];
+  for (const x of v.slice(0, 4)) {
+    if (!x || typeof x !== 'object') return undefined;
+    const q = x as Record<string, unknown>;
+    if ((q.kind !== 'general' && q.kind !== 'floor') || typeof q.digest !== 'string' || !DIGEST16.test(q.digest)) return undefined;
+    const kind = q.kind;
+    if (out.some((y) => y.kind === kind)) return undefined;
+    out.push({ kind, digest: q.digest });
+  }
+  return out;
+}
 /** A saved `firstSent` list: well-formed entries only (a session id that passes `SESSION_ID`, known kinds, 16-hex digests, one part per kind, the later wins), one entry per id, the newest 50 kept; an entry with no part and no skip is dropped; empty or malformed is `undefined`. */
 export function parseFirstSent(v: unknown): FirstSentEntry[] | undefined {
   if (!Array.isArray(v)) return undefined;
@@ -192,7 +210,8 @@ export function parseFirstSent(v: unknown): FirstSentEntry[] | undefined {
     if (!parts.length && !skipped) continue;
     const at = out.findIndex((x) => x.id === o.id);
     if (at >= 0) out.splice(at, 1);
-    out.push({ id: o.id, parts, ...(skipped ? { skipped: true as const } : {}), ...(typeof o.keyId === 'string' && KEY_ID8.test(o.keyId) ? { keyId: o.keyId } : {}), ...(typeof o.floor === 'string' && FLOOR_ID.test(o.floor) ? { floor: o.floor } : {}) });
+    const cur = parseCurrent(o.current);
+    out.push({ id: o.id, parts, ...(skipped ? { skipped: true as const } : {}), ...(cur ? { current: cur } : {}), ...(typeof o.keyId === 'string' && KEY_ID8.test(o.keyId) ? { keyId: o.keyId } : {}), ...(typeof o.floor === 'string' && FLOOR_ID.test(o.floor) ? { floor: o.floor } : {}) });
   }
   const kept = out.slice(-MAX_FIRST_SENT);
   return kept.length ? kept : undefined;
@@ -919,7 +938,7 @@ export class FolderStore {
   /** Spec 114 FR-025: what this session was sent first, or undefined. */
   firstSentOf(workspace: string, id: string): FirstSentEntry | undefined {
     const e = this.get(workspace)?.firstSent?.find((x) => x.id === id);
-    return e ? { id: e.id, parts: e.parts.map((p) => ({ ...p })), ...(e.skipped ? { skipped: true as const } : {}), ...(e.keyId ? { keyId: e.keyId } : {}), ...(e.floor ? { floor: e.floor } : {}) } : undefined;
+    return e ? { id: e.id, parts: e.parts.map((p) => ({ ...p })), ...(e.skipped ? { skipped: true as const } : {}), ...(e.current ? { current: e.current.map((p) => ({ ...p })) } : {}), ...(e.keyId ? { keyId: e.keyId } : {}), ...(e.floor ? { floor: e.floor } : {}) } : undefined;
   }
 
   /**
@@ -952,11 +971,10 @@ export class FolderStore {
     const cur = this.get(workspace);
     const old = cur?.firstSent?.find((x) => x.id === id);
     if (!cur || !old || old.skipped || old.keyId !== stamp.keyId || !KEY_ID8.test(stamp.keyId) || !DIGEST16.test(updated) || !fresh.every((p) => (p.kind === 'general' || p.kind === 'floor') && DIGEST16.test(p.digest))) return false;
-    let parts = fresh.map((p) => ({ kind: p.kind as FirstSentKind, digest: p.digest }));
-    for (const u of old.parts.filter((x) => x.kind === 'updated')) parts = addPart(parts, 'updated', u.digest);
+    let parts = old.parts.map((p) => ({ ...p })); // the first frames stay: the history gate matches them (FR-051)
     parts = addPart(parts, 'updated', updated);
     const fl = stamp.floor !== undefined && FLOOR_ID.test(stamp.floor) ? stamp.floor : undefined;
-    cur.firstSent = [...(cur.firstSent ?? []).filter((x) => x.id !== id), { id, parts, keyId: stamp.keyId, ...(fl ? { floor: fl } : {}) }].slice(-MAX_FIRST_SENT);
+    cur.firstSent = [...(cur.firstSent ?? []).filter((x) => x.id !== id), { id, parts, current: fresh.map((p) => ({ kind: p.kind, digest: p.digest })), keyId: stamp.keyId, ...(fl ? { floor: fl } : {}) }].slice(-MAX_FIRST_SENT);
     this.save();
     return true;
   }

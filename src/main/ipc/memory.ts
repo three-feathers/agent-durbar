@@ -12,6 +12,8 @@ export interface MemoryIpcDeps {
   firstMessagePreview?(agentId: string, opts: { updated?: boolean }): object | undefined;
   /** spec 114 T019: record that this chat gets no rules (only records; sends nothing) */
   rulesSkip?(agentId: string): { ok: boolean };
+  /** spec 114 T018: the window (re)loaded: say `rules:stale` again for every chat that needs the note (sends nothing) */
+  rulesStaleAsk?(): void;
 }
 
 const NO = { ok: false as const, error: 'failed' as const };
@@ -27,5 +29,6 @@ export function register(deps: MemoryIpcDeps): void {
   ipcHandle('memory:setOn', (e, on: unknown) => (!fromApp(e) ? NO : guard(() => ops()?.setOn(on) ?? NO)));
   ipcHandle('firstmessage:preview', (e, agentId: unknown, opts: unknown) => (!fromApp(e) ? NO : guard(() => (typeof agentId === 'string' ? deps.firstMessagePreview?.(agentId, { updated: !!opts && typeof opts === 'object' && (opts as { updated?: unknown }).updated === true }) : undefined) ?? { ok: true, none: true })));
   ipcHandle('rules:skip', (e, agentId: unknown) => (!fromApp(e) ? NO : guard(() => (typeof agentId === 'string' ? deps.rulesSkip?.(agentId) : undefined) ?? { ok: false })));
+  ipcHandle('rules:staleAsk', (e) => (!fromApp(e) ? NO : guard(() => { deps.rulesStaleAsk?.(); return { ok: true as const }; })));
   ipcHandle('memory:stop', (e) => (!fromApp(e) ? NO : guard(() => ops()?.stop() ?? NO)));
 }

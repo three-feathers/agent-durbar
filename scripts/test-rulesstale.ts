@@ -21,6 +21,9 @@ const COMPILED = path.join(__dirname, '..', 'src');
 const MUTANTS: Record<string, { mod: string; from: string; to: string; section: string }> = {
   autoSend: { mod: 'main/rulesstale', from: 'notified.set(id, s.sig);', to: 'notified.set(id, s.sig); d.record.replace(id, s.fresh, "0123456789abcdef");', section: 'push' },
   noteForSkipped: { mod: 'main/rulesstale', from: '!e || e.skipped || !key', to: '!e || !key', section: 'none' },
+  askKeepsNotified: { mod: 'main/rulesstale', from: 'notified.clear();', to: '', section: 'reload' },
+  firstFramesOverwritten: { mod: 'main/folders', from: 'let parts = old.parts.map((p) => ({ ...p }));', to: 'let parts = [];', section: 'first' },
+  noRulesLeftIgnored: { mod: 'main/rulesstale', from: 'if (e.current === undefined && !had.length)', to: 'if (!had.length)', section: 'norules' },
   noteEveryRepaint: { mod: 'main/rulesstale', from: 'if (notified.get(id) === s.sig)', to: 'if (false)', section: 'once' },
   keyIdIgnored: { mod: 'main/rulesstale', from: 'e.keyId !== key', to: 'false', section: 'unknown' },
 };
@@ -257,6 +260,67 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       ok(t2 && t2.refused === 'rulesChanged', 'a preview that no longer matches is refused');
     });
 
+    /** the digest of a block of a first-message preview text, the way the history gate computes it */
+    const blockDigest = (text: string, head: RegExp): string => { const b = text.split('\n\n').find((x) => head.test(x)) as string; const nonce = (/^\[[A-Za-z ]+ ([0-9a-f]{16}) /.exec(b) as RegExpExecArray)[1]; return fm.partDigest(b, nonce); };
+
+    await section('first', () => {
+      const r = rig(dir, 'first');
+      const p = r.first.preview('A'); const t = r.first.take('A', p.id); t.commit();
+      const g = blockDigest(p.text, /^\[General rules /), f = blockDigest(p.text, /^\[Floor rules /);
+      ok(r.rec.lookup.has('A', 'general', g) && r.rec.lookup.has('A', 'floor', f), 'the first frames match before an update');
+      r.rules.general = 'Other words.'; r.rules.floors.f1 = 'Other floor words.'; r.stale.check();
+      const u = r.first.preview('A', { updated: true }); r.first.take('A', u.id).commit();
+      ok(r.rec.lookup.has('A', 'general', g) && r.rec.lookup.has('A', 'floor', f), 'FR-051: the first frames still match after an Updated send (the replay still strips the first bubble)');
+      const again = new fstore.FolderStore(path.join(dir, 'first.json')); again.load();
+      const e = again.firstSentOf(r.ws, 'A');
+      ok(e.current && e.current.length === 2 && e.parts.some((x: { kind: string }) => x.kind === 'general') && e.parts.some((x: { kind: string }) => x.kind === 'updated'), 'after a restart the record holds the first frames, the updated frame and the current digests');
+      r.stale.check();
+      ok(r.pushes.filter((x) => x.kind !== 'none').length === 1, 'the stale compare uses the current digests: no second note');
+    });
+
+    await section('norules', () => {
+      const r = rig(dir, 'norules');
+      sendFirst(r, 'A');
+      r.rules.general = ''; r.rules.floors = {};
+      r.stale.check();
+      const u = r.first.preview('A', { updated: true });
+      ok(u && /No rules apply to this chat now\./.test(u.text), 'the no-rules frame');
+      r.first.take('A', u.id).commit();
+      ok(r.store.firstSentOf(r.ws, 'A').current.length === 0, 'the record says the chat has no rules now');
+      const n = r.pushes.length;
+      r.stale.check();
+      ok(r.pushes.length === n, 'nothing to say while no rules exist');
+      r.rules.general = 'NEW RULES';
+      r.stale.check();
+      ok(r.pushes[r.pushes.length - 1].kind === 'changed', 'rules added later are a change: a note');
+      const up = r.first.preview('A', { updated: true });
+      ok(up && up.parts[0] === 'updated' && up.text.includes('NEW RULES'), 'and an Updated rules preview');
+      const fp = r.first.preview('A');
+      ok(fp === undefined || fp.none === true, 'the first message never goes again');
+    });
+
+    await section('reload', () => {
+      const r = rig(dir, 'reload');
+      r.live.clear();
+      sendFirst(r, 'A');
+      r.rules.general = 'Changed while away.';
+      r.stale.check();
+      ok(r.pushes.length === 0, 'a chat that is not live has no note');
+      r.live.add('A'); r.stale.check();
+      ok(r.pushes.length === 1 && r.pushes[0].kind === 'changed', 'it gets its note when its session is live');
+      r.stale.check();
+      ok(r.pushes.length === 1, 'once');
+      r.stale.ask();
+      ok(r.pushes.length === 2 && r.pushes[1].agentId === 'A', 'a reloaded window asks again and gets the note once');
+      r.stale.ask();
+      ok(r.pushes.length === 3, 'every ask answers (the window has forgotten), nothing is sent');
+      const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
+      ok(main.includes('rulesStaleCheck.check(); // spec 114 T018: a restored chat is live now'), 'main checks when a session becomes live');
+      ok(main.includes('rulesStaleAsk: () => rulesStaleCheck.ask()'), 'main answers the window\'s ask');
+      const pre = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'preload', 'preload.ts'), 'utf8');
+      ok(pre.includes("rulesStaleAsk: () => ipcRenderer.invoke('rules:staleAsk')"), 'the preload has the ask');
+    });
+
     await section('limits', () => {
       const r = rig(dir, 'limits');
       sendFirst(r, 'A');
@@ -266,6 +330,23 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       r.rules.general = ''; r.stale.check();
       const u = r.first.preview('A', { updated: true });
       ok(u && /No rules apply to this chat now\./.test(u.text), 'with no rules left the frame says so');
+    });
+
+    await section('cap', () => {
+      const r = rig(dir, 'cap');
+      const p0 = r.first.preview('A'); r.first.take('A', p0.id).commit();
+      const g = blockDigest(p0.text, /^\[General rules /);
+      const frames: string[] = [];
+      for (let i = 0; i < 6; i++) {
+        r.rules.general = 'Version ' + i; r.stale.check();
+        const u = r.first.preview('A', { updated: true });
+        const nonce = (/^\[Updated rules ([0-9a-f]{16}) /.exec(u.text) as RegExpExecArray)[1];
+        frames.push(fm.partDigest(u.text, nonce));
+        r.first.take('A', u.id).commit();
+      }
+      const has = frames.map((d) => r.rec.lookup.has('A', 'updated', d));
+      ok(has.join() === 'false,true,true,true,true,true', 'on the sixth send the oldest frame drops and shows as written: ' + has.join());
+      ok(r.rec.lookup.has('A', 'general', g), 'the first frame is kept');
     });
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
