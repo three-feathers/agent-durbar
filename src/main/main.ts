@@ -88,7 +88,7 @@ import { missingChecker } from './mcpcmdcheck';
 import { mergeLoginPath, nodeLoginPathDeps, readLoginShellPath } from './loginpath';
 import { renameOp, titleSyncOf } from './sessionnames';
 import { adapterForAdd, createRouter, previousSessionsOf } from '../adapters/router';
-import { hideHeldInEvent, setHeldSource } from './heldvalues';
+import { createHeldReader, hideHeldInEvent, setHeldSource } from './heldvalues';
 import { assistedOnEvent, endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithFirstMessage, startGuardOp, stopTurnOp, validMode } from './agentops';
 import type { OpsDeps, StartGuardDeps } from './agentops';
 import { adapterOf } from './folders';
@@ -326,10 +326,11 @@ const toRenderer = (channel: string, payload: unknown): void => {
 /** Spec 019 FR-022: the masked copy of an `mcp` event, built once per event; every path out of main (window, debug sink) uses it. */
 /** Spec 005 FR-342 (main half): masks a call's arguments once per arguments object and stops at once for a call that went over the budget. */
 const toolArgsMasker = createToolArgsMasker();
-/** Spec 120 FR-449: every held value of every session (the folder extras, Claude Code's list, the Copilot CLI list); `failText` and the start guard hide them in error text. */
-const allHeldValues = (): string[] => [...agents.keys()].flatMap((id) => mcp.secretValuesFor(id));
+/** Spec 120 FR-449: the held values the hide paths use (never unlocks the vault: `createHeldReader`). */
+const held = createHeldReader({ agentIds: () => agents.keys(), folderKeyOf: (id) => { const a = agents.get(id); return a ? wsKey(a) : undefined; }, knownSecretValues: (k) => mcpStore?.knownSecretValues(k) ?? [], noPrompt: () => mcpStore?.noPrompt() === true, secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id) });
+const allHeldValues = (): string[] => held.all();
 setHeldSource(allHeldValues);
-const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(maskMcpEvent(e, e.type === 'mcp' || (e.type === 'toolCall' && ((e.phase !== 'start' && e.mcpServer) || e.edit || e.args !== undefined)) ? mcp.secretValuesFor(e.sessionId) : [], toolArgsMasker), (id) => mcp.secretValuesFor(id)); // spec 005 FR-024: edits too; FR-342: arguments too; spec 120 FR-449: status and subagent error text
+const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(maskMcpEvent(e, e.type === 'mcp' || (e.type === 'toolCall' && ((e.phase !== 'start' && e.mcpServer) || e.edit || e.args !== undefined)) ? mcp.secretValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.of(id)); // spec 005 FR-024: edits too; FR-342: arguments too; spec 120 FR-449: status and subagent error text
 /**
  * Spec 099: main's Autopilot. `AUTOPILOT_WIRED` is false, so in the default build it refuses to turn on and no surface offers it (spec *Changes*, Phase 3 gate).
  * The other half is the test-only switch, which a packaged build cannot open.

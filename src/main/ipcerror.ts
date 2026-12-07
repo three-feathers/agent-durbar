@@ -10,7 +10,7 @@
 import { maskHomePaths, redact } from '../shared/redact';
 import { errorFacts } from '../shared/errorfacts';
 import { ShownError } from '../shared/shownerror';
-import { HELD_UNCHECKED, heldNow, heldOfServers, hideHeld } from './heldvalues';
+import { HELD_UNCHECKED, HELD_UNCHECKED_NEUTRAL, heldNow, heldOfServers, hideHeld } from './heldvalues';
 import type { StartOptions } from '../adapters/types';
 
 /** What the window gets for any error that is not a `ShownError`. Fixed: nothing of the thrown value. */
@@ -21,9 +21,9 @@ export function failText(err: unknown, where: string, fallback: string = IPC_FAI
   logFailed(`[ipc] ${where} failed`, err);
   if (!(err instanceof ShownError)) return fallback;
   try {
-    return hideHeld(maskHomePaths(redact(err.message)), heldNow()); // spec 120 FR-449: the exact held values of every session, `••••••`
+    return maskHomePaths(redact(hideHeld(err.message, heldNow()))); // spec 120 FR-449: the exact held values of every session, `••••••`
   } catch {
-    return HELD_UNCHECKED; // fail closed: the held values could not be read
+    return HELD_UNCHECKED_NEUTRAL; // a throw from the held source: the text is not shown (a store that cannot be read gives no values, not a throw: `secretValuesFor`)
   }
 }
 

@@ -964,7 +964,7 @@ ok('FR-070 (issue #1639): the Copilot CLI list\'s header and env values mask a C
     assert.ok(!vals.includes(N15), 'FR-070 cap digits: a 15-digit number is a plain setting value');
     assert.ok(vals.includes(SUB) && vals.includes(FOLDERV), 'precondition: the Claude-list and folder values are in the list');
     assert.ok([...vals].every((v, i, a) => i === 0 || a[i - 1].length >= v.length), 'FR-070 order: longest first');
-    assert.strictEqual(maskMcpError(`echo ${HDR} end`, vals), 'echo [redacted] end', 'FR-070 sort: a Claude-list value inside a Copilot value leaves one [redacted], no part of the longer value');
+    assert.strictEqual(maskMcpError(`echo ${HDR} end`, vals), 'echo •••••• end', 'FR-070 sort: a Claude-list value inside a Copilot value leaves one ••••••, no part of the longer value');
     // An agent whose app is unknown is masked with them too (fail closed).
     const u = mcp.secretValuesFor('u1');
     assert.ok(u.includes(HDR) && u.includes(ENV), `FR-070 scope unknown: an agent of unknown app gets the Copilot-list values: ${u.length}`);

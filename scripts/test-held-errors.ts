@@ -17,6 +17,7 @@ const HDR_VAL = 'Bea' + 'rer ' + rnd(12); // sent in this start's headers
 const LIST_VAL = 'lst' + '-' + rnd(12); // only in a session's lists (secretValuesFor)
 const SHORT = rnd(3); // 3 characters: never replaced (4+ rule)
 const MARK = '••••••';
+const NEUTRAL = 'Details were hidden because they could not be checked.';
 const FIXED = 'The agent app refused to start. Details were hidden because they could not be checked.';
 
 type Mods = { ops: typeof import('../src/main/agentops'); err: typeof import('../src/main/ipcerror'); held: typeof import('../src/main/heldvalues') };
@@ -60,7 +61,25 @@ async function check(m: Mods, who: string): Promise<void> {
   } finally {
     console.warn = w;
   }
+  // 3b. a held value that redact or maskHomePaths would rewrite is hidden first, whole (hide before any other transform)
+  const POSIX = `/home/${rnd(5)}/.keys/svc-key-${rnd(12)}`;
+  const WIN = `C:\\Users\\${rnd(5)}\\keys\\svc-key-${rnd(12)}`;
+  const SHAPE = 'ghp' + '_' + rnd(36); // a token shape: `redact` rewrites it
+  m.held.setHeldSource(() => [POSIX, WIN, SHAPE]);
+  const rew = m.err.failText(new ShownError(`a ${POSIX} b ${WIN} c ${SHAPE} d`), 'agents');
+  for (const v of [POSIX, WIN, SHAPE]) assert.ok(!rew.includes(v.slice(-12)), `${who}: failText hideAfterRedact: part of a path-shaped or token-shaped value is shown`);
+  m.held.setHeldSource(undefined);
   checkEvents(m.held, who);
+}
+
+/** A cut text (an adapter's `.slice(0, 300)`) keeps only the start or the end of a value: 4+ characters of it are hidden too. */
+function checkCuts(held: Mods['held'], who: string): void {
+  const v = 'Bea' + 'rer ' + rnd(10);
+  const head = held.hideHeld(`cut ${v.slice(0, 9)}`, [v]);
+  assert.ok(!head.includes(v.slice(0, 5)) && head.startsWith('cut ') && head.endsWith(MARK), `${who}: cutPrefixShown: the start of a value at the end of a cut text is shown: ${head}`);
+  const tail = held.hideHeld(`${v.slice(-8)} rest`, [v]);
+  assert.ok(!tail.includes(v.slice(-6)) && tail.startsWith(MARK) && tail.endsWith(' rest'), `${who}: cutPrefixShown: the end of a value at the start of a cut text is shown: ${tail}`);
+  assert.strictEqual(held.hideHeld(`cut ${v.slice(0, 3)}`, [v]), `cut ${v.slice(0, 3)}`, `${who}: cutPrefixShown: a 3-character piece is not replaced`);
 }
 
 /** status.intent and a failed subagent's error. */
@@ -71,9 +90,12 @@ function checkEvents(held: Mods['held'], who: string): void {
   const sub = m.held.hideHeldInEvent({ type: 'subagent', sessionId: 's', phase: 'failed', error: `boom ${ENV_VAL}` } as never, () => [ENV_VAL]) as unknown as { error: string };
   assert.ok(!sub.error.includes(ENV_VAL), `${who}: subagent error is not hidden`);
   const bad = m.held.hideHeldInEvent({ type: 'status', sessionId: 's', intent: `x ${HDR_VAL}` } as never, () => { throw new Error('x'); }) as unknown as { intent: string };
-  assert.strictEqual(bad.intent, FIXED, `${who}: status with a throwing getter shows raw text`);
+  assert.strictEqual(bad.intent, NEUTRAL, `${who}: status with a throwing getter shows raw text`);
   const other = { type: 'output', sessionId: 's', text: `as sent ${HDR_VAL}` };
   assert.strictEqual(m.held.hideHeldInEvent(other as never, () => [HDR_VAL]), other as never, `${who}: other events are as sent`);
+  checkCuts(held, who);
+  checkForms(held, who);
+  checkReader(held, who);
 }
 
 /** A mutant: a copy of a compiled module (next to the original, so its requires work) with one site changed; it must fail at `says`. */
@@ -110,6 +132,66 @@ const real = async (): Promise<Mods> => ({ ops: await load('agentops.js'), err: 
   await mutant('optsValuesSkipped', 'ipcerror.js', '...(0, heldvalues_1.heldOfServers)(opts.mcpServers), ', '', /start error shows the (env|header) value/, true);
   await mutant('statusNotHidden', 'heldvalues.js', "x.type === 'status' ? 'intent'", "x.type === 'status' ? undefined", /status intent is not hidden/);
   await mutant('heldGetterOpen', 'ipcerror.js', 'return new shownerror_1.ShownError(heldvalues_1.HELD_UNCHECKED);', 'return err;', /throwing getter shows raw start text/, true);
-  await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)', '((t) => t)((0, redact_1.maskHomePaths)', /failText shows a held value/);
+  await mutant('thresholdFive', 'heldvalues.js', 'v.length >= 4 && !', 'v.length >= 5 && !', /thresholdFive/);
+  await mutant('overlapRemainder', 'heldvalues.js', 'to = Math.max(to, b);', 'to = to;', /overlapRemainder/);
+  await mutant('hideUnlocks', 'heldvalues.js', 'noPrompt: d.noPrompt,', 'noPrompt: () => true,', /hideUnlocks/);
+  await mutant('allHeldEmpty', 'heldvalues.js', 'all: () => [...d.agentIds()].flatMap(read)', 'all: () => []', /allHeldEmpty/);
+  await mutant('outwardGetterEmpty', 'heldvalues.js', 'return { of,', 'return { of: () => [],', /outwardGetterEmpty/);
+  await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
+  await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
+  await mutant('cutPrefixShown', 'heldvalues.js', 'if (f.startsWith(text.slice(at)))', 'if (false)', /cutPrefixShown/);
+  await mutant('cutSuffixShown', 'heldvalues.js', 'if (text.startsWith(f.slice(p)))', 'if (false)', /cutPrefixShown/);
   console.log('held-errors: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
+
+/** The 4+ rule, overlaps, encoded forms, never-secret words, a cut through the adapters' own cuts. */
+function checkForms(held: Mods['held'], who: string): void {
+  const h = held.hideHeld;
+  const four = 'q' + rnd(3);
+  assert.ok(!h(`a ${four} b`, [four]).includes(four), `${who}: thresholdFive: a 4-character value is shown`);
+  assert.strictEqual(h(`a ${four.slice(0, 3)} b`, [four]), `a ${four.slice(0, 3)} b`, `${who}: a 3-character piece stays`);
+  const core = rnd(6);
+  const a = 'abcd' + core;
+  const b = core + 'efgh';
+  assert.strictEqual(h(`x ${'abcd' + core + 'efgh'} y`, [a, b]), `x ${MARK} y`, `${who}: overlapRemainder: overlapping values leave a rest`);
+  assert.strictEqual(h(`x ${a} y`, [core, a]), `x ${MARK} y`, `${who}: overlapRemainder: a value inside another leaves a rest`);
+  const pem = `-----BEGIN KEY-----\n${rnd(20)}\n${rnd(20)}\n-----END KEY-----`;
+  assert.ok(!h(`e ${pem.replace(/\n/g, ' ')} e`, [pem]).includes('BEGIN KEY'), `${who}: the whitespace-normalized form is shown`);
+  assert.ok(!h(`e ${JSON.stringify(pem).slice(1, -1)} e`, [pem]).includes('BEGIN KEY'), `${who}: the JSON-escaped form is shown`);
+  const odd = 'p@ss w/' + rnd(8) + '&x';
+  assert.ok(!h(`u ${encodeURIComponent(odd)} u`, [odd]).includes(encodeURIComponent(odd)), `${who}: the URL-encoded form is shown`);
+  assert.strictEqual(h('flag true here', ['true']), 'flag true here', `${who}: a never-secret word is not hidden`);
+  // a cut at 300 characters through a status intent and a failed subagent error (codex.ts reasonOf, codexMap capIntent) leaves no part of the value
+  const v = 'Bea' + 'rer ' + rnd(24);
+  const text = 'x'.repeat(300 - 9) + v;
+  const ev = held.hideHeldInEvent({ type: 'status', sessionId: 's', intent: text.slice(0, 300) } as never, () => [v]) as unknown as { intent: string };
+  assert.ok(!ev.intent.includes('Bearer'), `${who}: cutPrefixShown: a value cut at 300 shows its start: ${ev.intent.slice(-12)}`);
+  const sb = held.hideHeldInEvent({ type: 'sandbox', sessionId: 's', sandbox: { state: 'off', reason: `warn ${v}` } } as never, () => [v]) as unknown as { sandbox: { reason: string } };
+  assert.ok(!sb.sandbox.reason.includes(v), `${who}: the sandbox reason is shown`);
+}
+
+/** The reader main builds: a locked vault is never unlocked; `all` and `of` give the values; `of` is kept. */
+function checkReader(held: Mods['held'], who: string): void {
+  const v = 'sec' + '-' + rnd(10);
+  const known = 'knw' + '-' + rnd(10);
+  let unlocks = 0;
+  let locked = true;
+  let t = 0;
+  const reader = held.createHeldReader({
+    agentIds: () => ['a1'],
+    folderKeyOf: (id) => (id === 'a1' ? 'k' : undefined),
+    knownSecretValues: () => [known],
+    noPrompt: () => !locked,
+    secretValuesFor: () => { unlocks++; return [v]; },
+    now: () => t,
+  });
+  assert.ok(reader.all().includes(known) && !reader.all().includes(v), `${who}: allHeldEmpty: a locked vault gives the known values only`);
+  assert.strictEqual(unlocks, 0, `${who}: hideUnlocks: a hide path unlocked the vault`);
+  assert.ok(reader.of('a1').includes(known), `${who}: outwardGetterEmpty: the event getter gives no value`);
+  locked = false;
+  t = 5000;
+  assert.ok(reader.of('a1').includes(v) && reader.all().includes(v), `${who}: allHeldEmpty: an unlocked vault gives the session values`);
+  const n = unlocks;
+  reader.of('a1');
+  assert.strictEqual(unlocks, n, `${who}: the 2 s cache re-reads on every event`);
+}
