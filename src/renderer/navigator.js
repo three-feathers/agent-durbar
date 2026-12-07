@@ -251,11 +251,11 @@
     return ownClashOf(c,mac,'Brain view');
   }
   /* saved JSON -> the Brain combination, or its default when it is missing, damaged or no longer allowed */
-  function loadBrainCombo(json,mac){
+  function loadBrainCombo(json,mac,search){
     let o=null; try{o=typeof json==='string'?JSON.parse(json):json;}catch(e){o=null;}
     if(!o||typeof o!=='object')return Object.assign({},BRAIN_COMBO);
     const c={mod:o.mod===true,ctrl:o.ctrl===true&&!!mac,alt:o.alt===true,shift:o.shift===true,code:String(o.code||'')};
-    return brainClashOf(c,mac)?Object.assign({},BRAIN_COMBO):c;
+    return brainClashOf(c,mac,null,search)?Object.assign({},BRAIN_COMBO):c; /* search: the saved Search key, which an edited storage could repeat (fail closed to the default) */
   }
   const sameCombo=(a,b)=>!!a&&!!b&&sig(a)===sig(b);
 

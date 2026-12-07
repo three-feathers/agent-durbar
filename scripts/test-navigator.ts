@@ -324,7 +324,7 @@ function scanHandler(raw: string): number {
 
 // ---- spec 106 FR-094: Ctrl+Shift+B (⇧⌘B) is Brain view, the third key of this recorder: Go to and Search cannot record it, a Go to saved on it is kept, its own rules ----
 {
-  const NB = N as typeof N & { BRAIN_COMBO: Combo; brainClashOf(c: Combo, mac: boolean, goTo?: Combo | null, search?: Combo | null): string; loadBrainCombo(j: unknown, mac: boolean): Combo; searchClashOf(c: Combo, mac: boolean, goTo?: Combo): string };
+  const NB = N as typeof N & { BRAIN_COMBO: Combo; brainClashOf(c: Combo, mac: boolean, goTo?: Combo | null, search?: Combo | null): string; loadBrainCombo(j: unknown, mac: boolean, search?: Combo | null): Combo; searchClashOf(c: Combo, mac: boolean, goTo?: Combo): string };
   const Bk = { mod: true, ctrl: false, alt: false, shift: true, code: 'KeyB' };
   const G = { mod: true, ctrl: false, alt: false, shift: true, code: 'KeyG' };
   for (const mac of [false, true]) {
@@ -360,7 +360,7 @@ function scanHandler(raw: string): number {
   const appSrc = lf(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8'));
   const scrSrc = lf(fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'screens.js'), 'utf8'));
   const takenOk = (t: string): boolean => /\['mod\+shift\+KeyB','Brain view'\]/.test(t);
-  const handlerOk = (t: string): boolean => /if\(!navRecording&&brainKeyBound\(\)&&NAV\.comboMatches\(e,BRAIN_KEY,IS_MAC\)\)\{\r?\n\s*if\(!modalOpen\(\)\)\{e\.preventDefault\(\);brainShortcut\(\);\}\r?\n\s*return;/.test(t);
+  const handlerOk = (t: string): boolean => /if\(!navRecording&&brainKeyBound\(\)&&NAV\.comboMatches\(e,BRAIN_KEY,IS_MAC\)\)\{\r?\n\s*if\(!modalOpen\(\)\)\{e\.preventDefault\(\);if\(!e\.repeat\)brainShortcut\(\);\}[^\n]*\r?\n\s*return;/.test(t);
   const rowOk = (t: string): boolean => /wireKeyRec\(\{rec:'bvKeyRec',msg:'bvKeyMsg',now:'bvKeyNow',reset:'bvKeyReset'\},X\.brainKey,/.test(t);
   const sheetOk = (t: string): boolean => /\.\.\.\(brainKeyBound\(\)\?\[\[keyLabels\(brainKeyParts\(\)\),'Brain view:/.test(t);
   const palOk = (t: string): boolean => /\{label:'Brain view',[^\n]*keys:keyLabels\(brainKeyParts\(\)\)/.test(t);
@@ -373,9 +373,19 @@ function scanHandler(raw: string): number {
   assert.ok(palOk(appSrc), 'the palette lists it');
   assert.ok(toOk(appSrc), 'Go to and Search refuse a custom Brain key');
   assert.strictEqual((appSrc.match(/NAV\.comboMatches\(e,BRAIN_KEY/g) || []).length, 1, 'one place matches the Brain key');
+  const waitOk = (t: string): boolean => /let BRAIN_FOCUS_WANT='';/.test(t) && /BRAIN_FOCUS_WANT=ui\.selected;/.test(t) && /const w=BRAIN_FOCUS_WANT;BRAIN_FOCUS_WANT='';if\(w&&w===ui\.selected&&brainOn\(\)\)brainFocusDock\(\);/.test(t) && /if\(!brainOn\(\)\|\|BRAIN_STATE==='failed'\|\|!document\.body\.classList\.contains\('panel-open'\)\)BRAIN_FOCUS_WANT='';/.test(t);
+  assert.ok(waitOk(appSrc), 'a pending focus is one shot for its chat and cleared when Brain view is off, failed or no chat is open');
+  const rep = (t: string): boolean => /if\(!e\.repeat\)brainShortcut\(\)/.test(t);
+  assert.ok(rep(appSrc), 'a held key (e.repeat) does not run the shortcut again');
+  assert.ok(!rep(appSrc.replace('if(!e.repeat)brainShortcut();', 'brainShortcut();')), 'mutant: no repeat guard is caught');
+  assert.ok(!waitOk(appSrc.replace("w&&w===ui.selected&&brainOn()", "w")), 'mutant: a pending focus for any chat is caught');
+  assert.ok(!waitOk(appSrc.replace("if(!brainOn()||BRAIN_STATE==='failed'||!document.body.classList.contains('panel-open'))BRAIN_FOCUS_WANT='';", '')), 'mutant: never cleared on off or failure is caught');
+  // a saved Brain key equal to the saved Search key fails closed to the default
+  assert.deepStrictEqual(NB.loadBrainCombo(JSON.stringify(G), false, G), Bk, 'a Brain key repeating the Search key falls back to the default');
+  assert.deepStrictEqual(NB.loadBrainCombo(JSON.stringify(G), false, { ...G, code: 'KeyH' }), G, 'a different Search key leaves it');
   // mutants, each killed at its own assert
   assert.ok(!takenOk(navSrc.replace(/\n\s*\['mod\+shift\+KeyB','Brain view'\],[^\n]*/, '')), 'mutant: no TAKEN row is caught');
-  assert.ok(!handlerOk(appSrc.replace('if(!modalOpen()){e.preventDefault();brainShortcut();}', '{e.preventDefault();brainShortcut();}')), 'mutant: no modal guard is caught');
+  assert.ok(!handlerOk(appSrc.replace('if(!modalOpen()){e.preventDefault();if(!e.repeat)brainShortcut();}', '{e.preventDefault();if(!e.repeat)brainShortcut();}')), 'mutant: no modal guard is caught');
   assert.ok(!handlerOk(appSrc.replace('!navRecording&&brainKeyBound()&&NAV.comboMatches(e,BRAIN_KEY', 'NAV.comboMatches(e,BRAIN_KEY')), 'mutant: fires while recording and when unbound is caught');
   assert.ok(!rowOk(scrSrc.replace("wireKeyRec({rec:'bvKeyRec'", "wireKeyRecX({rec:'bvKeyRec'")), 'mutant: a second recorder is caught');
   assert.ok(!sheetOk(appSrc.replace("'Brain view: open", "'Brain open")) && !palOk(appSrc.replace("{label:'Brain view',", "{label:'Brain',")), 'mutants: sheet and palette rows are caught');

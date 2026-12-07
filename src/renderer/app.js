@@ -43,7 +43,7 @@ function setSearchKey(c){
 /* spec 106 FR-094: the Brain view shortcut, default Ctrl+Shift+B (⇧⌘B), the third key of the same recorder (Settings > Keyboard); kept for this window.
    A Go to key saved on the same combination before it existed wins: Brain view then has no shortcut, and Settings says so. */
 const BRAINKEY_KEY='durbar.brainKey';
-let BRAIN_KEY=(()=>{try{return NAV.loadBrainCombo(localStorage.getItem(BRAINKEY_KEY),IS_MAC);}catch(e){return Object.assign({},NAV.BRAIN_COMBO);}})();
+let BRAIN_KEY=(()=>{try{return NAV.loadBrainCombo(localStorage.getItem(BRAINKEY_KEY),IS_MAC,SEARCH_KEY);}catch(e){return Object.assign({},NAV.BRAIN_COMBO);}})();
 const brainKeyParts=()=>NAV.comboParts(BRAIN_KEY), brainKeyText=()=>keyText(brainKeyParts()), brainKeyBound=()=>!NAV.sameCombo(BRAIN_KEY,NAV_KEY)&&!NAV.sameCombo(BRAIN_KEY,SEARCH_KEY);
 const brainKeyOwn=c=>NAV.sameCombo(c,BRAIN_KEY)&&!NAV.sameCombo(BRAIN_KEY,NAV.BRAIN_COMBO)?'Already used for Brain view.':''; /* a custom Brain key: Go to and Search may not take it (its default is in the clash list) */
 function setBrainKey(c){
@@ -4756,7 +4756,7 @@ document.addEventListener('keydown',e=>{
   /* spec 106 FR-094: the Brain view shortcut (Settings > Keyboard; default Ctrl+Shift+B, ⇧⌘B) opens the right rail if it is collapsed and focuses the dock, from anywhere, text fields included
      (it types nothing); not while any modal dialog is open (074 FR-025), the ? sheet and the palette too. The second press (In front, T016) is not built: it does nothing yet. */
   if(!navRecording&&brainKeyBound()&&NAV.comboMatches(e,BRAIN_KEY,IS_MAC)){
-    if(!modalOpen()){e.preventDefault();brainShortcut();}
+    if(!modalOpen()){e.preventDefault();if(!e.repeat)brainShortcut();} /* a held key says nothing again */
     return;
   }
   if(mod&&!e.shiftKey&&!e.altKey&&(e.key==='k'||e.key==='K'||e.code==='KeyK')){e.preventDefault();closeKbdHelp();openPalette();return;}
@@ -8082,7 +8082,7 @@ function brainLoad(){
       BRAIN_H=window.DurbarBrainDock.start({mask,motion:BRAIN_MOTION_SET,now:()=>Date.now(),say:t=>announce(t),busy:brainBusy,name:id=>{const a=liveById(id)||byId(id);return a?a.name:'Agent';},folder:id=>{const a=byId(id),r=a&&roomOf(a);return r?r.path:undefined;}});
       BRAIN_STATE=BRAIN_H?'ready':'failed';if(!BRAIN_H)BRAIN_WHY='dock refused';
       BRAIN_Q.splice(0).forEach(x=>{if(BRAIN_H)BRAIN_H.feed(x[0],x[1],x[2]);});
-      brainMotionSync(); brainBattery(); brainRailSync(); if(BRAIN_FOCUS_WANT){BRAIN_FOCUS_WANT=false;brainFocusDock();}
+      brainMotionSync(); brainBattery(); brainRailSync(); {const w=BRAIN_FOCUS_WANT;BRAIN_FOCUS_WANT='';if(w&&w===ui.selected&&brainOn())brainFocusDock();}
       return;
     }
     const sc=document.createElement('script');sc.src=files[i];sc.onload=()=>next(i+1);sc.onerror=()=>{BRAIN_STATE='failed';BRAIN_WHY='script '+files[i];BRAIN_Q.length=0;};document.head.appendChild(sc);
@@ -8110,7 +8110,7 @@ function brainRailCollapse(off){
 }
 /* spec 106 FR-094: the shortcut. Brain view off or no chat open: the polite region says why and nothing moves. Otherwise the rail opens if collapsed (the
    header button's own path) and focus goes to the dock's first stop, Legend (FR-092); the dock may still be loading: it is focused once it is mounted. */
-let BRAIN_FOCUS_WANT=false;
+let BRAIN_FOCUS_WANT=''; /* the id of the chat the shortcut was pressed in while the dock was loading: one shot for that chat only */
 function brainFocusDock(){
   const f=document.querySelector('#brainRail [data-bv="legend"]'); if(!f||!f.getClientRects().length)return false;
   focusIn(f); return true;
@@ -8119,11 +8119,13 @@ function brainShortcut(){
   if(!brainOn()){announce('Brain view is off. Turn it on in Settings.');return;}
   if(!document.body.classList.contains('panel-open')||!ui.selected||!byId(ui.selected)){announce('Open a chat to see its brain.');return;}
   const r=$('brainRail'), hidden=!r||document.body.classList.contains('brain-rail-off');
-  if(hidden){BRAIN_FOCUS_WANT=true;brainRailCollapse(false);}
-  if(brainFocusDock())BRAIN_FOCUS_WANT=false; else BRAIN_FOCUS_WANT=true; /* not ready yet (loading): brainLoad focuses it */
+  BRAIN_FOCUS_WANT='';
+  if(hidden)brainRailCollapse(false);
+  if(!brainFocusDock()&&BRAIN_STATE!=='failed')BRAIN_FOCUS_WANT=ui.selected; /* not ready yet (loading): brainLoad focuses it, for this chat, once */
 }
 /* the rail with a chat open: built after openPanel's innerHTML (which drops it), the dock moved into it, the open chat's agent shown (a helper's chat: its parent, FR-007) */
 function brainRailSync(){
+  if(!brainOn()||BRAIN_STATE==='failed'||!document.body.classList.contains('panel-open'))BRAIN_FOCUS_WANT=''; /* off, failed or no chat: no pending focus */
   if(!brainOn()){ /* turned off (Settings): the rail and its button go, the chat gets its width back; nothing more is drawn */
     document.body.classList.remove('brain-rail-off');const r0=$('brainRail'),b0=$('brainBack');if(r0)r0.remove();if(b0)b0.remove();
     if(BRAIN_H){BRAIN_H.unmount();BRAIN_H.show(null);}return;
