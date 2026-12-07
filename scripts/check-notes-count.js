@@ -231,7 +231,7 @@ module.exports = async (ctx) => {
     check(await until(`/No notes match/.test(document.getElementById('notesDrawer').textContent)`, 3000), `${tag}: a pasted token with a word no note has matches nothing`);
     const nm = await js(`document.getElementById('notesDrawer').textContent+'|'+document.getElementById('srAnnounce').textContent+'|'+[...document.querySelectorAll('#notesDrawer [title],#notesDrawer [aria-label]')].map(e=>(e.title||'')+(e.getAttribute('aria-label')||'')).join('|')`);
     check(await js(`document.getElementById('notesDrawer').textContent`).then((t) => t.includes('No notes match "' + TOKEN.slice(0, 30))), `${tag}: AS-TYPED the no-match line names the words as typed (${nm.slice(0, 80)})`);
-    check(!leak(await js(`document.getElementById('srAnnounce').textContent`)), `${tag}: the announcement still hides the token (slice 2a-2)`);
+    check(!leak(await js(`document.getElementById('srAnnounce').textContent`)), `${tag}: the announcement says the count words only, never the search text (no mask involved: spec 120 slice 2a-2)`);
     check(!leak(await js(`document.getElementById('ntSearch').getAttribute('aria-label')+document.getElementById('ntSearch').placeholder`)), `${tag}: the field's own texts hold no token`);
     /* Esc clears the search first; the second closes the drawer */
     await js(`document.getElementById('ntSearch').focus()`);

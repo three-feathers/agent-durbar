@@ -327,10 +327,170 @@ const pending: Array<Promise<void>> = [];
   }
 }
 
+// 12. spec 120 stage 2 slice 2a-2, part 1 (FR-441): the chat's notes, announcements, toasts and notice strips, the Auto-follow notice, runtime and session titles,
+//     the chat's labels of a session's name and MCP restart names show agent text as sent, each hidden character as its mark. Each surface runs its own code,
+//     cut out of app.js, in jsdom; each site has its own assert (a mutant that drops the reading at one site fails there). Kept from test-announce-mask.ts and
+//     test-live-mask.ts (removed with the masks): the 300 cut, priority, blank lines, the parts, every toast and strip through one point.
+{
+  const { JSDOM } = require('jsdom') as { JSDOM: new (html: string) => { window: Window & typeof globalThis } };
+  const SHOWN = (t: string): string => (MP as unknown as { shown(t: string): string }).shown(t);
+  const MARK = (t: string): string => (MP as unknown as { markHidden(t: string): string }).markHidden(t);
+  const escH = (s: string): string => s.replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c] as string));
+  const at = (sub: string): number => { const i = APP.findIndex((l) => l.includes(sub)); assert.ok(i >= 0, sub); assert.strictEqual(APP.filter((l) => l.includes(sub)).length, 1, `app.js has one line with ${sub}`); return i; };
+  const block = (head: string): string => upto(head, (l) => l === '}');
+  const CMD = 'run echo \\\\$(id) \\_build';
+  /* text built as HTML (a toast's or a strip's markup): the HTML parser itself drops a NUL in text (and turns one in an attribute into U+FFFD), so it never
+     reaches the screen raw and has no mark there; every other hidden character must show its mark */
+  const HIDH = HID.filter((c) => c !== '\x00'), CCH = 'p' + HIDH.join('q') + 'r';
+  const marksH = (out: unknown, what: string): void => { const o = String(out);
+    eq(HID.filter((c) => o.includes(c)).map((c) => 'U+' + c.codePointAt(0)!.toString(16)), [], `MARKS ${what}: no raw hidden character stays`);
+    eq(HIDH.map((c) => '\u27e6U+' + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0') + '\u27e7').filter((m) => !o.includes(m)), [], `MARKS ${what}: every hidden character shows as its mark`); };
+  // (a) announcements: announce, annLine, liveText
+  {
+    const el: { textContent: string | null } = { textContent: null };
+    let timer: (() => void) | null = null;
+    const ctx = vm.createContext({ window: { DurbarMdPlain: MP }, DurbarCutText: CT, $: (id: string) => (id === 'srAnnounce' ? el : null), Date,
+      setTimeout: (f: () => void) => { timer = f; return 1; }, clearTimeout: () => { timer = null; }, document: new JSDOM('<!doctype html><body></body>').window.document });
+    vm.runInContext([one('const MDP='), one('const deskText='), one('let announceT='), one('const ANN_REQUEST='), one('function liveText('), one('function annLine('), one('function announce('),
+      one('function joinQuestionParts('), one('function requestRaw(')].join('\n') + '\nthis.announce=announce;this.requestRaw=requestRaw;', ctx);
+    const C = ctx as unknown as { announce(t: unknown, p?: number): void; requestRaw(n: unknown): string };
+    const fire = (): string | null => { if (timer) (timer as () => void)(); timer = null; return el.textContent; };
+    const say = (t: unknown, p?: number): string | null => { el.textContent = null; timer = null; C.announce(t, p); return fire(); };
+    for (const v of ALL) {
+      eq(say(v + ' finished. New reply.'), v + ' finished. New reply.', 'ANN a line is said as sent: ' + v.slice(0, 4));
+      eq(say([v, ' needs your OK: ', 'cat ' + v]), v + ' needs your OK: cat ' + v, 'ANN-PARTS the parts are said as sent: ' + v.slice(0, 4));
+    }
+    marksOk(say('Ada ' + CC), 'ANN a line');
+    marksOk(say(['n' + CC, ' asks: ', 'q' + CC], 1), 'ANN-PARTS every part');
+    eq(say({ text: 'm' + CC, max: 400 }), MARK('m' + CC), 'ANN-MAX a {text,max} part is marked');
+    eq(say(['Ada', ' needs your OK: ', CMD]), 'Ada needs your OK: ' + CMD, 'ANN a command is said with its escapes, as it runs');
+    const long = String(say('x'.repeat(290) + ' ' + V.tok));
+    eq(long, ('x'.repeat(290) + ' ' + V.tok).slice(0, 300), 'ANN the line is cut at 300');
+    const mcp = String(say(['Ada', ': ', 'an MCP server asks for input. ', { text: 'y'.repeat(150) + ' ' + V.tok, max: 160 }]));
+    eq(mcp, 'Ada: an MCP server asks for input. ' + CT.cutText('y'.repeat(150) + ' ' + V.tok, 160), 'ANN-MAX the MCP message is cut at its max');
+    eq(say('   '), null, 'ANN a blank line is not said');
+    el.textContent = null; C.announce('Ada finished.'); C.announce('   '); eq(fire(), 'Ada finished.', 'ANN a blank line does not push a waiting line aside');
+    el.textContent = null; C.announce('Ada needs your OK: run tests', 1); C.announce('Showing all agents.'); eq(fire(), 'Ada needs your OK: run tests', 'ANN a request outranks a status (spec 005 FR-237)');
+    const card = new JSDOM('<!doctype html><div class="note perm"><b>Needs your OK:</b> <span class="psum"></span><span class="pstate"></span></div>').window.document.querySelector('.note') as Element;
+    (card.querySelector('.psum') as Element).textContent = CMD + ' ' + V.tok;
+    eq(say(['Ada', ' needs your OK: ', C.requestRaw(card)], 1), 'Ada needs your OK: ' + CMD + ' ' + V.tok, 'ANN the queue line says the card\'s own words (requestRaw)');
+  }
+  // (b) toasts, the four notice strips and the Auto-follow status line, each built by its own function
+  const STRIP: { away: unknown; follow: string } = { away: null, follow: '' };
+  const dom = new JSDOM('<!doctype html><body><div id="toasts"></div>' + ['mcpStrip', 'restoreStrip', 'crashStrip', 'awayStrip', 'followStrip'].map((i) => `<div id="${i}" hidden></div>`).join('')
+    + '<h2 id="panelTitle"></h2><h2 id="plainTitle"></h2><p id="scToHint"></p></body>');
+  const doc = dom.window.document;
+  const notes: Element[] = [], said: string[] = [], mem: string[] = [], states: string[] = [];
+  const chat = { el: doc.createElement('div') };
+  const ctx = vm.createContext({ window: { DurbarMdPlain: MP, DurbarSessionName: require(path.join(R, 'sessionname.js')), DurbarScreens: { openSettings() {} } }, DurbarCutText: CT, document: doc,
+    $: (id: string) => doc.getElementById(id), setTimeout: () => 1, clearTimeout: () => undefined, placeToasts() {}, holdTimer() {}, scheduleRender() {}, focusIn() {}, ResizeObserver: undefined,
+    mcpL: { closed: false, open: false, items: new Map() }, liveById: (id: string) => ({ id, info: { resumeLast: true } }), agents: [] as unknown[], roomOf: (a: { room: unknown }) => a.room, ui: {},
+    updatePanelHeader() {}, busy: () => () => undefined, bridge: { sinceAway: async () => STRIP.away, runScheduleNow: async () => ({ ok: true }), sandboxContinue: async () => ({ ok: true }) }, demoOn: false, SSUM: null,
+    AF_ON: true, AF_PAUSED: false, AF_HOLD: '', afLive: () => [], afPanelId: () => null, byId: (id: string) => ({ id, name: STRIP.follow }), afCanOpen: () => true, afGo() {}, afSetPaused() {},
+    AF: { position: () => ({ index: -1, count: 0 }), positionText: () => 'none', statusText: (o: { name?: string }) => 'Following ' + (o.name || '') + '.' }, AFT: { ids: () => ['f1'], pendingList: () => [], size: 1 },
+    titleRenameable: (a: { ren?: boolean }) => a.ren !== false, ICON: () => '', canRenameSession: () => false, liveRoot: (a: unknown) => a, answerObs: null, renderSchedDlg() {},
+    addNote: (c: unknown, html: string) => { const n = doc.createElement('div'); n.className = 'note'; n.innerHTML = html; notes.push(n); return n; }, noteSeen: (n: unknown, t: string) => { said.push(t); },
+    announce: (t: string) => { said.push(t); }, refreshMemNote: (a: unknown, t: string) => { mem.push(t); }, mcpNotSent() {}, closeTurn() {}, modeRefusalAction() {}, apRepaint() {},
+    setState: (a: unknown, s: string, l: unknown, t: string) => { states.push(t); }, liveChat: () => chat, changeModeButton() {}, afOnAccepted() {} });
+  vm.runInContext([one('const MDP='), one('const deskText='), one('const plainExcerpt='), one('const SHORT='), one('const esc='), one('const SN='), one('function liveText('), one('function annLine('), one('function liveMarks('),
+    one('function toast('), upto('function mountToast(', (l) => l.endsWith('}')), block('function toastActions('), block('function paintMcpStrip('), block('function renderRestoreStrip('), one('const crashSt='), one('const crashLeft='),
+    block('function paintCrashStrip('), upto('const awayWords=', (l) => l.endsWith('};')), block('async function renderAwayStrip('), block('function afRender('),
+    one('const nameShown='), one('const menuLabel='), one('const typingIndicator='), one('const panelTipOf='), one('const panelTitleHTML='), block('function paintPanelTitle('),
+    block('function applyTitle('), block('function repaintName('), one('const PIN_SVG='), block('function prevRow('), one('const MCPRE_NAME='), block('function openLinkExternal('), block('function showSandboxNotice(')].join('\n')
+    + '\nthis.P={toast,toastActions,paintMcpStrip,renderRestoreStrip,paintCrashStrip,renderAwayStrip,afRender,crashSt,nameShown,menuLabel,typingIndicator,panelTipOf,panelTitleHTML,paintPanelTitle,applyTitle,prevRow,MCPRE_NAME,openLinkExternal,showSandboxNotice};', ctx);
+  type Fn = (...a: unknown[]) => unknown;
+  const P = (ctx as unknown as { P: Record<string, Fn> }).P;
+  const CS = (ctx as unknown as { P: { crashSt: { items: unknown[]; pick: boolean; missing: number } } }).P.crashSt;
+  const C2 = ctx as unknown as { agents: unknown[]; mcpL: { closed: boolean; open: boolean; items: Map<string, unknown> }; bridge: Record<string, unknown> };
+  const all = (el: Element): string => [el.textContent || '', ...[el, ...Array.from(el.querySelectorAll('*'))].flatMap((e) => ['title', 'aria-label'].map((k) => e.getAttribute(k) || ''))].join('\n');
+  // toasts
+  for (const v of ALL) {
+    const t = P.toast('Theme <b>' + escH(v) + '</b> removed. <span title="' + escH(v) + '" aria-label="' + escH(v) + '">x</span>') as Element;
+    eq(t.textContent, 'Theme ' + v + ' removed. x', 'TOAST a toast shows the value as sent: ' + v.slice(0, 4));
+    eq([t.querySelector('span')!.getAttribute('title'), t.querySelector('span')!.getAttribute('aria-label')], [v, v], 'TOAST a toast\'s labels as sent: ' + v.slice(0, 4));
+  }
+  { const t = P.toast('Theme <b>' + escH('n' + CCH) + '</b> <i title="' + escH('t' + CCH) + '" aria-label="' + escH('l' + CCH) + '">x</i>') as Element;
+    marksH(t.textContent, 'TOAST text'); marksH(t.querySelector('i')!.getAttribute('title'), 'TOAST title'); marksH(t.querySelector('i')!.getAttribute('aria-label'), 'TOAST aria-label');
+    eq((P.toast('a\x00b') as Element).textContent, 'ab', 'TOAST a NUL in a toast\'s markup is dropped by the HTML parser (never shown raw)');
+    const b = 'Theme <b>Night shift</b> removed. Run <code>git log \\*.md</code> again, echo \\\\$(id).';
+    eq((P.toast(b) as Element).innerHTML, b, 'TOAST a toast with nothing hidden is kept byte for byte, markup and backslashes included'); }
+  { const t = P.toastActions(escH('fix ' + CCH) + ' moved.', [{ label: 'Undo', onClick() {} }], 1000) as Element;
+    marksH(t.firstElementChild!.textContent, 'TOAST-ACT the message');
+    eq(Array.from(t.querySelectorAll('button.toast-act')).map((b) => b.textContent), ['Undo'], 'TOAST-ACT the buttons are kept'); }
+  eq(doc.getElementById('toasts')!.children.length > 0, true, 'TOAST the toasts are shown in #toasts');
+  // the four strips and the Auto-follow line
+  const nm = 'f' + CC + ' ' + V.tok;
+  C2.agents = [{ id: 'a1', live: true, info: { permMode: 'allow', permRestored: true }, room: { id: 'r1', name: nm } }];
+  P.renderRestoreStrip(); { const r = doc.getElementById('restoreStrip')!; marksOk(r.textContent, 'STRIP-RESTORE'); ok(!r.hidden && r.textContent!.includes(V.tok), 'STRIP-RESTORE shown, the folder as sent'); }
+  Object.assign(CS, { items: [{ id: 'c1', folderName: nm, adapterId: 'claude' }], pick: true, missing: 0 }); P.paintCrashStrip();
+  { const r = doc.getElementById('crashStrip')!; marksH(all(r), 'STRIP-CRASH'); ok(!r.hidden && r.textContent!.includes(V.tok), 'STRIP-CRASH shown, the folder as sent'); }
+  const awayDone = (async () => { STRIP.away = { awayMs: 3600000, missed: [{ id: 's1', folderName: nm, prompt: 'p ' + CC }] }; await P.renderAwayStrip();
+    const r = doc.getElementById('awayStrip')!; marksH(all(r), 'STRIP-AWAY'); ok(!r.hidden && r.textContent!.includes(V.tok), 'STRIP-AWAY shown, the folder as sent'); })();
+  pending.push(awayDone);
+  for (const open of [false, true]) { C2.mcpL.items = new Map([['k1', { key: 'k1', name: 's' + CC + ' ' + V.tok, where: '/w/' + CC, reason: 'it said ' + V.url + CC, fix: 'Sign in again', kind: 'file' }]]); C2.mcpL.open = open; C2.mcpL.closed = false; P.paintMcpStrip();
+    const r = doc.getElementById('mcpStrip')!; marksH(all(r), `STRIP-MCP (${open ? 'list' : 'one line'})`); ok(!r.hidden && (!open || r.textContent!.includes(V.url)), `STRIP-MCP (${open ? 'list' : 'one line'}) shown, as sent`); }
+  STRIP.follow = nm; P.afRender(); { const t = doc.getElementById('afText')!.textContent; eq(t, 'Following ' + MARK(nm) + '.', 'FOLLOW the Auto-follow line names the agent as sent, marks shown'); }
+  // the chat's labels of a session's name (FR-197)
+  for (const v of ALL) eq(P.nameShown({ name: v }), v, 'NAME nameShown as sent: ' + v.slice(0, 4));
+  const a = { id: 's1', name: 'n' + CC, alias: 'n' + CC, ren: true };
+  marksOk(P.nameShown(a), 'NAME nameShown'); marksOk(P.panelTipOf(a), 'NAME panelTipOf'); marksOk(P.menuLabel('Profile for ', a), 'NAME menuLabel');
+  marksOk((P.typingIndicator(a) as Element).getAttribute('aria-label'), 'NAME typingIndicator');
+  { const h = new JSDOM('<!doctype html><div>' + String(P.panelTitleHTML(a)) + '</div>').window.document.body; marksOk(all(h), 'NAME panelTitleHTML'); }
+  { const h = doc.getElementById('panelTitle')!; h.innerHTML = '<button class="ttl-btn"></button>'; P.paintPanelTitle(a, h); marksOk(all(h), 'NAME paintPanelTitle (renameable)');
+    const h2 = doc.getElementById('plainTitle')!; P.paintPanelTitle({ ...a, ren: false }, h2); marksOk(all(h2), 'NAME paintPanelTitle (plain)'); }
+  { const hint = APP.filter((l) => l.includes("$('scToHint').textContent=")); eq(hint.length, 1, 'NAME one line repaints the schedule hint');
+    vm.runInContext('this.paintHint=tgt=>{' + hint[0] + '};', ctx); (ctx as unknown as { paintHint(t: unknown): void }).paintHint(a); marksOk(all(doc.getElementById('scToHint')!), 'NAME the schedule hint'); }
+  // titles: a runtime title (applyTitle, read once where it arrives) and a previous session's title (prevRow)
+  for (const v of ALL) {
+    const ag = { id: 'x', alias: '', folderLabel: 'web', title: '' } as Record<string, string>;
+    P.applyTitle(ag, 'Fix ' + v); eq([ag.title, ag.name], ['Fix ' + v, 'Fix ' + v], 'TITLE a runtime title is the name as sent: ' + v.slice(0, 4));
+    const row = new JSDOM('<!doctype html>' + String(P.prevRow({}, 'cli', 'k', 'Fix ' + v, '', '', {}, null))).window.document;
+    eq(row.querySelector('.prev-t')!.textContent, 'Fix ' + v, 'PREV a previous session\'s title as sent: ' + v.slice(0, 4));
+  }
+  { const ag = { id: 'x', alias: '', folderLabel: 'web', title: '' } as Record<string, string>; P.applyTitle(ag, 'Fix \\_a ' + CC); eq(ag.title, SHOWN('Fix \\_a ' + CC), 'TITLE a runtime title: escapes undone, marks (deskText)'); marksOk(ag.name, 'TITLE the name');
+    const row = new JSDOM('<!doctype html>' + String(P.prevRow({}, 'cli', 'k', 'Fix \\_a ' + CC, '', '', {}, null))).window.document;
+    eq(row.querySelector('.prev-t')!.textContent, SHOWN('Fix \\_a ' + CC), 'PREV a previous session\'s title: escapes undone, marks (deskText)'); marksOk(row.querySelector('.prev-t b, b')!.getAttribute('title'), 'PREV the title\'s tooltip');
+    eq(new JSDOM('<!doctype html>' + String(P.prevRow({}, 'cli', 'k', '', '', '', {}, null))).window.document.querySelector('.prev-t')!.textContent, 'Session', 'PREV an empty title reads Session'); }
+  { const L = APP[at('LIVE.agents.push({id:info.id,name:SN().displayName(')];
+    ok((L.match(/deskText\(info\.title\)\|\|undefined/g) || []).length === 2 && !/safeMask|liveText\(info/.test(L), 'TITLE-START a session\'s starting title (addLiveAgent) is read through deskText, for its name and its title'); }
+  // MCP restart names
+  eq(P.MCPRE_NAME('srv ' + V.tok), 'srv ' + V.tok, 'MCPRE an MCP restart name as sent'); eq(P.MCPRE_NAME('s\\_a\u202eb\u200bc'), 's_a\u27e6U+202E\u27e7b\u27e6U+200B\u27e7c', 'MCPRE escapes undone, marks (deskText)');
+  eq(P.MCPRE_NAME('x'.repeat(80)), CT.cutText('x'.repeat(80), 64), 'MCPRE cut at 64');
+  // the open-link toast (no bridge.openExternal: the simulator's words)
+  { delete C2.bridge.openExternal; const before = doc.getElementById('toasts')!.children.length; P.openLinkExternal('https://example.test/?k=' + V.tok.slice(4) + '\\_' + CC);
+    const t = doc.getElementById('toasts')!.lastElementChild!; ok(doc.getElementById('toasts')!.children.length === before + 1, 'LINK the open-link toast is shown');
+    eq(t.querySelector('code')!.textContent, CT.cutText(SHOWN('https://example.test/?k=' + V.tok.slice(4) + '\\_' + CC), 80), 'LINK the open-link toast shows the address as sent (deskText), cut at 80'); }
+  // the sandbox notice and its announcement
+  { notes.length = 0; said.length = 0; const err = 'Sandbox \\_x ' + V.home + ' ' + CC;
+    P.showSandboxNotice({ id: 's1' }, { text: err, actions: [] }); eq(notes[0].textContent, SHOWN(err), 'SBX the sandbox notice shows main\'s text (deskText)'); eq(said[said.length - 1], SHOWN(err), 'SBX its announcement (deskText)'); }
+  // the send, refusal and slash lines, the Could not continue toast, the Autopilot and reviewer errors: each line of app.js run with a fake reply
+  const run = (first: string, n: number, args: string, call: unknown[]): void => { const i = at(first); vm.runInContext('this.go=(' + args + ')=>{' + APP.slice(i, i + n).join('\n') + '\n};', ctx); (ctx as unknown as { go: Fn }).go(...call); };
+  const err = 'boom \\_x ' + V.key + ' ' + CC;
+  for (const why of ['rulesChanged', 'tooLong', 'inFlight']) {
+    notes.length = 0; said.length = 0; mem.length = 0; run("if(r&&(r.refused==='rulesChanged'", 1, 'a,chat,r,text,fromComposer,atts', [{}, chat, { ok: false, refused: why, error: err }, 'hi', true, []]);
+    eq([notes[0].textContent, said[0], mem[0]], [SHOWN(err), SHOWN(err), SHOWN(err)], `REFUSED the ${why} note, its announcement and the memory line show main's words (deskText)`);
+  }
+  notes.length = 0; said.length = 0; states.length = 0; run("if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '", 3, 'a,chat,r', [{}, chat, { ok: false, error: err }]);
+  eq([notes[0].textContent, said[0]], ['Send failed: ' + SHOWN(err), 'Send failed: ' + SHOWN(err)], 'SENDFAIL the Send failed note and its announcement show the app\'s error (deskText)');
+  notes.length = 0; run("if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '", 3, 'a,chat,r', [{}, chat, { ok: true, slash: '/x\\_' + CC, slashNote: 'n\\_' + CC }]);
+  eq(notes[0].textContent, 'Sent the text of ' + SHOWN('/x\\_' + CC) + ' (the agent app does not load it in Durbar’s sessions). ' + SHOWN('n\\_' + CC), 'SLASH the Sent the text of note (deskText, both parts)');
+  notes.length = 0; run("if(!r.ok){closeTurn(a);const n=addNote(chat,'Send failed: '", 3, 'a,chat,r', [{}, chat, { ok: true, slashNote: 'n\\_' + CC }]);
+  eq(notes[0].textContent, SHOWN('n\\_' + CC), 'SLASH-NOTE the size-cap note (deskText)');
+  { const before = doc.getElementById('toasts')!.children.length; run("toast('Could not continue: '", 1, 'r', [{ ok: false, error: err }]);
+    ok(doc.getElementById('toasts')!.children.length === before + 1 && doc.getElementById('toasts')!.lastElementChild!.textContent === 'Could not continue: ' + SHOWN(err), 'CONTINUE the Could not continue toast shows main\'s error (deskText)'); }
+  notes.length = 0; run("'Autopilot did not start: '", 1, 'a,res', [{}, { ok: false, error: err }]);
+  eq(notes[0].textContent, 'Autopilot did not start: ' + SHOWN(err), 'AUTOPILOT the Autopilot did not start note (deskText)');
+  notes.length = 0; run('if(res&&res.ok)a.info.assisted=', 2, 'a,res', [{ info: {} }, { ok: false, error: err }]);
+  eq(notes[0].textContent, SHOWN(err), 'ASSISTED the reviewer switch\'s error note (deskText)');
+  // the Auto-follow notice's name: the two lines that build it read nameShown (the notice itself is askDialog's, driven by check-052-follow-notice)
+  { const lines = APP.filter((l) => /nm=nameShown\(a\)\|\|'The agent'/.test(l)); eq(lines.length, 2, 'FOLLOW-NOTICE afLeaveChat and afDeliver name the agent through nameShown (2 lines)'); }
+}
+
 // 10. source checks: comments blanked; also on a copy with Windows line ends
 const read = (f: string): string => fs.readFileSync(path.join(R, f), 'utf8');
 const MASK_CALL = /\b(?:redact|maskRaw|maskLabel|maskLabelPair|splitHides|maskHomePaths|maskSecretCommand|maskSecretUrl|maskNoteText|keepShownBy|maskLoose)\s*\(|DurbarRedact|DurbarSafeText|\brequire\(['"]\.\/safetext\.js['"]\)/;
-const PIN = { SAFE: 1, STX: 4, RED: 3, LIVE_MASK: 3, homeMask: 1 }; /* lines of app.js, comments blanked, that read each mask module: all slice 2a-2 (review of #2351, R3) */
+const PIN = { SAFE: 1, STX: 2, RED: 3, LIVE_MASK: 3, homeMask: 0 }; /* lines of app.js, comments blanked, that read each mask module: all slice 2a-2's parts 2 and 3 (review of #2351, R3) */
+const lines0 = (t: string, nl: string): string[] => t.split(nl === '\r\n' ? '\r\n' : '\n');
 function sourceChecks(nl: string, tag: string): void {
   const src = (f: string): string => withoutComments(read(f).replace(/\r\n/g, '\n').replace(/\n/g, nl));
   for (const f of ['mdplain.js', 'helpercard.js', 'notes.js', 'notesscreen.js', 'slashsuggest.js', 'sandboxtext.js', 'profileeditor.js', 'harnesses.js']) {
@@ -350,8 +510,30 @@ function sourceChecks(nl: string, tag: string): void {
   const app = src('app.js');
   for (const gone of ['deskMask', 'helperMask', 'roHelperMask', 'safeExcerpt', 'safeToolLabel', 'TOOLMASK', 'edRed', 'noteBoxText', 'memoMask', 'CHIP_MASKS', 'cutLabel'])
     ok(!new RegExp('\\b' + gone + '\\b').test(app), `${tag}: app.js no longer has ${gone}`);
-  const homeCalls = app.match(/\bhomeMask\(/g) || [];
-  ok(homeCalls.length === 3 && /function annHome\(s\)\{[^\n]*homeMask\([^\n]*homeMask\([^\n]*homeMask\(/.test(app), `${tag}: homeMask is read only by the announcement mask (annHome, slice 2a-2): ${homeCalls.length} calls`);
+  ok(!/\bhomeMask\b/.test(app), `${tag}: app.js no longer has homeMask (its last reader, the announcement mask, went in slice 2a-2 part 1)`);
+  /* slice 2a-2 part 1: the announcement, toast and strip masks are gone; what replaced them marks and hides nothing */
+  for (const gone of ['annMask', 'annPart', 'annHome', 'liveMask', 'stripMask', 'ANN_UNCHECKED', 'keepShownBy', 'not checked'])
+    ok(!new RegExp('\\b' + gone + '\\b').test(app), `${tag}: app.js no longer has ${gone}`);
+  for (const head of ['function liveText(', 'function annLine(', 'function liveMarks(', 'function announce(', 'function mountToast(', 'const nameShown=', 'const panelTipOf=', 'const MCPRE_NAME=']) {
+    const i = app.indexOf('\n' + head); assert.ok(i >= 0, `${tag}: app.js has ${head}`);
+    const line = app.slice(i + 1, app.indexOf('\n', i + 1));
+    const bad = /\b(?:safeMask|SAFE|STX|RED|LIVE_MASK|homeMask)\b/.exec(line) || MASK_CALL.exec(line);
+    ok(!bad, `${tag}: app.js ${head} reads no mask${bad ? ': ' + bad[0] : ''}`);
+  }
+  ok(/^function liveText\(s\)\{return MDP\.markHidden\(/.test(app.slice(app.indexOf('\nfunction liveText(') + 1)), `${tag}: PIN liveText is markHidden`);
+  ok(/const said=annLine\(text\);/.test(app) && /textContent=said\.slice\(0,300\)/.test(app), `${tag}: PIN announce says annLine's line, cut at 300`);
+  { const i = app.indexOf('\nfunction mountToast('), mt = app.slice(i, app.indexOf('\n', app.indexOf('\n', i + 1) + 1));
+    ok(/^\nfunction mountToast\(t\)\{liveMarks\(t\);/.test(mt) && mt.indexOf('liveMarks(') < mt.indexOf('appendChild('), `${tag}: PIN mountToast marks the toast before it is added`); }
+  ok((app.match(/(?<!function )\bmountToast\(t\)/g) || []).length === 2, `${tag}: toast and toastActions go through mountToast (2)`);
+  eq(lines0(app, nl).filter((l) => /\$\('toasts'\)\.append|#toasts'\)\.append|toasts\.append/.test(l)).length, 0, `${tag}: nothing else appends to #toasts`);
+  for (const head of ['function renderRestoreStrip(', 'function paintCrashStrip(', 'async function renderAwayStrip(', 'function paintMcpStrip(']) {
+    const i = app.indexOf('\n' + head), b = app.slice(i, app.indexOf(nl + '}', i)), k = b.indexOf('liveMarks(el);el.hidden=false;');
+    ok(k > 0 && (b.match(/liveMarks\(el\)/g) || []).length === 1, `${tag}: PIN ${head} marks the strip once, then shows it`);
+    const after = b.slice(k, b.indexOf('onclick', k) < 0 ? b.length : b.indexOf('onclick', k));
+    ok(!/innerHTML|textContent|insertAdjacent|setAttribute\('(title|aria-label)'/.test(after), `${tag}: ${head} writes no text or label after liveMarks`);
+  }
+  eq((app.match(/srAnnounce/g) || []).length, 1, `${tag}: app.js touches #srAnnounce in announce() only`);
+  ok(/\{text:R\.message\|\|'',max:160\}\],ANN_REQUEST\)/.test(app), `${tag}: the MCP request line passes its message as a {text,max} part`);
   for (const head of ['const MDP=', 'const deskText=', 'const plainExcerpt=', 'const labelText=', 'const HXC=', 'const intentText=', 'const shownTool=', 'const LIVEACT=', 'function replyExcerpt(', 'function shutReply(', 'function requestText(', 'const roHelperText=', 'const sbxTip=', 'const sbxDetails=', 'function heldLine(', 'function chipArg(', 'const chipArgs=']) {
     const i = app.indexOf('\n' + head); assert.ok(i >= 0, `${tag}: app.js has ${head}`);
     const multi = head === 'function heldLine(' || head === 'function chipArg(';
@@ -388,12 +570,12 @@ function sourceChecks(nl: string, tag: string): void {
   ok(!/\bmask\s*:/.test(src('helpercard.js')) && !/\bD\.mask\b/.test(src('helpercard.js')), `${tag}: helpercard.js reads no injected mask`);
   // the notes drawer, the "/" list and the answer bar no longer call safeMask; what still does is slice 2a-2's (counted, so a new caller fails)
   const safeMaskLines = app.split(nl === '\r\n' ? '\r\n' : '\n').filter((l) => /\bsafeMask\(/.test(l)).length;
-  eq(safeMaskLines, 24, `${tag}: app.js lines that call safeMask: only slice 2a-2's chat, spoken and permission surfaces, the follow notice included (24)`);
+  eq(safeMaskLines, 7, `${tag}: app.js lines that call safeMask: only slice 2a-2 part 2's question, form, Autopilot question and permission card lines and the simulator's question hook (7)`);
   /* review of #2351 (R3): the other mask modules are pinned the same way, so a desk-family definition that reads one again fails here */
   const lines = app.split(nl === '\r\n' ? '\r\n' : '\n');
   for (const [re, want, what] of [[/\bSAFE\./, PIN.SAFE, 'SAFE.'], [/\bSTX\b/, PIN.STX, 'STX'], [/\bRED\b/, PIN.RED, 'RED'], [/\bLIVE_MASK\b/, PIN.LIVE_MASK, 'LIVE_MASK'], [/\bhomeMask\(/, PIN.homeMask, 'homeMask(']] as Array<[RegExp, number, string]>)
     eq(lines.filter((l) => re.test(l)).length, want, `${tag}: app.js lines that read ${what}: only slice 2a-2's (${want})`);
 }
-sourceChecks('\n', 'LF');
-sourceChecks('\r\n', 'CRLF');
-void Promise.all(pending).then(() => console.log(`test-window-as-sent: ${n} checks passed`));
+/* the source checks run after the behaviour checks that wait (the away strip, the copies), so a mutant at one site fails at that site's own behaviour assert first */
+void Promise.all(pending).then(() => { sourceChecks('\n', 'LF'); sourceChecks('\r\n', 'CRLF'); console.log(`test-window-as-sent: ${n} checks passed`); })
+  .catch((e: unknown) => { console.error(e); process.exit(1); });
