@@ -432,7 +432,7 @@ Ruben, 2026-12-06, in his own session with his coordinator, answering "aplica tu
 
 ### 2026-12-07: Copy buttons copy the raw text; the marks of FR-441 stay on the screen (owner decision, Vikram)
 
-Vikram, 2026-12-07 03:55 UTC, recorded on #2121: where the screen shows a visible mark for a hidden or direction-changing character (`⟦U+202E⟧`, from `markHidden` and the shared `HIDDEN_CHARS`), a Copy button puts the **raw text the agent sent** on the clipboard; the marks are for the screen only. This settles the question the review of #2351 left between the two sides (Ruben's side had chosen copies that carry the marks, the slice had flattened them to blanks in *Copy diagnostics*). "Copies carry what the screen shows" (FR-447, Q43) means the same text, not the screen's marks. No new FR: FR-441 (the marks) and FR-447 (what a Copy holds) cover it; FR-447's wording above is updated.
+Vikram, 2026-12-07 03:55 UTC, recorded on #2121: where the screen shows a visible mark for a hidden or direction-changing character (`⟦U+202E⟧`, from `markHidden` and the shared `HIDDEN_CHARS`), a Copy button puts the **raw text the agent sent** on the clipboard; the marks are for the screen only. This settles the question the review of #2351 left between the two sides (Ruben's side had chosen copies that carry the marks, the slice had flattened them to blanks in *Copy diagnostics*). "Copies carry what the screen shows" (FR-447, Q43) means the same text, not the screen's marks. Task: T576. No new FR: FR-441 (the marks) and FR-447 (what a Copy holds) cover it; FR-447's wording above is updated.
 
 Measured on `origin/main` at `a6c6e12b3`, the three copies of 2a-1:
 
