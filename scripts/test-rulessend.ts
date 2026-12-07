@@ -64,6 +64,7 @@ const MUTANTS: Record<string, Mut> = {
   carryForever: { kind: 'js', mod: 'main/rulessource', from: 'st.forgetSkippedFirstSent(t.ws, agentId);', to: '0;', section: 'skip' },
   carryLostOnRestart: { kind: 'js', mod: 'main/folders', from: 'cur.firstSent = (cur.firstSent ?? []).filter((x) => x.id !== id);\n        this.save();', to: 'cur.firstSent = (cur.firstSent ?? []).filter((x) => x.id !== id);', section: 'skip' },
   skipLineAfterRestart: { kind: 'js', mod: 'main/rulessource', from: ' && !(d.hadHistory?.(agentId) ?? false);', to: ';', section: 'skip' },
+  forgetRemovesSent: { kind: 'js', mod: 'main/folders', from: '|| !old.skipped || old.parts.length > 0)', to: '|| !old.skipped)', section: 'skip' },
   skipLineForever: { kind: 'js', mod: 'main/rulessource', from: ' && !gone.has(goneKey(t))', to: '', section: 'skip' },
   skipDropsMemory: { kind: 'js', mod: 'main/firstmessage', from: 'skip = { rulesSkipped: true };', to: 'return { none: true, rulesSkipped: true };', section: 'skip' },
   sameKeyUnwired: { kind: 'src', file: 'src/main/main.ts', from: 'keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,', to: 'keyOf: firstSentRecord.keyOf,', section: 'resolve' },
@@ -179,6 +180,7 @@ const EXPECT: Record<string, string> = {
   carryForever: 'a new session in the same chat does not inherit it',
   carryLostOnRestart: 'the chat id record is gone on disk and the first thread keeps the skip',
   skipLineAfterRestart: 'after a restart a resumed chat (it has history) does not show the line',
+  forgetRemovesSent: 'a sent record is never removed',
   skipLineForever: 'the first message has gone: the line is hidden',
   skipDropsMemory: 'after the skip the preview carries no rules part, but the memory note still goes',
   sameKeyUnwired: 'main gives the rules sources the key check',
@@ -984,6 +986,8 @@ section('skip', async () => {
       eq(run({ cl: 'L1' }, () => true).rec.skipped('cl'), false, 'after a restart a resumed chat (it has history) does not show the line'); ok(run({ cl: 'L1' }, () => false).rec.skipped('cl') === true, 'a restored chat with no history still shows it');
       eq(cl.rec.skip('cm'), { ok: true }, 'another chat skipped'); ok(cl.store.recordFirstSent(ws, 'L2', 'general', '0123456789abcdef') && cl.rec.skipped('cm') === false, 'a firstSent record with parts: the line is hidden'); }
 
+    // a sent record is never removed by the carry's forget (mutant forgetRemovesSent)
+    { const fz = run({ fz: 'FZ' }); ok(fz.store.recordFirstSent(ws, 'FZ', 'general', '0123456789abcdef') && fz.store.skipFirstSent(ws, 'FZ'), 'a sent part, then a skip'); ok(fz.store.forgetSkippedFirstSent(ws, 'FZ') === false && fz.store.firstSentOf(ws, 'FZ')?.parts.length === 1, 'a sent record is never removed'); }
     // harmless cases
     const h = run({ a3: 'S3' });
     eq(h.rec.skip('nobody'), { ok: false }, 'an unknown chat: nothing recorded');
@@ -1014,6 +1018,9 @@ section('skipwiring', () => {
   ok(m.includes('{ skipped: (id) => firstSentRecord.skipped(id) }'), 'main tells the preview which chats are skipped');
   ok(source('src/main/ipc/memory.ts').includes("ipcHandle('rules:skip'"), 'rules:skip is a window-only handler');
   ok(fm.TOO_LONG_ERROR.includes('turn off Send rules for this chat'), 'the too-long words point to the switch');
+  ok(m.includes('hadHistory: (id) => resumedChats.has(id)'), 'main hides the skipped line for a chat resumed from history (hadHistory)');
+  ok(m.includes('if (resume) noteResumed(a.id);') && source('src/main/ipc/previous.ts').includes('deps.noteResumed?.(info.id);') && m.includes('forgetToolCopies: (id) => toolArgCopies.forget(id), noteResumed }'), 'a restored session and a Previous sessions resume both count as resumed through one helper');
+  { const at = m.indexOf('firstSentRecord.messageSent(id);'), ref = m.indexOf('if (refused) return { ok: false, error: refused.error'); ok(at > 0 && ref > 0 && at > ref, 'main notes the sent message after the refused return (a refusal sent nothing)'); }
 });
 
 section('recordwiring', () => {

@@ -143,7 +143,8 @@ module.exports = async (ctx) => {
     assert.ok(!/General rules|Answer in short plain sentences/.test(await js(`document.querySelector('.dlg .mem-note-text').textContent`)), 'what went holds no rules');
     await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`);
     assert.ok(await until(`!document.querySelector('.dlg')`), 'Esc closes the dialog');
-    assert.ok(await until(`document.getElementById('memNote').hidden===false&&document.querySelector('#memNote .mem-rules-off')&&!document.querySelector('#memNote details')`), 'after the send only the plain skipped line is left');
+    assert.ok(await until(`document.getElementById('memNote').hidden===true&&!document.querySelector('#memNote .mem-rules-off')`), `${w}: after the first message has gone the skipped line is hidden (D1, FR-024)`);
+    await shot('skipped-after-send');
 
     // full-size rules (80 lines, under 4,000 characters), disclosure open: the text scrolls inside itself and the message box stays in the window
     await H.load({ w, h, query: { ...base, simrules: 'on', simmemory: 'on' }, ...opts(world) });

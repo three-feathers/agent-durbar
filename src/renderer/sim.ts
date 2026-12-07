@@ -355,7 +355,7 @@ function simMemoryApi(qs: URLSearchParams): Pick<DurbarApi, 'memoryStatus' | 'me
     firstMessagePreview: async (agentId, opts) => {
       if (opts && opts.updated === true) return { ok: true, none: true }; // no Updated rules frame in the simulator yet
       simNote.pending.delete(agentId);
-      const skip = simNote.skipped.has(agentId) ? { rulesSkipped: true as const } : {};
+      const skip = simNote.skipped.has(agentId) && !simNote.sent.has(agentId) ? { rulesSkipped: true as const } : {}; // spec 114 T019 (D1): the line goes once the chat's first message has gone
       const rules = simNote.skipped.has(agentId) ? undefined : simNote.rules(); // spec 114 T019: a chat with Send rules off gets no rules part; the memory note is its own record // spec 114 T015: the general rules part first (the floor rules and the role brief are not simulated), then the memory note: PART_ORDER
       if (simNote.sent.has(agentId) || (!simNote.usable() && rules === undefined)) return { ok: true, none: true, ...skip };
       const draw = (): string => Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
