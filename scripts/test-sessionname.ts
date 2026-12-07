@@ -109,8 +109,8 @@ const src = (p: string): string => fs.readFileSync(path.join(root, p), 'utf8').r
     const ST = require(path.join(R_DIR, 'safetext.js')); ST.useShared(shared);
     const L = app.replace(/\r\n/g, '\n').split('\n');
     const one = (h: string): string => { const l = L.filter((x) => x.startsWith(h)); assert.strictEqual(l.length, 1, h); return l[0]; };
-    const defs = ['const homeMask=', 'const deskMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeExcerpt=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText(', 'const nameShown=', 'const panelTitleHTML='].map(one).join('\n');
-    const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: ST }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), NO_REDACT: false, titleRenameable: () => true, ICON: () => '' });
+    const defs = ['const MDP=', 'const deskText=', 'const homeMask=', 'const SHORT=', 'const RED=', 'const STX=', 'const SAFE=', 'const safeMask=', 'const esc=', 'function annHome(', 'function annPart(', 'function liveText(', 'const nameShown=', 'const panelTitleHTML='].map(one).join('\n');
+    const ctx = vm.createContext({ window: { DurbarRedact: shared, DurbarSafeText: ST, DurbarMdPlain: require(path.join(R_DIR, 'mdplain.js')) }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), NO_REDACT: false, titleRenameable: () => true, ICON: () => '' });
     vm.runInContext(defs + '\nthis.panelTitleHTML=panelTitleHTML;', ctx);
     const body = 'A1b2C3' + 'd4E5f6' + 'G7h8I9' + 'j0K1l2' + 'M3n4O5' + 'p6Q7r8';
     const html = (ctx as unknown as { panelTitleHTML(a: object): string }).panelTitleHTML({ name: 'Fix <b>"bug"</b> & ' + 'gh' + 'p_' + body });

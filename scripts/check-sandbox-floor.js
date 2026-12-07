@@ -94,13 +94,14 @@ module.exports = async (ctx) => {
     await H.shot(path.join(OUT, `087-copilot-card-${w}x${h}.png`), { prep: 'mouse' });
     await H.load({ w, h, query: { simkinds: 'mixed', simsendfail: 'sandbox-choice' } });
     await openAgent('sim-8'); // back to Codex's chat for the hostile-text checks
-    // ---- hostile text: a reason and a note with markup and a token are shown as masked text, never as markup ----
+    // ---- hostile text: a reason and a note with markup and a token are shown as text, never as markup; spec 120 stage 2 slice 2a-1: the chip's tooltip shows main's reason as sent,
+    //      the chat note (slice 2a-2) still masks ----
     const TOK = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
     await js(`window.__durbarSimEmit({type:'sandbox',sessionId:'sim-8',timestamp:Date.now(),sandbox:{state:'off',covers:['shell'],verified:false,reason:${jsLiteral('<img src=x class=evil> blocked by ' + TOK)}},notice:{text:${jsLiteral('<b class=evil>bad</b> could not start its OS sandbox: ' + TOK + '. Nothing was sent.')},actions:['continue']}})`);
     assert.ok(await until(`[...document.querySelectorAll('#chat .note.sbx-note')].some(n=>n.textContent.includes('<b class=evil>'))`, 5000), `${w}: the note shows the markup as text`);
-    const hostile = await js(`(()=>{const c=document.getElementById('modeChip');const n=[...document.querySelectorAll('#chat .note.sbx-note')].pop();const t=(c.querySelector('.mode-sbx')||{}).title||'';return {evil:!!document.querySelector('#chat .evil, #modeChip .evil'),tok:(c.title+t+n.textContent).includes(${jsLiteral(TOK)}),chipTitle:t}})()`);
-    assert.ok(!hostile.evil && !hostile.tok, `${w}: no markup, no token: ${JSON.stringify(hostile)}`);
-    assert.ok(/<img src=x class=evil>/.test(hostile.chipTitle) && /redacted/.test(hostile.chipTitle), `${w}: the reason is text, masked`);
+    const hostile = await js(`(()=>{const c=document.getElementById('modeChip');const n=[...document.querySelectorAll('#chat .note.sbx-note')].pop();const t=(c.querySelector('.mode-sbx')||{}).title||'';return {evil:!!document.querySelector('#chat .evil, #modeChip .evil'),tokChip:c.title.includes(${jsLiteral(TOK)}),tokTip:t.includes(${jsLiteral(TOK)}),tokNote:n.textContent.includes(${jsLiteral(TOK)}),tok:(c.title+t+n.textContent).includes(${jsLiteral(TOK)}),chipTitle:t,cTitle:c.title.slice(0,300)}})()`);
+    assert.ok(!hostile.evil && !hostile.tokNote && !hostile.tokChip, `${w}: no markup; the chat note (slice 2a-2) holds no token: ${JSON.stringify({ evil: hostile.evil, tokNote: hostile.tokNote, tokChip: hostile.tokChip })}`);
+    assert.ok(/<img src=x class=evil>/.test(hostile.chipTitle) && hostile.tokTip, `${w}: AS-SENT the reason is text, shown as main sent it`);
     // ---- the card's mode icon tooltip (no new word on the office card: decision Q5) ----
     await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     assert.ok(await until(`!document.body.classList.contains('panel-open')`, 8000));

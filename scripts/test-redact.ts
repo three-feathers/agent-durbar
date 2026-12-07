@@ -118,7 +118,7 @@ for (const keep of ['ghp_short', 'see ghs_count', 'wei' + 'ghs_' + 'TotalWeightK
       // round 3: the decoded character is the first one of the stretch
       ['first character', '&#103;' + 'hp_' + ghBody + '\u200bmysql -p' + kpw],
     ] as Array<[string, string]>) {
-      for (const [name, mask] of [['redact', (x: string) => redact(x, {})], ['desk maskRaw', (x: string) => ST2.maskRaw(x, (y) => redact(y, {}))], ['desk excerpt', (x: string) => ST2.excerpt(x, (y) => redact(y, {}))]] as Array<[string, (x: string) => string]>) {
+      for (const [name, mask] of [['redact', (x: string) => redact(x, {})], ['desk maskRaw', (x: string) => ST2.maskRaw(x, (y) => redact(y, {}))]] as Array<[string, (x: string) => string]>) {
         assert.ok(!mask(t).includes(kpw), `#1320 decoded: ${name} hides a password after a keyword that follows a decoded token and a piece (${label})`);
       }
       // round 3: the stretch stops at the piece, so the keyword stays for its own rule (redact keeps it; the desk, which masks a word its readings cut differently, keeps the flag)
@@ -130,7 +130,7 @@ for (const keep of ['ghp_short', 'see ghs_count', 'wei' + 'ghs_' + 'TotalWeightK
   // it did (the digits after the bound are token text there); and the desk's own steps after the split step read a decoded mask as before (a decoded reading is a reference)
   {
     const ST3 = require(path.join(__dirname, '..', '..', 'src', 'renderer', 'safetext.js')) as { maskRaw(t: string, r: (s: string) => string): string; excerpt(t: string, r: (s: string) => string): string };
-    const deskSurfaces: Array<[string, (t: string) => string]> = [['redact', (t) => redact(t, {})], ['desk maskRaw', (t) => ST3.maskRaw(t, (y) => redact(y, {}))], ['desk excerpt', (t) => ST3.excerpt(t, (y) => redact(y, {}))]];
+    const deskSurfaces: Array<[string, (t: string) => string]> = [['redact', (t) => redact(t, {})], ['desk maskRaw', (t) => ST3.maskRaw(t, (y) => redact(y, {}))]];
     for (const [label, t, piece] of [
       ['decimal', 'gh' + 'p_' + ghBody.slice(0, 32) + '&#000' + '8203' + '1234', ghBody.slice(18, 30)],
       ['hex', 'x gh' + 'p_' + ghBody.slice(0, 32) + '&#x00' + '200b' + '5678 y', ghBody.slice(18, 30)],
@@ -187,7 +187,6 @@ for (const keep of ['ghp_short', 'see ghs_count', 'wei' + 'ghs_' + 'TotalWeightK
     ['maskOutgoing', (t) => maskOutgoing(t).text],
     ['maskNoteText', (t) => maskNoteText(t).text],
     ['desk maskRaw', (t) => STc.maskRaw(t, (x) => redact(x, {}))],
-    ['desk excerpt', (t) => STc.excerpt(t, (x) => redact(x, {}))],
   ];
   const v1 = 'Qz7' + 'Wx4' + 'Lk9';
   const v2 = 'Rt3' + 'Mn8' + 'Pb5';
@@ -2262,10 +2261,6 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
           assert.ok(!w, `${what}: maskSecretArgs hides it (${JSON.stringify(w)} shown)`);
           w = shown(ST.maskRaw(t, red), piece);
           assert.ok(!w, `${what}: the desk's maskRaw hides it (${JSON.stringify(w)} shown)`);
-          // the desk line: made plain (a line break becomes a space, `_` dropped), so it is checked without the `_` of the body too
-          const ex = ST.excerpt(t, red);
-          w = ws.find((x) => ex.replace(piece, '').includes(x) || ex.includes(x.replace(/_/g, '')));
-          assert.ok(!w, `${what}: the desk excerpt hides it (${JSON.stringify(w)} shown): ${JSON.stringify(ex)}`);
           w = shown(LA.permText('echo ' + t, 'shell', cm).text, piece);
           assert.ok(!w, `${what}: the permission card hides it (${JSON.stringify(w)} shown)`);
         }
@@ -2298,7 +2293,6 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
   assert.strictEqual(red(GH.slice(0, 16) + '\r\n' + GH.slice(16)), '[redacted]\r\n[redacted]', '#1613 CRLF: the line break stays in the output');
   assert.strictEqual(red('a ' + GH.slice(0, 16) + '\n' + GH.slice(16) + ' b'), 'a [redacted]\n[redacted] b', '#1613 LF: the words around it stay');
   assert.strictEqual(red(GH.slice(0, 16) + '<!-- a\r\nb -->' + GH.slice(16)), '[redacted]\r\n[redacted]', '#1613 an HTML comment across lines: the line break stays');
-  assert.strictEqual(ST.excerpt('done\r\nline two\nline three', red), 'done line two line three', '#1613 the desk excerpt of plain lines is unchanged');
   // the rules as written and the joined copy together: a key block masked whole stays one mask
   assert.strictEqual(red('key: -----BEGIN PRIVATE KEY-----\n' + ['MIIEvQIBADANBgkqhkiG9w0BAQEFAASC', 'QQQQ' + B.slice(0, 28)].join('\n') + '\n-----END PRIVATE KEY-----'), 'key: [redacted]', '#1613 a key block stays one mask');
   // a whole token at a line's end: a short next word stays, a word that could be the rest of a token goes with it (FR-173's count, fail closed)
@@ -2395,7 +2389,7 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
   }
   // round 2, item 3: a word, a tag that renders a break, then a split token
   for (const t of ['<p>Token</p><p>' + GH.slice(0, 16) + '<wbr>' + GH.slice(16) + '</p>', 'word<br>' + GH.slice(0, 16) + '<!-- -->' + GH.slice(16), '<td>name</td><td>' + GH.slice(0, 16) + '\u200b' + GH.slice(16) + '</td>', 'key<br>sk-proj-' + B.slice(0, 20) + '<wbr>' + B.slice(20, 48)]) {
-    for (const [surface, out] of [['redact', red(t)], ['maskRaw', ST.maskRaw(t, red)], ['excerpt', ST.excerpt(t, red)], ['card', LA.permText('echo ' + t, 'shell', cm).text]] as const)
+    for (const [surface, out] of [['redact', red(t)], ['maskRaw', ST.maskRaw(t, red)], ['card', LA.permText('echo ' + t, 'shell', cm).text]] as const)
       assert.ok(![GH.slice(20, 28), GH.slice(30, 38), B.slice(24, 32)].some((x) => out.includes(x)), `#1613 round 2: a word and a break tag before a split token (${surface}): ${JSON.stringify(out)}`);
   }
   assert.strictEqual(red('Token<br>ghp_' + B.slice(0, 36)), 'Token<br>[redacted]', '#1613 round 2: a word, a break tag, then a whole token');
@@ -2426,7 +2420,7 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
         // `--password <value>` is a flag rule of the command masks only (redact shows it on main too), and a flag glued to a token in one word is no flag (as on main)
         if (form.startsWith('--') && !/[\r\n]/.test(piece)) continue;
         const t = GH + piece + form;
-        const surfaces: Array<[string, string]> = form.startsWith('--') ? [['cmd', maskSecretCommand('echo ' + t, {})], ['args', maskSecretArgs(['run', t], {}).join(' ')]] : [['redact', red(t)], ['cmd', maskSecretCommand('echo ' + t, {})], ['args', maskSecretArgs(['run', t], {}).join(' ')], ['excerpt', ST.excerpt(t, red)], ['maskRaw', ST.maskRaw(t, red)]];
+        const surfaces: Array<[string, string]> = form.startsWith('--') ? [['cmd', maskSecretCommand('echo ' + t, {})], ['args', maskSecretArgs(['run', t], {}).join(' ')]] : [['redact', red(t)], ['cmd', maskSecretCommand('echo ' + t, {})], ['args', maskSecretArgs(['run', t], {}).join(' ')], ['maskRaw', ST.maskRaw(t, red)]];
         for (const [surface, out] of surfaces)
           assert.ok(!out.includes(PW) && !out.includes(GH.slice(8, 16)), `#1613 round 3: a keyword after a whole token and ${JSON.stringify(piece)} keeps its value hidden (${surface}): ${JSON.stringify(out)}`);
       }
@@ -2483,7 +2477,7 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
     const cmd = maskSecretCommand('echo ghp_' + B.slice(0, 18) + '\u200b' + B.slice(18, 36) + '.`\u200bPGPASSWORD=' + PW2 + ' psql', {});
     assert.ok(!cmd.includes(PW2) && !cmd.includes(B.slice(20, 28)), `#1613 round 5: a punctuated password after a split token in a command is hidden: ${JSON.stringify(cmd)}`);
     const link = '[gh](https://h.example/' + 'a'.repeat(2100) + ')p_' + B.slice(0, 36);
-    for (const [surface, out] of [['maskRaw', ST.maskRaw(link, red)], ['excerpt', ST.excerpt(link, red)]] as const)
+    for (const [surface, out] of [['maskRaw', ST.maskRaw(link, red)]] as const)
       assert.ok(!out.includes(B.slice(8, 16)), `#1613 round 5: a token glued after a long link is hidden (${surface}): ${out.slice(-60)}`);
     const bearer = red('Authorization: Bearer AKIAQVA\nFPZLDTBSLGUEC');
     assert.ok(!bearer.includes('FPZLDTBS'), `#1613 round 5: an all-capitals tail after a header-hidden head is hidden: ${JSON.stringify(bearer)}`);
@@ -2493,134 +2487,22 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
     const dense = (n: number) => Array.from({ length: Math.ceil(n / 60) }, (_, i) => 'see ghp_' + B.slice(0, 12) + '\u200b' + B.slice(12, 36) + ' and password=x' + i + 'yz9 <b>w</b>').join('\n').slice(0, n);
     const big = dense(800000);
     _splitWorkForTest();
-    const ex = ST.excerpt(big, red);
-    const exWork = _splitWorkForTest();
-    assert.ok(exWork > 0 && exWork <= 12 * 16384, `#1613 round 6: the desk excerpt reads at most a fixed multiple of 16,384 characters with the split step (${exWork})`);
-    assert.ok(!ex.includes(B.slice(16, 24)) && ex.startsWith('see [redacted] and password=[redacted]'), `#1613 round 6: the excerpt of a long text still hides its first split token: ${ex.slice(0, 80)}`);
     ST.maskRaw(big, red);
     assert.strictEqual(_splitWorkForTest(), 0, '#1613 round 6: maskRaw of a text over the bound reads it as before PR 1721 (no split work)');
-    // round 7: the window ends at the last blank before the bound, so a token split by an in-line piece across the bound is left out whole (not its first half)
-    const pad = 'x '.repeat(8190);
-    const edge = pad + 'ghp_' + B.slice(0, 10) + '<!-- -->' + B.slice(10, 36) + ' ' + 'tail '.repeat(4000);
-    const ee = ST.excerpt(edge, red);
-    assert.ok(![B.slice(0, 8), B.slice(12, 20)].some((x) => ee.includes(x)), '#1613 round 7: a token split by an in-line piece across the bound shows neither half');
-    // round 7: the window is taken after closed code blocks and link targets, so a long one at the start no longer eats what the excerpt shows
-    for (const lead of ['```\n' + 'c'.repeat(17000) + '\n```\n', '[see](https://h.example/' + 'a'.repeat(17000) + ') '])
-      assert.ok(ST.excerpt(lead + 'The fix is ready.', red).includes('The fix is ready'), `#1613 round 7: the excerpt after a long ${lead[0] === '`' ? 'code block' : 'link target'} still shows the text after it`);
     // round 7: the exact bound, the window end, a surrogate pair at the bound
     const M = ST.DESK_SPLIT_MAX;
     assert.strictEqual(M, 16384, '#1613 round 7: the desk bound is 16,384 characters');
-    const exact = 'ab '.repeat(6000).slice(0, M);
-    assert.strictEqual(ST._deskWindowForTest(exact), exact, '#1613 round 7: a text of exactly the bound is read whole');
-    const over = 'ab '.repeat(6000).slice(0, M + 1);
-    const wo = ST._deskWindowForTest(over);
-    assert.ok(wo !== over && wo.length <= M && wo.length > M - 8 && over.startsWith(wo) && /\s$/.test(wo), `#1613 round 7: one character over the bound, the window ends at the last blank within it (${wo.length})`);
-    assert.strictEqual(ST._deskWindowForTest('a'.repeat(M + 1)), '', '#1613 round 7: with no blank, the token characters the bound cut into are left out');
-    // round 8: a line break is a piece too: the window ends at a space or a tab, and a line break among the blanks before its end drops the word before it
-    for (const brk of ['\n', '\n    ', '\r\n\t', '\n> '])
-      assert.ok(!ST._deskWindowForTest('x '.repeat(8180) + 'ghp_' + B.slice(0, 10) + brk + B.slice(10, 36) + ' ' + 'tail '.repeat(100)).includes('ghp_'), `#1613 round 8: a token split by ${JSON.stringify(brk)} across the bound is left out of the window whole`);
-    const ws = 'a'.repeat(M) + ' ';
-    assert.ok(ws.length === M + 1 && ST._deskWindowForTest(ws).length <= M, '#1613 round 8: a text of 16,385 characters with a blank at index 16,384 gives a window within the bound');
-    // round 10: the window ends at the last white space before the bound, then before any split span that crosses it (the shared splitSafeCut): a split
-    // token is whole in the window or not in it at all, and nothing else goes. The bound in the second half, or the token ending 1 to 20 characters before it
-    // with a keyword across the bound, behind fillers of spaces, tabs only and each line break alone
+    // rounds 10 to 12 (spec 012 FR-182): the desk excerpt's window of a long text went in spec 120 stage 2 slice 2a-1; the shared split step's own cases stay
     {
       const toks: Array<[string, string]> = [['ghp_' + B.slice(0, 10), B.slice(10, 36)], ['AKIAQ7WE9RT1', 'YU3IO5PA']];
       const lc = '<a' + 'b'.repeat(63) + ' ' + 'k="v" '.repeat(43).slice(0, 255) + '>';
-      const brks = ['\n', ' \n', '  \n', '\t\n', '\r\n', '\r', '\n\n', '**\n', ' ', ' ', '\f', '\v', '\n    ', '\r    ', '\r> ', '\r\t', '\n> ', '\n1. ', '\n2) ', '\n[x] ', '\n- [x] ', '\n- [ ] ', '\n# ',
-        '\n​ ', '<span class="a" id="b">', '<!-- a note -->', '<!-- -->', '<!-- a > b c -->', '<!-- a < b c -->', '<!--' + 'c '.repeat(128) + '-->', '<!--' + ' '.repeat(120) + '-->', lc];
       const mustHide = ['\n', ' \n', '  \n', '\t\n', '\r\n', '\r', '\n\n', '\n    ', '\n> ', '\n1. ', '\n[x] ', '\n- [x] ', '<span class="a" id="b">', '<!-- a note -->', '<!-- a > b c -->', '<!-- a < b c -->', '<!--' + 'c '.repeat(128) + '-->', lc];
-      const fills = ['x ', 'x\t', 'x\n', 'x\r\n', 'x\r', 'x ', 'x\f', 'x\v'];
-      const pres = ['', 'a > b ', '<b>x</b> '];
-      let checked = 0;
-      for (const [h1, h2] of toks)
-        for (const brk of brks) {
-          if (mustHide.includes(brk)) assert.ok(!red('see ' + h1 + brk + h2 + ' now').includes(h1), `#1613 round 10: the split step hides ${h1.slice(0, 4)} split by ${JSON.stringify(brk.slice(0, 20))}`);
-          for (const fill of fills)
-            for (const pre of pres)
-              // off > 0: the bound that many characters into the second half; off < 0: the token ends -off characters before it, the keyword across it
-              for (const off of [1, 5, 7, -1, -4, -9, -20]) {
-                if (off > 0 && off >= h2.length) continue;
-                const sep = fill.slice(1), lead = pre + h1 + brk;
-                const after = off > 0 ? h2 + sep + 'tail' : h2 + ' --password Zq9Kq2Lm7Np4Rs' + sep + 'tail';
-                const k = Math.floor((M - 600 - lead.length) / fill.length);
-                const v = M - (off > 0 ? off : -off - h2.length) - lead.length - sep.length - k * fill.length;
-                const t = 'w'.repeat(v) + sep + fill.repeat(k) + lead + after + (sep + 'tail').repeat(200);
-                const w = ST._deskWindowForTest(t);
-                const whole = h1 + brk + h2;
-                // what the reading without a bound hides here (the split step on the text around the token: a filler of hidden characters glues it to its neighbours)
-                const p0 = v + sep.length + k * fill.length;
-                const hides = !maskSplitTokens(t.slice(p0 - 1024, p0 + 1024)).includes(h1);
-                const ok = t.startsWith(w) && w.length > M - 64 - lead.length && (!hides || !w.includes(h1) || w.includes(whole));
-                if (hides) checked++;
-                assert.ok(ok, `#1613 round 10: a token split by ${JSON.stringify(brk.slice(0, 24))} (${off > 0 ? off + ' into its second half' : -off + ' before the bound'}, filler ${JSON.stringify(fill)}, before it ${JSON.stringify(pre)}) is whole in the window or not in it, the rest kept (${w.length}): ${JSON.stringify(w.slice(-50))}`);
-              }
-        }
-      assert.ok(checked > 3000, `#1613 round 10: the cases the split step hides are checked (${checked})`);
-      // the exact bound: a blank at index 16,384 is past the bound (the window ends before the 'y' at 16,383)
-      assert.strictEqual(ST._deskWindowForTest('a' + 'y '.repeat(M / 2) + 'z '.repeat(10)).length, M - 1, '#1613 round 10: the window counts back from character 16,384');
-      assert.strictEqual(ST._deskWindowForTest('a.b'.repeat(6000)), 'a.b'.repeat(6000).slice(0, M).replace(/[a.b]+$/, ''), '#1613 round 10: no white space at all: the token characters the bound cut into go');
-      const json = '{"a":1,"b":[2,3]},'.repeat(1200);
-      assert.strictEqual(ST._deskWindowForTest(json), json.slice(0, M).replace(/[A-Za-z0-9_\-.~+\/=:@%]+$/, ''), '#1613 round 10: no white space at all (a minified line): only the token characters the bound cut into go');
-      // mark-heavy text keeps its window (round 9's mark walk emptied these)
-      for (const t of ['Summary of the work here\n' + '- - - - - - - - - -\n'.repeat(1200), 'Report: ok\n' + '---\n'.repeat(5000), 'Note ' + '> '.repeat(9000), 'Steps\n' + '1. \n'.repeat(5000), 'a'.repeat(16300) + ' b'.repeat(100), '-\n'.repeat(M / 2 + 10)]) {
-        const w = ST._deskWindowForTest(t);
-        assert.ok(w.length > M - 8 && t.startsWith(w), `#1613 round 10: mark-heavy text keeps its window (${w.length}): ${JSON.stringify(t.slice(0, 24))}`);
-      }
-      // linear: one walk back (each character at most once) and at most 2 x 512 + 16 characters of split work
-      for (const t of ['a'.repeat(15000) + ' ' + 'b'.repeat(1000) + '\n  ' + 'c'.repeat(2000), 'x'.repeat(M + 10), ('q'.repeat(4000) + '\n').repeat(5), 'a '.repeat(9000), ('see ghp_' + B.slice(0, 12) + '\n' + B.slice(12, 36) + ' ').repeat(500)]) {
-        ST._deskWindowStepsForTest();
-        _splitWorkForTest();
-        ST._deskWindowForTest(t);
-        const steps = ST._deskWindowStepsForTest(), work = _splitWorkForTest();
-        // round 11: the read takes whole runs at both ends: at most cut + 528 + 16,384 characters, about 2 x 512 on text with blanks
-        assert.ok(steps <= M && work <= M + 528 + 16384 && (!/^(?:a |see )/.test(t) || work <= 2 * 512 + 16 + 160), `#1613 round 10: the window's walk back is linear (${steps} steps, ${work} characters of split work)`);
-      }
-    }
-    // round 11: a token longer than the 512-character neighbourhood, split near the cut, is read from its start: whole in the window or not in it
-    {
+      for (const [h1, h2] of toks) for (const brk of mustHide) assert.ok(!red('see ' + h1 + brk + h2 + ' now').includes(h1), `#1613 round 10: the split step hides ${h1.slice(0, 4)} split by ${JSON.stringify(brk.slice(0, 20))}`);
       const al = (n: number, salt: number) => Array.from({ length: n }, (_, i) => B[(i * 7 + salt) % B.length]).join('');
       const jwt = 'eyJhbGciOiJIUzI1NiJ9.' + al(900, 1) + '.' + al(44, 3);
-      const gh = 'ghp_' + al(962, 5);
-      let checked = 0;
-      for (const tok of [jwt, gh])
-        for (const brk of ['\n', ' ', '\t', ' '])
-          for (const p of [266, 700]) {
-            const split = tok.slice(0, p) + brk + tok.slice(p);
-            const frag = tok.slice(p - 20, p);
-            if (tok === jwt && brk === '\n') assert.ok(!red('see ' + split + ' now').includes(frag), `#1613 round 11: the split step hides a long JWT split by a line break at ${p}`);
-            for (let d = -20; d < 20; d++) {
-              const p0 = M - p - d; // the token starts here; the bound lies d characters after the break
-              const lead = ('x '.repeat(p0)).slice(0, p0 - 1) + ' ';
-              const t = lead + split + ' ' + 'tail '.repeat(300);
-              const w = ST._deskWindowForTest(t);
-              const hides = !maskSplitTokens(t.slice(p0 - 1024, p0 + split.length + 1024)).includes(frag);
-              if (hides) checked++;
-              assert.ok(t.startsWith(w) && (!hides || !w.includes(frag) || w.includes(split)), `#1613 round 11: a ${tok.slice(0, 4)} token of ${tok.length} characters split by ${JSON.stringify(brk)} at ${p}, the bound ${d} after the break, is whole in the window or not in it (${w.length})`);
-            }
-          }
-      assert.ok(checked >= 40, `#1613 round 11: the long-token cases the split step hides are checked (${checked})`);
-      // a run past the right cap cannot be read whole: the cut fails closed to the start of the run that holds cut - 512
-      // round 12: a run longer than the cap past the cut is read up to the cap: the window keeps everything to the cut (round 11 dropped 512 more)
-      assert.strictEqual(ST._deskWindowForTest('x '.repeat(8190) + 'q'.repeat(40000)).length, M - 4, '#1613 round 12: a run longer than the cap past the cut keeps the window to the cut');
-      const sentence = 'The build passed and the report is attached below.';
-      const b64 = al(40000, 11);
-      for (const t of [sentence + '\n' + b64, sentence + '\r\n' + b64]) {
-        assert.ok(ST._deskWindowForTest(t).startsWith(sentence), '#1613 round 12: a sentence, a line break and a 40,000-character run keep the sentence in the window');
-        assert.ok(ST.excerpt(t, red).includes('The build passed and the report is attached'), `#1613 round 12: ... and in the excerpt: ${JSON.stringify(ST.excerpt(t, red).slice(0, 80))}`);
-      }
-      const mini = 'console.log(1)\n' + 'var a={"k":1,"b":[2,3]};'.repeat(2000);
-      assert.ok(ST._deskWindowForTest(mini).startsWith('console.log(1)\n'), '#1613 round 12: a minified line with one line break keeps its first line');
-      // a 3,000-character JWT split 100 characters in, the bound in the 40 positions after the break: its second half runs about 2,900 characters past the cut
+      for (const p of [266, 700]) assert.ok(!red('see ' + jwt.slice(0, p) + '\n' + jwt.slice(p) + ' now').includes(jwt.slice(p - 20, p)), `#1613 round 11: the split step hides a long JWT split by a line break at ${p}`);
       const big = 'eyJhbGciOiJIUzI1NiJ9.' + al(2935, 13) + '.' + al(44, 17);
-      const bigSplit = big.slice(0, 100) + '\n' + big.slice(100);
-      assert.ok(!red('see ' + bigSplit + ' now').includes(big.slice(80, 100)), '#1613 round 12: the split step hides a 3,000-character JWT split by a line break');
-      for (let d = 1; d <= 40; d++) {
-        const p0 = M - 100 - d;
-        const t = ('x '.repeat(p0)).slice(0, p0 - 1) + ' ' + bigSplit + ' ' + 'tail '.repeat(100);
-        const w = ST._deskWindowForTest(t);
-        assert.ok(!w.includes(big.slice(80, 100)) || w.includes(bigSplit), `#1613 round 12: a 3,000-character JWT split by a line break, the bound ${d} after it, is whole in the window or not in it (${w.length})`);
-      }
+      assert.ok(!red('see ' + big.slice(0, 100) + '\n' + big.slice(100) + ' now').includes(big.slice(80, 100)), '#1613 round 12: the split step hides a 3,000-character JWT split by a line break');
     }
     // round 8: a label with no split token and no hidden character reads once, as before PR 1721 (one call of the mask handed in)
     for (const lab of ['echo hello world', 'echo ' + GH, 'ls -la /tmp']) {
@@ -2638,10 +2520,6 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
         const out = ST.maskLabel(lab, kind, cm);
         assert.ok(out !== '' && !out.includes('Hx9Kq2Lm7Np4Rs') && !out.includes(GH.slice(8, 16)), `#1613 round 9: a label with a hidden character and no split token is read both ways (${kind}): ${JSON.stringify(out)}`);
       }
-    const straddle = 'x '.repeat(8180) + 'ghp_' + B.slice(0, 10) + '<!-- -->' + B.slice(10, 36) + ' ' + 'tail '.repeat(100);
-    assert.ok(!ST._deskWindowForTest(straddle).includes('ghp_'), '#1613 round 7: a token split by an in-line piece just before the bound is left out of the window whole');
-    const sur = ST._deskWindowForTest('a'.repeat(M - 1) + '\u{1F600}' + 'b'.repeat(10));
-    assert.ok(!/[\ud800-\udbff]$/.test(sur), '#1613 round 7: the window never ends with half a surrogate pair');
     const splitAt = (n: number) => { const tok = 'ghp_' + B.slice(0, 12) + '\u200b' + B.slice(12, 36); return ('w '.repeat(n)).slice(0, n - tok.length - 1) + ' ' + tok; };
     _splitWorkForTest();
     ST.maskRaw(splitAt(M), red);
@@ -2655,19 +2533,11 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
   // round 4, item 2: a token right after an entity without its ';' (the entity's digits take its start boundary as written)
   for (const t of ['password=&#8203' + GH, 'see &#x200B' + GH + ' here'])
     assert.ok(!red(t).includes(GH.slice(8, 16)) && !red(t).includes(GH.slice(30, 38)), `#1613 round 4: a token right after an entity without ; is hidden: ${JSON.stringify(red(t))}`);
-  // round 4, item 3: the tool phrase masks the label as written too (clearing an invisible character glues two whole tokens into one run)
-  {
-    const LAp = require(path.join(__dirname, '..', '..', 'src', 'renderer', 'liveact.js')) as { phrase(o: { kind: string; tool: string; label: string }, m: Record<string, (s: string) => string>): string };
-    const GH2 = 'gho_' + B.slice(0, 36);
-    for (const kind of ['run', 'read', 'tool']) {
-      const out = LAp.phrase({ kind, tool: 'Bash', label: GH + '\u200b' + GH2 }, cm);
-      assert.ok(![GH.slice(8, 16), GH.slice(30, 38), GH2.slice(8, 16), GH2.slice(30, 38)].some((x) => out.includes(x)), `#1613 round 4: the tool phrase hides two tokens joined by an invisible character (${kind}): ${JSON.stringify(out)}`);
-    }
-  }
+  // round 4, item 3 (the tool phrase's mask) went in spec 120 stage 2 slice 2a-1: the window's phrase shows the label as sent
   // item 2: the desk keeps what both readings hide (a hidden character glues a token to the word before it)
   for (const lead of ['\u2028', '\u200b', '\u00ad']) {
     for (const t of ['see page2' + lead + GH + '<br>glpat-' + B.slice(0, 13) + '&#8203;' + B.slice(13, 20), 'note' + lead + GH + ' AKIAQ7R2S9' + '<b></b>' + 'T4U1V6W3X8'])
-      for (const [surface, out] of [['excerpt', ST.excerpt(t, red)], ['maskRaw', ST.maskRaw(t, red)], ['maskLabel', ST.maskLabel(t, 'other', cm)]] as const)
+      for (const [surface, out] of [['maskRaw', ST.maskRaw(t, red)], ['maskLabel', ST.maskLabel(t, 'other', cm)]] as const)
         assert.ok(!out.includes(GH.slice(8, 16)) && !out.includes(GH.slice(30, 38)), `#1613 round 3: the desk keeps a token glued by ${JSON.stringify(lead)} hidden (${surface}): ${JSON.stringify(out)}`);
   }
   // item 3: a long head already hidden, then a blank line, a quote, a list or a strike mark: the tail with a digit goes
@@ -2706,8 +2576,6 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
   assertLinearShape('#1613 redact one long run with line breaks', (x) => { redact(x, {}); }, (k) => ('Ab1_'.repeat(70) + '\n').repeat(Math.ceil(k / 281)).slice(0, k), 400_000);
   assertLinearShape('#1613 redact many indented and quoted line breaks', (x) => { redact(x, {}); }, (k) => 'ab_123456\n\n  > cd_789012'.repeat(Math.ceil(k / 24)).slice(0, k), 400_000);
   // issue #1725 (round 3): the desk's plainKeep link regex is bounded, so a reply of many `[` or `[x](` is linear
-  assertLinearShape('#1725 the desk excerpt of many [', (x) => { ST.excerpt(x, red); }, (k) => '['.repeat(k), 80_000);
-  assertLinearShape('#1725 the desk excerpt of many [x](', (x) => { ST.excerpt(x, red); }, (k) => '[x]('.repeat(Math.ceil(k / 4)).slice(0, k), 320_000);
   assertLinearShape('#1725 the desk mask of many [', (x) => { ST.maskRaw(x, red); }, (k) => '['.repeat(k), 80_000);
   assertLinearShape('#1613 redact many entities and marks', (x) => { redact(x, {}); }, (k) => 'a&#8203;b\u0301c&zwj;'.repeat(Math.ceil(k / 15)).slice(0, k), 400_000);
 }
@@ -2830,8 +2698,8 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
   const surfaces = (t: string, e: Record<string, string>): Array<[string, string]> => {
     const m = mk(e);
     return [['redact', redact(t, e)], ['maskSecretCommand', maskSecretCommand(t, e)], ['maskSecretArgs', maskSecretArgs(['run', t], e).join(' ')],
-      ['maskRaw', ST.maskRaw(t, m.redact)], ['excerpt', ST.excerpt(t, m.redact)], ['maskLabel run', ST.maskLabel(t, 'run', m)], ['maskLabel other', ST.maskLabel(t, 'other', m)],
-      ['permText shell', LA.permText('run ' + t, 'shell', m).text], ['permText other', LA.permText(t, 'other', m).text], ['phrase', LA.phrase({ kind: 'run', tool: 'Bash', label: t }, m)]];
+      ['maskRaw', ST.maskRaw(t, m.redact)], ['maskLabel run', ST.maskLabel(t, 'run', m)], ['maskLabel other', ST.maskLabel(t, 'other', m)],
+      ['permText shell', LA.permText('run ' + t, 'shell', m).text], ['permText other', LA.permText(t, 'other', m).text]];
   };
   for (const [what, t, secrets] of FORMS) {
     for (const [surface, out] of surfaces(t, {})) assert.strictEqual(shows(out, secrets), undefined, `#1543 ${what}: ${surface} shows no part: ${JSON.stringify(t)} gave ${JSON.stringify(out)}`);
@@ -2918,7 +2786,6 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
     const t = `echo $'ghp${BS}x5f${B36}' and more`;
     assert.ok(ST2.maskRaw(t, (x) => redact(x, {})).includes('[redacted]'), '#1543 desk fail closed: with a working mask the text is masked (baseline)');
     assert.strictEqual(ST2.maskRaw(t, red), '', '#1543 desk fail closed: maskRaw gives nothing when the reference reading fails');
-    assert.strictEqual(ST2.excerpt(t, red), '', '#1543 desk fail closed: the excerpt gives nothing when the reference reading fails');
     assert.strictEqual(ST2.maskLabel(t, 'other', { redact: red }), '', '#1543 desk fail closed: maskLabel gives nothing when the reference reading fails');
   }
   // review of PR 1824 (F1): the card falls back as on main when the label read without the shell readings cannot be matched back to the command (a glued mask and a
@@ -3078,9 +2945,9 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
     return undefined;
   };
   const surfaces = (t: string): Array<[string, string]> => [['redact', redact(t, {})], ['maskTokenShapes', maskTokenShapes(t, '[redacted]')], ['maskSecretCommand', maskSecretCommand(t, {})], ['maskSecretArgs', maskSecretArgs(['run', t], {}).join(' ')],
-    ['maskRaw', ST.maskRaw(t, m.redact)], ['excerpt', ST.excerpt(t, m.redact)], ['maskLabel run', ST.maskLabel(t, 'run', m)], ['maskLabel other', ST.maskLabel(t, 'other', m)],
-    ['permText shell', LA.permText('run ' + t, 'shell', m).text], ['permText other', LA.permText(t, 'other', m).text], ['phrase', LA.phrase({ kind: 'run', tool: 'Bash', label: t }, m)],
-    ['maskNoteText', maskNoteText(t).text], ['maskOutgoing', maskOutgoing(t).text], ['redactMarkdown', redactMarkdown(t, t)], ['wrapper mask', ST.create({ redact: m.redact }).mask(t)], ['wrapper excerpt', ST.create({ redact: m.redact }).excerpt(t, 140)]];
+    ['maskRaw', ST.maskRaw(t, m.redact)], ['maskLabel run', ST.maskLabel(t, 'run', m)], ['maskLabel other', ST.maskLabel(t, 'other', m)],
+    ['permText shell', LA.permText('run ' + t, 'shell', m).text], ['permText other', LA.permText(t, 'other', m).text],
+    ['maskNoteText', maskNoteText(t).text], ['maskOutgoing', maskOutgoing(t).text], ['redactMarkdown', redactMarkdown(t, t)], ['wrapper mask', ST.create({ redact: m.redact }).mask(t)]];
   const gh = (p: string): string => 'gh' + p + '_';
   // [label, text, the secrets that must not show]; each is shown in clear on main at 7a5f9777e
   const FORMS: Array<[string, string, string[]]> = [
@@ -3136,12 +3003,6 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
     assert.strictEqual(shows(maskSecretCommand(t1, {}), ['77SXlwH0wpntqfUKpP']), undefined, `#1329 last pass: maskSecretCommand reads without it first: ${maskSecretCommand(t1, {})}`);
     const t2 = 'ax\\n' + gh('r') + 'SDKYjWh^XHL25Wmr5o0Yr5uKnU3FKWPcC2oVU password=.' + gh('u') + '44OozxSib7X1hEAo\u2026 done.=' + gh('o') + 'jqmTvca45pZDpaKlg7aCMSyL\u4e00' + 'pvonYqxhEZT8\t\t';
     for (const [what, out] of [['maskNoteText', maskNoteText(t2).text], ['maskOutgoing', maskOutgoing(t2).text]] as const) assert.strictEqual(shows(out, ['pvonYqxhEZT8']), undefined, `#1329 last pass: ${what} reads without it first: ${out}`);
-  }
-  // the excerpt's union with the reading without the pass cannot be trusted when the text holds words that look like a mask: it fails closed there (invented pieces)
-  {
-    const SKP = 's' + 'k-' + 'proj-';
-    const t = gh('p') + 'FNUNrx1cySIjmuYb2eZMEThaFe[redacted:Zcpeeujppb' + SKP + 'Cgl1ORAfbjvl[redacted:hsa4Q4i' + SKP + 'z3MfR1xn\\hQLHi1vrTcBuGGZooLgiWkFigj' + gh('s') + 'dDPObRiEbVd0pJt9rAHOWw0xGQVlg2m5P8Yv\u200b' + gh('s') + 'RNV9SzyW5VEdCg# pqrJuvSaHyS3mKtQxa54yp[my_branch';
-    for (const n of [undefined, 140]) assert.strictEqual(shows(ST.excerpt(t, m.redact, n), ['Cgl1ORAfbjvl', 'z3MfR1xnhQLHi1vrTcBuGGZooLgiWkFigj']), undefined, `#1329 excerpt with mask-like words fails closed: ${ST.excerpt(t, m.redact, n)}`);
   }
   // the card judges what it shows: a command that is only a cut token is masked whole by the pass, so the card treats it as lost (its fallback words)
   assert.strictEqual(LA.permText('run ' + gh('p') + B36.slice(0, 10), 'shell', m).text, LA.permText('run ' + gh('p') + B36, 'shell', m).text, '#1329 card: a command that is only a cut token falls back as a whole one does');

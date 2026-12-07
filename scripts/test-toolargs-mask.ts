@@ -11,7 +11,6 @@ import * as R from '../src/shared/redact';
 import { ARGS_CHARS_MAX, ARGS_NODES_MAX, ARGS_STRINGS_MAX, _toolArgsWorkForTest, createToolArgsMasker, maskMcpEvent, maskToolArgs } from '../src/main/mcpmask';
 import { BrainMask, brainState, currentStep, initBrain } from '../src/shared/brainstate';
 import './safetext-shared';
-import * as vm from 'vm';
 import type { AgentEvent } from '../src/adapters/types';
 
 let n = 0;
@@ -221,26 +220,10 @@ ok('JSON SHAPES: own __proto__ key, mixed lists, non-JSON objects', () => {
 });
 
 // ---- round 4 of the review: union by content on the text as written, no flattening, the window's surfaces
-// the page's own masking path, cut out of app.js and run with the compiled shared mask (the window as on main: it masks the raw arguments itself)
-const R_DIR = path.join(__dirname, '..', '..', 'src', 'renderer');
-const APP = fs.readFileSync(path.join(R_DIR, 'app.js'), 'utf8').replace(/\r\n/g, '\n').split('\n');
-const one = (head: string): string => { const ls = APP.filter((l) => l.startsWith(head)); assert.strictEqual(ls.length, 1, `app.js has one line ${head}`); return ls[0]; };
-const upto = (head: string, end: (l: string) => boolean): string => { const i = APP.findIndex((l) => l.startsWith(head)); assert.ok(i >= 0, head); let j = i; while (!end(APP[j])) j++; return APP.slice(i, j + 1).join('\n'); };
-const PAGE = [one('const SHORT='), one('const RED='), one('const STX='), one('const SAFE='), one('const safeExcerpt='), one('const deskMask='), one('const homeMask='), one('const helperMask='),
-  one('const TOOLMASK='), one('const safeToolLabel='), one('const toolArg='), one('function toolLabel('), upto('const toolKind=', (l) => l.endsWith("return 'tool';};")), one('const OUT_SHOWN='),
-  one('let CHIP_MASKS='), upto('function chipArg(', (l) => l === '}'), one('const editLabel='), one('const chipArgs='), upto('const LIVE_MASK=', (l) => l.endsWith('})();'))].join('\n');
-const LIVE = require(path.join(R_DIR, 'liveact.js'));
-const win = vm.createContext({ window: { DurbarRedact: R, DurbarSafeText: require(path.join(R_DIR, 'safetext.js')), DurbarLiveAct: LIVE }, DurbarCutText: require(path.join(R_DIR, 'cuttext.js')), NO_REDACT: false });
-vm.runInContext(PAGE + '\nthis.P={chipArgs,safeToolLabel,toolLabel,toolKind,helperMask,safeExcerpt,homeMask,LIVE_MASK};', win);
-type Page = { chipArgs(e: unknown): { label: string; full: string }; safeToolLabel(t: string, l: string, n: number): string; toolLabel(a: unknown): string; toolKind(t: string): string;
-  helperMask(t: string): string; safeExcerpt(t: string, n: number, fb?: string): string; homeMask(t: string): string; LIVE_MASK: unknown };
-const P = (win as unknown as { P: Page }).P;
+// spec 120 stage 2 slice 2a-1: the window's chip, task line, helper card and desk phrase no longer mask (they show the arguments as sent), so the only window
+// surface that still masks the raw arguments is the Brain dock (the shared brainstate, until stage 3)
 const BMASK: BrainMask = { ...R } as unknown as BrainMask;
 const SURFACES: Record<string, (tool: string, a: unknown) => string> = {
-  chip: (tool, a) => { const c = P.chipArgs({ tool, args: a }); return c.label + '\n' + c.full; }, // the line, its title (the same text) and Copy (the full text)
-  task: (tool, a) => P.safeToolLabel(tool, P.toolLabel(a), 400),
-  helper: (_tool, a) => { const g = (a && typeof a === 'object' ? a : {}) as Record<string, unknown>; return [g.description, g.prompt].map((x) => (x ? P.helperMask(String(x)) + '\n' + P.safeExcerpt(P.homeMask(String(x)), 90, '') : '')).join('\n'); },
-  desk: (tool, a) => LIVE.phrase({ kind: P.toolKind(tool), tool, label: P.toolLabel(a) }, P.LIVE_MASK),
   brain: (tool, a) => { const st = currentStep(brainState(initBrain('Ada', BMASK), { type: 'toolCall', sessionId: 's', callId: 'c', tool, phase: 'start', args: a }, 1_000, BMASK)); return st ? st.target : ''; },
 };
 const strings = (v: unknown): string[] => (typeof v === 'string' ? [v] : v && typeof v === 'object' ? Object.values(v as object).flatMap(strings) : []);
@@ -260,11 +243,10 @@ const B1 = ['Bz8N', 'v6Mc4', 'Lk2Jh', '0Gf'].join('');
 const V1 = ['Ws5', 'Kd8Rn', '3Tq'].join('');
 const PRES = [['--pass', 'word=', A1].join(''), ['tok', 'en ', A1].join('')];
 const GAPS = ['^\r\n', ' `\n', '\n', ' \\\n'];
-ok('F1-HELPER: a description the helper card masks on the raw text stays masked after main', () => {
+ok('F1-LINES: main keeps a description\'s line structure', () => {
   for (const pre of PRES) for (const g of GAPS) {
     const d = pre + g + '-p' + B1;
     const m = maskToolArgs({ prompt: 'p', description: d }) as { description: string };
-    if (!P.helperMask(d).includes(B1)) assert.ok(!P.helperMask(m.description).includes(B1), `F1-HELPER ${JSON.stringify(g)}: the helper card hides the value as on main`);
     assert.ok(m.description.split(/\r\n|\n|\r/).length === d.split(/\r\n|\n|\r/).length, `F1-LINES ${JSON.stringify(g)}: main keeps the line structure`);
   }
 });
@@ -290,14 +272,13 @@ ok('UNION: a value one reading hides and another value a second reading hides ar
   const m2 = JSON.stringify(maskToolArgs({ prompt: `${md} [https://h.example/x?session=${W}]` }));
   assert.ok(!m2.includes(GH.slice(4, 14)) && !m2.includes(W), 'UNION-NOTE what only the note mask hides stays hidden next to a URL');
 });
-ok('CONT-MARK: a mask never takes a line-continuation mark; the helper card hides the next line\'s value as on main', () => {
+ok('CONT-MARK: a mask never takes a line-continuation mark', () => {
   const S1 = ['Qm4', 'Tz8Lp', '2Wx9'].join(''), S2 = ['Rk7', 'Vn3Hs', '5Yd1Pa'].join('');
   for (const form of ['^\r\n', '`\n', '\\\n', '\n']) for (const tool of ['bash', 'view']) {
     const d = ['--api', '-key '].join('') + S1 + form + '-p' + S2;
     const m = maskToolArgs({ prompt: 'p', description: d }) as { description: string };
     assert.ok(!m.description.includes(S1), `CONT-MARK ${JSON.stringify(form)} ${tool}: the value is masked`);
     if (form !== '\n') assert.ok(m.description.includes(form), `CONT-MARK-KEPT ${JSON.stringify(form)} ${tool}: the mark and its line break are kept`);
-    if (!P.helperMask(d).includes(S2)) assert.ok(!P.helperMask(m.description).includes(S2), `CONT-MARK-HELPER ${JSON.stringify(form)} ${tool}: the helper card hides the next line's value as on main`);
   }
 });
 ok('LIST-JOINED: a word list keeps every word the window\'s comma-joined reading hides', () => {
@@ -426,7 +407,7 @@ ok('DIFF: no word a window surface hides on the raw arguments shows on the maske
     corpus.push([tool, { command: ['curl', ['Coo', 'kie:\r\n-ubob:'].join('') + X, '-p' + Y] }, []]);
   }
   const bad: string[] = [];
-  for (const [tool, a, vals] of corpus) for (const x of shownAgain(tool, a, vals)) { bad.push(`${tool} ${x}`); if (process.env.DBG) console.log(JSON.stringify(a).slice(0, 90), x, JSON.stringify(SURFACES.chip(tool, a)).slice(0, 120), JSON.stringify(SURFACES.chip(tool, maskToolArgs(a, vals))).slice(0, 120)); }
+  for (const [tool, a, vals] of corpus) for (const x of shownAgain(tool, a, vals)) { bad.push(`${tool} ${x}`); if (process.env.DBG) console.log(JSON.stringify(a).slice(0, 90), x, JSON.stringify(SURFACES.brain(tool, a)).slice(0, 120), JSON.stringify(SURFACES.chip(tool, maskToolArgs(a, vals))).slice(0, 120)); }
   assert.deepStrictEqual(bad, [], 'DIFF words hidden on main shown again');
 });
 ok('OVER-LIMIT-PLUS1: a string one character over the limit arrives empty', () => {

@@ -17,9 +17,13 @@
   const NONE={word:'Not started yet',icon:'dash',cls:'none'};
   /* the token of an unknown state is shown, but only a short plain one: no control characters, cut at 40 */
   /* plain text for a title or a word: input cut first (a long runtime string costs nothing), control characters flattened, cut at n with an ellipsis */
-  /* control characters and the bidi/format marks (U+200E/F, U+202A-202E, U+2066-2069, U+FEFF) are flattened: a name can never reorder
-     the text around it (review on PR #630) */
-  const plain=(t,n)=>{const s=String(t==null?'':t).slice(0,n+160).replace(/[\u0000-\u001f\u007f-\u009f\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]+/g,' ').trim();return s.length>n?s.slice(0,n-1)+'\u2026':s;};
+  /* control characters and the bidi, zero-width and format marks are flattened: a name can never reorder or hide the text around it (review on PR #630).
+     Spec 120 (review of #2351, Ruben's side F2): the set is the one shared HIDDEN_CHARS of src/shared/redact.ts (read as `envVarName` is, below), plus tab and
+     line ends; without the shared module (never in the page or the built tree) every control or format character */
+  let HIDDEN_RUNS=null;
+  const hiddenRuns=()=>{if(HIDDEN_RUNS)return HIDDEN_RUNS;let m=SHARED;if(!m){try{m=typeof module==='object'&&module.exports?require('../shared/redact.js'):(typeof self!=='undefined'?self.exports:null);}catch(e){m=null;}}
+    const h=m&&m.HIDDEN_CHARS;return (HIDDEN_RUNS=h instanceof RegExp?new RegExp('(?:[\\t\\n\\r]|'+h.source+')+','gu'):/[\p{C}]+/gu);};
+  const plain=(t,n)=>{const s=String(t==null?'':t).slice(0,n+160).replace(hiddenRuns(),' ').trim();return s.length>n?s.slice(0,n-1)+'\u2026':s;};
   const tokenText=t=>plain(t,40);
   /* `status` is the runtime's token (missing/empty = no state yet). Returns {word, icon, cls}; an unknown token reads "Unknown state: <token>"
      (plain text, the caller escapes) and gets the neutral class. */
@@ -108,7 +112,7 @@
      src/shared/redact.ts: the page's `exports` (redact.js loads after this file, so it is read at call time), or redact.js beside the
      renderer folder in the built tree; tests of the source tree hand it in with `useShared`. No rule found: no name is shown (fail closed). */
   let SHARED=null;
-  const useShared=m=>{if(!m||typeof m.envVarName!=='function')return false;SHARED=m;return true;};
+  const useShared=m=>{if(!m||typeof m.envVarName!=='function')return false;SHARED=m;HIDDEN_RUNS=null;return true;};
   const varNameRule=()=>{
     if(SHARED)return SHARED.envVarName;
     try{const m=typeof module==='object'&&module.exports?require('../shared/redact.js'):(typeof self!=='undefined'?self.exports:null);if(m&&typeof m.envVarName==='function')return m.envVarName;}catch(e){}
@@ -175,14 +179,12 @@
     const w=whenText(at,now);
     return w?'Renewed '+w.replace(/^at /,'').replace(/^on /,'').replace(' at ',' '):'';
   }
-  /* FR-093: the Copy diagnostics text, from the reply only (main masked the error, FR-005). Each value is masked by `redact` (the shared
-     masking, the same code as main) BEFORE it is cut and flattened, so no head of a token survives a cut; then the whole text is masked
-     again. The time is UTC only: with a local time next to it the text would give away the user's time zone. No folder, path, agent name
-     or environment value. Fails closed: no redact, a throw or a non-string result gives ''. o = {server, entry, app, appVersion}. */
-  function diagnostics(o,redact){
-    if(typeof redact!=='function')return '';
+  /* FR-093: the Copy diagnostics text, from the reply only. Spec 120 Q43 (FR-447): it copies what the screen shows, as main sent it (the window masks
+     nothing; main's own error masking, FR-005, is spec 120 stage 3's); each value made plain and cut. The time is UTC only: with a local time next to it the
+     text would give away the user's time zone. Durbar adds no folder, agent name or environment value of its own; the copied error is what the screen shows, so it can hold a path the agent app wrote. A throw gives ''. o = {server, entry, app, appVersion}. */
+  function diagnostics(o){
     try{
-      const m=(v,n)=>{const r=redact(String(v==null?'':v));if(typeof r!=='string')throw new Error('mask');return plain(r,n);};
+      const m=(v,n)=>plain(String(v==null?'':v),n);
       const e=o&&o.entry&&typeof o.entry==='object'?o.entry:{};
       const rs=reasonOf(e), ok=whenText(e.since,e.since)!=='';
       const lines=[
@@ -193,10 +195,9 @@
         'When (UTC): '+(ok?new Date(e.since).toISOString():'not known'),
         'Transport: '+(e.transport?m(e.transport,60):'not reported'),
         'Agent app: '+(o&&o.app?m(o.app,60):'not known')+(o&&o.appVersion?' '+m(o.appVersion,40):' (version not known)'),
-        'Error (masked): '+(e.error?m(e.error,400):'none reported')
+        'Error: '+(e.error?m(e.error,400):'none reported')
       ];
-      const out=redact(lines.join('\n'));
-      return typeof out==='string'?out:'';
+      return lines.join('\n');
     }catch(err){return '';}
   }
   /* Spec 058 FR-081: one server's live state over the running chats, for Settings > MCP servers. `sessions` = [{id, name, folder, reply}],

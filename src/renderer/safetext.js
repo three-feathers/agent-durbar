@@ -1,37 +1,26 @@
-/* Agent text on the office floor (spec 041 FR-065, issue #541): a desk, tooltip, inbox row, answer bar or card line built from what an
-   agent wrote is masked BEFORE it is cut, and on the text with its Markdown removed but its `_` kept: excerpt = unescape, plainKeep, redact, drop
-   `_`, cut; mask = redact the unescaped text, and when one of `* ` ~ [ ]` is present also redact the plain-kept text (shown if it found more).
-   The order matters: dropping `_` first would break `ghp_...`, a cut inside a token leaves a half token no pattern knows, and a second pass over
-   an earlier mask's output leaves the tail of a late-split token in clear (`[redacted]` glued to its tail).
-   The single owner of `plain` and `excerpt`: liveact.js and app.js use these, they keep no copy.
+/* The desk masks (spec 041 FR-065, issue #541), frozen (spec 120): mask = redact the unescaped text, and when one of `* ` ~ [ ]` is present also redact the
+   plain-kept text (shown if it found more). A second pass over an earlier mask's output leaves the tail of a late-split token in clear (`[redacted]` glued to its tail).
+   Spec 120 stage 2 slice 2a-1: the window's desk family (desks, cards, the live readout, tool chips, notes, the "/" list) no longer calls these; the desk excerpt
+   (`excerpt`, `create().excerpt`) is gone, and the Markdown helpers (`plain`, `plainKeep`, `plainMarks`) live in mdplain.js (re-exported here, one copy).
+   Still read until their callers go: by main through liveact.js (the activity row mask and the app reviewer's card check: `maskRaw`, `maskLabel`, `maskLabelPair`,
+   `splitHides`, `unhide`; stage 3) and by the window's chat, spoken and permission surfaces through `create().mask` (slice 2a-2).
    Fails closed: no redact function, a throwing one, a result that is not a string, or no shared hidden-character module (`unhide`, from
-   src/shared/redact.ts) gives '' (the wrapper from `create` then shows a neutral word and says `ready: false`). Pure: no DOM. In the page: window.DurbarSafeText; in Node (tests): module.exports. */
+   src/shared/redact.ts) gives '' (the wrapper from `create` says `ready: false`). Pure: no DOM. In the page: window.DurbarSafeText; in Node (tests): module.exports. */
 (function(root, factory){
   const node=typeof module==='object'&&module.exports;
   /* the shared hidden-character definition (src/shared/redact.ts, compiled): the page's `exports` (redact.js loads first), or redact.js
      beside the renderer folder in the built tree. Never a .ts file. Tests of the source tree hand the compiled one in (`useShared`). */
   const shared=(()=>{try{return node?require('../shared/redact.js'):root.exports;}catch(e){return null;}})();
-  const api=factory(node?require('./cuttext.js'):root.DurbarCutText,shared);
+  const api=factory(shared,node?require('./mdplain.js'):root.DurbarMdPlain);
   if(typeof module==='object'&&module.exports) module.exports=api; else root.DurbarSafeText=api;
-})(typeof self!=='undefined'?self:this, function(CT,SHARED){
+})(typeof self!=='undefined'?self:this, function(SHARED,MP){
   'use strict';
   /* Markdown escapes undone before the first mask: `ghp\_...` must read as a token (the backslash would break the pattern) */
   const unesc=t=>String(t==null?'':t).replace(/\\([\\`*_{}\[\]()#+\-.!~|<>])/g,'$1');
-  /* Markdown links `[text](target)` (an image `![text](target)` too) become their text, exactly as `/!?\[([^\]]*)\]\([^)]*\)/g` replaces them, in one scan: from a `[`, the next
-     `]` must be followed by `(` and a later `)`; when it is not, no `[` before that `]` can start a link either, so the scan goes on after it; with no `)` left none can */
-  const stripLinks=t=>{let out='',from=0,i=t.indexOf('[');while(i>=0){const j=t.indexOf(']',i+1);if(j<0)break;if(t[j+1]!=='('){i=t.indexOf('[',j+1);continue;}
-    const k=t.indexOf(')',j+2);if(k<0)break;const st=i>0&&t[i-1]==='!'&&i-1>=from?i-1:i;out+=t.slice(from,st)+t.slice(i+1,j);from=k+1;i=t.indexOf('[',from);}
-    return from===0?t:out+t.slice(from);};
-  /* Markdown to plain words but KEEPING `_`: code blocks (also one never closed), links, emphasis, headings and list marks (- * + >) go;
-     whitespace collapses. `codeWord`: a code block leaves the word "code" (the desk line), otherwise a space (the live readout). */
-  const plainKeep=(t,codeWord)=>stripLinks(String(t==null?'':t).replace(/```[\s\S]*?(```|$)/g,codeWord?' code ':' ')).replace(/^[#>\-*+\s]+/gm,'').replace(/[*`~]/g,'').replace(/\s+/g,' ').trim();
-  /* issue #1725 (review of PR 1721, rounds 3 and 5): links are made plain by a scan (stripLinks), not by the regex `!?\[([^\]]*)\]\([^)]*\)` that rescanned to the end of the
-     text from every `[` (quadratic: seconds per desk call on an 80k reply); the same links as that regex, of any length (round 3 bounded them, and a long link kept its
-     marks where main removed them, so a token glued after it was no token: round 5) */
-  /* ... and the plain words (also without `_`) */
-  const plain=(t,codeWord)=>plainKeep(t,codeWord).replace(/_/g,'');
+  /* Markdown to plain words, KEEPING `_` (plainKeep) or not (plain), and a name's marks out (plainMarks): mdplain.js, the one copy (spec 120 stage 2); without it
+     they throw, and the masks that read them fail closed */
+  const plainKeep=(t,codeWord)=>MP.plainKeep(t,codeWord), plain=(t,codeWord)=>MP.plain(t,codeWord), plainMarks=t=>MP.plainMarks(t);
   const SPLIT=/[*`~\[\]]/; /* Markdown marks that can sit inside a token (emphasis, code, strike, link brackets) */
-  const cutter=(s,n)=>CT&&typeof CT.cutText==='function'?CT.cutText(s,n):s;
   /* Make plain (keeping `_`), THEN mask, then drop `_`: a token split by Markdown (`gh`+backtick+`p_...`, `ghp_<20 chars>**K1l2...**`) only shows
      its shape once the Markdown is gone, and `_` must still be there for the pattern. The mask always reads the unescaped raw text made plain,
      never the output of an earlier mask (a half-masked token joined with its tail matches nothing): the token's own characters are never
@@ -45,7 +34,7 @@
   const RUN=/[A-Za-z0-9_\-.+\/=:@%]{12,}/g; /* no Markdown mark (`~` either): a run is what stands between them */
   const reEsc=t=>t.replace(/[.*+?^${}()|[\]\\\/]/g,'\\$&');
   /* spec 012 FR-183: the second pass reads the whole output once per run found, so its work is (runs x length, a proxy for the scan work); over BOTH_WORK (equal to MARKDOWN_WORK of src/shared/redact.ts) it fails closed (OVER: maskRaw
-     gives '', the excerpt nothing, and the copy with hidden characters is not read in its place). Under it, nothing changes. A text of 16,384 characters (the
+     gives '', and the copy with hidden characters is not read in its place). Under it, nothing changes. A text of 16,384 characters (the
      split-aware window) holds at most 1,260 runs of 12 or more, so it stays under unless the mask's output is over three times its length. */
   const BOTH_WORK=1<<26,OVER=new Error('mask budget');
   const both=(u,k,redact)=>{let m=redact(k);if(typeof m!=='string')throw new Error('mask');if(!SPLIT.test(u))return m;
@@ -66,13 +55,6 @@
   const noLoose=f=>SH&&typeof SH.withoutLoose==='function'?SH.withoutLoose(f):f();
   const looseText=t=>SH&&typeof SH.maskLoose==='function'&&typeof t==='string'?SH.maskLoose(t):t;
   const lz=f=>looseText(noLoose(f));
-  let looseHits=0;
-  const looseNow=t=>{const x=SH&&typeof SH.maskLoose==='function'&&typeof t==='string'?SH.maskLoose(t,undefined,true,true):t;if(x!==t)looseHits++;return x;};
-  /* the excerpt runs the pass inside its readings, before it drops `_` (which the pass needs), so it is not monotone by construction: when the pass changed
-     anything, the reading with it fully off is made too and every piece it does not show is masked (`keep`, FR-182's rule), so nothing it hides shows */
-  const plainLz=f=>{const n0=looseHits,h=lz(f);if(looseHits===n0||h===null||h===''||!SH||typeof SH.withoutLooseAll!=='function')return h;
-    /* a `[redacted:` the text itself holds reads as a mask to `keep` (its pieces are cut at masks), so that text fails closed */
-    try{const r=SH.withoutLooseAll(f);return r===null||r===''?r:h===r?h:h.includes('[redacted:')?null:keep(h,r);}catch(e){return null;}};
   const useShared=m=>{if(SH||!m||typeof m.unhide!=='function')return false;SH=m;return true;};
   const unhide=t=>{if(!SH)throw new Error('no unhide');const c=SH.unhide(t);if(typeof c!=='string')throw new Error('no unhide');return c;};
   const unhid=(raw,run,bare,fail)=>{try{const s=String(raw==null?'':raw),c=unhide(s);if(c===s)return run(s);const m=run(c);return m===null||m===bare(c)?run(s):m;}catch(e){return fail;}};
@@ -85,7 +67,7 @@
   /* spec 012 FR-189 (issue #1940): a text whose link or image markup splits a token is read with the shared link step first (linkFirst), and nothing the reading
      without it (w, main's) hides shows (keep): a stretch it masks can end inside a token that a later step of the desk reads whole */
   const both2=(raw,w,go,src)=>{const s=String(raw==null?'':raw);const wl=linkFirst(src==null?s:src,w);let h=go(wl,unhidBoth);if(h===null||h==='')return h;
-    if(wl!==w){const h1=go(w,unhidBoth);if(h1===null||h1==='')return h1;if(h!==h1&&h.includes('[redacted:'))return null;h=keep(h,h1);} /* a `[redacted:` the text holds reads as a mask to `keep` (plainLz's rule): fail closed */
+    if(wl!==w){const h1=go(w,unhidBoth);if(h1===null||h1==='')return h1;if(h!==h1&&h.includes('[redacted:'))return null;h=keep(h,h1);} /* a `[redacted:` the text holds reads as a mask to `keep`: fail closed */
     /* spec 012 FR-188 (review of PR 1899, independent differential): with an entity or a percent escape in the text, the same reading with the decoded reading off is a
        reference too (its split step as before FR-188; the steps after it can read a decoded mask differently: a hidden character removed glues a keyword to it), so
        nothing it hides shows; the shared withoutDecode, throws without it (callers fail closed) */
@@ -98,31 +80,9 @@
      shared module: throws, so the callers fail closed. */
   /* the reading with split tokens masked first, with nothing shown that the reading as before PR 1721 hides (shared keepShownBy); '' on a failure */
   const keep=(h,r)=>{if(!SH||typeof SH.keepShownBy!=='function')throw new Error('no keepShownBy');const k=SH.keepShownBy(h,r);if(typeof k!=='string')throw new Error('mask');return k;};
-  /* spec 012 FR-182 (review of PR 1721, round 6): the desk's split-aware reading is bounded. The desk shows at most a few hundred characters of a text (the reply
-     excerpt: 600; the monitor lines keep 1,200), so this PR's reading reads at most DESK_SPLIT_MAX characters of it: the excerpt reads the start of the text (what it
-     shows), and maskRaw of a longer text uses the reading as before PR 1721 alone. The reading as before always reads the whole text, at main's cost, and `keep`
-     masks every piece the bounded reading shows that it does not show whole, so a token cut at the bound is hidden, and nothing main hides shows. The split work
-     of one desk call is so at most a fixed multiple of DESK_SPLIT_MAX (pinned by a work counter). An owner may choose another number. */
+  /* spec 012 FR-182 (review of PR 1721, round 6): the split-aware reading is bounded: maskRaw and a label longer than DESK_SPLIT_MAX use the reading as before
+     PR 1721 alone (the desk excerpt that read a window of a longer text went in spec 120 stage 2). An owner may choose another number. */
   const DESK_SPLIT_MAX=16384;
-  const TOKEN_TAIL=/[A-Za-z0-9_\-.~+\/=:@%]/;
-  /* the first DESK_SPLIT_MAX characters, never half a surrogate pair, ending at the last white space before the bound, then before any split span that crosses
-     that cut (round 10 of the review of PR 1721: the shared splitSafeCut reads the split spans within 512 characters of the cut), so a token split by a line
-     break, a mark, a tag, a comment or a hidden character is whole in the window or not in it at all, and nothing else is dropped. With no white space at all,
-     round 7's token-character trim: the one piece left is not a piece of the reference, so `keep` masks it whole. Without the shared module: throws (the
-     callers fail closed). Linear: one walk back (pinned by a step counter) and the bounded split read */
-  const WIN_BLANK=/\s/;
-  let winSteps=0;
-  const windowOf=s=>{if(s.length<=DESK_SPLIT_MAX)return s;let e=DESK_SPLIT_MAX;if(/[\ud800-\udbff]/.test(s[e-1]))e--;
-    if(!SH||typeof SH.splitSafeCut!=='function')throw new Error('no splitSafeCut');
-    let c=e;while(c>0&&!WIN_BLANK.test(s[c-1])){c--;winSteps++;}
-    if(c===0){while(e>0&&TOKEN_TAIL.test(s[e-1]))e--;return s.slice(0,e);} /* no white space at all */
-    const k=SH.splitSafeCut(s,c);if(!Number.isInteger(k)||k<0||k>c)throw new Error('cut');return s.slice(0,k);};
-  /* round 7: what the excerpt can show, before the window is taken: a closed code block becomes an empty one (plainKeep shows "code" for either), a link's target
-     goes (plainKeep shows its text either way); so a long code block or link target at the start no longer eats the window. Linear (stripLinks' scan; the code
-     block regex ends at the next fence, and a fence with none after it is the last) */
-  const shownSource=t=>{t=String(t==null?'':t).replace(/```[\s\S]*?```/g,'``````');let out='',from=0,i=t.indexOf('[');
-    while(i>=0){const j=t.indexOf(']',i+1);if(j<0)break;if(t[j+1]!=='('){i=t.indexOf('[',j+1);continue;}const k=t.indexOf(')',j+2);if(k<0)break;out+=t.slice(from,j+2);from=k;i=t.indexOf('[',k+1);}
-    return from===0?t:out+t.slice(from);};
   /* the reading as before PR 1721: the shared masks with their split step off (withoutSplit); throws without it */
   const old=fn=>{if(!SH||typeof SH.withoutSplit!=='function')throw new Error('no withoutSplit');return SH.withoutSplit(fn);};
   const splitFirst=raw=>{if(!SH||typeof SH.maskSplitTokens!=='function')throw new Error('no maskSplitTokens');const r=SH.maskSplitTokens(String(raw==null?'':raw));if(typeof r!=='string')throw new Error('mask');return r;};
@@ -150,14 +110,6 @@
      (redact reads them), as maskRaw0 does for a backslash */
   /* review of PR 1824 (F3): the shared definition (hasShellJoin), never a copy; throws without it (callers fail closed) */
   const lineCont=t=>{if(!SH||typeof SH.hasShellJoin!=='function')throw new Error('no hasShellJoin');return SH.hasShellJoin(String(t==null?'':t))===true;};
-  const maskPlain0=(raw,redact,codeWord)=>{try{
-    let r0=raw;if(!asBefore&&lineCont(raw)){r0=redact(raw);if(typeof r0!=='string')throw new Error('mask');}
-    const u=unesc(r0),m=both(u,plainKeep(u,codeWord),redact);
-    return looseNow(m).replace(/_/g,'');}catch(e){if(e===OVER)throw e;return null;}}; /* spec 012 FR-185: the GitHub last pass before `_` goes, which it needs */ /* OVER is final: unhid's catch gives null, never the text as written */
-  const maskPlain1=(raw,redact,codeWord)=>{if(typeof redact!=='function')return null;
-    const s0=String(raw==null?'':raw);let w,src;try{src=s0.length>DESK_SPLIT_MAX?windowOf(shownSource(s0)):s0;w=splitFirst(src);}catch(e){return null;}
-    const go=(x,u)=>u(x,t=>maskPlain0(t,redact,codeWord),c=>plainKeep(unesc(c),codeWord).replace(/_/g,''),null);
-    try{return both2(raw,w,go,src);}catch(e){return null;}};
   /* the masked text, not made plain or cut: masked as it is, and again on the plain-kept text when Markdown that can split a token is
      present (otherwise the text is shown as it is). '' when masking is not possible. */
   const maskRaw1=(raw,redact)=>{if(typeof redact!=='function')return '';const s0=String(raw==null?'':raw);
@@ -176,7 +128,7 @@
      fails closed (null or ''), so does the result. A text without one is read once, as before. Without the shared module: throws (callers fail closed). */
   const SHELL_GATE=/\\|[A-Za-z0-9_\-.~+\/=:@%][`^][A-Za-z0-9_\-.~+\/=:@%]/;
   const noShell=fn=>{if(!SH||typeof SH.withoutShell!=='function')throw new Error('no withoutShell');return SH.withoutShell(fn);};
-  /* true while the reference reading runs: the desk's own FR-184 step (maskPlain0's continuation pass) is off in it too, so it reads as before */
+  /* true while the reference reading runs: the desk's own FR-184 step (maskRaw0's continuation pass) is off in it too, so it reads as before */
   let asBefore=false;
   /* review of PR 1824 (F2): when no shared redact call inside fn read a text differently with the shell readings (the shared shellReadCount did not move) and the
      text has no line continuation (the desk's own step), the reading without them is this one: not read again */
@@ -186,10 +138,7 @@
     if(h==null||h===''||!SHELL_GATE.test(s)||(shellCount()===n0&&deskShell===d0&&!lineCont(s)))return {v:h,r:h};
     let r;asBefore=true;try{r=noShell(fn);}finally{asBefore=false;}if(r==null||r==='')return {v:r,r};return {v:h===r?h:keep(h,r),r};};
   const shellBoth=(raw,fn)=>shellPair(raw,fn).v;
-  const maskPlain=(raw,redact,codeWord)=>{try{return contBoth(raw,()=>linkBoth(raw,()=>shellBoth(raw,()=>maskPlain1(raw,redact,codeWord))));}catch(e){return null;}};
   const maskRaw=(raw,redact)=>{try{const m=lz(()=>contBoth(raw,()=>linkBoth(raw,()=>shellBoth(raw,()=>maskRaw1(raw,redact)))));return m==null?'':m;}catch(e){return '';}};
-  /* raw agent text -> masked, plain, at most n characters (no n: not cut). '' when masking is not possible. */
-  const excerpt=(raw,redact,n,codeWord)=>{const p=plainLz(()=>maskPlain(String(raw==null?'':raw),redact,codeWord));if(p===null)return '';return n==null?p:cutter(p,n);};
   /* a tool label masked the way the live readout (LIVEACT) masks it: a command by maskSecretCommand, a URL by maskSecretUrl, anything else by redact.
      mask = {redact, cmd, url}. A missing function for the kind that is needed gives '' (fail closed). */
   const isUrl=s=>/^[a-z][a-z0-9+.-]{1,20}:\/\//i.test(s);
@@ -236,25 +185,16 @@
   const maskLabelPair=(raw,kind,mask)=>{try{let r0='';const v=noLoose(()=>contBoth(raw,()=>linkBoth(raw,()=>{const q=shellPair(raw,()=>maskLabel1(raw,kind,mask));r0=q.r;return q.v;})));const p={v,r:r0};const t=p.v||'';return t?{text:looseText(t),ref:looseText(p.r||'')}:{text:'',ref:''};}catch(e){return {text:'',ref:''};}};
   /* the wrapper the page uses: fallback words and the "is masking possible" flag */
   function create(o){
-    const red=o&&typeof o.redact==='function'?o.redact:null, cut=o&&typeof o.cut==='function'?o.cut:cutter;
+    const red=o&&typeof o.redact==='function'?o.redact:null;
     /* the masked text, not made plain or cut ('' for null, and when masking is not possible). Markdown is not stripped (the text is shown as
        it is), but a token that only shows once it is stripped is masked too. */
     const mask=t=>t==null?'':maskRaw(String(t),red);
-    /* masked, plain, at most n characters (no n: not cut); `fallback` (default 'Finished.') when there is text but masking is not possible */
-    const ex=(t,n,fallback)=>{if(t==null||t==='')return '';const fb=fallback==null?'Finished.':fallback;if(!red)return fb;
-      const p=plainLz(()=>maskPlain(String(t),red,true));if(p===null)return fb;return n==null?p:cut(p,n);};
-    return {mask,excerpt:ex,plain,get ready(){return !!red&&hasShared();}};
+    return {mask,plain,get ready(){return !!red&&hasShared();}};
   }
   /* spec 012 FR-182 (review of PR 1721): whether the shared step finds a token split by a line break, a mark, a tag, a comment or a hidden character; throws without
      the shared module (callers fail closed). The permission card reads a command with its blanks collapsed, so it asks this on the text as written. */
   const splitHides=t=>{if(!SH||typeof SH.maskSplitTokens!=='function')throw new Error('no maskSplitTokens');const s=String(t==null?'':t),r=SH.maskSplitTokens(s);if(typeof r!=='string')throw new Error('mask');return r!==s;};
-  /* spec 097 FR-311 (review of PR 1721, round 2): a masked name made plain for a tooltip or an accessible name: a link becomes its text and the emphasis, code and
-     strike marks go (stripLinks: linear); unlike plainKeep, a leading #, -, + or > and the blanks stay as written (`#1613 split tokens` keeps its #) */
-  const plainMarks=t=>stripLinks(String(t==null?'':t)).replace(/[*`~]/g,'');
-  /* test only: the window the desk's split-aware reading takes of a long text (round 7) */
-  const _deskWindowForTest=t=>windowOf(shownSource(t));
-  const _deskWindowStepsForTest=()=>{const n=winSteps;winSteps=0;return n;};
   /* test only (review of PR 1824, F3): the run the desk label step reads with the shell readings on */
   const _deskEscRunForTest=()=>erun().source;
-  return {create,plain,plainKeep,plainMarks,unesc,unhide,maskRaw,excerpt,maskLabel,maskLabelPair,noLoose,looseText,useShared,splitHides,_deskWindowForTest,_deskWindowStepsForTest,_deskEscRunForTest,DESK_SPLIT_MAX,BOTH_WORK};
+  return {create,plain,plainKeep,plainMarks,unesc,unhide,maskRaw,maskLabel,maskLabelPair,noLoose,looseText,useShared,splitHides,_deskEscRunForTest,DESK_SPLIT_MAX,BOTH_WORK};
 });

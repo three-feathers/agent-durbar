@@ -612,8 +612,8 @@ ok('SC-001: 27 app × OS × mode cells match FR-001..FR-005; no auto-approve, by
   assert.ok(cpKept.endsWith(T.NOT_VERIFIED) && cpKept.length <= 300, `the longest Copilot tooltip still ends with the not-verified sentence (${cpKept.length})`);
   assert.ok(T.tooltip(on, 'Claude Code').includes('(writes: none, network: off)'), 'Claude keeps its own wording (its Read-only refusal was seen)');
   assert.ok(/Commands and file changes run in the Codex sandbox \(writes: none, network: off\)\. If you approve a command, Codex may run it outside the sandbox\./.test(T.tooltip({ state: 'on', mechanism: 'vendor', covers: ['shell', 'files'], approvedMayLeave: true, verified: false }, 'Codex')));
-  const off = T.tooltip({ state: 'off', covers: ['shell'], verified: false, reason: 'no bwrap ghp_abcdefghijklmnopqrstuvwxyz0123456789' }, 'Claude Code', () => '');
-  assert.ok(!off.includes('ghp_') && !off.includes('no bwrap'), 'no mask: the reason is not shown (fail closed)');
+  const off = T.tooltip({ state: 'off', covers: ['shell'], verified: false, reason: 'no bwrap ghp_abcdefghijklmnopqrstuvwxyz0123456789' }, 'Claude Code');
+  assert.ok(off.includes('no bwrap ghp_abcdefghijklmnopqrstuvwxyz0123456789'), 'spec 120 stage 2: the reason is shown as main sent it (the window masks nothing again)');
   assert.ok(/own checks still apply/.test(off));
   assert.strictEqual(T.hostLine({ available: true, mechanism: 'processcontainer' }), 'OS sandbox: available (Windows ProcessContainer)');
   assert.strictEqual(T.hostLine({ available: false, reason: 'r' }), 'OS sandbox: not available: r');
@@ -692,8 +692,8 @@ ok('SC-001: 27 app × OS × mode cells match FR-001..FR-005; no auto-approve, by
   const { eventProblems } = require('../src/adapters/eventguard') as typeof import('../src/adapters/eventguard');
   assert.deepStrictEqual(eventProblems({ type: 'sandbox', sessionId: 's', timestamp: 1, sandbox: null, notLowered: true }), []);
   assert.ok(eventProblems({ type: 'sandbox', sessionId: 's', timestamp: 1, sandbox: null, notLowered: 1 } as never).length > 0, 'eventguard: notLowered only true');
-  assert.ok(!(T as unknown as { details(s: unknown, a: string, m: (t: string) => string): string }).details({ ...on, leftOut: ['/h/ghp_abcdefghijklmnopqrstuvwxyz0123456789 (not usable)'] }, 'C', () => '').includes('ghp_'), 'each entry only through the mask');
-  ok('FR-009/FR-010: the chip words and the tooltip per app; the reason only through the mask');
+  assert.ok((T as unknown as { details(s: unknown, a: string): string }).details({ ...on, leftOut: ['/h/ghp_abcdefghijklmnopqrstuvwxyz0123456789 (not usable)'] }, 'C').includes('/h/ghp_abcdefghijklmnopqrstuvwxyz0123456789'), 'spec 120 stage 2: each entry as main sent it (main masks it, above)');
+  ok('FR-009/FR-010: the chip words and the tooltip per app; the reason as main sent it');
 }
 // ---- T067 (FR-022, FR-022a, FR-022e; issue #806): Restart without the sandbox, the pure rule and its words (src/renderer/sandboxtext.js) ----
 {

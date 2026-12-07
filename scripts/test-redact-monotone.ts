@@ -3,8 +3,8 @@
  * `redact.ts` and `safetext.js` as they were on main before the PR (scripts/fixtures/*-main-ref.*): on every surface, no case may show a secret (the
  * password, or 8 characters of a token body) that the reference hides. A proper PRNG (mulberry32), de-duplicated cases, at least 20,000 distinct ones,
  * in several composition orders, with env lines, quoted values, keywords, split tokens and the pieces of FR-182. Every token and value is invented.
- * Surfaces: redact, the command, argument and URL masks, the desk's maskRaw, excerpt and maskLabel (other, run), maskNoteText, maskOutgoing, redactMarkdown, the
- * permission card (permText other, shell) and the tool phrase. Not here (round 5, written in FR-182): LiveAct's monitor lines (`block`, `strict`, inside create(), no
+ * Surfaces: redact, the command, argument and URL masks, the desk's maskRaw and maskLabel (other, run), maskNoteText, maskOutgoing, redactMarkdown and the
+ * permission card (permText other, shell). The desk excerpt and the tool phrase left the window's masks in spec 120 stage 2 slice 2a-1 (they show text as sent). Not here (round 5, written in FR-182): LiveAct's monitor lines (`block`, `strict`, inside create(), no
  * export; they are maskRaw, the command and URL masks and the home mask, which are covered, then cut and made plain the same way in both), plainMarks (it only
  * removes marks from a masked name) and the masks outside src/shared/redact.ts and the window (convmask, mcpmask: they call redact).
  */
@@ -94,7 +94,6 @@ const run = (seed: number, cases: number) => {
       ['maskSecretArgs', () => HEAD.maskSecretArgs(['run', t], {}).join(' '), () => REF.maskSecretArgs(['run', t], {}).join(' ')],
       ['maskSecretUrl', () => HEAD.maskSecretUrl('https://h.example/p?q=' + t, {}), () => REF.maskSecretUrl('https://h.example/p?q=' + t, {})],
       ['maskRaw', () => STH.maskRaw(t, (x) => HEAD.redact(x, {})), () => STR.maskRaw(t, (x) => REF.redact(x, {}))],
-      ['excerpt', () => STH.excerpt(t, (x) => HEAD.redact(x, {})), () => STR.excerpt(t, (x) => REF.redact(x, {}))],
       ['maskLabel', () => STH.maskLabel(t, 'other', { redact: (x) => HEAD.redact(x, {}) }), () => STR.maskLabel(t, 'other', { redact: (x) => REF.redact(x, {}) })],
       ['maskLabel run', () => STH.maskLabel(t, 'run', { cmd: (x) => HEAD.maskSecretCommand(x, {}) }), () => STR.maskLabel(t, 'run', { cmd: (x) => REF.maskSecretCommand(x, {}) })],
       ['maskNoteText', () => HEAD.maskNoteText(t).text, () => REF.maskNoteText(t).text],
@@ -102,15 +101,12 @@ const run = (seed: number, cases: number) => {
       ['redactMarkdown', () => HEAD.redactMarkdown(t, md, {}), () => REF.redactMarkdown(t, md, {})],
       ['permText other', () => LAH.permText(t, 'other', mh).text, () => LAR.permText(t, 'other', mr).text],
       ['permText shell', () => LAH.permText('run ' + t, 'shell', mh).text, () => LAR.permText('run ' + t, 'shell', mr).text],
-      ['phrase', () => LAH.phrase({ kind: 'run', tool: 'Bash', label: t }, mh), () => LAR.phrase({ kind: 'run', tool: 'Bash', label: t }, mr)],
     ];
     for (const [surface, headOf, refOf] of pairs) {
       const head = headOf();
       const headShown = shown(head);
       if (!headShown.length) continue;
       const ref = refOf();
-      // the tool phrase is cut at 160 characters: when main's phrase was cut, it hid the rest by length, not by a mask (this PR's masks can shorten what comes first)
-      if (surface === 'phrase' && ref.endsWith('\u2026')) continue;
       const refShown = new Set(shown(ref));
       const extra = headShown.filter((x) => !refShown.has(x));
       if (extra.length && leaks.length < 12) leaks.push(`${surface}: ${JSON.stringify(t).slice(0, 160)} -> ${JSON.stringify(head).slice(0, 160)} (main: ${JSON.stringify(ref).slice(0, 120)})`);
@@ -134,4 +130,4 @@ for (const seed of seeds) {
 }
 assert.ok(total >= 6900 * seeds.length, `#1613 monotone: at least 6,900 distinct cases per seed, 20,700 over the three suites (${total})`);
 assert.strictEqual(all.length, 0, `#1613 monotone: no surface shows a secret that main's masks hide (${all.length} cases):\n${all.slice(0, 12).join('\n')}`);
-console.log(`redact monotone: all checks passed (${total} distinct cases, fourteen surfaces)`);
+console.log(`redact monotone: all checks passed (${total} distinct cases, twelve surfaces)`);

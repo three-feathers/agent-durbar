@@ -501,33 +501,19 @@ async function main(): Promise<void> {
     assert.strictEqual(leak(x!.note), undefined, x!.note);
   });
 
-  await test('FR-013: the list shows masked text (slashsuggest.js view/tip with the real safetext.js and redact); fails closed', () => {
+  await test('FR-013 (spec 120 stage 2 slice 2a-1): the list shows the entries as sent (slashsuggest.js view/tip with the page\'s reading, mdplain.js unesc); a missing or throwing reading: as written', () => {
     const R = path.join(__dirname, '..', '..', 'src', 'renderer');
-    const W = require(path.join(R, 'slashsuggest.js')) as { view(x: unknown, mask: unknown): Record<string, string>; tip(x: unknown, mask: unknown, cut: unknown): string; optionHtml(x: unknown, i: number, a: boolean, t: string): string };
-    const ST = require(path.join(R, 'safetext.js')) as { create(o: { redact: (s: string) => string; cut: (s: string, n: number) => string }): { mask(t: unknown): string } };
+    const W = require(path.join(R, 'slashsuggest.js')) as { view(x: unknown, show?: unknown): Record<string, string>; tip(x: unknown, show: unknown, cut: unknown): string; optionHtml(x: unknown, i: number, a: boolean, t: string): string };
+    const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string };
     const { cutText } = require(path.join(R, 'cuttext.js')) as { cutText: (t: unknown, n: number) => string };
-    const SAFE = ST.create({ redact: (s) => redact(s, {}), cut: cutText });
+    const show = (t: string): string => MP.unesc(t);
     const g = TOK.ghp;
-    const ents = [
-      { name: g, description: 'skill named by a token ' + TOK.sk, argumentHint: '<' + TOK.pat + '>', source: 'folder', kind: 'skill', where: '.claude/skills/' + g + '/SKILL.md' },
-      ...splits(g).map((sp, i) => ({ name: `m${i}`, description: 'x ' + sp + ' y', argumentHint: sp, source: 'folder', kind: 'command', where: `.claude/commands/${sp}.md` })),
-    ];
-    // the tooltip cuts at 300: a token that starts at 285 of the joined text (a cut first would leave "sk-proj-AbCdEf")
-    const head = '/deploy'.length + 1 + 200 + 1 + 'Sends the text of '.length;
-    ents.push({ name: 'deploy', description: 'd'.repeat(200), argumentHint: '', source: 'folder', kind: 'command', where: 'c/' + 'n'.repeat(285 - head - 3) + '-' + TOK.sk + '.md' });
-    assert.ok(leak(cutText(['/deploy', 'd'.repeat(200), 'Sends the text of ' + ents[ents.length - 1].where].join('\n'), 300)), 'cut before mask really leaks here: the test can tell the orders apart');
-    for (const e of ents) {
-      const v = W.view(e, SAFE.mask), t = W.tip(e, SAFE.mask, cutText), h = W.optionHtml(v, 0, true, t);
-      for (const [k, x] of Object.entries({ ...v, tip: t, html: h })) assert.strictEqual(leak(x), undefined, `${e.name}: ${k} leaks: ${x}`);
-      assert.ok(t.length <= 300);
-    }
-    assert.strictEqual(W.view(ents[0], SAFE.mask).name, '[redacted]');
-    assert.strictEqual(W.view({ name: 'release_notes', description: 'Use my_var', source: 'folder', kind: 'skill' }, SAFE.mask).name, 'release_notes', 'mask, not excerpt: `_` stays');
-    // fail closed: no mask, or one that throws or gives '' -> empty fields, never the raw text
-    for (const m of [undefined, () => '', () => { throw new Error('x'); }, () => 5]) {
-      const v = W.view(ents[0], m), t = W.tip(ents[0], m, cutText);
-      assert.ok(!leak(JSON.stringify(v)) && !leak(t) && v.name === '' && v.description === '', JSON.stringify(v));
-    }
+    const e0 = { name: g, description: 'skill named by a token ' + TOK.sk, argumentHint: '<' + TOK.pat + '>', source: 'folder', kind: 'skill', where: '.claude/skills/' + g + '/SKILL.md' };
+    const v = W.view(e0, show), t = W.tip(e0, show, cutText), h = W.optionHtml(v, 0, true, t);
+    assert.deepStrictEqual([v.name, v.description, v.argumentHint, v.where], [e0.name, e0.description, e0.argumentHint, e0.where], 'every field as sent');
+    assert.ok(t.startsWith('/' + g + ' ') && t.includes(TOK.sk) && t.length <= 300 && h.includes(TOK.sk), 'the tooltip and the row hold the values: ' + t);
+    assert.strictEqual(W.view({ name: 'release_notes', description: 'Use my_var', source: 'folder', kind: 'skill' }, show).name, 'release_notes', 'not excerpt: `_` stays');
+    for (const m of [undefined, () => { throw new Error('x'); }, () => 5]) assert.strictEqual(W.view(e0, m).description, e0.description, 'no usable reading: as written');
   });
 
   // ---- VS Code prompt files (spec 073 delta 2026-10-23) ----
