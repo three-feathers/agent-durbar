@@ -883,9 +883,9 @@ ok('FR-070 (issue #1639): the Copilot CLI list\'s header and env values mask a C
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     (require('../src/main/ipcguard') as typeof import('../src/main/ipcguard')).initSimGuard(false);
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const { redact, maskSecretUrl, maskHomePaths } = require('../src/shared/redact') as typeof import('../src/shared/redact');
+    const { redact } = require('../src/shared/redact') as typeof import('../src/shared/redact');
     // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const W = require(path.join(__dirname, '..', '..', 'src', 'renderer', 'mcpwords.js')) as { diagnostics: (o: unknown, mask: (t: string) => string) => string };
+    const W = require(path.join(__dirname, '..', '..', 'src', 'renderer', 'mcpwords.js')) as { diagnostics: (o: unknown) => string };
     // Invented values with no token shape and no secret name next to them: only the session's value list can hide them.
     const HDR = 'plainvalue-not-a-token-shape-1234';
     const ENV = 'plainenvvalue-not-a-token-shape-5678';
@@ -980,18 +980,17 @@ ok('FR-070 (issue #1639): the Copilot CLI list\'s header and env values mask a C
     const reply = (handlers.get('agents:mcp') as (e: unknown, id: unknown) => { servers: { name: string; error?: string }[] })({ senderFrame: frame, sender: { mainFrame: frame } }, 'p1');
     const rows = reply.servers.filter((x) => x.name === 'remote' || x.name === 'local');
     assert.strictEqual(rows.length, 2, `both Copilot-list rows are in the reply: ${JSON.stringify(reply.servers.map((x) => x.name))}`);
-    const rendererMask = (t: string): string => maskHomePaths(maskSecretUrl(t));
     for (const r of rows) {
       assert.ok(typeof r.error === 'string' && r.error.includes('[redacted]'), `FR-070 Details: ${r.name}'s error is there, masked: ${r.error}`);
       assert.ok(!r.error?.includes(HDR), `FR-070 Details header: ${r.name}'s error does not show the header value`);
       assert.ok(!r.error?.includes(ENV), `FR-070 Details env: ${r.name}'s error does not show the env value`);
       assert.ok(/DEBUG true production 1234/.test(r.error ?? ''), `FR-070 Details plain: plain words stay readable: ${r.error}`);
-      // Copy diagnostics: the renderer's own mask knows no session value (control: the raw error keeps the value), so it is the reply's
-      // masked `error` that the text carries (checked as the exact string), not a second mask.
-      const control = W.diagnostics({ server: r.name, entry: { ...r, error: raw }, app: 'copilot', appVersion: '1.0.0' }, rendererMask);
+      // Copy diagnostics copies what the screen shows (spec 120 Q43; the window masks nothing again): the reply's `error`, which main masked
+      // (control: the raw error keeps the value, so the value is hidden by main's reply masking, until spec 120 stage 3).
+      const control = W.diagnostics({ server: r.name, entry: { ...r, error: raw }, app: 'copilot', appVersion: '1.0.0' });
       assert.ok(control.includes(HDR), 'control: Copy diagnostics alone does not hide a shape-less value (main\'s reply masking does)');
-      const text = W.diagnostics({ server: r.name, entry: r, app: 'copilot', appVersion: '1.0.0' }, rendererMask);
-      assert.ok(text.includes(`Error (masked): ${rendererMask(String(r.error))}`), `FR-070 Copy diagnostics: ${r.name}'s text carries the reply's masked error: ${text}`);
+      const text = W.diagnostics({ server: r.name, entry: r, app: 'copilot', appVersion: '1.0.0' });
+      assert.ok(text.includes('Error: ' + String(r.error).replace(/\s+/g, ' ').slice(0, 60)) && !text.includes(HDR) && !text.includes(ENV), `FR-070 Copy diagnostics: ${r.name}'s text carries the reply's masked error as shown: ${text}`);
     }
     assert.ok(!JSON.stringify(reply).includes(HDR) && !JSON.stringify(reply).includes(ENV), 'FR-070: no Copilot-list value anywhere in the agents:mcp reply');
     const view = (handlers.get('mcp:state') as (e: unknown) => unknown)({ senderFrame: frame, sender: { mainFrame: frame } });

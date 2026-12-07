@@ -225,7 +225,7 @@ module.exports = async (ctx) => {
     assert.ok(await js(none), 'hostile: no element created in the "+N" list, nothing ran');
     await js(`document.getElementById('modeMenu').querySelector('[data-pvopen]').dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}))`);
     await H.until(`!document.getElementById('modeMenu')`, 2000);
-    /* a token across the desk title's 200th character: masked first, then cut, so no piece of it is left */
+    /* a token across the desk title's 200th character: spec 120 stage 2 slice 2a-1 (FR-441), shown as sent in the desk's plain reading (`_` out), the title cut at 200, the label whole */
     const tok = 'ghp_' + 'Q7'.repeat(18);
     const desk = await js(`(window.__durbarSimUi.agents().find(a=>!a.parent&&a.live&&!a.coffee&&!a.limit&&!document.querySelector('#stage .desk.is-away[data-id="'+CSS.escape(a.id)+'"]'))||{}).id`);
     await emit({ type: 'status', sessionId: desk, status: 'working', intent: 'MARKSTART' });
@@ -236,8 +236,8 @@ module.exports = async (ctx) => {
     assert.ok(await H.until(`!(document.querySelector('#stage .desk[data-id="'+CSS.escape(${q(desk)})+'"]')||{title:'MARKSTART'}).title.includes('MARKSTART')`, 4000), 'token: the desk title has the new task');
     const dt = await js(`(()=>{const d=document.querySelector('#stage .desk[data-id="'+CSS.escape(${q(desk)})+'"]');return {title:d.title,label:d.getAttribute('aria-label')}})()`);
     const head = dt.title.split('…')[0];
-    assert.ok(head.length >= 190 && !/ghp_|Q7Q7/.test(dt.title) && !/ghp_|Q7Q7/.test(dt.label), `token: no piece of the token in the desk title or label: ${JSON.stringify(dt)}`);
-    console.log('[001-lobby] hostile names: text only; token across the desk title cut: masked');
+    assert.ok(head.length >= 190 && /Q7Q7/.test(head) && dt.label.includes(tok.replace(/_/g, '')), `token: AS-SENT the desk title holds the task cut at 200, the label the whole token (plain): ${JSON.stringify(dt)}`);
+    console.log('[001-lobby] hostile names: text only; token across the desk title cut: as sent');
   }
 
   /* ---- a schedule fires: one letter flies from the Postbox to that desk (none under reduced motion) ---- */

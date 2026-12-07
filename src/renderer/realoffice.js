@@ -1,10 +1,10 @@
 /* Real office mode (spec 097 phases P1, P2): the second renderer of the office. app.js builds a plain model from the same state as the flat
-   office (officeModel, VISITS, status words, masked task text) and calls render(); this file lays it out with the pure engine
+   office (officeModel, VISITS, status words, task text as the agent sent it) and calls render(); this file lays it out with the pure engine
    (src/shared/realoffice-layout.ts), picks the lights (src/shared/lights.ts) and draws absolutely placed elements in #stage. It is
    loaded only when Real office is chosen (FR-061): app.js adds this script, its CSS, the two compiled shared modules and the art
    metadata (realoffice/worlds/<id>/world.js and realoffice/sets/<id>/set.js, made by copy-assets.js) on first use. The DOM is keyed: a re-render moves
    and re-classes the same elements, so focus stays (FR-090). No text is set with innerHTML from the model: names, roles, tasks
-   and paths go in with textContent (the model's text is already masked by app.js, FR-030's path). */
+   and paths go in with textContent (the model's text is app.js's deskText reading, spec 120 stage 2; FR-030's path). */
 (function (root) {
   'use strict';
   const X = () => root.exports || {};
@@ -820,7 +820,7 @@
      kid is one button (data-id: the app's own click opens its Sub-agent activity view) kept by id, so a status change writes the picture, the classes, the box and the labels, never a node
      (FR-184). The kid is the world's (`kidOf`, stable, nothing stored), its pose the state's (`kidPose`: idle holds done, a resting parent rests them all), its box `kidBox` (one scale per
      kid, the sole on the feet line). The marks are CSS on the state class (thinking dots, the red !, an amber or red glow at the feet) and the status dot is `dotClass`'s (shape and colour);
-     nothing moves. The name is only in the accessible name and tooltip (`helperWords`, masked). `+K` is a toy block button with `data-kmore=<parent id>` (not the plate's data-id): app.js opens the parent's chat on its click and gives it the focus back after a redraw. */
+     nothing moves. The name is only in the accessible name and tooltip (`helperWords`, as sent with Markdown made plain). `+K` is a toy block button with `data-kmore=<parent id>` (not the plate's data-id): app.js opens the parent's chat on its click and gives it the focus back after a redraw. */
   function kidsOnDesk(chrome, d, a, k, meta, u) {
     const L = X(), kz = d.kids, subs = a.subs, kids = meta.kids || {};
     const shown = subs.slice(0, kz.shown), hidden = subs.slice(kz.shown);

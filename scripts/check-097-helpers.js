@@ -7,19 +7,16 @@
  *   HELPERS_WORLDS=photo,cave,retro   the worlds (default: all three; the arcade measured to fit one row of heads under each cabinet's plate, spec 097 FR-306 as built)
  *   HELPERS_MUTANT=nostrip|status|nametile|overlap|hidefallback   no strip is drawn / a status change rebuilds the head's node / a name tile is drawn / a strip lies over its plate /
  *     the fallback "+N and dots" is 0x0, as the arcade drew it before the review of PR #1322 (each must fail)
- *   Two mask mutants change the source (the masks are closures the page cannot reach): edit src/renderer/app.js, `npm run build`, run this driver, then undo the edit. Each must fail:
- *     unmask: `const roHelperMask=helperMask;` -> `const roHelperMask=t=>t;` (the strip's own mask removed). It fails on ESC_TOKEN, a token written `ghp\\_...` (two backslashes):
- *             intake's one unescape leaves `ghp\_...`, which no token shape matches, so only the strip's mask (a second unescape, then redact) hides it.
- *     order:  `const helperMask=t=>deskMask(homeMask(t));` -> `const helperMask=t=>homeMask(deskMask(t));` (the desk mask before the home mask, the order before the review of
- *             PR #1322). It fails on UNC: the desk mask's unescape turns `\\fs01\homes\zed_q` into `\fs01\homes\zed_q`, no longer a UNC path, so `zed_q` shows.
+ *   Spec 120 stage 2 slice 2a-1: the helper mask went (FR-441), so its two source mutants (unmask, order) went with it; the heads show a helper's paths as
+ *   sent (AS-SENT), and a link still shows only its text (plainMarks). Mutant by hand: `const roHelperText=t=>{const m=deskText(t);return m?MDP.plainMarks(m):m;};`
+ *   -> `const roHelperText=t=>deskText(t);` fails at "a link target reached" (the link's address in a label).
  *
  * In the Photo office, the cave and the Retro arcade (15 agents, simhelpers=6, plus 5 more helpers on the first desk through the event path, one of them hostile, so it overflows)
  * at 1440x900 and 1280x800 (the arcade draws heads at 1440x900 only and keeps "+N" at 1280x800) it fails (exit 1) when:
  *   - the layout scrolls or its desk face is under the SC-002 ratchet (31 px);
  *   - a desk with helpers has no strip, or a shown helper is not a button (data-id) with its picture loaded (naturalWidth), the person helperPerson gives (never the parent's) cropped as headCrop says,
  *     a status dot, and its name and "helper of <parent>" in its accessible name and tooltip;
- *   - a head's face is under 24 px, the dot's colour is not the status token's, a visible name tile or a letter is drawn, or a token, a home path (POSIX, a UNC path with `\\` and with `//`),
- *     a doubly escaped token or a link planted in a helper's name and task (through the subagent event, as an agent app reports it) reaches an accessible name, a tooltip or the "+K" tooltip;
+ *   - a head's face is under 24 px, the dot's colour is not the status token's, a visible name tile or a letter is drawn, or a link's address planted in a helper's name and task (through the subagent event, as an agent app reports it) reaches an accessible name, a tooltip or the "+K" tooltip, or its home and network paths are not shown as sent;
  *   - the strip is not right after its plate and pencil in the Tab order, the "+K" text is under 10.5 px, a strip or a head overlaps a plate, screen, sign, another strip or leaves its slot;
  *   - a helper's status change adds or removes any node under the office (statusNodes), replaces the head's node, repaints no dot, does not change the accessible name and tooltip, or moves any box;
  *   - a click on a head does not open that helper's Sub-agent activity view, or "+K" does not open all the helpers (and "Fewer" fold them);
@@ -49,7 +46,11 @@ const UNC_FWD = '//fs02/homes/yuki_m/notes.txt';
 const TOKEN2_TAIL = 'Q9w8E7r6T5y4U3i2O1p0A9s8D7f6G5h4J3k2';
 const ESC_TOKEN = 'ghp\\\\_' + TOKEN2_TAIL;
 const HOSTILE = `Hx ${TOKEN} /Users/alice/.ssh/id_rsa ${UNC} ${UNC_FWD} ${ESC_TOKEN} [click](https://evil.example/x)`;
-const RAW = [TOKEN, '/Users/alice', 'evil.example', 'zed_q', 'fs01', 'yuki_m', 'fs02', TOKEN2_TAIL];
+/* spec 120 stage 2 slice 2a-1 (FR-441): the heads show a helper's name as the agent app sent it: home paths and network paths whole (the helper mask went); a link
+   still shows only its text (plainMarks: Markdown made plain, spec 097 FR-311), so its target never reaches a label. The token may still be hidden by the
+   name's own path (session titles and names are slice 2a-2's), so it is not asserted either way here. */
+const RAW = ['evil.example'];
+const SENT = ['/Users/alice/.ssh/id_rsa', UNC, UNC_FWD];
 
 module.exports = async (ctx) => {
   const OUT = process.env.SHOTS_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-097-helpers-'));
@@ -181,8 +182,8 @@ module.exports = async (ctx) => {
       for (const t of d.heads) {
         assert.ok(t.pic && t.img && t.img.nat > 0, `${tag}: ${t.id}: the head's picture loaded (naturalWidth ${t.img && t.img.nat})`);
         const raw = RAW.filter((x) => t.label.includes(x) || t.title.includes(x));
-        assert.deepStrictEqual(raw, [], `${tag}: ${t.id}: a token, a home path or a link reached the accessible name or the tooltip: ${t.label} | ${t.title}`);
-        if (t.id.includes('hostile')) { hostileSeen++; assert.ok(/Hx/.test(t.label) && /helper of /.test(t.label), `${tag}: the hostile helper's masked name is in its accessible name: ${t.label}`); }
+        assert.deepStrictEqual(raw, [], `${tag}: ${t.id}: a link target reached the accessible name or the tooltip: ${t.label} | ${t.title}`);
+        if (t.id.includes('hostile')) { hostileSeen++; assert.ok(/Hx/.test(t.label) && /helper of /.test(t.label), `${tag}: the hostile helper's name is in its accessible name: ${t.label}`); }
         else {
           assert.ok(d.subNames.some((n) => t.label.includes(n)) && t.label.includes('helper of ' + d.name), `${tag}: ${t.id}'s accessible name has its name and its parent: ${t.label}`);
           assert.ok(d.subNames.some((n) => t.title.includes(n)), `${tag}: ${t.id}'s tooltip has its name: ${t.title}`);
@@ -211,7 +212,8 @@ module.exports = async (ctx) => {
     assert.ok(pictures >= 20, `${tag}: ${pictures} pictures were checked (hostile heads shown in the row: ${hostileSeen}; with one row (FR-338) they may sit behind +K, so they are checked again with the strip open)`);
     assert.ok(overflowSeen >= 1 && dotsChecked >= 20, `${tag}: an overflow "+K" was seen (${overflowSeen}) and ${dotsChecked} dots were checked`);
     const moreTitles = await js(`[...document.querySelectorAll('#stage .ro-hmore')].map(m=>(m.getAttribute('title')||'')+'|'+(m.getAttribute('aria-label')||''))`);
-    assert.ok(moreTitles.length >= 1 && moreTitles.every((t) => !RAW.some((x) => t.includes(x))), `${tag}: the +K tooltips carry no token, path or link: ${JSON.stringify(moreTitles).slice(0, 200)}`);
+    assert.ok(moreTitles.length >= 1 && moreTitles.every((t) => !RAW.some((x) => t.includes(x))), `${tag}: the +K tooltips carry no link target: ${JSON.stringify(moreTitles).slice(0, 200)}`);
+    assert.ok(moreTitles.some((t) => SENT.every((x) => t.includes(x))), `${tag}: AS-SENT a +K tooltip shows the hostile helper's paths as sent (no home or network path hidden): ${JSON.stringify(moreTitles).slice(0, 400)}`);
     /* the name is drawn nowhere in the strips: no element of the office shows a helper's name as visible text */
     const names = await js(`(()=>[...new Set(${SIM}.agents().filter(x=>x.parent).map(x=>x.name))])()`);
     const drawn = await js(`(()=>{const ns=${jsLiteral(names)},out=[];for(const e of document.querySelectorAll('#stage .ro-hstrip *')){const t=[...e.childNodes].filter(n=>n.nodeType===3).map(n=>n.textContent).join('').trim();if(t&&ns.some(n=>t.includes(n)))out.push(t)}return out})()`);
@@ -277,8 +279,9 @@ module.exports = async (ctx) => {
     const open = await read();
     /* the hostile helper's head, shown now that the strip is open (FR-338: one row, so it may have been behind +K): its masked name is in its accessible name, and no token, path or link */
     const hostile = (open.desks.find((d) => d.id === mid) || { heads: [] }).heads.find((t) => t.id.includes('hostile') && !t.id.includes('hostile2'));
-    assert.ok(hostile && /Hx/.test(hostile.label) && /helper of /.test(hostile.label), `${tag}: the hostile helper's masked name is in its accessible name with the strip open: ${hostile && hostile.label}`);
-    assert.deepStrictEqual(RAW.filter((x) => hostile.label.includes(x) || hostile.title.includes(x)), [], `${tag}: a token, a home path or a link reached the hostile head's accessible name or tooltip: ${hostile.label} | ${hostile.title}`);
+    assert.ok(hostile && /Hx/.test(hostile.label) && /helper of /.test(hostile.label), `${tag}: the hostile helper's name is in its accessible name with the strip open: ${hostile && hostile.label}`);
+    assert.ok(SENT.every((x) => hostile.label.includes(x) || hostile.title.includes(x)), `${tag}: AS-SENT the hostile head's accessible name or tooltip shows its paths as sent: ${hostile.label} | ${hostile.title}`);
+    assert.deepStrictEqual(RAW.filter((x) => hostile.label.includes(x) || hostile.title.includes(x)), [], `${tag}: a link target reached the hostile head's accessible name or tooltip: ${hostile.label} | ${hostile.title}`);
     const b0 = (r) => JSON.stringify(r.desks.map((d) => [d.id, d.box, d.plate]));
     assert.strictEqual(b0(open), b0(mb), `${tag}: opening a strip moves no desk box`);
     await js(`document.querySelector('#stage .ro-hmore[data-more="'+CSS.escape(${jsLiteral(mid)})+'"]').click()`);

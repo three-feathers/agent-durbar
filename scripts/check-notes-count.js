@@ -12,9 +12,10 @@
  *         hidden in the read-only VS Code view, and a helper's chat has none;
  *   T031  a saved message (a reply or the user's own) shows the marker with the name and tooltip "Saved to notes: <title>"; the icon opens
  *         the drawer on its note; deleting the note removes it; equal texts are told apart by their place; a resumed (replayed) chat gets
- *         it too and rebuilds it from scratch; a title that held a token is masked in the name and the tooltip;
+ *         it too and rebuilds it from scratch; a title that reached the window with a token is shown as stored in the name and the tooltip (spec 120
+ *         stage 2 slice 2a-1: the window masks nothing again);
  *   T032  the search field filters both groups by title rank then text words (case-insensitive, on masked text), the no-match line names
- *         the words masked, Esc clears the search before it closes the drawer, ArrowDown goes to the first row; with simnotes=many the
+ *         the words as typed (spec 120 stage 2 slice 2a-1), Esc clears the search before it closes the drawer, ArrowDown goes to the first row; with simnotes=many the
  *         drawer opens and a search runs in under 100 ms (best of 3, performance.measure).
  * A miss throws (DRIVER FAILED); the npm script exits non-zero unless "all checks passed" is printed.
  */
@@ -147,7 +148,7 @@ module.exports = async (ctx) => {
     const dbg148 = await js(`[...document.querySelectorAll('#chat .msg.user .bubble')].filter(b=>b._raw==='same words twice').map(b=>!!b.closest('.msg').querySelector('.meta .nt-mark')).join()`);
     check(await until(`[...document.querySelectorAll('#chat .msg.user .bubble')].filter(b=>b._raw==='same words twice').map(b=>!!b.closest('.msg').querySelector('.meta .nt-mark')).join()==='false,true'`, 6000), `${tag}: only the second of two equal messages has the marker (${dbg148})`);
 
-    /* a title that held a token is masked in the name and the tooltip (a note that reached the window raw) */
+    /* a title that held a token, in a note that reached the window raw: the name and the tooltip show it as stored (spec 120 stage 2 slice 2a-1) */
     await js(`window.__durbarSimUi.notes.plant(${jsLiteral({ id: 'n-' + 'm'.repeat(12), title: 'Raw ' + TOKEN, text: 'x', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), rev: 1, done: false, from: 'agent', fileEdited: false, hidden: false, source: { app: 'copilot', session: 'x', role: 'agent', ord: 0, digest: '0'.repeat(16), at: new Date().toISOString() } })});true`);
     await js(`window.__durbarSimUi.notes.marks.clear();true`);
     /* a marker built from a raw title: put a note for the first reply's real session and digest, with a token title */
@@ -157,7 +158,7 @@ module.exports = async (ctx) => {
     await js(`window.__durbarSimUi.notes.marks.run()`);
     check(await until(`[...document.querySelectorAll('#chat .nt-mark')].some(m=>/^Saved to notes: Token/.test(m.getAttribute('aria-label')))`, 5000), `${tag}: the planted raw-title note marks its message`);
     const mm = await js(`JSON.stringify([...document.querySelectorAll('#chat .nt-mark')].map(m=>m.getAttribute('aria-label')+'|'+m.title))`);
-    check(!leak(mm) && /Saved to notes: Token \[redacted\]/.test(mm), `${tag}: the marker's name and tooltip are masked (${mm.slice(0, 120)})`);
+    check(mm.includes('Saved to notes: Token ' + TOKEN + '|Saved to notes: Token ' + TOKEN), `${tag}: AS-STORED the marker's name and tooltip show the title as stored (${mm.slice(0, 80)})`);
 
     /* a resumed chat (replayed history) is marked too, and the markers are rebuilt from scratch */
     await load(w, h, { simnotes: undefined, simresume: '1' });
@@ -216,19 +217,21 @@ module.exports = async (ctx) => {
     check(await until(`__ntd.titles().length===0`, 3000), `${tag}: every word must match (no note has both)`);
     check(await until(`/No notes match "migration quota"/.test(document.getElementById('notesDrawer').textContent)`, 3000), `${tag}: the no-match line names the words`);
     check(await until(`/No notes match/.test(document.getElementById('srAnnounce').textContent)`, 3000), `${tag}: the no match is announced (${await ann()})`);
-    /* the window searches the MASKED text: a note that reached it with the token in its title and its text is found by the words beside the token, never by the token */
+    /* spec 120 stage 2 slice 2a-1: the window searches the text as it shows it (as stored): a note that reached it with the token in its title and its text is found by
+       the words beside the token and by the token itself */
     await js(`window.__durbarSimUi.notes.plant(${jsLiteral({ id: 'n-' + 'k'.repeat(12), title: 'Tok ' + TOKEN, text: 'beside ' + TOKEN + ' here', createdAt: new Date().toISOString(), updatedAt: new Date().toISOString(), rev: 1, done: false, from: 'typed', fileEdited: false, hidden: false })});true`);
     check(await js(`JSON.stringify(window.__durbarSimUi.notes.all()).includes(${jsLiteral(BODY)})`), `${tag}: the window holds a note with the raw token (the precondition of the next checks)`);
     await search('beside');
     check(await until(`__ntd.titles().some(t=>t.startsWith('Tok '))`, 3000), `${tag}: the words beside the token find that note (its text is searched)`);
     await search(BODY);
-    check(await until(`!__ntd.titles().some(t=>t.startsWith('Tok '))`, 3000) && await js(`!__ntd.titles().some(t=>t.startsWith('Tok '))`), `${tag}: the token itself finds nothing (the masked text is what is searched)`);
+    check(await until(`__ntd.titles().some(t=>t.startsWith('Tok '))`, 3000), `${tag}: AS-STORED the token itself finds the note (the text as shown is what is searched)`);
     await search(BODY.slice(0, 12));
-    check(await until(`!__ntd.titles().some(t=>t.startsWith('Tok '))`, 3000), `${tag}: ...nor a piece of it`);
-    await search(TOKEN);
-    check(await until(`/No notes match/.test(document.getElementById('notesDrawer').textContent)`, 3000), `${tag}: a pasted token matches nothing`);
+    check(await until(`__ntd.titles().some(t=>t.startsWith('Tok '))`, 3000), `${tag}: AS-STORED ...and a piece of it`);
+    await search(TOKEN + ' nowhere');
+    check(await until(`/No notes match/.test(document.getElementById('notesDrawer').textContent)`, 3000), `${tag}: a pasted token with a word no note has matches nothing`);
     const nm = await js(`document.getElementById('notesDrawer').textContent+'|'+document.getElementById('srAnnounce').textContent+'|'+[...document.querySelectorAll('#notesDrawer [title],#notesDrawer [aria-label]')].map(e=>(e.title||'')+(e.getAttribute('aria-label')||'')).join('|')`);
-    check(!leak(nm) && /No notes match "\[redacted\]"/.test(nm), `${tag}: the no-match line masks the words (${nm.slice(0, 120)})`);
+    check(await js(`document.getElementById('notesDrawer').textContent`).then((t) => t.includes('No notes match "' + TOKEN.slice(0, 30))), `${tag}: AS-TYPED the no-match line names the words as typed (${nm.slice(0, 80)})`);
+    check(!leak(await js(`document.getElementById('srAnnounce').textContent`)), `${tag}: the announcement still hides the token (slice 2a-2)`);
     check(!leak(await js(`document.getElementById('ntSearch').getAttribute('aria-label')+document.getElementById('ntSearch').placeholder`)), `${tag}: the field's own texts hold no token`);
     /* Esc clears the search first; the second closes the drawer */
     await js(`document.getElementById('ntSearch').focus()`);

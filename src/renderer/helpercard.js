@@ -3,16 +3,16 @@
 
    A helper whose parent has room is drawn as a card with labelled lines (Task, Now, Result, Failed, facts) instead of a name-and-status
    tile. This module decides WHICH lines a helper shows and what they say; app.js draws them. The rules:
-   - Every agent-written field (task, activity, result, error, model, name) is masked on the raw text FIRST, then made plain, then cut
-     to HX_CHARS, by the page's one path (DurbarSafeText, injected as `deps`). The text, the title and the aria-label all use that same cut
-     value, so a field is never longer in an attribute than on the card, and the CSS only hides whole lines of text that is already cut.
-   - Fails closed: with no working mask a field that has text shows Durbar's own word for it ("Finished.", "Failed.", ...), never the text.
+   - Every agent-written field (task, activity, result, error, model, name) is shown as the agent app sent it (spec 120 stage 2, FR-441: no masking), made
+     plain and cut to HX_CHARS by the page's one path (deskText and plainExcerpt, injected as `deps`). The text, the title and the aria-label all use that same
+     cut value, so a field is never longer in an attribute than on the card, and the CSS only hides whole lines of text that is already cut.
+   - A field whose text has nothing left once made plain (only Markdown marks) shows Durbar's own word for it ("Finished.", "Failed.", ...).
    - A field the agent app did not send reads "Task not reported" / "Result not reported" / "No activity reported yet", with the tooltip
      "The agent app did not send this." It is never filled with another field (a task is never shown as a result) or with invented words.
-   - Masked once per field change: the cut lines are kept per helper, field and raw value, so a repaint with unchanged fields masks nothing.
-   - The tooltip is built from the already masked, cut parts and then cut to HX_TIP (the number the desk card's tooltip uses).
-   deps: { excerpt(text, n, fallback) masked+plain+cut, mask(text) masked, toolName(tool) the tool's name through the one tool-name mask (spec 097 FR-317; none: 'tool'), toolLabel(tool, label, n) masked and cut ('' when masking is
-   not possible), cut(text, n), fmtTok(n) }. */
+   - Read once per field change: the cut lines are kept per helper, field and raw value, so a repaint with unchanged fields reads nothing again.
+   - The tooltip is built from the cut parts and then cut to HX_TIP (the number the desk card's tooltip uses).
+   deps: { excerpt(text, n) plain and cut, text(text) as shown, toolName(tool) the tool's name (spec 097 FR-317; none: 'tool'), toolLabel(tool, label, n) the label cut,
+   cut(text, n), fmtTok(n) }. */
 (function(root, api){
   if(typeof module==='object'&&module.exports) module.exports=api; else root.DurbarHelperCard=api;
 })(typeof self!=='undefined'?self:this, (function(){
@@ -25,8 +25,8 @@
   /* level -> its shape: whole text lines per part, the minimum card width (px) for ~85 characters at most per line, the fixed height */
   const HX_LEVELS={1:{task:0,body:1,minW:220},2:{task:2,body:2,minW:260}};
   const HX_MAX_W=460;
-  /* Durbar's own words when masking is not possible (fail closed), and when the agent app sent nothing */
-  const SAFE_WORD={task:'Task hidden.',now:'Working.',result:'Finished.',failed:'Failed.'};
+  /* Durbar's own words when a field has nothing left once made plain, and when the agent app sent nothing */
+  const PLAIN_WORD={task:'Task hidden.',now:'Working.',result:'Finished.',failed:'Failed.'};
   const NOT_REPORTED={task:'Task not reported',now:'No activity reported yet',result:'Result not reported',failed:'Error not reported'};
   const LABEL={task:'Task',now:'Now',result:'Result',failed:'Failed'};
 
@@ -34,7 +34,7 @@
     const D=deps||{};
     /* every dependency answers a string or nothing: a throwing one, or one that answers something else, is an empty answer (fail closed) */
     const wrap=f=>typeof f==='function'?(...a)=>{try{const r=f(...a);return typeof r==='string'?r:'';}catch(e){return '';}}:()=>'';
-    const excerpt=wrap(D.excerpt), mask=wrap(D.mask), toolLabel=wrap(D.toolLabel), toolN=wrap(D.toolName), cut0=wrap(D.cut);
+    const excerpt=wrap(D.excerpt), text=wrap(D.text), toolLabel=wrap(D.toolLabel), toolN=wrap(D.toolName), cut0=wrap(D.cut);
     const cut=(t,n)=>cut0(t,n)||(typeof D.cut==='function'?'':String(t).slice(0,n));
     const fmtTok=typeof D.fmtTok==='function'?D.fmtTok:n=>String(n);
     /* ---- the memo: per holder (the helper's record, else its card), field and raw value ---- */
@@ -47,12 +47,12 @@
       m.set(key,{raw,out}); return out;
     }
     const has=t=>t!=null&&String(t).trim()!=='';
-    /* a text field: masked, plain, cut to HX_CHARS; Durbar's word when it has text and masking is not possible; null when not sent */
+    /* a text field: plain, cut to HX_CHARS; Durbar's word when it has text and nothing is left of it; null when not sent */
     function textField(holder,key,raw,word){
       if(!has(raw))return null;
       const s=String(raw);
-      const out=cached(holder,key,s,()=>excerpt(s,HX_CHARS,''));
-      return out||SAFE_WORD[word||key]||'';
+      const out=cached(holder,key,s,()=>excerpt(s,HX_CHARS));
+      return out||PLAIN_WORD[word||key]||'';
     }
     /* what the helper does now: from its last activity (s.now), else null */
     function nowField(holder,now){
@@ -65,7 +65,7 @@
         const tool=cut(toolN(now.tool),40)||'tool', ml=has(now.label)?toolLabel(now.tool,now.label,HX_CHARS):'';
         return tool+(ml?' '+ml:'');
       });
-      return out||SAFE_WORD.now;
+      return out||PLAIN_WORD.now;
     }
     function factsField(rec){
       if(!rec)return '';
@@ -104,7 +104,7 @@
         if(st==='running'){ if(live)out.push(line('now',now)); } else out.push(end);
         const f=factsField(rec); if(f)out.push({key:'facts',label:'',text:f,reported:true,tip:''});
       }
-      const name=cached(holder,'name',String(h.name==null?'':h.name),()=>cut(mask(h.name)||'Helper',NAME_MAX))||'Helper';
+      const name=cached(holder,'name',String(h.name==null?'':h.name),()=>cut(text(h.name)||'Helper',NAME_MAX))||'Helper';
       const parts=out.map(l=>l.reported&&l.label?l.label+': '+l.text:l.text);
       const head=name+', helper of '+(h.parent||'its agent')+', '+(h.word||'');
       return {name,lines:out,aria:head+(parts.length?'. '+parts.join('. '):''),title:cut(name+' · '+(h.word||'')+(parts.length?' · '+parts.join(' · '):''),HX_TIP)};

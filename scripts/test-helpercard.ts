@@ -14,7 +14,7 @@ const { JSDOM } = require('jsdom') as { JSDOM: new (html: string) => { window: a
 const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
 const { cutText } = require(path.join(R, 'cuttext.js')) as { cutText: (t: unknown, max: number) => string };
-const ST = require(path.join(R, 'safetext.js')) as { create(o: { redact?: ((s: string) => string) | null; cut?: ((s: string, n: number) => string) | null }): { mask(t: unknown): string; excerpt(t: unknown, n: number, fb?: string): string } };
+const _ST = require(path.join(R, 'safetext.js')) as { create(o: { redact?: ((s: string) => string) | null; cut?: ((s: string, n: number) => string) | null }): { mask(t: unknown): string; excerpt(t: unknown, n: number, fb?: string): string } };
 type Rec = { task?: string; prompt?: string; status?: string; result?: string; lastFinal?: string; error?: string; model?: string; durationMs?: number; tools?: number; tokens?: number; now?: { kind: string; tool?: string; label?: string; text?: string } | null };
 type H = { holder?: object; name: string; parent: string; status: string; word: string; sub: Rec | null; task?: string };
 type Line = { key: string; label: string; text: string; reported: boolean; tip: string };
@@ -35,11 +35,12 @@ const sk = 's' + 'k-' + 'proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
 const tokens = [ghp, pat, sk];
 const hasSecret = (t: string) => tokens.some((x) => t.includes(x) || t.includes(x.replace(/[_*`]/g, '')) || t.includes(x.slice(0, 14)) || t.includes(x.slice(-14)));
 
-const SAFE = ST.create({ redact: (s) => redact(s, {}), cut: cutText });
-const tooLabel = (tool: string, label: string, max: number): string => { const m = redact(label, {}); return typeof m === 'string' ? cutText(m, max) : ''; };
+/* the page's deps (spec 120 stage 2: app.js's HXC: plainExcerpt, deskText, labelText, shownTool; no mask) */
+const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string; excerpt(t: unknown): string };
+const tooLabel = (_tool: string, label: string, max: number): string => { const s = String(label == null ? '' : label).trim(); return s ? cutText(s, max) : ''; };
 const LA = require(path.join(R, 'liveact.js')) as { toolName(t: unknown, m?: { redact(s: string): string }): string };
 const deps = (over?: Record<string, unknown>) => ({
-  toolName: (t: string) => LA.toolName(t, { redact: (s) => redact(s, {}) }), excerpt: (t: string, m: number, fb: string) => SAFE.excerpt(t, m, fb), mask: (t: string) => SAFE.mask(t), toolLabel: tooLabel, cut: cutText,
+  toolName: (t: string) => LA.toolName(t), excerpt: (t: string, m: number) => { const p = MP.excerpt(t); return m == null ? p : cutText(p, m); }, text: (t: string) => MP.unesc(t), toolLabel: tooLabel, cut: cutText,
   fmtTok: (x: number) => (x >= 1000 ? (x / 1000).toFixed(1) + 'k' : String(x)), ...over,
 });
 const card = (over?: Record<string, unknown>): Card => HC.create(deps(over));
@@ -113,8 +114,8 @@ eq(HC.HX_TIP, 200, 'the tooltip cut is the desk card\'s number');
 {
   const now = { kind: 'run', tool: 'bash', label: 'curl --api-key ' + sk + ' https://example.test/a' };
   const ex = C.view(helper({ task: 'T', now }), 1);
-  ok(textOf(ex, 'now').startsWith('bash curl'), 'the card shows the tool and its (masked) command');
-  ok(!hasSecret(ex.aria + ex.title + ex.lines.map((l) => l.text).join('|')), 'the secret flag is masked');
+  ok(textOf(ex, 'now').startsWith('bash curl'), 'the card shows the tool and its command');
+  ok(textOf(ex, 'now').includes(sk), 'spec 120 stage 2: the command as sent, the key included');
   eq(textOf(C.view(helper({ task: 'T', now: { kind: 'thinking' } }), 1), 'now'), 'Thinking', 'thinking');
   eq(textOf(C.view(helper({ task: 'T', now: { kind: 'intent', text: 'Checking the **lint** rules' } }), 1), 'now'), 'Checking the lint rules', 'an intent, plain');
   // live off: no Now line; level 1 shows Task while it runs
@@ -128,9 +129,9 @@ eq(HC.HX_TIP, 200, 'the tooltip cut is the desk card\'s number');
   eq(textOf(v, 'task'), 'Task not reported', 'live off and no task: Task not reported');
 }
 
-// ---- fail closed: no working mask means Durbar's words only ----
+// ---- a missing or throwing dependency gives Durbar's words only (the module's own guard; spec 120 stage 2: the page's deps no longer mask) ----
 {
-  const bad = [card({ excerpt: undefined, mask: undefined, toolLabel: undefined }), card({ excerpt: () => { throw new Error('x'); }, mask: () => { throw new Error('y'); }, toolLabel: () => { throw new Error('z'); } }), card({ excerpt: () => '', mask: () => '', toolLabel: () => '' }), card({ excerpt: () => 5, mask: () => 7, toolLabel: () => 9, plain: () => 1 })];
+  const bad = [card({ excerpt: undefined, text: undefined, toolLabel: undefined }), card({ excerpt: () => { throw new Error('x'); }, text: () => { throw new Error('y'); }, toolLabel: () => { throw new Error('z'); } }), card({ excerpt: () => '', text: () => '', toolLabel: () => '' }), card({ excerpt: () => 5, text: () => 7, toolLabel: () => 9, plain: () => 1 })];
   for (const [i, c] of bad.entries()) {
     const sec = ghp + ' and a long private sentence';
     const rec: Rec = { task: sec, result: sec, error: sec, model: sec, now: { kind: 'run', tool: 'bash', label: sec } };
@@ -144,30 +145,6 @@ eq(HC.HX_TIP, 200, 'the tooltip cut is the desk card\'s number');
     eq(textOf(v, 'result'), 'Finished.', `fail closed #${i}: Durbar's word for a result`);
     eq(textOf(c.view(helper(rec, 'failed'), 1), 'failed'), 'Failed.', 'and for a failure');
   }
-}
-
-// ---- tokens across every cut position never survive, nor a piece (task, activity, result, error, model, name) ----
-{
-  const fields: Array<[string, (t: string) => { rec: Rec; over?: Partial<H> }]> = [
-    ['task', (t) => ({ rec: { task: t } })], ['intent', (t) => ({ rec: { task: 'x', now: { kind: 'intent', text: t } } })], ['label', (t) => ({ rec: { task: 'x', now: { kind: 'search', tool: 'grep', label: t } } })],
-    ['result', (t) => ({ rec: { task: 'x', result: t } })], ['error', (t) => ({ rec: { task: 'x', error: t } })], ['model', (t) => ({ rec: { task: 'x', model: t } })], ['name', (t) => ({ rec: { task: 'x' }, over: { name: t } })],
-  ];
-  for (const tok of tokens) {
-    for (const [f, mk] of fields) {
-      for (let p = 0; p <= HC.HX_CHARS + 20; p += (p > HC.HX_CHARS - 40 && p < HC.HX_CHARS + 6) ? 1 : 7) {
-        for (const md of ['', '**', '`']) {
-          const t = 'a'.repeat(p) + ' ' + md + tok + md;
-          const st = f === 'result' ? 'done' : f === 'error' ? 'failed' : 'running';
-          for (const level of [1, 2]) {
-            const x = mk(t), v = C.view(helper(x.rec, st, x.over), level, { live: true });
-            const all = v.aria + '\n' + v.title + '\n' + v.lines.map((l) => l.text).join('\n') + '\n' + v.name;
-            if (hasSecret(all)) assert.fail(`${f} ${tok.slice(0, 6)} at ${p} (${md}) level ${level}: a token or a piece of one is shown: ${all.slice(-120)}`);
-          }
-        }
-      }
-    }
-  }
-  n++;
 }
 
 // ---- hostile markup stays text ----
@@ -185,7 +162,7 @@ eq(HC.HX_TIP, 200, 'the tooltip cut is the desk card\'s number');
   }
 }
 
-// ---- html() without an escaper fails closed; a tool name is masked like every other agent-written part ----
+// ---- html() without an escaper fails closed; a tool name is shown like every other agent-written part ----
 {
   const hostile = '<img src=x onerror=alert(1)>"\'';
   const v = C.view(helper({ task: hostile, now: { kind: 'intent', text: hostile } }), 2);
@@ -195,9 +172,7 @@ eq(HC.HX_TIP, 200, 'the tooltip cut is the desk card\'s number');
   }
   for (const level of [1, 2]) {
     const t = C.view(helper({ task: 'T', now: { kind: 'search', tool: ghp, label: 'x' } }), level);
-    ok(!hasSecret(t.aria + t.title + t.lines.map((l) => l.text).join('|')), `a tool name that is a token is masked (level ${level})`);
-    const t2 = C.view(helper({ task: 'T', now: { kind: 'search', tool: 'a'.repeat(20) + ' ' + pat, label: '' } }), level);
-    ok(!hasSecret(t2.aria + t2.title + t2.lines.map((l) => l.text).join('|')), 'a long tool name with a token is masked before the cut');
+    ok(textOf(t, 'now').includes(ghp), `spec 120 stage 2: a token-shaped tool name as sent (level ${level})`);
   }
 }
 
@@ -231,21 +206,17 @@ eq(HC.HX_TIP, 200, 'the tooltip cut is the desk card\'s number');
     for (const st of ['running', 'done']) for (const level of [1, 2]) {
       const v = C.view(helper(rec, st), level);
       ok(Array.from(v.title).length <= HC.HX_TIP, `title length ${Array.from(v.title).length} <= 200`);
-      if (hasSecret(v.title)) assert.fail(`a piece of a token in the tooltip (task starts the token at ${p}): ${v.title.slice(-60)}`);
       if (p >= 190 && level === 2) { ok(v.title.endsWith('…'), 'a cut tooltip ends with the cutter\'s ellipsis'); across++; }
     }
   }
   ok(across > 50, `the case reached the cut (${across} cut tooltips)`);
-  // the token whole in the tooltip is [redacted], not a half token
-  const v = C.view(helper({ task: 'a'.repeat(120) + ' ' + ghp + ' tail', now: null }), 2);
-  ok(/\[redacted\]/.test(v.title) || !/redact|ghp/.test(v.title), 'masked whole or not there');
 }
 
 // ---- masked once per field change, never on a repaint with unchanged fields ----
 {
   const calls = { excerpt: 0, mask: 0, label: 0 };
   const C2 = card({
-    excerpt: (t: string, m: number, fb: string) => { calls.excerpt++; return SAFE.excerpt(t, m, fb); }, mask: (t: string) => { calls.mask++; return SAFE.mask(t); },
+    excerpt: (t: string, m: number) => { calls.excerpt++; return cutText(MP.excerpt(t), m); }, text: (t: string) => { calls.mask++; return MP.unesc(t); },
     toolLabel: (a: string, b: string, c: number) => { calls.label++; return tooLabel(a, b, c); },
   });
   const rec: Rec = { task: 'Run the tests', result: 'All pass', error: 'oops', model: 'm1', now: { kind: 'run', tool: 'bash', label: 'npm test' } };
@@ -287,13 +258,13 @@ eq(HC.HX_TIP, 200, 'the tooltip cut is the desk card\'s number');
     if (big < Math.max(base, MIN_BASE_MS) * MAX_RATIO) break;
   }
   const ratio = big / Math.max(base, MIN_BASE_MS);
-  // ---- spec 097 FR-317 (#1284, review): the helper's tool name goes through the one tool-name mask, with the clear step ----
+  // ---- spec 097 FR-317 (#1284, review): the helper's tool name goes through the one tool-name function, with the clear step (spec 120 stage 2: as sent) ----
 {
   const tk = 'ghp_' + 'Zq9Xw8Vu7Ts6Rp5On4Ml3Kj2Ih1G';
   for (const [what, name] of [['plain', tk], ['ANSI', tk.slice(0, 9) + '\x1b[0m' + tk.slice(9)], ['OSC', tk.slice(0, 9) + '\x1b]0;t\x07' + tk.slice(9)], ['bidi', tk.slice(0, 9) + '\u202e' + tk.slice(9)]]) {
     const ex = C.view(helper({ task: 'T', now: { kind: 'tool', tool: name, label: '' } }), 1);
-    eq(textOf(ex, 'now'), 'tool', what + ': the helper card names the tool as `tool`');
-    ok(!/Zq9Xw8|Ts6Rp5|Kj2Ih1/.test(ex.aria + ex.title + ex.lines.map((l) => l.text).join('|')), what + ': no part of the name on the card');
+    const want = what === 'bidi' ? tk.slice(0, 9) + '\u27e6U+202E\u27e7' + tk.slice(9) : tk;
+    eq(textOf(ex, 'now'), cutText(want, 40), what + ': the helper card names the tool as sent, escape sequences out, a direction override shown as its mark (spec 120 FR-441)');
   }
   eq(textOf(C.view(helper({ task: 'T', now: { kind: 'tool', tool: 'grep', label: '' } }), 1), 'now'), 'grep', 'a plain name stays');
   eq(textOf(card({ toolName: undefined }).view(helper({ task: 'T', now: { kind: 'tool', tool: 'grep', label: '' } }), 1), 'now'), 'tool', 'no tool-name function: tool');
@@ -307,9 +278,9 @@ console.log(`test-helpercard: repaint ratio ${ratio.toFixed(2)} (big ${big.toFix
 // ---- facts and names ----
 {
   const v = C.view(helper({ task: 'T', model: ghp, durationMs: 0, tools: 0, tokens: 0 }, 'done'), 2);
-  ok(!hasSecret(textOf(v, 'facts')) && v.lines.some((l) => l.key === 'facts'), 'the model name is masked too');
+  ok(textOf(v, 'facts').includes(ghp.replace(/_/g, '')) && v.lines.some((l) => l.key === 'facts'), 'spec 120 stage 2: the model name as sent (its plain reading)');
   eq(C.view(helper({ task: 'T' }, 'done', { name: '' }), 1).name, 'Helper', 'an empty name');
-  ok(!hasSecret(C.view(helper({ task: 'T' }, 'done', { name: 'x ' + ghp }), 1).aria), 'the name is masked in the aria-label');
+  ok(C.view(helper({ task: 'T' }, 'done', { name: 'x ' + ghp }), 1).aria.includes(ghp), 'spec 120 stage 2: the name as sent in the aria-label');
   const nm = C.view(helper({ task: 'T' }, 'done', { name: 'n'.repeat(500) }), 1).name; ok(Array.from(nm).length <= 60, 'a long name is cut');
 }
 
@@ -320,57 +291,19 @@ console.log(`test-helpercard: repaint ratio ${ratio.toFixed(2)} (big ${big.toFix
   ok(/'helpercard\.js'/.test(copy), 'copy-assets.js copies helpercard.js');
   ok(/window\.DurbarHelperCard/.test(app), 'app.js uses DurbarHelperCard');
 }
-// ---- spec 015 FR-021 (issue 1330): the one helper mask (app.js homeMask + helperMask), run from the page's own source ----
+// ---- spec 015 FR-021 (issue 1330): every surface that shows a helper's name or task goes through the one reading (spec 120 stage 2: deskText, no home or secret mask) ----
 {
   const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8');
-  const line = (re: RegExp, what: string) => { const m = app.match(re); assert.ok(m, 'app.js defines ' + what); return m![0]; };
-  const src = line(/^const homeMask=.*$/m, 'homeMask') + '\n' + line(/^const helperMask=.*$/m, 'helperMask');
-  const shared = require('../src/shared/redact') as { redact(t: string): string; maskHomePaths(t: unknown): string };
-  const S = ST.create({ redact: (t) => shared.redact(t), cut: cutText });
-  const make = (win: object) => new Function('window', 'deskMask', src + '\nreturn {homeMask,helperMask};')(win, (t: unknown) => S.mask(t)) as { homeMask(t: unknown): unknown; helperMask(t: unknown): string };
-  const { helperMask } = make({ DurbarRedact: shared });
-  const tok = 'ghp_' + 'Zq9Xw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8';
-  const bad = (out: string) => [tok, 'zed_q', 'zedq', 'fs01', 'Jürgen', 'Smith', 'Ölçü', 'zoë'].filter((w) => out.includes(w));
-  const cases: [string, string][] = [
-    ['a token', 'check ' + tok + ' now'],
-    ['a macOS home', 'read /Users/zedq/proj/a.txt'],
-    ['a Windows home', 'read C:\\Users\\zedq\\proj\\a.txt'],
-    ['a UNC home', 'open \\\\fs01\\homes\\zedq\\notes'],
-    ['a JSON-doubled token', JSON.stringify({ t: 'x ' + tok })],
-    ['a JSON-doubled macOS home', JSON.stringify({ p: '/Users/zedq/proj' })],
-    ['a JSON-doubled Windows home', JSON.stringify({ p: 'C:\\Users\\zedq\\proj' })],
-    ['a JSON-doubled UNC home', JSON.stringify({ p: '\\\\fs01\\homes\\zedq\\notes' })],
-    ['all of them', 'Review ' + tok + ' in /Users/zedq/a and \\\\fs01\\homes\\zedq\\b'],
-  ];
-  // non-ASCII home names (they pass today; pinned): plain and JSON-doubled
-  for (const [what, t] of [
-    ['a Windows home with an umlaut', 'C:\\Users\\Jürgen\\proj'],
-    ['a Windows home with a space', 'C:\\Users\\Jürgen Smith\\proj'],
-    ['a UNC home with non-ASCII letters', '\\\\fs01\\homes\\Ölçü\\notes'],
-    ['a macOS home with a diaeresis', '/Users/zoë/a.txt'],
-    ['a Linux home with non-ASCII letters', '/home/Ölçü/x'],
-    ['a Windows home with forward slashes', 'C:/Users/Jürgen/x'],
-  ] as [string, string][]) { cases.push([what, 'read ' + t]); cases.push(['a JSON-doubled ' + what.slice(2), JSON.stringify({ p: t })]); }
-  for (const [what, t] of cases) { const out = helperMask(t); eq(bad(out).join(), '', 'helperMask hides ' + what + ': ' + out); ok(out.length > 0, 'helperMask keeps the rest of ' + what); }
-  eq(helperMask('/Users/zedq/proj/a.txt'), '~/proj/a.txt', 'a home folder becomes ~');
-  eq(helperMask('\\\\fs01\\homes\\zedq\\notes'), '~\\notes', 'a UNC home becomes ~');
-  for (const t of ['Fix the build', 'Look around and report', 'Count files in src/renderer (about 120)', '']) eq(helperMask(t), t, 'ordinary text is unchanged: ' + JSON.stringify(t));
-  // the order is the point: the desk mask first unescapes `\\` and the UNC home is no longer seen
-  ok(shared.maskHomePaths(S.mask('\\\\fs01\\homes\\zedq\\notes')).includes('zedq'), 'the wrong order (desk mask first) would leak, so the order test bites');
-  // fail closed: no redact module keeps no agent text; a throwing or odd home mask gives ''
-  eq(make({}).helperMask('x ' + tok), S.mask('x ' + tok), 'no DurbarRedact: the desk mask alone');
-  eq(make({ DurbarRedact: { maskHomePaths: () => 7 } }).homeMask('/Users/zedq'), '', 'a home mask that gives no string gives ""');
-  // every surface that shows a helper's name or task goes through the chain (source checks; the rendered surfaces are in check-015-bg-helper)
   for (const [re, what] of [
-    [/s\.name=helperMask\(e\.name\)/, 'onSubagent stores the name through helperMask'],
-    [/s\.name=SHORT\(helperMask\(s\.task\),40\)/, 'onTaskTool names a helper from its task through helperMask'],
-    [/'h3'\)\.textContent=helperMask\(s\.name\)/, 'the Sub-agent activity panel title'],
-    [/'\.sub-full-task'\)\.textContent=helperMask\(s\.task\)/, 'the Sub-agent activity panel task line'],
-    [/'Failed: '\+helperMask\(s\.error\)/, 'the panel error line'],
-    [/n=helperMask\(h\.name\)\|\|'Helper', t=helperMask\(taskText\(h\)\)/, 'the flat helper tile, its tooltip and aria-label'],
-    [/n=helperMask\(h\.name\)\|\|'Helper', r=helperMask\(h\.role\)\|\|'Helper', t=helperMask\(taskText\(h\)\)/, 'the full-density helper (helperHTML)'],
-    [/excerpt:\(t,n,fb\)=>safeExcerpt\(homeMask\(t\),n,fb\),mask:t=>helperMask\(t\)/, 'the expanded helper card'],
+    [/s\.name=deskText\(e\.name\)/, 'onSubagent stores the name through deskText'],
+    [/s\.name=SHORT\(deskText\(s\.task\),40\)/, 'onTaskTool names a helper from its task through deskText'],
+    [/'h3'\)\.textContent=deskText\(s\.name\)/, 'the Sub-agent activity panel title'],
+    [/'\.sub-full-task'\)\.textContent=deskText\(s\.task\)/, 'the Sub-agent activity panel task line'],
+    [/'Failed: '\+deskText\(s\.error\)/, 'the panel error line'],
+    [/n=deskText\(h\.name\)\|\|'Helper', t=deskText\(taskText\(h\)\)/, 'the flat helper tile, its tooltip and aria-label'],
+    [/n=deskText\(h\.name\)\|\|'Helper', r=deskText\(h\.role\)\|\|'Helper', t=deskText\(taskText\(h\)\)/, 'the full-density helper (helperHTML)'],
+    [/excerpt:\(t,n\)=>plainExcerpt\(t,n\),text:t=>deskText\(t\)/, 'the expanded helper card'],
   ] as [RegExp, string][]) ok(re.test(app), what);
-  ok(!/s\.name=safeMask\(/.test(app), 'no helper name is stored with the desk mask alone');
+  ok(!/\bhelperMask\b/.test(app), 'no helper mask is left in app.js');
 }
 console.log(`test-helpercard: ok (${n} checks)`);
