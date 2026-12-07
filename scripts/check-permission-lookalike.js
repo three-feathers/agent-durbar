@@ -31,7 +31,7 @@ module.exports = async (ctx) => {
     const ask = (requestId, kind, summary, extra) => emit({ type: 'status', status: 'needs-permission', intent: 'Waiting', permission: Object.assign({ requestId, kind, summary, state: 'pending' }, extra) });
     const card = () => js(`(()=>{const n=[...document.querySelectorAll('#chat .note.perm.pending')].pop();if(!n)return null;n.scrollIntoView({block:'nearest'});const p=n.querySelector('.plook');
       const r=p&&p.getBoundingClientRect(),R=n.getBoundingClientRect(),cs=p&&getComputedStyle(p),acts=n.querySelector('.note-actions'),de=document.documentElement;
-      return {sum:(n.querySelector('.psum')||{}).textContent||'',text:p?p.textContent:'',px:p?parseFloat(cs.fontSize):0,whole:!!p&&p.scrollWidth<=p.clientWidth+0.5&&cs.textOverflow!=='ellipsis'&&cs.display!=='none',
+      return {ws:n.querySelector('.psum')?getComputedStyle(n.querySelector('.psum')).whiteSpace:'',sum:(n.querySelector('.psum')||{}).textContent||'',text:p?p.textContent:'',px:p?parseFloat(cs.fontSize):0,whole:!!p&&p.scrollWidth<=p.clientWidth+0.5&&cs.textOverflow!=='ellipsis'&&cs.display!=='none',
         inside:!!p&&r.left>=R.left-0.5&&r.right<=R.right+0.5&&r.bottom<=R.bottom+0.5,before:!!p&&!!acts&&!!(p.compareDocumentPosition(acts)&Node.DOCUMENT_POSITION_FOLLOWING),
         noScroll:de.scrollWidth<=innerWidth&&de.scrollHeight<=innerHeight,
         buttons:[...n.querySelectorAll('.note-actions button')].map(b=>({t:b.textContent,title:b.title||'',disabled:b.disabled,act:b.dataset.act||''}))}})()`);
@@ -54,6 +54,7 @@ module.exports = async (ctx) => {
     assert.ok(c1.text.startsWith('Lookalike letters: "exampl\u0435\u27e6U+0435 Cyrillic\u27e7" has U+0435, a Cyrillic letter, not the Latin one.') && c1.text.includes('host is xn--exampl-8of.invalid:'), `${w}: scenario 1: the line: ${c1.text}`);
     assert.strictEqual((c1.buttons.find((b) => b.act === 'session') || {}).t, 'Allow \u201cfetch xn--exampl-8of.invalid\u201d for this session', `${w}: scenario 1: the session button names the key`);
     allEnabled(c1, 'scenario 1');
+    assert.strictEqual(c1.ws, 'pre-wrap', `${w}: the summary keeps runs of spaces as sent (white-space: pre-wrap, spec 120 slice 2a-2 part 2b)`);
     legible(c1, 'scenario 1');
     const said = await until(`window.__ann.some(t=>t.includes(' needs your OK: Lookalike letters: "exampl\\u0435\\u27e6U+0435 Cyrillic\\u27e7"'))`, 3000);
     const ann = await js('window.__ann');

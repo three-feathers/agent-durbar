@@ -375,6 +375,8 @@ const pending: Array<Promise<void>> = [];
     /* review of #2367, R3: the cuts never split a surrogate pair or a visible mark */
     const lone = (t: unknown): boolean => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(String(t));
     { const e = say('x'.repeat(298) + '\u{1F600}' + 'yy'); ok(!lone(e) && e === 'x'.repeat(298) + '\u{1F600}' + '…', 'ANN-CUT an emoji at the 300 cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
+    { const e = say('x'.repeat(296) + '\u27e6cut\u27e7yy'); eq(e, 'x'.repeat(296) + '…', 'ANN-CUT-LOOK a \u27e6cut\u27e7 marker at the 300 cut goes whole'); }
+    { const e = say('x'.repeat(290) + '\u27e6and 3 more lookalike letters\u27e7yy'); eq(e, 'x'.repeat(290) + '…', 'ANN-CUT-LOOK the "and N more lookalike letters" marker at the 300 cut goes whole'); }
     { const e = say('x'.repeat(295) + '\u0430\u27e6U+0430 Cyrillic\u27e7yyyy'); eq(e, 'x'.repeat(295) + '\u0430…', 'ANN-CUT-LOOK a lookalike marker at the 300 cut goes whole (review of PR 2370, Ruben\'s side 2)'); }
     { const e = say('x'.repeat(295) + '\u{E0041}' + 'yyyy'); eq(e, 'x'.repeat(295) + '…', 'ANN-CUT a 5-digit mark (a tag character) at the 300 cut goes whole'); }
     { const e = say('x'.repeat(295) + '\u202e' + 'yyyy'); eq(e, 'x'.repeat(295) + '…', 'ANN-CUT a mark at the 300 cut goes whole, never half of it'); }
@@ -744,7 +746,9 @@ const pending: Array<Promise<void>> = [];
     eq(r2.text, 'run ' + 'a'.repeat(9990) + ' \u27e6cut\u27e7', 'PCUT-MARK a marker cut through by the cap goes whole, never half of it');
     /* review of PR 2370: the cap counts UTF-16 units (what lookalike.js and permLook read), so an uncut card is looked at whole */
     { const ast = (k: number): string => 'run ' + '\u{1F600}'.repeat(k); const a = LA.permText(ast(4998), 'shell', LA.AS_SENT), b = LA.permText(ast(4999), 'shell', LA.AS_SENT);
-      ok(a.why !== 'cut' && a.text === ast(4998) && b.why === 'cut', 'PCUT-UNITS an astral text of exactly 10,000 units is whole, one emoji more is cut'); }
+      ok(a.why !== 'cut' && a.text === ast(4998) && b.why === 'cut', 'PCUT-UNITS an astral text of exactly 10,000 units is whole, one emoji more is cut');
+      const odd = LA.permText('run ' + 'a'.repeat(9995) + '\u{1F600}', 'shell', LA.AS_SENT), even = LA.permText('run ' + 'a'.repeat(9994) + '\u{1F600}', 'shell', LA.AS_SENT);
+      ok(odd.why === 'cut' && odd.text === 'run ' + 'a'.repeat(9995) + ' \u27e6cut\u27e7' && even.why !== 'cut' && even.text === 'run ' + 'a'.repeat(9994) + '\u{1F600}', 'PCUT-UNITS an emoji starting at unit 9,999 (its two units straddle the cap) is cut whole; one ending at unit 10,000 is kept'); }
     for (const [k, want] of [[4900, 'look'], [4979, 'look'], [5000, 'cut'], [5001, 'cut']] as Array<[number, string]>) {
       const r3 = LA.permText('fetch https://x.com/' + '\u{1F600}'.repeat(k) + ' https://p\u0430ypal.com/x', 'other', LA.AS_SENT) as { why?: string; look?: { n: number; hosts: unknown[] } };
       ok(want === 'cut' ? r3.why === 'cut' : !!r3.look && r3.look.n > 0 && r3.look.hosts.length === 1, `PLOOK-CAP ${k} emoji before a lookalike host: ${want === 'cut' ? 'cut (no Allow)' : 'the lookalike is found'}: ${JSON.stringify([r3.why, r3.look && r3.look.n])}`); }
@@ -770,6 +774,8 @@ const pending: Array<Promise<void>> = [];
     const n4 = card({ requestId: 'lit' + lit.length, kind: 'url', summary: sum, scopeKey: 'url:xn--pypal-4ve.com', scopeLabel: 'fetch xn--pypal-4ve.com' });
     const l4 = n4.querySelector('.plook')!.textContent!;
     ok(/host is xn--/.test(l4) && !/hidden part/.test(l4) && btns(n4).filter((x) => x.t !== 'Deny').every((x) => !x.dis), `PLIT the card with a literal ${lit}: the host line, no "hidden part", Allow as without it: ${l4}`); }
+  { const lp = LA.permText('\n  run echo p\u0430y', 'shell', LA.AS_SENT); eq(lp.text, '\u27e6LF\u27e7  run echo p\u0430\u27e6U+0430 Cyrillic\u27e7y', 'PLOOK-LEAD a lookalike marker lands after its letter when the text starts with a marker and spaces'); }
+  { const lp2 = LA.permText('   run echo p\u0430y', 'shell', LA.AS_SENT); eq(lp2.text, 'run echo p\u0430\u27e6U+0430 Cyrillic\u27e7y', 'PLOOK-LEAD the position map counts the trimmed leading spaces: the lookalike marker lands after its letter'); }
   { const sp = 'run rm "my  file.txt"   now'; eq(LA.permText(sp, 'shell', LA.AS_SENT).text, sp, 'SPACES runs of spaces in a command are kept as written');
     eq(card({ requestId: 'sp1', kind: 'shell', summary: sp, scopeKey: 'shell-exact:x', scopeLabel: 'run x' }).querySelector('.psum')!.textContent, sp, 'SPACES the card shows the command with its runs of spaces'); }
   // the grant label (chips, list, why-allowed) and the waiting task line
@@ -907,6 +913,7 @@ function sourceChecks(nl: string, tag: string): void {
   ok(!/\bmask\s*:/.test(src('helpercard.js')) && !/\bD\.mask\b/.test(src('helpercard.js')), `${tag}: helpercard.js reads no injected mask`);
   // the notes drawer, the "/" list and the answer bar no longer call safeMask; what still does is slice 2a-2's (counted, so a new caller fails)
   const safeMaskLines = app.split(nl === '\r\n' ? '\r\n' : '\n').filter((l) => /\bsafeMask\(/.test(l)).length;
+  ok(/\.note\.perm \.psum\{white-space:pre-wrap\}/.test(src('styles.css')), `${tag}: PIN-PREWRAP the permission card's summary keeps runs of spaces (white-space:pre-wrap)`);
   eq(safeMaskLines, 0, `${tag}: app.js lines that call safeMask: none (slice 2a-2 part 2 took the last 7: the question's text and header, the Autopilot question, the sandbox and scope lines, the simulator's hook)`);
   /* slice 2a-2 part 2: the cards' own definitions read no mask, and each card marks before it is shown */
   for (const head of ['function qMdHTML(', 'function showQuestion(', 'function showElicitation(', 'function showAutoQuestion(', 'function showPerm(', 'const shownPerm=', 'const permCardOf=', 'const gLab=', 'const qOdd=']) {
