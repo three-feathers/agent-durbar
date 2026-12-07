@@ -246,7 +246,7 @@ module.exports = async (ctx) => {
     await js(`document.getElementById('bvKeyRec').focus();document.getElementById('bvKeyRec').click()`);
     const refuse = async (k, mods, re, what) => {
       await H.key(k, mods, { char: 'never', pause: 150 });
-      assert.ok(await H.until(`${re}.test(document.getElementById('bvKeyMsg').textContent)`, 3000), `${what} is refused with its owner (${await H.text('#bvKeyMsg')})`);
+      assert.ok(await H.until(`new RegExp(${jsLiteral(re.source)}).test(document.getElementById('bvKeyMsg').textContent)`, 3000), `${what} is refused with its owner (${await H.text('#bvKeyMsg')})`);
     };
     await refuse('K', [MOD], /command palette/, 'Ctrl/⌘+K');
     await refuse('F', [MOD, 'shift'], /Search conversations/, 'Ctrl/⌘+Shift+F');
