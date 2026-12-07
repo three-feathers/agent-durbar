@@ -647,10 +647,11 @@ const pending: Array<Promise<void>> = [];
     eq(answers.length ? JSON.parse(JSON.stringify((answers[0] as unknown[])[2])) : null, { [qtext]: lab }, 'QANSWER the answer is keyed by the raw question and holds the raw label (marks are for the screen only)');
   }
   // the settled card's answer line (review of #2369, 1): the chosen label's hidden characters as marks on the screen; the answers sent stay raw
-  { const ag = { name: 'Ada' } as Record<string, unknown>, lab = 'Yes \u202eexe.txt', q = 'Pick one';
-    P.showQuestion(ag, { requestId: 'qs1', questions: [{ question: q, multiSelect: false, options: [{ label: lab }] }] }); const n = lastCard();
-    P.settleQuestion(ag, { [q]: lab }, undefined, 'qs1');
-    eq(n.querySelector('.pstate')!.textContent, ' → answered: Yes \u27e6U+202E\u27e7exe.txt', 'QSETTLED the answered line shows the chosen label with its mark, never the raw override'); }
+  { const ag = { name: 'Ada' } as Record<string, unknown>, lab = 'Yes \u202eexe.txt', lab2 = '<img src=x onerror="window.__x=1"> b\u202ec', q = 'Pick one', q2 = 'Pick two';
+    P.showQuestion(ag, { requestId: 'qs1', questions: [{ question: q, multiSelect: false, options: [{ label: lab }] }, { question: q2, multiSelect: false, options: [{ label: lab2 }] }] }); const n = lastCard();
+    P.settleQuestion(ag, { [q]: lab, [q2]: lab2 }, undefined, 'qs1');
+    eq(n.querySelector('.pstate')!.textContent, ' → answered: Yes \u27e6U+202E\u27e7exe.txt; <img src=x onerror="window.__x=1"> b\u27e6U+202E\u27e7c', 'QSETTLED the answered line shows both chosen labels with their marks, never a raw override, the markup as text');
+    noMarkup(n, 'QSETTLED the answered line'); }
   // the header marks itself, not only through the card's liveMarks (review of #2369, question 3): the card built with liveMarks off
   { vm.runInContext('this.__lm=liveMarks;liveMarks=r=>r;', ctx);
     try { P.showQuestion({ name: 'Ada' }, { requestId: 'qh1', questions: [{ question: 'q', header: 'h \\_x ' + CC0, multiSelect: false, options: [{ label: 'a' }] }] });
