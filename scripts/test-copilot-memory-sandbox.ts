@@ -108,14 +108,23 @@ assert.ok(src.includes('extraRead: this.memoryStillThere(live)'), 'the config ge
 
 // A mutant run (a child of this file, T621_MUT set): the compiled copilot.js is patched in memory, then the adapter tests run on it.
 const MUT = process.env.T621_MUT;
-const PATCHES: Record<string, Array<[string, string]>> = {
-  changedNotDropped: [['extraRead: this.memoryStillThere(live)', 'extraRead: live.memoryRoots ?? []']],
-  reresolveResolved: [['extraRead: this.memoryStillThere(live)', 'extraRead: (0, sandboxRoots_1.sandboxRoots)(live.memoryRoots ?? [], this.sandboxRealpath)']],
-  modeChangeReresolves: [
-    ['memoryRoots: (0, sandboxRoots_1.sandboxRoots)(options.readOnlyFolders, this.sandboxRealpath)', 'memoryRoots: [...options.readOnlyFolders]'],
-    ['extraRead: this.memoryStillThere(live)', 'extraRead: (0, sandboxRoots_1.sandboxRoots)(live.memoryRoots ?? [], this.sandboxRealpath)'],
-  ],
+const STILL = 'extraRead: this.memoryStillThere(live)';
+const CATCH = 'catch {\n                return false;\n            }';
+// each mutant: the patches, and the assert text that must kill it (a missing anchor is exit 9, never a kill)
+const PATCHES: Record<string, { patch: Array<[string, string]>; kill: string }> = {
+  changedNotDropped: { patch: [[STILL, 'extraRead: live.memoryRoots ?? []']], kill: 'swap: a folder whose real path changed is dropped' },
+  reresolveResolved: { patch: [[STILL, 'extraRead: (0, sandboxRoots_1.sandboxRoots)(live.memoryRoots ?? [], this.sandboxRealpath)']], kill: 'nothing new' },
+  modeChangeReresolves: {
+    patch: [
+      ['memoryRoots: (0, sandboxRoots_1.sandboxRoots)(options.readOnlyFolders, this.sandboxRealpath)', 'memoryRoots: [...options.readOnlyFolders]'],
+      [STILL, 'extraRead: (0, sandboxRoots_1.sandboxRoots)(live.memoryRoots ?? [], this.sandboxRealpath)'],
+    ],
+    kill: 'nothing new',
+  },
+  stillThereCatchKeeps: { patch: [[CATCH, 'catch {\n                return true;\n            }']], kill: 'enoent: an unreadable folder is dropped' },
+  stillThereCaseFold: { patch: [['return this.sandboxRealpath(p) === p;', 'return this.sandboxRealpath(p).toLowerCase() === p.toLowerCase();']], kill: 'case: a real path that differs only by case is dropped' },
 };
+const SELF_TEST = { patch: [['this text is in no compiled file', 'x']] as Array<[string, string]> }; // the parent expects exit 9 for it
 if (MUT) {
   // eslint-disable-next-line @typescript-eslint/no-require-imports
   const Mod = require('module') as { _extensions: Record<string, (m: { _compile(s: string, f: string): void }, f: string) => void> };
@@ -123,8 +132,11 @@ if (MUT) {
   Mod._extensions['.js'] = (m, filename) => {
     if (filename.endsWith(path.join('adapters', 'copilot.js'))) {
       let code = fs.readFileSync(filename, 'utf8');
-      for (const [from, to] of PATCHES[MUT]) {
-        assert.ok(code.includes(from), `mutant ${MUT}: the patch target exists`);
+      for (const [from, to] of (PATCHES[MUT] ?? SELF_TEST).patch) {
+        if (!code.includes(from)) {
+          console.error(`mutant ${MUT}: the patch anchor is missing`);
+          process.exit(9); // never a kill
+        }
         code = code.replace(from, to);
       }
       m._compile(code, filename);
@@ -150,16 +162,23 @@ async function adapter(): Promise<void> {
   const memLink = path.join(ws, 'mem-link');
   fs.symlinkSync(memReal, memLink, 'junction');
   const DOCS = '/home/me/Documents'; // a swap target that is NOT a credential folder: the filter alone would not stop it
-  for (const swap of [false, true]) {
+  for (const scenario of ['none', 'swap', 'enoent', 'eacces', 'case'] as const) {
     const fake = new FakeClient();
-    let redirect = false;
+    let on = false;
     class A extends FakeCopilot {
       constructor() {
         super(fake);
         this.sandboxPlatform = 'linux';
         this.sandboxHome = () => '/home/me';
         this.sandboxPathDirs = () => [];
-        this.sandboxRealpath = (p) => (redirect && (p === memLink || p === memReal) ? DOCS : fs.realpathSync.native(p));
+        this.sandboxRealpath = (p) => {
+          if (on && (p === memLink || p === memReal)) {
+            if (scenario === 'swap') return DOCS;
+            if (scenario === 'case') return p.slice(0, p.lastIndexOf('/') + 1) + p.slice(p.lastIndexOf('/') + 1).toUpperCase(); // a sibling that differs only by case
+            if (scenario === 'enoent' || scenario === 'eacces') throw Object.assign(new Error(scenario), { code: scenario === 'enoent' ? 'ENOENT' : 'EACCES' });
+          }
+          return fs.realpathSync.native(p);
+        };
         this.sandboxTimeoutMs = 50;
       }
     }
@@ -168,16 +187,18 @@ async function adapter(): Promise<void> {
     const start = (await updatesOf(fake, sid, 1))[0]!.userPolicy.filesystem;
     assert.ok(start.readonlyPaths.includes(memReal), 'start: the link target is in readonlyPaths');
     assert.ok(!start.readwritePaths.includes(memReal) && !start.readonlyPaths.includes(memLink), 'start: not writable, not the link');
-    redirect = swap; // swap: the folder (and its link) now lead to Documents
+    on = scenario !== 'none'; // after start: the folder (and its link) now lead elsewhere, differ by case, or cannot be read
     ad.setPermMode(sid, 'ask');
     const all = await updatesOf(fake, sid, 2);
     assert.ok(all.length >= 2, 'the mode change sent a second config');
     const last = all[all.length - 1]!.userPolicy.filesystem;
     const granted = [...last.readonlyPaths, ...last.readwritePaths];
     assert.ok(!last.readwritePaths.includes(memReal) && !last.readwritePaths.includes(DOCS), 'ask: the memory folder is never writable');
-    assert.ok(!granted.includes(DOCS), 'nothing new: the swapped target is never granted (kills reresolveResolved, modeChangeReresolves)');
-    if (swap) assert.ok(!granted.includes(memReal), 'a folder whose real path changed is dropped (kills changedNotDropped)');
-    else assert.ok(last.readonlyPaths.includes(memReal), 'unchanged: kept at the mode change');
+    assert.ok(!granted.includes(DOCS), 'nothing new: the swapped target is never granted');
+    if (scenario === 'none') assert.ok(last.readonlyPaths.includes(memReal), 'unchanged: kept at the mode change');
+    else if (scenario === 'swap') assert.ok(!granted.includes(memReal), 'swap: a folder whose real path changed is dropped');
+    else if (scenario === 'case') assert.ok(!granted.includes(memReal), 'case: a real path that differs only by case is dropped');
+    else assert.ok(!granted.includes(memReal), `${scenario}: an unreadable folder is dropped`);
   }
 }
 
@@ -188,18 +209,22 @@ if (MUT) {
       process.exit(0);
     },
     (e) => {
-      console.error(String(e));
+      console.error(String((e as Error)?.message ?? e));
       process.exit(7);
     },
   );
 } else {
   adapter()
     .then(() => {
-      // every mutant must be killed by an assert of the adapter test (exit 7), not by a crash
-      for (const name of Object.keys(PATCHES)) {
-        const r = spawnSync(process.execPath, [__filename], { env: { ...process.env, T621_MUT: name }, encoding: 'utf8' });
+      // every mutant must be killed by its OWN assert (exit 7 and its text); a missing patch anchor is exit 9 and fails the run
+      const run = (name: string): { status: number | null; stderr: string } => spawnSync(process.execPath, [__filename], { env: { ...process.env, T621_MUT: name }, encoding: 'utf8' });
+      const self = run('selfTestMissingAnchor');
+      assert.strictEqual(self.status, 9, `self-test: a missing patch anchor must exit 9, never count as a kill (status ${self.status})`);
+      for (const [name, m] of Object.entries(PATCHES)) {
+        const r = run(name);
+        assert.notStrictEqual(r.status, 9, `mutant ${name}: its patch anchor is missing in the compiled copilot.js`);
         assert.strictEqual(r.status, 7, `mutant ${name} must fail the adapter test (status ${r.status}): ${(r.stderr || '').slice(0, 300)}`);
-        assert.ok(/AssertionError/.test(r.stderr), `mutant ${name} is killed by an assert`);
+        assert.ok(r.stderr.includes(m.kill), `mutant ${name} must die at '${m.kill}', not elsewhere: ${r.stderr.slice(0, 300)}`);
       }
       console.log('copilot memory sandbox (spec 116 T621): all checks passed');
     })

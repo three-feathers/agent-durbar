@@ -1977,8 +1977,10 @@ export class CopilotAdapter implements AgentAdapter {
 
   /**
    * Spec 116 T621: the memory folders stored at session start, kept only while each one's real path is still itself. Fail closed: a folder
-   * that became a link (or whose real path changed or cannot be read) is dropped, so a swap after start never grants a path the start
-   * filters did not see. Never adds a path.
+   * that became a link (or whose real path changed or cannot be read) is dropped when Durbar sends the settings, so a swap after start
+   * never reaches them. The compare is exact on every platform (the real-path call returns one canonical spelling, so a change of case
+   * is a change; on Linux a sibling that differs only by case is another folder). A swap between this check and the sandbox applying
+   * the settings is not covered (`[KNOWN GAP]`). Never adds a path.
    */
   private memoryStillThere(live: Live): string[] {
     return (live.memoryRoots ?? []).filter((p) => {
