@@ -47,9 +47,11 @@ import { defaultProfileEnv } from './profilefiles';
 import { memorySource, StartRoots } from './memorynote';
 import { FirstMessage } from './firstmessage';
 import { folderFirstSent, rulesSources, sessionTarget } from './rulessource';
-import { gateFirstParts, setDigestKeySource } from './firstmessage';
+import { digestKeyId, gateFirstParts, setDigestKeySource } from './firstmessage';
+import { rulesStale } from './rulesstale';
 import { loadDigestKey } from './digestkey';
-import type { FirstSentLookup } from './firstmessage';
+import type { FirstSentLookup, FirstSource } from './firstmessage';
+import type { RulesSourceDeps } from './rulessource';
 import { NoteSentStore, fingerprint } from './notesent';
 import { MemoryOps, OfficeMap, nodeMemoryCtx, collectOfficeFolders, cappedWorkspaceReader } from './memoryops';
 import { memoryGitRemote, memoryGitFlags } from './memorygit';
@@ -372,7 +374,7 @@ setDigestKeySource(() => (digestKeyValue ??= loadDigestKey(path.join(app.getPath
 /** spec 114 T019 (R6): the chats resumed from the agent app's history (a restored session, a Previous sessions resume): their first message has gone, so the "rules not sent" line is hidden. One set, one helper (`continued` is emptied at wake, so it cannot say this). */
 const resumedChats = new Set<string>();
 const noteResumed = (id: string): void => { resumedChats.add(id); };
-const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }), hadHistory: (id) => resumedChats.has(id) });
+const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }), hadHistory: (id) => resumedChats.has(id), keyId: () => digestKeyId(), floorIdOf: (ws) => folderStore?.floorOfFolder(ws) }); // spec 114 T018: the key id and the floor id are written on each record
 const noteSentStore = (): NoteSentStore => (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json')));
 const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup, note: (id, folder) => { const a = appIdOf(id); return !!a && noteSentStore().has(fingerprint(a, resumeIdFor(id), folder)); } }; // FR-051: the memory note comes off only when this session was sent it for this folder
 const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
@@ -1065,12 +1067,25 @@ const getMemoryOps = (): MemoryOps | undefined => (SIMULATOR || !settingsStore ?
 // spec 114 T015: the rules sources are in the chain (the switch that kept them out until the composer line existed is gone): the composer line shows them before they go (FR-024)
 let firstMessage: FirstMessage | undefined;
 let noteSent: NoteSentStore | undefined;
+// spec 114 T018 (FR-026): the same rules sources feed the chain and the stale check; the check only pushes `rules:stale`, it never sends
+let rulesChain: { sources: FirstSource[]; stale: ReturnType<typeof rulesStale> } | undefined;
+const getRulesChain = (): { sources: FirstSource[]; stale: ReturnType<typeof rulesStale> } | undefined => {
+  if (SIMULATOR || !rulesStore) return undefined;
+  if (!rulesChain) {
+    const src: RulesSourceDeps = {
+      state: () => (rulesStore as RulesStore).state(),
+      sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,
+      floorOf: (id) => { const a = agents.get(id); const f = a ? folderStore?.floorOfFolder(wsKey(a)) : undefined; const n = f ? folderStore?.floors().floors.find((x) => x.id === f)?.name : undefined; return f && n !== undefined ? { id: f, name: n } : undefined; },
+    };
+    const sources = rulesSources(src);
+    const stale = rulesStale({ rules: sources, src, record: firstSentRecord, live: () => [...agents.values()].filter((a) => router.forAgent(a.id)?.isLive(a.id) === true).map((a) => a.id), floors: () => folderStore?.floors().floors ?? [], push: (v) => toRenderer('rules:stale', v) });
+    rulesChain = { sources: [...sources, stale.source], stale };
+  }
+  return rulesChain;
+};
+const rulesStaleCheck = { check: () => { try { getRulesChain()?.stale.check(); } catch { /* the note is only a note */ } }, snapshot: () => { try { getRulesChain()?.stale.snapshot(); } catch { /* as above */ } } };
 const getFirstMessage = (): FirstMessage | undefined => (SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([
-  ...(rulesStore ? rulesSources({
-    state: () => (rulesStore as RulesStore).state(),
-    sent: firstSentRecord.sent, keyOf: firstSentRecord.keyOf, sameKey: firstSentRecord.sameKey,
-    floorOf: (id) => { const a = agents.get(id); const f = a ? folderStore?.floorOfFolder(wsKey(a)) : undefined; const n = f ? folderStore?.floors().floors.find((x) => x.id === f)?.name : undefined; return f && n !== undefined ? { id: f, name: n } : undefined; },
-  }) : []),
+  ...(getRulesChain()?.sources ?? []),
   memorySource({
     roots: (id) => getMemoryOps()?.readRoots(startingFolders(agents.get(id) as AgentInfo)) ?? [],
     startRoots: (id) => noteStartRoots.of(id),
@@ -1086,7 +1101,7 @@ registerAdaptersIpc({ adaptersList });
 const sandboxOps = registerSandboxIpc({ agents, router, getSettingsStore: () => settingsStore, readyAdapterIds }); // spec 087
 router.onEvent((e) => sandboxOps.onEvent(e)); // spec 087 FR-007a: Continue only answers a note main forwarded
 registerFoldersIpc({ browserGone, agents, router, agentState, getFolderStore: () => folderStore, getScheduler: () => scheduler, vsChatRefs, wsKey, forgetSandboxNote: (id) => sandboxOps.forget(id), forgetToolCopies: (id) => toolArgCopies.forget(id), getNotesOps: () => notesOps });
-registerFloorsIpc({ agents, getFolderStore: () => folderStore, wsKey, getRulesStore: () => rulesStore });
+registerFloorsIpc({ agents, getFolderStore: () => folderStore, wsKey, getRulesStore: () => rulesStore, rulesStale: rulesStaleCheck });
 registerRulesIpc({ getStore: () => rulesStore }); // spec 114 T004
 /* Spec 061: a folder's own agent setup (scan, decide, explain), window-only (FR-013); the pure handler bodies are unit-tested. */
 registerFolderSetupIpc({
@@ -1300,7 +1315,7 @@ app.whenReady().then(() => {
   if (!SIMULATOR) {
     // a floor that is not in the folder store is an orphan: `dropOrphans` runs once `folderStore.load()` has read the floors (restoreFolders)
     rulesStore = new RulesStore(path.join(app.getPath('userData'), 'durbar-rules.json'), { isFloor: (id) => folderStore?.floors().floors.some((f) => f.id === id) === true });
-    rulesStore.setOnChange(() => toRenderer('rules:changed', rulesStore?.state()));
+    rulesStore.setOnChange(() => { toRenderer('rules:changed', rulesStore?.state()); rulesStaleCheck.check(); }); // spec 114 T018: a changed rule is compared with what each live chat got
   }
   folderStore.onListChange = () => getMemoryOps()?.recheck(); // spec 116 T008: a saved room added or removed re-checks the memory folder too
   settingsStore = new SettingsStore(path.join(app.getPath('userData'), 'durbar-settings.json'));

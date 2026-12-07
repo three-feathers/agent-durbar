@@ -39,18 +39,21 @@ export class MemoryRecord {
   }
 }
 
-const authorOf = (e: RulesEntryView): Author | undefined => (e.from === 'file' ? (e.send ? 'imported' : undefined) : 'you');
+export const authorOf = (e: RulesEntryView): Author | undefined => (e.from === 'file' ? (e.send ? 'imported' : undefined) : 'you');
+
+/** The text entry of a kind for an agent now (the general one, or the one of the floor its folder is on), with the floor's name; the one place `rulesSources` and the Updated rules source (`rulesstale.ts`) read. */
+export function rulesEntry(d: Pick<RulesSourceDeps, 'state' | 'floorOf'>, kind: 'general' | 'floor', agentId: string): { e: RulesEntryView; name?: string } | undefined {
+  const st = d.state();
+  if (kind === 'general') return { e: st.general };
+  const f = d.floorOf(agentId);
+  const e = f ? st.floors.find((x) => x.floor === f.id) : undefined;
+  return f && e ? { e, name: f.name } : undefined;
+}
 
 export function rulesSources(d: RulesSourceDeps): FirstSource[] {
   const sent = d.sent ?? new MemoryRecord();
   const keyOf = d.keyOf ?? ((id: string, kind: 'general' | 'floor') => `rules:${kind}:${id}`);
-  const entry = (kind: 'general' | 'floor', agentId: string): { e: RulesEntryView; name?: string } | undefined => {
-    const st = d.state();
-    if (kind === 'general') return { e: st.general };
-    const f = d.floorOf(agentId);
-    const e = f ? st.floors.find((x) => x.floor === f.id) : undefined;
-    return f && e ? { e, name: f.name } : undefined;
-  };
+  const entry = (kind: 'general' | 'floor', agentId: string): { e: RulesEntryView; name?: string } | undefined => rulesEntry(d, kind, agentId);
   const source = (kind: 'general' | 'floor'): FirstSource => ({
     kind,
     build(agentId): ChainPart | undefined {
@@ -71,11 +74,15 @@ export function rulesSources(d: RulesSourceDeps): FirstSource[] {
 
 export interface FolderFirstSentDeps {
   /** the folder store (a getter: main creates it after start-up); undefined while it is not there */
-  store(): { get(ws: string): unknown; firstSentOf(ws: string, id: string): FirstSentEntry | undefined; recordFirstSent(ws: string, id: string, kind: FirstSentKind, digest: string): boolean; skipFirstSent(ws: string, id: string): boolean; forgetSkippedFirstSent(ws: string, id: string): boolean } | undefined;
+  store(): { get(ws: string): unknown; firstSentOf(ws: string, id: string): FirstSentEntry | undefined; recordFirstSent(ws: string, id: string, kind: FirstSentKind, digest: string, stamp?: { keyId?: string; floor?: string }): boolean; replaceFirstSent(ws: string, id: string, fresh: Array<{ kind: 'general' | 'floor'; digest: string }>, updated: string, stamp: { keyId: string; floor?: string }): boolean; skipFirstSent(ws: string, id: string): boolean; forgetSkippedFirstSent(ws: string, id: string): boolean } | undefined;
   /** the folder key and the session's own id (`resumeIdFor`, the id the memory record and `sessionModes` use) of a chat, or undefined */
   target(agentId: string): { ws: string; sid: string } | undefined;
   /** spec 114 T019 (D1): the chat already has its history in the agent app (a restored, resumed session), read from what persists; absent = false */
   hadHistory?(agentId: string): boolean;
+  /** spec 114 T018: the short id of the digest key (`digestKeyId`), written on every record; absent = no key id (the record stays "unknown") */
+  keyId?(): string | undefined;
+  /** spec 114 T018: the id of the floor a folder is on now, written on the record so a moved folder can be told */
+  floorIdOf?(ws: string): string | undefined;
 }
 /** The folder key and the session's own id of a chat (`resumeIdFor`: Codex's thread id, not Durbar's chat id), the `target` of `folderFirstSent`; one helper for main and the test. */
 export function sessionTarget<A>(d: { agent(id: string): A | undefined; wsKey(a: A): string; resumeIdFor(id: string): string }): (agentId: string) => { ws: string; sid: string } | undefined {
@@ -86,7 +93,7 @@ export function sessionTarget<A>(d: { agent(id: string): A | undefined; wsKey(a:
  * session id, kind, digest: never a text or a nonce); `lookup` is the one the history gate reads (`gateFirstParts`, FR-051). `has` is true once the session has any record
  * (a part went, or the person skipped), and for a folder with no saved entry (it cannot keep a record: nothing goes): a changed text is FR-026's note, never a second first message. Written only by `commit`, which the chain calls after `ad.send` resolved.
  */
-export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<RulesSourceDeps['sent']>; keyOf: NonNullable<RulesSourceDeps['keyOf']>; sameKey: NonNullable<RulesSourceDeps['sameKey']>; lookup: FirstSentLookup; skip(agentId: string): { ok: boolean }; skipped(agentId: string): boolean; messageSent(agentId: string): void } {
+export function folderFirstSent(d: FolderFirstSentDeps): { entry(agentId: string): { ws: string; sid: string; entry: FirstSentEntry } | undefined; replace(agentId: string, fresh: Array<{ kind: 'general' | 'floor'; digest: string }>, updated: string): boolean; keyId(): string | undefined; sent: NonNullable<RulesSourceDeps['sent']>; keyOf: NonNullable<RulesSourceDeps['keyOf']>; sameKey: NonNullable<RulesSourceDeps['sameKey']>; lookup: FirstSentLookup; skip(agentId: string): { ok: boolean }; skipped(agentId: string): boolean; messageSent(agentId: string): void } {
   const claimed = new Set<string>();
   const slot = (ws: string, sid: string, kind: string): string => JSON.stringify([ws, sid, kind]);
   const parse = (key: string): { ws: string; sid: string; kind: FirstSentKind; digest: string } | undefined => {
@@ -115,6 +122,8 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
     // D2: the chat id's skip is consumed by the chat's first thread (written on disk), so a later new session in the same chat, also after a restart, finds none and gets the rules
     if (st.skipFirstSent(t.ws, t.sid)) st.forgetSkippedFirstSent(t.ws, agentId);
   };
+  const stampKeyId = (): string | undefined => { try { return d.keyId?.(); } catch { return undefined; } };
+  const stamp = (ws: string): { keyId?: string; floor?: string } => { const keyId = stampKeyId(); let floor: string | undefined; try { floor = d.floorIdOf?.(ws); } catch { floor = undefined; } return { ...(keyId ? { keyId } : {}), ...(floor ? { floor } : {}) }; };
   const gone = new Set<string>(); // sessions whose message went in this run; after a restart `hadHistory` (the session was resumed from the agent app's history) says the same: the "rules not sent" line is hidden (FR-024: nothing left to send)
   const goneKey = (t: { ws: string; sid: string }): string => JSON.stringify([t.ws, t.sid]);
   const sent: NonNullable<RulesSourceDeps['sent']> = {
@@ -135,7 +144,7 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
       if (!p) return;
       const s = slot(p.ws, p.sid, p.kind);
       claimed.delete(s);
-      d.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest);
+      d.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest, stamp(p.ws));
     },
     release(key) {
       const p = parse(key);
@@ -143,6 +152,11 @@ export function folderFirstSent(d: FolderFirstSentDeps): { sent: NonNullable<Rul
     },
   };
   return {
+    /** spec 114 T018: the record of a live chat's session (a copy), or undefined */
+    entry(agentId) { const t = d.target(agentId); const e = t ? d.store()?.firstSentOf(t.ws, t.sid) : undefined; return t && e ? { ws: t.ws, sid: t.sid, entry: e } : undefined; },
+    /** spec 114 T018: the Updated rules frame went; the record becomes current (see `FolderStore.replaceFirstSent`) */
+    replace(agentId, fresh, updated) { const t = d.target(agentId); const k = stampKeyId(); return !!t && !!k && d.store()?.replaceFirstSent(t.ws, t.sid, fresh, updated, { keyId: k, ...stamp(t.ws) }) === true; },
+    keyId: stampKeyId,
     sent,
     /**
      * Spec 114 T019 (FR-023): the person turned off Send rules for this chat. Only records (`skipFirstSent`, the folder store: on disk, so a restart keeps it); it sends nothing and

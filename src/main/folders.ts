@@ -78,8 +78,12 @@ export interface TeamRecordMember {
 export interface TeamRecord { templates: string[]; members: TeamRecordMember[] }
 
 /** Spec 114 FR-025: what one session was sent first. `parts` are the rules part kinds that went with the digest of each masked text; `skipped`: the person chose no rules for this chat (FR-023). */
-export type FirstSentKind = 'general' | 'floor';
-export interface FirstSentEntry { id: string; parts: Array<{ kind: FirstSentKind; digest: string }>; skipped?: true }
+export type FirstSentKind = 'general' | 'floor' | 'updated';
+/**
+ * `keyId` (spec 114 T018): the short non-secret id of the digest key that made `parts` (`digestKeyId`, `src/main/firstmessage.ts`); a record with none, or another one, is "unknown" for the
+ * stale check. `floor`: the id of the floor the folder was on when the rules went (for the "moved" note). `updated` parts are the Updated rules frames sent later (newest last, at most `MAX_UPDATED_PARTS`).
+ */
+export interface FirstSentEntry { id: string; parts: Array<{ kind: FirstSentKind; digest: string }>; skipped?: true; keyId?: string; floor?: string }
 
 export interface SessionMode {
   id: string;
@@ -152,8 +156,21 @@ export function parseSessionMcpOff(v: unknown): SessionMcpOff[] | undefined {
   return kept.length ? kept : undefined;
 }
 
-const FIRST_KINDS: readonly string[] = ['general', 'floor'];
+const FIRST_KINDS: readonly string[] = ['general', 'floor', 'updated'];
 const DIGEST16 = /^[0-9a-f]{16}$/;
+const KEY_ID8 = /^[0-9a-f]{8}$/;
+const FLOOR_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,19}$/;
+/** Spec 114 T018: how many Updated rules frames of one session the record keeps (so a replayed frame is still taken off the bubble); the oldest go first. */
+export const MAX_UPDATED_PARTS = 5;
+/** One part per kind (the later wins); `updated` keeps up to `MAX_UPDATED_PARTS` distinct digests, oldest dropped. */
+function addPart(parts: FirstSentEntry['parts'], kind: FirstSentKind, digest: string): FirstSentEntry['parts'] {
+  if (kind === 'updated') {
+    const same = parts.filter((y) => y.kind === 'updated' && y.digest !== digest);
+    const rest = parts.filter((y) => y.kind !== 'updated');
+    return [...rest, ...same.slice(-(MAX_UPDATED_PARTS - 1)), { kind, digest }];
+  }
+  return [...parts.filter((y) => y.kind !== kind), { kind, digest }];
+}
 /** A saved `firstSent` list: well-formed entries only (a session id that passes `SESSION_ID`, known kinds, 16-hex digests, one part per kind, the later wins), one entry per id, the newest 50 kept; an entry with no part and no skip is dropped; empty or malformed is `undefined`. */
 export function parseFirstSent(v: unknown): FirstSentEntry[] | undefined {
   if (!Array.isArray(v)) return undefined;
@@ -168,16 +185,14 @@ export function parseFirstSent(v: unknown): FirstSentEntry[] | undefined {
         if (!x || typeof x !== 'object') continue;
         const q = x as Record<string, unknown>;
         if (typeof q.kind !== 'string' || !FIRST_KINDS.includes(q.kind) || typeof q.digest !== 'string' || !DIGEST16.test(q.digest)) continue;
-        const at = parts.findIndex((y) => y.kind === q.kind);
-        if (at >= 0) parts.splice(at, 1);
-        parts.push({ kind: q.kind as FirstSentKind, digest: q.digest });
+        parts.splice(0, parts.length, ...addPart(parts, q.kind as FirstSentKind, q.digest));
       }
     }
     const skipped = o.skipped === true;
     if (!parts.length && !skipped) continue;
     const at = out.findIndex((x) => x.id === o.id);
     if (at >= 0) out.splice(at, 1);
-    out.push({ id: o.id, parts, ...(skipped ? { skipped: true as const } : {}) });
+    out.push({ id: o.id, parts, ...(skipped ? { skipped: true as const } : {}), ...(typeof o.keyId === 'string' && KEY_ID8.test(o.keyId) ? { keyId: o.keyId } : {}), ...(typeof o.floor === 'string' && FLOOR_ID.test(o.floor) ? { floor: o.floor } : {}) });
   }
   const kept = out.slice(-MAX_FIRST_SENT);
   return kept.length ? kept : undefined;
@@ -904,18 +919,44 @@ export class FolderStore {
   /** Spec 114 FR-025: what this session was sent first, or undefined. */
   firstSentOf(workspace: string, id: string): FirstSentEntry | undefined {
     const e = this.get(workspace)?.firstSent?.find((x) => x.id === id);
-    return e ? { id: e.id, parts: e.parts.map((p) => ({ ...p })), ...(e.skipped ? { skipped: true as const } : {}) } : undefined;
+    return e ? { id: e.id, parts: e.parts.map((p) => ({ ...p })), ...(e.skipped ? { skipped: true as const } : {}), ...(e.keyId ? { keyId: e.keyId } : {}), ...(e.floor ? { floor: e.floor } : {}) } : undefined;
   }
 
-  /** Spec 114 FR-025: record one rules part (kind and digest) as sent in a session (newest 50 sessions kept, a touched session moves to the end). False for an unsaved folder, a bad id, kind or digest. */
-  recordFirstSent(workspace: string, id: string, kind: FirstSentKind, digest: string): boolean {
+  /**
+   * Spec 114 FR-025: record one rules part (kind and digest) as sent in a session (newest 50 sessions kept, a touched session moves to the end). False for an unsaved folder, a bad id, kind or digest.
+   * T018: `stamp` is the key id and the floor id of this write. The key id is written only on a record that is new (or holds a skip only) or already has this key id: a record without one
+   * (written before T018) stays "unknown", and one under another key id starts again (its digests mean nothing under this key).
+   */
+  recordFirstSent(workspace: string, id: string, kind: FirstSentKind, digest: string, stamp?: { keyId?: string; floor?: string }): boolean {
     const cur = this.get(workspace);
     if (!cur || !SESSION_ID.test(id) || !FIRST_KINDS.includes(kind) || !DIGEST16.test(digest)) return false;
     const list = cur.firstSent ?? [];
-    const old = list.find((x) => x.id === id);
-    if (old?.parts.some((p) => p.kind === kind && p.digest === digest) && list[list.length - 1] === old) return true; // unchanged: no write
-    const parts = [...(old?.parts.filter((p) => p.kind !== kind) ?? []), { kind, digest }];
-    cur.firstSent = [...list.filter((x) => x.id !== id), { id, parts, ...(old?.skipped ? { skipped: true as const } : {}) }].slice(-MAX_FIRST_SENT);
+    const found = list.find((x) => x.id === id);
+    const keyId = stamp?.keyId !== undefined && KEY_ID8.test(stamp.keyId) ? stamp.keyId : undefined;
+    const floor = stamp?.floor !== undefined && FLOOR_ID.test(stamp.floor) ? stamp.floor : undefined;
+    const old = found && found.keyId && keyId && found.keyId !== keyId ? { ...found, parts: [] as FirstSentEntry['parts'], keyId: undefined, floor: undefined } : found;
+    const known = old?.keyId ?? (old && old.parts.length > 0 ? undefined : keyId); // a record with parts and no key id stays unknown
+    if (old?.parts.some((p) => p.kind === kind && p.digest === digest) && list[list.length - 1] === old && old === found && (floor === undefined || old.floor === floor)) return true; // unchanged: no write
+    const parts = addPart(old?.parts ?? [], kind, digest);
+    const fl = floor ?? old?.floor;
+    cur.firstSent = [...list.filter((x) => x.id !== id), { id, parts, ...(old?.skipped ? { skipped: true as const } : {}), ...(known ? { keyId: known } : {}), ...(fl ? { floor: fl } : {}) }].slice(-MAX_FIRST_SENT);
+    this.save();
+    return true;
+  }
+
+  /**
+   * Spec 114 T018 (FR-026): after an Updated rules frame went, the record is current: the fresh `parts` (general, floor) under this key id, the floor id of now, and the frame's own digest
+   * (`updated`, the older frames kept up to `MAX_UPDATED_PARTS`). Only a record that is known (this key id) and not skipped is replaced; false otherwise.
+   */
+  replaceFirstSent(workspace: string, id: string, fresh: Array<{ kind: 'general' | 'floor'; digest: string }>, updated: string, stamp: { keyId: string; floor?: string }): boolean {
+    const cur = this.get(workspace);
+    const old = cur?.firstSent?.find((x) => x.id === id);
+    if (!cur || !old || old.skipped || old.keyId !== stamp.keyId || !KEY_ID8.test(stamp.keyId) || !DIGEST16.test(updated) || !fresh.every((p) => (p.kind === 'general' || p.kind === 'floor') && DIGEST16.test(p.digest))) return false;
+    let parts = fresh.map((p) => ({ kind: p.kind as FirstSentKind, digest: p.digest }));
+    for (const u of old.parts.filter((x) => x.kind === 'updated')) parts = addPart(parts, 'updated', u.digest);
+    parts = addPart(parts, 'updated', updated);
+    const fl = stamp.floor !== undefined && FLOOR_ID.test(stamp.floor) ? stamp.floor : undefined;
+    cur.firstSent = [...(cur.firstSent ?? []).filter((x) => x.id !== id), { id, parts, keyId: stamp.keyId, ...(fl ? { floor: fl } : {}) }].slice(-MAX_FIRST_SENT);
     this.save();
     return true;
   }

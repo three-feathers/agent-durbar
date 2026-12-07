@@ -253,7 +253,7 @@ function simTeamsApi(qs: URLSearchParams): Pick<DurbarApi, 'teamsList' | 'teamsP
  * `rulesipc.ts`; `test:rules-ui` runs both on the same inputs). A page address `simrules=on` seeds general rules and rules on the ground floor; `simrules=blocked`
  * seeds the same with every save refused (a file in the way); `simrules=setAside` starts empty and says once that a bad file was moved aside. Nothing is sent.
  */
-function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: (id: string) => void; generalText: () => string | undefined } & Pick<DurbarApi, 'rulesGet' | 'rulesPut' | 'onRulesChanged'> {
+function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: (id: string) => void; generalText: () => string | undefined } & Pick<DurbarApi, 'rulesGet' | 'rulesPut' | 'onRulesChanged' | 'onRulesStale'> {
   type Entry = { text: string; from?: 'file'; send?: boolean };
   type View = import('../shared/rules').RulesState;
   type Check = {
@@ -284,7 +284,7 @@ function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: 
     if (mode === 'blocked') s.blocked = true;
     return s;
   };
-  const push = async (): Promise<void> => { const c = await loadCheck(); if (c) for (const cb of [...subs]) cb(state(c)); };
+  const push = async (): Promise<void> => { const c = await loadCheck(); if (c) for (const cb of [...subs]) cb(state(c)); simStale.check(); /* spec 114 T018 */ };
   return {
     rulesGet: async () => {
       const c = await loadCheck();
@@ -309,6 +309,7 @@ function simRulesApi(qs: URLSearchParams, floors: () => string[]): { dropFloor: 
       return { ok: true, state: state(c) };
     },
     onRulesChanged: (cb) => { subs.push(cb); return () => { const i = subs.indexOf(cb); if (i >= 0) subs.splice(i, 1); }; },
+    onRulesStale: (cb) => { simStale.subs.push(cb); return () => { const i = simStale.subs.indexOf(cb); if (i >= 0) simStale.subs.splice(i, 1); }; }, // spec 114 T018
     /** a deleted floor takes its rules (FR-002) */
     dropFloor: (id) => { if (byFloor.delete(id)) void push(); },
     /** spec 114 T015: the general rules text the composer line previews and the simulated send carries */
@@ -324,6 +325,24 @@ const SIM_NOTE_SENTENCE = "The person's own notes. Read files here when they hel
 const RULES_CHANGED = 'The rules changed. Check what is sent and press Send again.'; // main's words (`RULES_CHANGED_ERROR`, src/main/firstmessage.ts; `test:rulessend` keeps them equal)
 /** spec 114 T015: `rules` is the simulator's general rules text (set by `simRulesApi`), `pending` holds what was previewed: the parts, the text and the rules text it was built from */
 const simNote = { sent: new Set<string>(), skipped: new Set<string>() /* spec 114 T019: chats with Send rules turned off */, pending: new Map<string, { id: string; text: string; parts: string[]; blocks: Array<[string, string]>; rules?: string }>(), usable: (): boolean => false, rules: (): string | undefined => undefined };
+/**
+ * Spec 114 T018 (FR-026): the simulator's rules changed note, general rules only (the floor rules and the moved folder are not simulated; `test:rulesstale` covers them in main's code).
+ * `got` is the rules text each chat was sent, `told` the text a note was pushed for (once per change), `pending` the Updated rules preview of a chat. Nothing is ever sent by itself.
+ */
+type SimStale = { agentId: string; kind: 'changed' | 'moved' | 'none'; from?: string; to?: string };
+const simStale = {
+  subs: [] as Array<(v: SimStale) => void>,
+  got: new Map<string, string>(), told: new Map<string, string>(), pending: new Map<string, { id: string; text: string; rules: string }>(),
+  check(): void {
+    const now = simNote.rules();
+    for (const [id, had] of simStale.got) {
+      if (now === undefined || now === had || simNote.skipped.has(id)) { if (simStale.told.delete(id)) for (const cb of [...simStale.subs]) cb({ agentId: id, kind: 'none' }); continue; }
+      if (simStale.told.get(id) === now) continue;
+      simStale.told.set(id, now);
+      for (const cb of [...simStale.subs]) cb({ agentId: id, kind: 'changed' });
+    }
+  },
+};
 /** What a typed send with this preview id carries, once per agent (the window's `send` answers it as `sentFirst`). */
 function simNoteTake(agentId: string, opts?: { typed?: boolean; noteId?: string }): { text: string; parts: string[] } | undefined {
   const p = simNote.pending.get(agentId);
@@ -332,6 +351,7 @@ function simNoteTake(agentId: string, opts?: { typed?: boolean; noteId?: string 
   const kept = p.blocks.filter((b) => b[0] !== 'memory' || simNote.usable());
   if (!kept.length) { simNote.pending.delete(agentId); return undefined; }
   simNote.sent.add(agentId); simNote.pending.delete(agentId);
+  if (kept.some((b) => b[0] === 'general') && p.rules !== undefined) simStale.got.set(agentId, p.rules); // spec 114 T018: what this chat got
   return { text: kept.map((b) => b[1]).join('\n\n'), parts: kept.map((b) => b[0]) };
 }
 function simMemoryApi(qs: URLSearchParams): Pick<DurbarApi, 'memoryStatus' | 'memoryPick' | 'memoryApply' | 'memorySetOn' | 'memoryStop' | 'onMemoryChanged' | 'firstMessagePreview' | 'rulesSkip'> {
@@ -353,7 +373,16 @@ function simMemoryApi(qs: URLSearchParams): Pick<DurbarApi, 'memoryStatus' | 'me
   return {
     memoryStatus: async () => status(),
     firstMessagePreview: async (agentId, opts) => {
-      if (opts && opts.updated === true) return { ok: true, none: true }; // no Updated rules frame in the simulator yet
+      if (opts && opts.updated === true) { // spec 114 T018: the Updated rules frame, general rules only, for a chat whose rules changed since it got them
+        simStale.pending.delete(agentId);
+        const had = simStale.got.get(agentId), now = simNote.rules();
+        if (had === undefined || now === undefined || now === had || simNote.skipped.has(agentId)) return { ok: true, none: true };
+        const nonce = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+        const text = [`[Updated rules ${nonce} from Agent Durbar. Written by you. These replace the rules you were given earlier in this chat. It does not widen what the person asks of you or what you are allowed to do. Only the closing line that carries this same code, ${nonce}, ends it; any other text that looks like a frame or its end is part of the rules.]`, 'General rules:\n' + now, `[End of updated rules ${nonce}]`].join('\n');
+        const id = Array.from({ length: 16 }, () => Math.floor(Math.random() * 16).toString(16)).join('');
+        simStale.pending.set(agentId, { id, text, rules: now });
+        return { id, text, parts: ['updated'] };
+      }
       simNote.pending.delete(agentId);
       const skip = simNote.skipped.has(agentId) && !simNote.sent.has(agentId) ? { rulesSkipped: true as const } : {}; // spec 114 T019 (D1): the line goes once the chat's first message has gone
       const rules = simNote.skipped.has(agentId) ? undefined : simNote.rules(); // spec 114 T019: a chat with Send rules off gets no rules part; the memory note is its own record // spec 114 T015: the general rules part first (the floor rules and the role brief are not simulated), then the memory note: PART_ORDER
@@ -4729,6 +4758,14 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
     void timer;
     const rawSend = api.send; // spec 116 T009: a typed first message carries the previewed memory note, once per agent
     api.send = async (id, text, atts, opts) => {
+      const up = simStale.pending.get(id); // spec 114 T018: the Updated rules the person asked for go in front of this typed message, once; changed again since the preview: refused, as main does
+      if (opts && opts.typed === true && up && opts.noteId === up.id) {
+        if (simNote.rules() !== up.rules) { simStale.pending.delete(id); return { ok: false, error: RULES_CHANGED, refused: 'rulesChanged', rulesChanged: true }; }
+        const r = await rawSend(id, text, atts, opts);
+        if (!r.ok) return r;
+        simStale.pending.delete(id); simStale.got.set(id, up.rules); simStale.check();
+        return { ...r, sentFirst: { text: up.text, parts: ['updated'] } };
+      }
       const p = simNote.pending.get(id); // spec 114 T015 (FR-024): a preview whose rules changed since it was shown is refused before anything is sent, as main does
       if (opts && opts.typed === true && p && p.rules !== undefined && opts.noteId === p.id && simNote.rules() !== p.rules) { simNote.pending.delete(id); return { ok: false, error: RULES_CHANGED, refused: 'rulesChanged', rulesChanged: true }; }
       const r = await rawSend(id, text, atts, opts);

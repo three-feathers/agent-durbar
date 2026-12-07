@@ -2365,6 +2365,10 @@ body.strips-yield.strips-open .notice-strip:not(#stripBar):not([hidden]){display
 .mem-note[hidden]{display:none}
 .mem-note-text{white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;user-select:text;max-height:min(24vh,200px);overflow:auto} /* spec 114 T015 (R3): two rules texts of up to 4,000 characters must not push the message box out of the window */
 .mem-note-toggle{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+/* spec 114 T018: the rules changed note, a quiet chat note: the sentence, then two plain buttons (the .note look; no new raw sizes) */
+.mem-stale{display:flex;flex-wrap:wrap;align-items:center;gap:var(--s-1) var(--s-2)}
+.mem-stale button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline}
+.mem-stale button:disabled{cursor:default;text-decoration:none;opacity:.7}
 
 
 /* spec 005 FR-504 (issue 1143): the sub-agents panel pinned above the chat log; the bar is the Previous sessions bar's own (.prev, .prev-toggle), a row is a sub-toggle (every world: the chat is one component) */

@@ -73,6 +73,14 @@ function digestKey(): Buffer {
   return (processKey ??= randomBytes(32));
 }
 
+/**
+ * Spec 114 T018 (T014 hand-over): a short id of the digest key, kept on each `firstSent` record: the first 8 hex characters of HMAC-SHA256(key, "durbar-key-id"). It is not the key and does not
+ * give it back (a one-way keyed hash of a fixed word, 32 bits); a record with no key id, or another one, was made under a key this install cannot check: "unknown", never "changed".
+ */
+export function digestKeyId(key: Buffer = digestKey()): string {
+  return createHmac('sha256', Buffer.from(key)).update('durbar-key-id').digest('hex').slice(0, 8);
+}
+
 /** The n-th stand-in nonce of `partDigestOf`: 16 lower-case hex characters, a string (not a number above 2^53, where neighbours collapse), distinct for every n up to 2^60. */
 export const standInNonce = (n: number): string => 'f' + n.toString(16).padStart(15, '0');
 

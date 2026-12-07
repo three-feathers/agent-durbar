@@ -19,6 +19,8 @@
   /* T009 (FR-022): the two words of the memory note. The text itself is main's (`src/main/memorynote.ts`) and is shown exactly as it came, with textContent. */
   /* spec 114 T019 (FR-023): the Send rules switch of the composer line, state in words */
   const RULES_WORDS={label:'Send rules',on:'On: the rules go with your next message.',wait:'Off: saving this choice...',off:'Rules not sent in this chat. It stays off here; a new chat sends them.'};
+  /* spec 114 T018 (FR-026, FR-027): the quiet chat note for a chat that already got the rules; nothing is sent by it. The floor names are the person's own (set with textContent after `safeText`). */
+  const STALE_WORDS={changed:'The rules changed since this chat got them.',add:'Add the updated rules to my next message',dismiss:'Dismiss',armed:'The updated rules go with your next message.',floor:'another floor'};
   const NOTE_WORDS={preview:'Sent with your next message: ',lead:'This is what the agent reads first:'};
   /* spec 114 T015 (FR-024): the composer line names the parts of the first-message chain that will go, in the order they go. PART_ORDER is a copy of `PART_ORDER` in
      `src/shared/rulesframe.ts` (the window cannot import it; `test:firstchain` keeps the two equal); `updated` is the Updated rules frame, which goes alone and first. */
@@ -272,6 +274,29 @@
     });
     box.appendChild(btn);return box;
   }
+  /* spec 114 T018: the note's sentence for a `rules:stale` push `{kind,from,to}`; '' for anything that is not a note (`none`, a bad shape). A name that safeText refuses is shown as "another floor". */
+  function staleSentence(st){
+    if(!st||typeof st!=='object')return '';
+    if(st.kind==='changed')return STALE_WORDS.changed;
+    if(st.kind!=='moved')return '';
+    const name=n=>{const t=typeof n==='string'&&n!==''?safeText(n):null;return t===null||t===''?STALE_WORDS.floor:t;};
+    return 'This chat got the rules of '+name(st.from)+'; its folder is now on '+name(st.to)+'.';
+  }
+  /* spec 114 T018: the note element (a quiet chat note with two buttons) or null. `onAdd` asks for the Updated rules chain in the composer line; `onDismiss` clears the note. Each fires once. */
+  function staleNote(doc,st,onAdd,onDismiss){
+    if(!shown())return null;
+    const said=staleSentence(st);if(said==='')return null;
+    const box=doc.createElement('div');box.className='note mem-stale';box.setAttribute('role','group');
+    const t=doc.createElement('span');t.className='mem-stale-text';t.textContent=said;box.appendChild(t);
+    const add=doc.createElement('button');add.type='button';add.className='mem-stale-add';add.textContent=STALE_WORDS.add;
+    const x=doc.createElement('button');x.type='button';x.className='mem-stale-x';x.textContent=STALE_WORDS.dismiss;
+    let used=false;
+    add.addEventListener('click',()=>{if(used)return;used=true;add.disabled=true;x.disabled=true;if(typeof onAdd==='function')onAdd(box);});
+    x.addEventListener('click',()=>{if(used)return;used=true;if(typeof onDismiss==='function')onDismiss(box);});
+    box.appendChild(add);box.appendChild(x);return box;
+  }
+  /* spec 114 T018: after the button the note says where the text is (the composer line shows it), with no buttons */
+  function staleArmed(box){if(!box||!box.ownerDocument)return;box.textContent='';const t=box.ownerDocument.createElement('span');t.className='mem-stale-text';t.textContent=STALE_WORDS.armed;box.appendChild(t);}
   /* T009 / T017: the plain line with nothing to open: a note item with no `first`, or a `first` whose text fails safeText (R3: labelled from its kinds) */
   function sentLineBare(doc,kinds){
     if(!shown())return null;
@@ -288,5 +313,5 @@
     }
     return it.note?sentLineBare(doc):null;
   }
-  return {WORDS,NOTE_WORDS,RULES_WORDS,PART_ORDER,partsLine,sentLabel,paintNotePreview,sentLine,sentLineBare,sentLineFor,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
+  return {WORDS,NOTE_WORDS,RULES_WORDS,STALE_WORDS,staleSentence,staleNote,staleArmed,PART_ORDER,partsLine,sentLabel,paintNotePreview,sentLine,sentLineBare,sentLineFor,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
 })());

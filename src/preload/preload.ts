@@ -185,6 +185,7 @@ const api: DurbarApi = {
   rulesGet: () => ipcRenderer.invoke('rules:get'), // spec 114 T004: general and floor rules
   rulesPut: (scope, text) => ipcRenderer.invoke('rules:put', scope, text),
   onRulesChanged: (cb) => sub('rules:changed', cb),
+  onRulesStale: (cb) => sub('rules:stale', cb), // spec 114 T018
   listProfileFiles: () => ipcRenderer.invoke('profiles:listFiles'),
   readProfileFile: (fileId) => ipcRenderer.invoke('profiles:read', fileId),
   saveProfileFile: (fileId, text, baseSha, overwrite) => ipcRenderer.invoke('profiles:save', fileId, text, baseSha, overwrite),

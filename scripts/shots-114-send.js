@@ -119,6 +119,42 @@ module.exports = async (ctx) => {
     assert.strictEqual(await js(`document.querySelector('.dlg .mem-note-text').textContent`), fresh, 'and what went is the refreshed preview');
     assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the line is gone');
 
+    // T018 (FR-026, Q2 b): a chat that already got the rules shows one quiet note when the rules change; the button puts the Updated rules in the composer line; nothing goes by itself
+    await open({ simrules: 'on' });
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), `${w}: the first-message line is there`);
+    await type('Read the notes please');
+    assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), `${w}: the first message went with the rules`);
+    assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the line is gone once the rules went');
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .mem-stale').length`), 0, 'no note while the rules are as the chat got them');
+    const bubbles = await js(`document.querySelectorAll('#chat .msg.user .bubble').length`);
+    await saveRules('Answer in plain words, one idea per line.');
+    assert.ok(await until(`document.querySelectorAll('#chat .mem-stale').length===1`), `${w}: the rules changed note appears in the chat`);
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-stale .mem-stale-text').textContent`), 'The rules changed since this chat got them.');
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-stale .mem-stale-add').textContent`), 'Add the updated rules to my next message');
+    assert.ok(await js(`document.getElementById('memNote').hidden===true`), 'the note sent nothing and the line shows nothing yet');
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .msg.user .bubble').length`), bubbles, 'no message went by itself');
+    assert.strictEqual(await js(`[...document.querySelectorAll('#chat .mem-stale,#chat .mem-stale button')].filter(e=>parseFloat(getComputedStyle(e).fontSize)<10.5).length`), 0, 'text is at least 10.5px');
+    assert.ok(await js(`(()=>{const c=document.querySelector('#chat .mem-stale');return c.scrollWidth<=c.clientWidth+1})()`), 'the note does not overflow sideways');
+    await shotNow('stale-note');
+    await saveRules('Answer in plain words, two ideas per line.');
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .mem-stale').length`), 1, 'a second change replaces the note, never a second one');
+    await js(`document.querySelector('#chat .mem-stale .mem-stale-add').click();true`);
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), `${w}: the composer line shows the updated rules`);
+    assert.strictEqual(await js(summary), 'Sent with your next message: updated rules');
+    const upd = await js(`document.querySelector('#memNote pre').textContent`);
+    assert.ok(/^\[Updated rules [0-9a-f]{16} from Agent Durbar\./.test(upd) && upd.includes('two ideas per line') && /\[End of updated rules [0-9a-f]{16}\]$/.test(upd), 'the line holds the Updated rules frame with the new text');
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .msg.user .bubble').length`), bubbles, 'still nothing sent: the person sees the text before Send');
+    await shot('stale-updated-preview');
+    await type('Now tell me the plan');
+    assert.ok(await until(`document.querySelectorAll('#chat .mem-note-sent').length===2`), `${w}: the updated rules went with the message`);
+    assert.strictEqual(await js(`[...document.querySelectorAll('#chat .mem-note-sent button span:last-child')].pop().textContent`), 'Updated rules sent', 'the line says Updated rules sent');
+    assert.ok(await until(`document.querySelectorAll('#chat .mem-stale').length===0&&document.getElementById('memNote').hidden===true`), 'sending clears the note and the line');
+    await saveRules('Answer in plain words, three ideas per line.');
+    assert.ok(await until(`document.querySelectorAll('#chat .mem-stale').length===1`), 'a new change after that shows the note again');
+    await js(`document.querySelector('#chat .mem-stale .mem-stale-x').click();true`);
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .mem-stale').length`), 0, 'dismissing clears the note');
+    await shot('stale-dismissed');
+
     // T019 (FR-023): the Send rules switch for this chat: off records, the line says so, the first bubble's Sent first line lists no rules
     await open({ simrules: 'on', simmemory: 'on' });
     assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) #memRulesSw')`), `${w}: the Send rules switch is on the line`);

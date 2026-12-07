@@ -14,6 +14,8 @@ export interface FloorsIpcDeps {
   wsKey(a: AgentInfo): string;
   /** spec 114 T005: a deleted floor takes its rules with it */
   getRulesStore?(): RulesStore | undefined;
+  /** spec 114 T018 (FR-026, FR-027): compares each live chat with what it got; `snapshot` remembers the floor names before a floor is deleted. Only pushes `rules:stale`: nothing is sent. */
+  rulesStale?: { check(): void; snapshot(): void };
 }
 
 export function register(deps: FloorsIpcDeps): void {
@@ -40,9 +42,12 @@ export function register(deps: FloorsIpcDeps): void {
   ipcHandle('floors:rename', (_e, id: unknown, name: unknown) => floorsResult(folderStore()?.renameFloor(id, name)));
   ipcHandle('floors:reorder', (_e, ids: unknown) => floorsResult(folderStore()?.reorderFloors(ids)));
   ipcHandle('floors:delete', (_e, id: unknown) => {
+    deps.rulesStale?.snapshot(); // the deleted floor's name is still wanted by the "moved" note
     const r = folderStore()?.deleteFloor(id);
     if (r?.ok && typeof id === 'string') deps.getRulesStore?.()?.dropFloor(id); // spec 114 FR-002: only after the floor is really gone; a failed write leaves an orphan the next load drops
-    return floorsResult(r);
+    const out = floorsResult(r); // the agents have their floor again here
+    if (r?.ok) deps.rulesStale?.check(); // spec 114 T018: the folders of the deleted floor are on the ground floor now
+    return out;
   });
   ipcHandle('floors:setOn', (_e, id: unknown, on: unknown) => floorsResult(folderStore()?.setFloorOn(id, on === true)));
   ipcHandle('floors:only', (_e, id: unknown) => floorsResult(folderStore()?.onlyFloor(id)));
@@ -50,6 +55,8 @@ export function register(deps: FloorsIpcDeps): void {
     const a = typeof agentId === 'string' ? agents.get(agentId) : undefined;
     const store = folderStore();
     if (!a || !store || !store.moveFolder(wsKey(a), floorId)) return { ok: false, error: 'Unknown folder or floor.', state: floorsState() };
-    return floorsResult({ ok: true, doc: store.floors() });
+    const out = floorsResult({ ok: true, doc: store.floors() });
+    deps.rulesStale?.check(); // spec 114 T018 (FR-027): the chats of this folder got the rules of the floor it was on
+    return out;
   });
 }

@@ -79,8 +79,8 @@ const MUTANTS: Record<string, Mut> = {
   releasedTwice: { kind: 'js', mod: 'main/firstmessage', from: 'held.splice(0).forEach((k) => k.s.release(k.key))', to: 'held.slice().forEach((k) => k.s.release(k.key))', section: 'first' },
   capOffByOne: { kind: 'js', mod: 'main/firstmessage', from: 'this.pending.size >= exports.MAX_PENDING', to: 'this.pending.size > exports.MAX_PENDING', section: 'firstrules' },
   keysNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'k.block === p.blocks[i] && keyKept(k.s, agentId, p.keys[i], k.key)', to: 'k.block === p.blocks[i]', section: 'firstrules' },
-  rulesDropped: { kind: 'src', file: 'src/main/main.ts', from: '...(rulesStore ? rulesSources({', to: '...(false ? rulesSources({', section: 'wiring' },
-  rulesSwitchBack: { kind: 'src', file: 'src/main/main.ts', from: '...(rulesStore ? rulesSources({', to: '...(SEND_RULES && rulesStore ? rulesSources({', section: 'wiring' },
+  rulesDropped: { kind: 'src', file: 'src/main/main.ts', from: 'const sources = rulesSources(src);', to: 'const sources: FirstSource[] = [];', section: 'wiring' },
+  rulesSwitchBack: { kind: 'src', file: 'src/main/main.ts', from: 'if (SIMULATOR || !rulesStore) return undefined;', to: 'if (SIMULATOR || !SEND_RULES || !rulesStore) return undefined;', section: 'wiring' },
   refreshTooLate: { kind: 'src', file: 'src/renderer/app.js', from: 'const MEM_NOTE_REFRESH_MS=5*60*1000;', to: 'const MEM_NOTE_REFRESH_MS=15*60*1000;', section: 'wiring' },
   keyFromSecondLookup: { kind: 'js', mod: 'main/memorynote', from: 'key: (_agentId, part) => made.get(part),', to: 'key: (agentId, part) => locate(agentId)?.key,', section: 'firstkeyfolder' },
   updatedClearsPending: { kind: 'js', mod: 'main/firstmessage', from: 'this.drop(slot); // only its own kind', to: 'this.drop(agentId); // only its own kind', section: 'firstupdated' },
@@ -797,8 +797,8 @@ section('wiring', () => {
   // wiring honesty (spec 114 T015): the rules are sent now. The switch that kept them out (`SEND_RULES`, false until the composer line existed) is gone; what is pinned
   // is its replacement: one `rulesSources(` call, behind the store only, in the chain `getFirstMessage` builds ahead of the memory source.
   const main = source('src/main/main.ts');
-  ok(main.split('rulesSources(').length - 1 === 1 && main.includes('...(rulesStore ? rulesSources({') && !main.includes('SEND_RULES'), 'main: the rules sources are in the chain (the one rulesSources( call sits behind the store only)');
-  { const w = main.slice(main.indexOf('const getFirstMessage'), main.indexOf('registerMemoryIpc({')); ok(w.indexOf('rulesSources(') > 0 && w.indexOf('rulesSources(') < w.indexOf('memorySource('), 'main: the rules sources come before the memory source in the chain'); }
+  ok(main.split('rulesSources(').length - 1 === 1 && main.includes('const sources = rulesSources(src);') && main.includes('if (SIMULATOR || !rulesStore) return undefined;') && !main.includes('SEND_RULES'), 'main: the rules sources are in the chain (the one rulesSources( call sits behind the store only)');
+  { const w = main.slice(main.indexOf('const getFirstMessage'), main.indexOf('registerMemoryIpc({')); ok(w.indexOf('getRulesChain()?.sources') > 0 && w.indexOf('getRulesChain()?.sources') < w.indexOf('memorySource('), 'main: the rules sources come before the memory source in the chain'); }
   { const m = /const MEM_NOTE_REFRESH_MS=(\d+)\*60\*1000;/.exec(source('src/renderer/app.js'));
     ok(m && Number(m[1]) * 60_000 < fm.PREVIEW_MS, 'the composer refreshes the preview before the 10 minutes of main run out'); }
   const wire = main.slice(main.indexOf('const getFirstMessage'), main.indexOf('registerMemoryIpc({'));

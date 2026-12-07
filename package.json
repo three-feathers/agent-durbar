@@ -281,6 +281,7 @@
     "test:rulesipc": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulesipc.js",
     "test:rulesnever": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulesnever.js",
     "test:rulessend": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulessend.js",
+    "test:rulesstale": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulesstale.js",
     "test:rulesstore": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulesstore.js",
     "test:rulestext": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-rulestext.js",
     "test:runtests": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-run-tests.js",
