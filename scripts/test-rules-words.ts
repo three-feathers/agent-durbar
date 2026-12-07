@@ -78,6 +78,7 @@ for (const eol of ['\n', '\r\n']) {
     R.mount(box);
     const more = box.kids.find((k: any) => k.id === 'rlMore');
     ok(!!more && more.textContent === R.WORDS.more, 'mount: the section holds the rlMore line with the More words (FR-031, FR-042)');
+    { const pc = box.kids.find((k: any) => k.id === 'rlPerChat'); ok(!!pc && pc.textContent === R.WORDS.perChat && /Send rules/.test(R.WORDS.perChat) && /that chat/.test(R.WORDS.perChat), 'mount: one line names the per-chat Send rules switch (spec 114 FR-023, T019)'); }
   }
   ok(/instruction files/.test(R.WORDS.more) && /disagree/.test(R.WORDS.more) && /not a guarantee/.test(R.WORDS.more), 'words: the Settings note says the folder\'s own files may disagree and that rules are not a guarantee (FR-031, FR-042)');
   ok(/instructions to the agent, not permissions/i.test(R.WORDS.floorNote) && /first typed message/.test(R.WORDS.floorNote) && !/Nothing is sent yet/.test(R.WORDS.floorNote), 'words: floorNote says instructions, not permissions, and that they go with the first typed message');

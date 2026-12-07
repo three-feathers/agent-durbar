@@ -528,11 +528,13 @@
     const BV=X.brainView, bvOn=BV?(typeof app.brainView==='boolean'?app.brainView:!!BV.on()):true, bvMo=BV?((app.brainMotion==='calm'||app.brainMotion==='still'||app.brainMotion==='full')?app.brainMotion:BV.motion()):'full';
     if(BV&&typeof app.brainView==='boolean'&&app.brainView!==!!BV.on())BV.set(app.brainView);
     if(BV&&bvMo!==BV.motion())BV.setMotion(bvMo);
+    const bvDs=BV?(typeof app.brainDoorSay==='boolean'?app.brainDoorSay:!!BV.doorSay()):false; if(BV&&typeof app.brainDoorSay==='boolean'&&app.brainDoorSay!==!!BV.doorSay())BV.setDoorSay(app.brainDoorSay);
     const bvWhy=BV?BV.forced():'';
     const brainSec=BV&&X.bridge.setBrainView&&X.bridge.setBrainMotion?`<section class="scr-sec" aria-labelledby="brainH"><h3 id="brainH">Brain view</h3>
         <p class="scr-note">Beside an open chat, a picture of which tools its agent uses, with the step, why and the cost in words, and who needs you under it. It is a picture of tools, not a real brain. It reads what the agent already reports and sends nothing.</p>
         <div class="scr-tools"><span class="swrow" style="display:flex;align-items:center;gap:10px"><b>Brain view</b> <small>(beside the chat)</small>${sw(bvOn,'Brain view: the brain and who needs you, beside an open chat','id="brainSw"')}</span><span class="scr-note small" id="brainMsg" role="status">${BV.override()!==null?'This run starts it '+(BV.override()?'on':'off')+' (DURBAR_BRAIN); the switch is saved for the next start.':''}</span></div>
-        <div class="scr-tools"><label class="swrow" style="display:flex;align-items:center;gap:10px"><b>Brain motion</b><select id="brainMotionSel" aria-label="Brain motion"${bvWhy?' aria-describedby="brainMoMsg"':''}><option value="full"${bvMo==='full'?' selected':''}>Full</option><option value="calm"${bvMo==='calm'?' selected':''}>Calm (no glow or sparks)</option><option value="still"${bvMo==='still'?' selected':''}>Still (no motion)</option></select></label><span class="scr-note small" id="brainMoMsg" role="status">${bvWhy?'Still for now: set by '+esc(bvWhy)+'.':''}</span></div></section>`:'';
+        <div class="scr-tools"><label class="swrow" style="display:flex;align-items:center;gap:10px"><b>Brain motion</b><select id="brainMotionSel" aria-label="Brain motion"${bvWhy?' aria-describedby="brainMoMsg"':''}><option value="full"${bvMo==='full'?' selected':''}>Full</option><option value="calm"${bvMo==='calm'?' selected':''}>Calm (no glow or sparks)</option><option value="still"${bvMo==='still'?' selected':''}>Still (no motion)</option></select></label><span class="scr-note small" id="brainMoMsg" role="status">${bvWhy?'Still for now: set by '+esc(bvWhy)+'.':''}</span></div>
+        <div class="scr-tools"><span class="swrow" style="display:flex;align-items:center;gap:10px"><b>Say who needs you</b> <small>(screen reader)</small>${sw(bvDs,'Say who needs you: a screen reader says Your door and the count when it changes, never while you type','id="brainDoorSw"')}</span><span class="scr-note small" id="brainDoorMsg" role="status"></span></div></section>`:'';
     const ab=app.about;
     const aboutSec=ab?`<section class="scr-sec" aria-labelledby="aboutH"><h3 id="aboutH">About</h3>
         <p class="scr-note"><b>${esc(ab.name)}</b> ${esc(ab.version)} · by <b>${esc(ab.owner)}</b></p>
@@ -562,6 +564,8 @@
         <p class="scr-note small" id="navKeyMsg" role="status"></p>
         ${X.searchKey?`<div class="scr-row"><span class="scr-row-l" id="csKeyL">Search conversations shortcut</span><kbd class="navkey-now" id="csKeyNow">${esc(X.searchKey.bound()?X.searchKey.text():'None')}</kbd><button class="btn" type="button" id="csKeyRec" aria-describedby="csKeyL">Change…</button><button class="btn" type="button" id="csKeyReset"${X.searchKey.isDefault()&&X.searchKey.bound()?' disabled':''}>Reset to ${esc(X.searchKey.defText())}</button></div>
         <p class="scr-note small" id="csKeyMsg" role="status">${X.searchKey.bound()?'':esc(X.searchKey.text()+' is your Go to shortcut, so Search conversations has none. Change one of them.')}</p>`:''}
+        ${X.brainKey?`<div class="scr-row"><span class="scr-row-l" id="bvKeyL">Brain view shortcut</span><kbd class="navkey-now" id="bvKeyNow">${esc(X.brainKey.bound()?X.brainKey.text():'None')}</kbd><button class="btn" type="button" id="bvKeyRec" aria-describedby="bvKeyL">Change…</button><button class="btn" type="button" id="bvKeyReset"${X.brainKey.isDefault()&&X.brainKey.bound()?' disabled':''}>Reset to ${esc(X.brainKey.defText())}</button></div>
+        <p class="scr-note small" id="bvKeyMsg" role="status">${X.brainKey.bound()?'':esc(X.brainKey.text()+' is your Go to or Search shortcut, so Brain view has none. Change one of them.')}</p>`:''}
         <p class="scr-note small">Shortcuts the app, text editing or your operating system already use are refused. The list of operating system shortcuts is a known list, not every one there is. The shortcut follows the key's position, so on a Dvorak layout ${esc(X.navKey.defText())} is the key that types U. On a Mac with Dvorak, ⌘J types H and macOS keeps ⌘H for Hide, so do not pick ⌘J there.</p></section>`:'';
     /* spec 052 FR-066, FR-093: what Durbar does not do, in calm plain words (checked against the README's Safety model and Costs and caps) */
     const notSec=`<section class="scr-sec" aria-labelledby="notH"><h3 id="notH">What Durbar does not do</h3><ul class="scr-not">
@@ -617,6 +621,7 @@
     if(X.floors&&$('floorsSet'))X.floors.render();
     if($('navKeyRec'))wireKeyRec({rec:'navKeyRec',msg:'navKeyMsg',now:'navKeyNow',reset:'navKeyReset'},X.navKey,'opens Go to');
     if($('csKeyRec'))wireKeyRec({rec:'csKeyRec',msg:'csKeyMsg',now:'csKeyNow',reset:'csKeyReset'},X.searchKey,'focuses Search conversations'); /* spec 095 FR-003 */
+    if($('bvKeyRec'))wireKeyRec({rec:'bvKeyRec',msg:'bvKeyMsg',now:'bvKeyNow',reset:'bvKeyReset'},X.brainKey,'focuses Brain view'); /* spec 106 FR-094 */
     if(X.sched&&$('schedSet'))X.sched.render();
     if($('rulesBox'))window.DurbarRules.mount($('rulesBox'));
     if($('teamsBox'))window.DurbarTeams.mount($('teamsBox'));
@@ -1087,14 +1092,14 @@
     const nb=document.querySelector('#myPlaces ~ .scr-tools [data-pl-act="add"], .scr-tools [data-pl-act="add"]')||document.getElementById('plH'); if(nb)focusIn(nb); /* the Add button, or the Places heading */
   }
   /* spec 074 FR-013 / FR-014: Change… records the next key combination; Escape cancels; a refused one says why. One recorder for the Go to
-     key and (spec 095 FR-003) the Search conversations key: `K` is X.navKey or X.searchKey; `did` ends "Saved: <keys> …". */
+     key and (spec 095 FR-003) the Search conversations key: `K` is X.navKey, X.searchKey or (spec 106 FR-094) X.brainKey; `did` ends "Saved: <keys> …". */
   function wireKeyRec(ids,K,did){
     const rec=$(ids.rec),msg=$(ids.msg),now=$(ids.now),reset=$(ids.reset);
     let onKey=null;
     const stop=()=>{if(onKey)window.removeEventListener('keydown',onKey,true);onKey=null;K.recording(false);rec.textContent='Change…';rec.setAttribute('aria-pressed','false');};
     /* both rows: a change of one can free or take the other (the search has no key while it equals Go to's) */
     const showRow=(KK,n,r)=>{if(!KK||!$(n))return;const b=!KK.bound||KK.bound();$(n).textContent=b?KK.text():'None';if($(r))$(r).disabled=KK.isDefault()&&b;};
-    const show=t=>{showRow(X.navKey,'navKeyNow','navKeyReset');showRow(X.searchKey,'csKeyNow','csKeyReset');msg.textContent=t;if(K===X.navKey&&X.searchKey&&$('csKeyMsg'))$('csKeyMsg').textContent=X.searchKey.bound()?'':X.searchKey.text()+' is your Go to shortcut, so Search conversations has none. Change one of them.';};
+    const show=t=>{showRow(X.navKey,'navKeyNow','navKeyReset');showRow(X.searchKey,'csKeyNow','csKeyReset');showRow(X.brainKey,'bvKeyNow','bvKeyReset');msg.textContent=t;if(K===X.navKey&&X.searchKey&&$('csKeyMsg'))$('csKeyMsg').textContent=X.searchKey.bound()?'':X.searchKey.text()+' is your Go to shortcut, so Search conversations has none. Change one of them.';if(X.brainKey&&$('bvKeyMsg')&&K!==X.brainKey)$('bvKeyMsg').textContent=X.brainKey.bound()?'':X.brainKey.text()+' is your Go to or Search shortcut, so Brain view has none. Change one of them.';};
     rec.onclick=()=>{
       if(onKey){stop();msg.textContent='Not changed.';return;}
       K.recording(true);rec.textContent='Press the keys… (Esc to cancel)';rec.setAttribute('aria-pressed','true');msg.textContent='Press the new shortcut now.';
@@ -1155,6 +1160,21 @@
         mo.classList.toggle('on',inForce);mo.setAttribute('aria-checked',inForce?'true':'false');
         if(m)m.textContent='Could not save this setting. It stays '+(inForce?'on':'off')+'.';return;}
       mo.classList.toggle('on',res.motion);mo.setAttribute('aria-checked',res.motion?'true':'false');if(m)m.textContent=res.motion?'Motion is on.':'Motion is off: everything stays still.';
+      return;
+    }
+    const bds=e.target.closest('#brainDoorSw'); /* spec 106 FR-095: off by default; only true is saved */
+    if(bds&&X.bridge.setBrainDoorSay&&X.brainView){
+      if(bds.dataset.busy==='1')return;
+      bds.dataset.busy='1';
+      const on=bds.getAttribute('aria-checked')!=='true';
+      let res=null; try{res=await X.bridge.setBrainDoorSay(on);}catch(err){res=null;}
+      delete bds.dataset.busy;
+      const m=$('brainDoorMsg'), isBool=!!res&&typeof res.brainDoorSay==='boolean';
+      if(isBool)X.brainView.setDoorSay(res.brainDoorSay);
+      const inForce=isBool?res.brainDoorSay:bds.getAttribute('aria-checked')==='true';
+      bds.classList.toggle('on',inForce);bds.setAttribute('aria-checked',inForce?'true':'false');
+      if(!res||!res.ok){if(m)m.textContent='Could not save this setting. It stays '+(inForce?'on':'off')+'.';return;}
+      if(m)m.textContent=inForce?'A screen reader says Your door and the count when it changes, at most every 10 seconds, never while you type.':'Your door is not announced.';
       return;
     }
     const bvs=e.target.closest('#brainSw');

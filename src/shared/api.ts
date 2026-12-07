@@ -240,6 +240,7 @@ export interface AppSettingsView {
   /** Spec 106 FR-060 (T426). */
   brainView?: boolean;
   brainMotion?: 'full' | 'calm' | 'still';
+  brainDoorSay?: boolean;
   /** Spec 001 FR-192: desk highlights keep the glow and the New badge but no motion. */
   stillHighlights?: boolean;
   /** Auto-follow work (spec 052 FR-182): off by default. */
@@ -1138,6 +1139,7 @@ export interface DurbarApi {
   /** Turn Still highlights (no motion) on or off (spec 001 FR-192). */
   setMotion?(on: boolean): Promise<{ ok: boolean; motion?: boolean }>;
   setBrainView?(on: boolean): Promise<{ ok: boolean; brainView?: boolean }>;
+  setBrainDoorSay?(on: boolean): Promise<{ ok: boolean; brainDoorSay?: boolean }>;
   setBrainMotion?(v: 'full' | 'calm' | 'still'): Promise<{ ok: boolean; brainMotion?: 'full' | 'calm' | 'still' }>;
   setStillHighlights?(on: boolean): Promise<{ ok: boolean; stillHighlights?: boolean }>;
   /** Turn Auto-follow work on or off (spec 052 FR-182). `ok: false` (nothing changed, the value in force is returned as `autoFollowWork`) for a value that is not a boolean or a save that failed; no `error` text. */
@@ -1408,7 +1410,9 @@ export interface DurbarApi {
   memorySetOn?(on: boolean): Promise<MemoryResult>;
   memoryStop?(): Promise<MemoryResult>;
   /** Spec 116 T009, spec 114 T011: what goes in front of a session's first typed message (`{ id, text, parts }`; `dropped` names a part masking would have rewritten), or `{ ok: true, none: true }`. `updated` asks for the *Updated rules* frame only. */
-  firstMessagePreview?(agentId: string, opts?: { updated?: boolean }): Promise<{ id: string; text: string; parts?: string[]; dropped?: Array<{ kind: string; reason: string }> } | { ok?: boolean; none?: true; dropped?: Array<{ kind: string; reason: string }> }>;
+  firstMessagePreview?(agentId: string, opts?: { updated?: boolean }): Promise<{ id: string; text: string; parts?: string[]; dropped?: Array<{ kind: string; reason: string }>; rulesSkipped?: true } | { ok?: boolean; none?: true; dropped?: Array<{ kind: string; reason: string }>; rulesSkipped?: true }>;
+  /** Spec 114 T019 (FR-023): turn off Send rules for this chat. Only records it (on disk); sends nothing. `ok: false`: nothing was written (unknown chat, the rules already went, or are going right now). */
+  rulesSkip?(agentId: string): Promise<{ ok: boolean }>;
   onMemoryChanged?(cb: (v: MemoryStatus) => void): () => void;
   /**
    * Spec 111 T007 (FR-010, FR-023, FR-100): the person's team templates, window only; main checks every argument and keeps `memberId` and `briefFrom` itself.

@@ -882,6 +882,13 @@ function await_sync(): void {
     const capped = new FolderStore(f9).load()[0];
     assert.strictEqual(capped.firstSent?.length, 50, 'capped at 50');
     assert.ok(!fs.readFileSync(f9, 'utf8').includes('"A"') && fs.readFileSync(f9, 'utf8').includes('"x54"'), 'the oldest dropped, the newest kept');
+    // spec 114 T019 (D2): forgetSkippedFirstSent removes a record that holds only a skip, never one with a sent part, never an unknown id
+    assert.ok(st2.recordFirstSent(abs('m'), 'F1', 'general', hex(3)) && st2.skipFirstSent(abs('m'), 'F1'), 'F1: a sent part, then skipped');
+    assert.strictEqual(st2.forgetSkippedFirstSent(abs('m'), 'F1'), false, 'a record with a sent part is never removed'); assert.strictEqual(st2.firstSentOf(abs('m'), 'F1')?.parts.length, 1, 'and keeps its part');
+    assert.strictEqual(st2.forgetSkippedFirstSent(abs('m'), 'nope'), false, 'an unknown id: nothing');
+    assert.ok(st2.skipFirstSent(abs('m'), 'F2') && st2.forgetSkippedFirstSent(abs('m'), 'F2'), 'a skip-only record is removed');
+    const after = new FolderStore(f9).load()[0].firstSent ?? [];
+    assert.ok(!after.some((x) => x.id === 'F2') && after.some((x) => x.id === 'F1'), 'F2 is gone on disk, the sent F1 is not');
   } finally {
     fs.rmSync(d9, { recursive: true, force: true });
   }

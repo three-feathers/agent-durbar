@@ -1,0 +1,1 @@
+- **Brain view wears the Photo office** (spec 106, T020): in the Photo office the brain is drawn as round clay beads on a cream card in the office's own colours; the layout, sizes and texts are the same as in every other world.

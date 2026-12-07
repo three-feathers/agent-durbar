@@ -179,12 +179,16 @@
     const w=whenText(at,now);
     return w?'Renewed '+w.replace(/^at /,'').replace(/^on /,'').replace(' at ',' '):'';
   }
-  /* FR-093: the Copy diagnostics text, from the reply only. Spec 120 Q43 (FR-447): it copies what the screen shows, as main sent it (the window masks
-     nothing; main's own error masking, FR-005, is spec 120 stage 3's); each value made plain and cut. The time is UTC only: with a local time next to it the
-     text would give away the user's time zone. Durbar adds no folder, agent name or environment value of its own; the copied error is what the screen shows, so it can hold a path the agent app wrote. A throw gives ''. o = {server, entry, app, appVersion}. */
+  /* FR-093: the Copy diagnostics text, from the reply only. Spec 120 Q43 (FR-447) and the owner's decision of 2026-12-07: it copies the RAW text the agent app sent, as main
+     sent it (the window masks nothing; main's own error masking, FR-005, is spec 120 stage 3's): no visible mark of FR-441 (those are for the screen) and no blank in a hidden
+     character's place; each value only cut at its limit. The time is UTC only: with a local time next to it the text would give away the user's time zone. Durbar adds no
+     folder, agent name or environment value of its own; the copied error is what the screen shows, so it can hold a path the agent app wrote. A throw gives ''. o = {server, entry, app, appVersion}. */
+  const TERMINAL_OUT=true; /* one switch: false = the copy keeps terminal sequences as sent */
+  const mdPlain=()=>{try{return typeof module==='object'&&module.exports?require('./mdplain.js'):(typeof self!=='undefined'?self.DurbarMdPlain:null);}catch(e){return null;}};
   function diagnostics(o){
     try{
-      const m=(v,n)=>plain(String(v==null?'':v),n);
+      const asSent=v=>{const t=String(v==null?'':v);if(!TERMINAL_OUT)return t;const M=mdPlain();return M&&M.stripTerminal?M.stripTerminal(t):t;}; /* the one place the copied text is read: as sent (spec 120 FR-447), except terminal escape sequences, which the screen already drops (owner decision 2026-12-07 on #2363; TERMINAL_OUT=false keeps them) */
+      const m=(v,n)=>{const s=asSent(v);if(s.length<=n)return s;let e=n-1;if(e>0&&/[\ud800-\udbff]/.test(s[e-1]))e--;return s.slice(0,e)+'\u2026';}; /* cut by code point: never half a surrogate pair (review of #2363); redact.ts cut() also backs up over token characters and adds " [truncated]", a masking-era rule, so it is not used */
       const e=o&&o.entry&&typeof o.entry==='object'?o.entry:{};
       const rs=reasonOf(e), ok=whenText(e.since,e.since)!=='';
       const lines=[
