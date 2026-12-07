@@ -19,16 +19,17 @@ A checklist, not rule text. The steps in full: [changelog.d/README.md](../../../
 ## Build cost
 
 4. `npm run usage:readme -- --release vX.Y.Z --check`. If it says the daily chart and the total differ, run `npm run usage:spread -- --write` first.
-5. `npm run usage:readme -- --release vX.Y.Z --publish` (copies this machine's usage file into `docs/build-cost/data/` and rewrites the README block, `docs/build-cost.md`'s numbers, the history and the three SVGs). Read the table before it goes in (docs/build-cost.md, *What is kept*). Which local folder counts for the committed figure: docs/build-cost.md, *The committed figure*.
-6. `docs/build-cost.md`: the generated *By machine or team* line lists every `docs/build-cost/data/usage-*.json` label; the line naming which label is which machine has an entry for each (add the line if missing, an entry for a new label), and *Not counted yet* (from `note` in `docs/build-cost-baseline.json`) is still true.
-7. Commit the data files, `docs/build-cost-history.json`, `docs/build-cost*.svg`, `docs/build-cost-spread.json` if changed, README and `docs/build-cost.md`.
+5. `npm run usage:readme -- --release vX.Y.Z --publish` copies this machine's days into `docs/build-cost/data/usage-<machine>.json` (it also reads the local `~/.durbar-usage`, so the README figure is not final yet). The other machines' files (`usage-mac.json`, `usage-ruben-server.json`) come from their own PRs before the fold (merge `origin/main` to get them); a missing one stays a `[KNOWN GAP]` with the previous numbers, never invented.
+6. Regenerate from committed data only (docs/build-cost.md, *The committed figure*): `DURBAR_USAGE_DIR=$(mktemp -d) npm run usage:readme -- --release vX.Y.Z` (README block, `docs/build-cost.md`, history, the three SVGs), read the table (*What is kept*), then run it again: `git diff` must not change. The other side re-runs it with an empty folder and expects no diff.
+7. `docs/build-cost.md`: the generated *By machine or team* line lists every `docs/build-cost/data/usage-*.json` label; the line naming which label is which machine has an entry for each (add the line if missing, an entry for a new label), and *Not counted yet* (from `note` in `docs/build-cost-baseline.json`) is still true.
+8. Commit the data files, `docs/build-cost-history.json`, `docs/build-cost*.svg`, `docs/build-cost-spread.json` if changed, README and `docs/build-cost.md`.
 
 ## Status lines
 
-8. README *Status* line: the latest tag and link.
-9. `docs/site/landing.json` `hero.eyebrow` and `status` (hand-written, keep them in step with the README *Status* line; `npm run test:site` only checks that the page shows what the file says).
+9. README *Status* line: the latest tag and link.
+10. `docs/site/landing.json` `hero.eyebrow` and `status` (hand-written, keep them in step with the README *Status* line; `npm run test:site` only checks that the page shows what the file says).
 
 ## Finish
 
-10. `git merge origin/main`. A modify/delete conflict on a fragment: keep the deletion (`git rm changelog.d/<file>`); new text goes in a new fragment.
-11. `npm run specs:check && npm run changelog:check`, then the AGENTS.md *Before you finish* checks; labels as the previous fold PR (the PR that changed `CHANGELOG.md` last); merge as any PR ([docs/rules/merge-mechanics.md](../../../docs/rules/merge-mechanics.md), `scripts/pr-gate.sh <N>`).
+11. `git merge origin/main`. A modify/delete conflict on a fragment: keep the deletion (`git rm changelog.d/<file>`); new text goes in a new fragment.
+12. `npm run specs:check && npm run changelog:check`, then the AGENTS.md *Before you finish* checks; labels as the previous fold PR (the PR that changed `CHANGELOG.md` last); merge as any PR ([docs/rules/merge-mechanics.md](../../../docs/rules/merge-mechanics.md), `scripts/pr-gate.sh <N>`).

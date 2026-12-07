@@ -20,14 +20,19 @@
   /* the Prehistoric cave (T027, issue 1219): painted pebbles on parchment. Lobe -> the token it is read from: the status inks (the cave sets none of its own, so the page's base inks) for five lobes
      and the cave's own earth tokens for the stem and the port. NO colour is written here: a token the page lacks (a test page, Node) leaves that lobe to draw.js's own LOBE_COLORS */
   const CAVE_TOKENS={frontal:'--tone-warn-ink',occipital:'--tone-info-ink',parietal:'--tone-ok-ink',cerebellum:'--tone-bad-ink',temporal:'--tone-idea-ink',stem:'--focus',port:'--sel-border'};
-  function cave(read){
+  /* a skin that reads the page's tokens and writes no colour: the cave and the Photo office share it (FR-031: one reader, two skins) */
+  function pageSkin(id,alpha,read){
     const g=(n)=>{let v='';try{v=String((read&&read(n))||'').trim();}catch(e){}return v;};
     const colors={};for(const l of Object.keys(CAVE_TOKENS)){const v=g(CAVE_TOKENS[l]);if(v)colors[l]=v;}
-    const o={id:'cave',shape:'pebble',baseAlpha:0.88,trail:g('--ink-2'),marker:g('--ink'),colors}; /* pebbles: small opaque discs; the same points at the same size as every skin */
+    const o={id,shape:'pebble',baseAlpha:alpha,trail:g('--ink-2'),marker:g('--ink'),colors}; /* pebbles: small discs; the same points at the same size as every skin */
     if(!o.trail)o.trail=NEUTRAL.trail; if(!o.marker)o.marker=NEUTRAL.marker;
     return o;
   }
-  /* world: the shown world's id (html[data-world]) or ''. The Photo skin is T020's second slice */
-  function forWorld(world,read){return world==='retro'?arcade(read):world==='cave'?cave(read):NEUTRAL;}
-  return {NEUTRAL,arcade,cave,forWorld,ARCADE_TOKENS,CAVE_TOKENS};
+  function cave(read){return pageSkin('cave',0.88,read);}
+  /* the Photo office (T020, issue 1275): matte clay beads on cream, the toys' material. Same tokens as the cave (the Photo world's own --focus amber and --sel-border oak for the stem and
+     the port, its espresso --ink and --ink-2 for the marker and trail), a softer 82 % alpha so the beads read as matte clay, not painted stone. No colour is written here either */
+  function photo(read){return pageSkin('photo',0.82,read);}
+  /* world: the shown world's id (html[data-world]) or ''. */
+  function forWorld(world,read){return world==='retro'?arcade(read):world==='cave'?cave(read):world==='photo'?photo(read):NEUTRAL;}
+  return {NEUTRAL,arcade,cave,photo,forWorld,ARCADE_TOKENS,CAVE_TOKENS};
 })());
