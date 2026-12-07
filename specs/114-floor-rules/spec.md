@@ -4,7 +4,7 @@
 group: 046
 title: Floor and general rules (issue #1959, owner 2026-11-20): one plain-text instruction for the whole office and one per floor, edited in Settings and the Floors panel, sent framed in front of the first typed message of each session, the same way for Copilot, Claude Code and Codex; masked, shown before and after sending, carried by the setup export
 status: building
-note: Q1..Q8 decided; P1 to P3 built except T020 (worlds and sizes); rules are sent with a chat's first message; P4 and the real runs are open
+note: Q1..Q8 decided; P1 to P3 built, real runs closed by T015 (versions not recorded); P4 waits for spec 109
 -->
 
 **Feature Branch**: `114-floor-rules` (spec, plan and tasks committed; P1 to P3 built in `src/`; T020, P4 and the real runs are open).
@@ -159,7 +159,7 @@ Ana exports her setup (spec 109). The file holds her general and floor rules, ma
 
 #### I. Honest limits
 
-- **FR-080** `[KNOWN GAP]` `real:` that a framed rules chain steers a real agent in Copilot, Claude Code and Codex is not verified; one tiny read-only prompt per app (three in total) after the owner's OK, recorded here with the usage each app reports.
+- **FR-080** `real:` (2026-12-06, T015's real run on Vikram's Mac with his OK, `## Changes` *T015 seen in the real apps*): a framed rules chain steered a real agent in Copilot, Claude Code and Codex (every first answer followed the test rule). usage recorded there: Claude Code about $0.13 and Copilot 0.093 AIU for prompt 1; `[KNOWN GAP]` the app versions and Codex's usage were not recorded; one machine only (macOS); not seen on Windows or Linux.
 - **FR-081** `[KNOWN GAP]` Cost: the chain adds input tokens to one message per session (two 4,000-character texts are about 2,000 tokens), which costs money where the app bills tokens (Claude Code, Codex); on Copilot (premium requests, not tokens) the chain adds no extra message, and its effect on what a request costs is `read:` only, not measured: T015's real run measured one Copilot prompt with the rules and none without them, and spec 116 T620 found an earlier premium-request estimate off about 9x. Written in `docs/features.md` and `docs/limits.md` (T016); the cost on a real run is `real:` in T015's evidence.
 - **FR-082** `[KNOWN GAP]` Masking catches known token shapes only; host names, client names and paths written in rules are sent and exported as written; the editor's note says so. The docs say rules are plain text sent to the agent app and its vendor, so secrets do not belong in them; the outgoing mask that covers them today goes with spec 120 stage 3 (T560, T561), and the docs say so. Fixtures use only `example.invalid` and fictional names ("Client A").
 - **FR-083** `[KNOWN GAP]` Rules are not enforcement: a model may ignore them, and a long session may drift from them; Durbar does not resend on its own. `[IMPLEMENTED]` the docs say it (T021: `docs/limits.md` *Rules are a residual risk*, `docs/features.md`; `read:` the docs, no test). The docs also name the P3 limits: the 50-session cap of `firstSent`, a crash between the send and the record can send the rules twice, and each agent app's own message limit is `[KNOWN GAP]` (unchecked).
@@ -471,3 +471,9 @@ Groundwork only: `SEND_RULES` is still `false`, so nothing the person sees chang
 - Docs only, no `src/`. `docs/features.md` (the rules entry), `docs/limits.md` (new *Once-per-chat rules have limits* line) and the `docs/feature-inventory.md` row now say the *Sent first* line (T017), the *Send rules* switch (T019), the *rules changed* note (T018) and the Copilot title fix (T041) as built, the 50-session cap of `firstSent` (a chat resumed after 50 newer chats in its folder gets the rules again), that a crash between the send and the record can send the rules twice, and that each agent app's own message limit is `[KNOWN GAP]` (unchecked). The stale "first part" and "nothing is sent yet" wording in the spec header and the specs-index note is replaced.
 - Not verified: the switch, the note and the *Updated rules* send in a real app (only the T015 sending was seen, on one Mac, 2026-12-06); Windows and macOS.
 - No new CHANGELOG fragment: the three `114-*` fragments already describe the features. Tags checked: FR-023, FR-026, FR-027, FR-050 carry `[IMPLEMENTED]` with `test:` and `sim:`; FR-083 gains its `read:` line. The spec stays `building`: T020, P4 (T022..T025) and T026..T029 are open.
+
+### 2026-12-07: T029 converge after P3 (the coordinator, under Ruben's delegation)
+
+- P1 to P3 are built and merged (T002..T021, T040, T041). T026..T028 are closed by T015's real run (FR-080 above): no new prompt was spent; the app versions and Codex's usage are a `[KNOWN GAP]` (Claude Code's and Copilot's usage are in that entry).
+- Open: P4 (T022..T025, export and import with the setup file) waits for spec 109's build (109 is `specified`). The spec stays `building` until P4.
+- Checks: `npm run specs:check`, `npm run specs:index -- --check`, `npm run specs:numbers`.
