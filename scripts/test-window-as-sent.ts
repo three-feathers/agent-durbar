@@ -375,6 +375,7 @@ const pending: Array<Promise<void>> = [];
     /* review of #2367, R3: the cuts never split a surrogate pair or a visible mark */
     const lone = (t: unknown): boolean => /[\ud800-\udbff](?![\udc00-\udfff])|(?<![\ud800-\udbff])[\udc00-\udfff]/.test(String(t));
     { const e = say('x'.repeat(298) + '\u{1F600}' + 'yy'); ok(!lone(e) && e === 'x'.repeat(298) + '\u{1F600}' + '…', 'ANN-CUT an emoji at the 300 cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
+    { const e = say('x'.repeat(295) + '\u{E0041}' + 'yyyy'); eq(e, 'x'.repeat(295) + '…', 'ANN-CUT a 5-digit mark (a tag character) at the 300 cut goes whole'); }
     { const e = say('x'.repeat(295) + '\u202e' + 'yyyy'); eq(e, 'x'.repeat(295) + '…', 'ANN-CUT a mark at the 300 cut goes whole, never half of it'); }
     { const e = say({ text: 'y'.repeat(158) + '\u{1F600}' + 'zz', max: 160 }); ok(!lone(e) && e === 'y'.repeat(158) + '\u{1F600}' + '…', 'ANN-MAX-CUT an emoji at a part\'s cut is never split: ' + JSON.stringify(String(e).slice(-4))); }
     { const e = say({ text: 'y'.repeat(155) + '\u202ezzzz', max: 160 }); eq(e, 'y'.repeat(155) + '…', 'ANN-MAX-CUT a mark at a part\'s cut goes whole'); }
@@ -736,10 +737,11 @@ const pending: Array<Promise<void>> = [];
       ok(a.why !== 'cut' && a.text === ast(4998) && b.why === 'cut', 'PCUT-UNITS an astral text of exactly 10,000 units is whole, one emoji more is cut'); }
     for (const [k, want] of [[4900, 'look'], [4979, 'look'], [5000, 'cut'], [5001, 'cut']] as Array<[number, string]>) {
       const r3 = LA.permText('fetch https://x.com/' + '\u{1F600}'.repeat(k) + ' https://p\u0430ypal.com/x', 'other', LA.AS_SENT) as { why?: string; look?: { n: number; hosts: unknown[] } };
-      ok(want === 'cut' ? r3.why === 'cut' : !!r3.look && (r3.look.n > 0 || r3.look.hosts.length > 0), `PLOOK-CAP ${k} emoji before a lookalike host: ${want === 'cut' ? 'cut (no Allow)' : 'the lookalike is found'}: ${JSON.stringify([r3.why, r3.look && r3.look.n])}`); }
+      ok(want === 'cut' ? r3.why === 'cut' : !!r3.look && r3.look.n > 0 && r3.look.hosts.length === 1, `PLOOK-CAP ${k} emoji before a lookalike host: ${want === 'cut' ? 'cut (no Allow)' : 'the lookalike is found'}: ${JSON.stringify([r3.why, r3.look && r3.look.n])}`); }
     { const lit = LA.permText('\u27e6' + 'a'.repeat(10010), 'shell', LA.AS_SENT); eq(lit.text, '\u27e6' + 'a'.repeat(9999) + ' \u27e6cut\u27e7', 'PCUT-LIT an agent\'s own \u27e6 is ordinary text: the cut keeps everything before the cap'); }
     { const g = card({ requestId: 'c2', kind: 'shell', summary: 'run ' + 'a'.repeat(9000) + '\x1b'.repeat(500), scopeKey: 'shell-exact:c2', scopeLabel: 'run c2' });
-      ok(g.querySelector('.psum')!.textContent!.endsWith(' \u27e6cut\u27e7') && btns(g).filter((x) => x.t !== 'Deny').every((x) => x.dis), 'PCUT-GROW a request under the cap raw but over it once marked is cut, no Allow'); }
+      ok(g.querySelector('.psum')!.textContent!.endsWith(' \u27e6cut\u27e7') && btns(g).filter((x) => x.t !== 'Deny').every((x) => x.dis), 'PCUT-GROW a request under the cap raw but over it once marked is cut, no Allow');
+      const em = LA.permText('run ' + '\u{1F600}'.repeat(4000) + '\x1b'.repeat(500), 'shell', LA.AS_SENT); eq(em.why, 'cut', 'PCUT-GROW 4,000 emoji and 500 ESC (10,504 marked units, 4,504 code points) are cut: the cap counts marked UTF-16 units'); }
     { const note = 'n'.repeat(290) + '\u202e' + 'x'.repeat(5) + '\u{1F600}' + 'tail'.repeat(5);
       const s2 = card({ requestId: 'c3', kind: 'shell', summary: 'run ls', scopeKey: 'shell-exact:ls', scopeLabel: 'run ls', sandboxNote: note }).querySelector('.psbx')!.textContent!;
       eq(s2, (P.annCut as (t: string, n: number) => string)(MARK(note), 300), 'PSBX-CUT the sandbox line over 300: marked, then cut at 300 code points');
