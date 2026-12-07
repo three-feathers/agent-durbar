@@ -2791,6 +2791,7 @@ const GENERIC_THINK=[
  'Understood. Before changing anything I want to see how this is used elsewhere in the project so I do not break a caller.'];
 /* spec 116 T009 (FR-022), spec 114 T015 (FR-024): the line above the composer for a session's first typed message: the parts of the chain that will go (rules, memory note), with the exact text; `said` is main's words after a refused send, shown on the refreshed line. The preview comes from main (`firstmessage:preview`) and its id goes back with the send, so main sends exactly what was shown. */
 let memNoteFor=null,memNoteTimer=null;
+const updatedArmed=new Set(); /* spec 114 T018: chats whose composer line shows the Updated rules chain (the person asked for it); the refresh keeps asking for it until it is sent */
 /* spec 114 T011 (F3): main's pending preview expires after 10 minutes (`PREVIEW_MS`, src/main/firstmessage.ts); while the line is on screen it is asked for again after 5. That keeps it from expiring in an open window, but it is not a promise: after sleep, a throttled hidden window or a send during a refresh the note may still not go. That fails closed: the message goes without it and nothing is recorded, and the note is offered again */
 const MEM_NOTE_REFRESH_MS=5*60*1000;
 function refreshMemNote(a,said){
@@ -2798,7 +2799,7 @@ function refreshMemNote(a,said){
   if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}
   if(!host||!M||!M.shown()||!a||!a.live||!bridge.firstMessagePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
   const my=a.id;
-  Promise.resolve().then(()=>bridge.firstMessagePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r,said,bridge.rulesSkip?()=>{Promise.resolve().then(()=>bridge.rulesSkip(my)).catch(()=>null).then(k=>{if(ui.selected===my)refreshMemNote(byId(my)||a,k&&k.ok?undefined:'Could not turn off Send rules for this chat. The rules may already have gone.');});}:undefined)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
+  return Promise.resolve().then(()=>bridge.firstMessagePreview(my,updatedArmed.has(my)?{updated:true}:undefined)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(updatedArmed.has(my)&&!(r&&typeof r.id==='string')){updatedArmed.delete(my);const last=staleLast.get(my);if(last)staleShow(last,window.DurbarMemory.STALE_WORDS.noAdd);} /* spec 114 T018: nothing can be added (masking dropped the part, or the rules match again): the note comes back with its buttons and says so */if(M.paintNotePreview(host,r,said,bridge.rulesSkip?()=>{Promise.resolve().then(()=>bridge.rulesSkip(my)).catch(()=>null).then(k=>{if(ui.selected===my)refreshMemNote(byId(my)||a,k&&k.ok?undefined:'Could not turn off Send rules for this chat. The rules may already have gone.');});}:undefined)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
 }
 async function sendMessage(text,forId,typed){
   const a=byId(forId||ui.selected); if(!a)return;
@@ -8335,7 +8336,7 @@ async function sendLive(text,forId,opts){
   const sendOpts=Object.assign({},planFirst?{plan:true}:null,noteId?{typed:true,noteId}:null);
   const r=await bridge.send(a.id,text||'Please look at the attached file(s).',atts.map(x=>({path:x.path,name:x.name,kind:x.kind})),Object.keys(sendOpts).length?sendOpts:undefined);
   if(r&&r.ok&&r.sentFirst&&window.DurbarMemory){const ln=window.DurbarMemory.sentLine(document,r.sentFirst.text,r.sentFirst.parts);if(ln&&userMsg&&userMsg.parentNode)userMsg.parentNode.insertBefore(ln,userMsg);} /* T009: the line above the bubble opens the exact text */
-  if(noteId&&!(r&&r.refused))refreshMemNote(a); /* a refusal refreshes once, below, with main's words on the line */
+  if(noteId&&!(r&&r.refused)){if(r&&r.ok)updatedArmed.delete(a.id);refreshMemNote(a);} /* spec 114 T018: the Updated rules went with it; a refusal refreshes once, below, with main's words on the line */
   if(r&&(r.refused==='rulesChanged'||r.refused==='tooLong'||r.refused==='inFlight')){mcpNotSent(a,chat,text,fromComposer,'Not sent',atts,r.refused==='inFlight'); noteSeen(addNote(chat,esc((r.error&&deskText(r.error))||'Not sent.')),(r.error&&deskText(r.error))||'Not sent.'); refreshMemNote(a,(r.error&&deskText(r.error))||'Not sent.');return;} /* spec 114 T012 (review of PR 2309): a refusal sent nothing: the text is back in the composer (if it is still empty), the words of main are a plain note, the line shows the new preview; no Error, no "Send failed" */
   if(r&&r.notSent){mcpNotSent(a,chat,text,fromComposer,undefined,atts);return;} /* spec 058 FR-208: Stop during the MCP sign-in wait: nothing was sent */
   if(r.ok&&!(opts&&opts.coffee))afOnAccepted(a,afShown,!!(opts&&opts.several)); /* spec 052 FR-183: accepted by the agent app; a break resuming by itself is not the person's send */
@@ -8965,6 +8966,37 @@ if(window.DurbarProfileEditor)window.DurbarProfileEditor.init({bridge,askDialog,
 /* spec 111 T008: Settings > Team templates (teams.js) uses the same bridge, dialog, toast and announcer */
 /* spec 111 T009: the member editor reads the page's own app, model, permission and character helpers, at the time it opens (KINDS and the model lists load later than this line) */
 if(window.DurbarMemory)window.DurbarMemory.init({bridge,sim:!!SIM,askDialog,esc:s=>esc(s),unhide:t=>window.DurbarRedact.unhide(t),announce:(t)=>announce(t)}); /* spec 116 T007 */
+/* spec 114 T018 (FR-026, FR-027, Q2 b): the quiet note in a chat that already got the rules; main pushes `rules:stale` once per change and sends nothing. One note element per chat (a new push replaces it, a repaint never adds one); the button asks for the Updated rules chain in the composer line, the person sees the exact text before Send. */
+const staleLast=new Map(); /* the last note each chat was told (changed or moved), to bring it back when an armed preview comes back empty */
+const stalePending=new Map(); /* a push for a chat the window does not know yet (the agent list has not arrived): kept, shown by staleStart / staleFlush */
+function staleClear(chat){if(chat&&chat.staleEl){if(chat.staleEl.parentNode)chat.staleEl.parentNode.removeChild(chat.staleEl);chat.staleEl=null;}}
+function focusComposerLine(){const sm=document.querySelector('#memNote summary')||$('msgInput');if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});} /* the focused button of the note is gone: the composer line, as paintNotePreview does */
+function staleShow(v,said){
+  const M=window.DurbarMemory;if(!M||!v||typeof v!=='object'||typeof v.agentId!=='string')return;
+  const a=byId(v.agentId);
+  if(!a){if(v.kind!=='none'){if(stalePending.size>=100)stalePending.delete(stalePending.keys().next().value);stalePending.set(v.agentId,v);}else stalePending.delete(v.agentId);return;}
+  if(!a.live)return;
+  stalePending.delete(a.id);
+  const chat=liveChat(a);
+  const had=!!(chat.staleEl&&chat.staleEl.contains&&chat.staleEl.contains(document.activeElement)); /* a new push replaces the note: keyboard focus stays on the new one */
+  staleClear(chat);
+  if(v.kind==='none'){staleLast.delete(a.id);updatedArmed.delete(a.id);if(ui.selected===a.id)refreshMemNote(a);return;}
+  if(updatedArmed.delete(a.id)&&ui.selected===a.id)refreshMemNote(a); /* a note that asks again is not armed: the composer line drops the Updated rules */
+  const el=M.staleNote(document,v,
+    box=>{updatedArmed.add(a.id);if(ui.selected===a.id){const p=refreshMemNote(a);if(p&&p.then)p.then(focusComposerLine);}},
+    box=>{const had=!!(box&&box.contains&&box.contains(document.activeElement));staleClear(chat);staleLast.delete(a.id);if(updatedArmed.delete(a.id)&&ui.selected===a.id)refreshMemNote(a);if(had){const i=$('msgInput');if(i&&i.focus)i.focus({preventScroll:true});}},
+    box=>{updatedArmed.delete(a.id);if(ui.selected===a.id)refreshMemNote(a);},
+    said);
+  if(!el)return;
+  staleLast.set(a.id,v);
+  chat.el.appendChild(el);chat.staleEl=el;
+  if(had){const b=el.querySelector&&el.querySelector('button');if(b&&b.focus)b.focus({preventScroll:true});}
+  stickyScroll(chat);noteSeen(el,M.staleSentence(v)+(said?' '+said:''));
+}
+/* the pushes kept for chats that are known now are shown; then main is asked for the notes the window may have missed (a reload) */
+function staleFlush(){for(const [id,v] of [...stalePending]){if(byId(id)){stalePending.delete(id);staleShow(v);}}}
+function staleStart(){staleFlush();if(bridge.rulesStaleAsk)Promise.resolve().then(()=>bridge.rulesStaleAsk()).catch(()=>null);}
+if(window.DurbarMemory&&bridge.onRulesStale)bridge.onRulesStale(v=>staleShow(v));
 if(window.DurbarMemory&&bridge.onMemoryChanged)bridge.onMemoryChanged(()=>{const a=byId(ui.selected);if(a)refreshMemNote(a);}); /* spec 116 T009: a changed memory changes the note */
 /* spec 114 T007, T008: general and floor rules (rules.js): the editor, Settings > General rules and the Rules… control of a floor row; a change repaints the floor rows */
 if(window.DurbarRules){window.DurbarRules.init({bridge,askDialog,announce:(t)=>announce(t),floors:()=>FLOORS?FLOORS.floors:[],onChange:()=>{renderFloorsPanel();renderFloorsSettings();}});void window.DurbarRules.start();}
@@ -11102,7 +11134,7 @@ if(bridge){
   if(bridge.onAgentTitle)bridge.onAgentTitle(e=>{const a=liveById(e&&e.id);if(a)applyTitle(a,e.title);}); /* spec 059 FR-180: a restored desk's title from the app's listing; not an event, so no last activity */
   /* spec 061: a folder's own agent setup is shown when its agent joins the office (once per folder in this run) */
   if(window.DurbarFolderSetup){window.DurbarFolderSetup.init({bridge,esc,toast:(t,ms)=>toast(esc(t),ms),onRules:map=>{for(const id of Object.keys(map)){const a=liveById(id);if(!a||!a.info)continue;a.info.folderRules=map[id]||undefined;const c=$('modeChip'),sel=ui.selected&&liveRoot(byId(ui.selected)||a);if(c&&sel&&sel.id===a.id)setModeChip(c,a);}}});}
-  bridge.listAgents().then(l=>{l.forEach(addLiveAgent);agentsListed=true;renderFilter();if(bridge.floorsState)bridge.floorsState().then(applyFloors).catch(()=>{});renderRestoreStrip();
+  bridge.listAgents().then(l=>{l.forEach(addLiveAgent);agentsListed=true;if(window.DurbarMemory)staleStart(); /* spec 114 T018: the notes are asked for only now that the chats are known */renderFilter();if(bridge.floorsState)bridge.floorsState().then(applyFloors).catch(()=>{});renderRestoreStrip();
     restoreUi();renderAwayStrip(); /* spec 052 FR-087 / FR-089 */
     renderCrashStrip(); /* spec 006 FR-041 */
     void mcpLaunchStart(); /* spec 058 FR-199 */

@@ -73,6 +73,14 @@ function digestKey(): Buffer {
   return (processKey ??= randomBytes(32));
 }
 
+/**
+ * Spec 114 T018 (T014 hand-over): a short id of the digest key, kept on each `firstSent` record: the first 8 hex characters of HMAC-SHA256(key, "durbar-key-id"). It is not the key and does not
+ * give it back (a one-way keyed hash of a fixed word, 32 bits); a record with no key id, or another one, was made under a key this install cannot check: "unknown", never "changed".
+ */
+export function digestKeyId(key: Buffer = digestKey()): string {
+  return createHmac('sha256', Buffer.from(key)).update('durbar-key-id').digest('hex').slice(0, 8);
+}
+
 /** The n-th stand-in nonce of `partDigestOf`: 16 lower-case hex characters, a string (not a number above 2^53, where neighbours collapse), distinct for every n up to 2^60. */
 export const standInNonce = (n: number): string => 'f' + n.toString(16).padStart(15, '0');
 
@@ -221,6 +229,15 @@ function changedByMask(block: string, open: string, body: string, close: string)
   if (!block.startsWith(open + '\n')) return DROP_OPEN;
   if (!block.endsWith('\n' + close)) return DROP_CLOSE;
   return block === [open, body, close].join('\n') ? undefined : DROP_BODY;
+}
+/**
+ * Spec 114 T018 (review): true when the chain would drop this part (masking would rewrite its opening line, body or closing line; a stand-in nonce is used). A part the chain drops is never sent
+ * and never recorded, so the stale compare leaves it out too: both sides count the same parts.
+ */
+export function partDropped(part: ChainPart): boolean {
+  const n = standInNonce(0);
+  const c = firstMessageChain([part], { nonce: () => n });
+  return !c || changedByMask(c.blocks[0], part.open(n), part.body, part.close(n)) !== undefined;
 }
 const slotOf = (agentId: string, updated: boolean): string => (updated ? agentId + '\u0000updated' : agentId);
 const noNonce = (): string => { throw new Error('no nonce is drawn at send'); };

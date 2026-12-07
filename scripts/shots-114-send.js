@@ -39,6 +39,8 @@ module.exports = async (ctx) => {
   for (const [world, base] of worlds) for (const [w, h] of [[1440, 900], [1280, 800]]) {
     const name = (state) => path.join(OUT, `114-send-${world === 'flat' ? '' : world + '-'}${state}-${w}x${h}.png`);
     const shot = (state) => H.shot(name(state), { prep: 'calm', blur: false, delay: 300 });
+    const noteInView = () => js(`(()=>{const n=document.querySelector('#chat .mem-stale');if(n)n.scrollIntoView({block:'end'});return !!n})()`); // the chat sticks to its last line: the note is brought into the picture
+    const shotNote = async (state) => { await H.settle(); await noteInView(); return H.shot(name(state), { prep: 'mouse', blur: false, delay: 400 }); }; // after Settings has faded out, with the note scrolled into the picture
     const shotNow = (state) => H.shot(name(state), { prep: 'mouse', blur: false, delay: 0 }); // the chat sticks to the bottom while the simulator's reply streams
     const open = async (query) => { await H.load({ w, h, query: { ...base, ...query }, ...opts(world) }); await openAgent(world); assert.ok(await until(`document.body.classList.contains('panel-open')&&!!document.getElementById('msgInput')`), 'the chat is open'); };
     const summary = `document.querySelector('#memNote summary').textContent`;
@@ -119,6 +121,56 @@ module.exports = async (ctx) => {
     assert.strictEqual(await js(`document.querySelector('.dlg .mem-note-text').textContent`), fresh, 'and what went is the refreshed preview');
     assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the line is gone');
 
+    // T018 (FR-026, Q2 b): a chat that already got the rules shows one quiet note when the rules change; the button puts the Updated rules in the composer line; nothing goes by itself
+    await open({ simrules: 'on' });
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), `${w}: the first-message line is there`);
+    await type('Read the notes please');
+    assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), `${w}: the first message went with the rules`);
+    assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the line is gone once the rules went');
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .mem-stale').length`), 0, 'no note while the rules are as the chat got them');
+    const bubbles = await js(`document.querySelectorAll('#chat .msg.user .bubble').length`);
+    await saveRules('Answer in plain words, one idea per line.');
+    assert.ok(await until(`document.querySelectorAll('#chat .mem-stale').length===1`), `${w}: the rules changed note appears in the chat`);
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-stale .mem-stale-text').textContent`), 'The rules changed since this chat got them.');
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-stale .mem-stale-add').textContent`), 'Add the updated rules to my next message');
+    assert.ok(await js(`document.getElementById('memNote').hidden===true`), 'the note sent nothing and the line shows nothing yet');
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .msg.user .bubble').length`), bubbles, 'no message went by itself');
+    assert.strictEqual(await js(`[...document.querySelectorAll('#chat .mem-stale,#chat .mem-stale button')].filter(e=>parseFloat(getComputedStyle(e).fontSize)<10.5).length`), 0, 'text is at least 10.5px');
+    assert.ok(await js(`(()=>{const c=document.querySelector('#chat .mem-stale');return c.scrollWidth<=c.clientWidth+1})()`), 'the note does not overflow sideways');
+    assert.ok(await noteInView(), 'the note is there to be shown');
+    await shotNote('stale-note');
+    await saveRules('Answer in plain words, two ideas per line.');
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .mem-stale').length`), 1, 'a second change replaces the note, never a second one');
+    await js(`document.querySelector('#chat .mem-stale .mem-stale-add').click();true`);
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), `${w}: the composer line shows the updated rules`);
+    assert.ok(await until(`document.activeElement===document.querySelector('#memNote summary')`), 'focus moved to the composer line, not lost to the page');
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-stale .mem-stale-text').textContent`), 'The updated rules go with your next message.');
+    assert.strictEqual(await js(`[...document.querySelectorAll('#chat .mem-stale button')].map(b=>b.textContent).join('|')`), 'Do not add', 'armed: only Do not add');
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-stale').getAttribute('aria-label')`), 'Rules changed');
+    assert.ok(await noteInView(), 'the armed note is there to be shown');
+    await shotNote('stale-armed');
+    // Do not add: the line goes, the note asks again, focus is on Add
+    await js(`document.querySelector('#chat .mem-stale .mem-stale-undo').focus();document.querySelector('#chat .mem-stale .mem-stale-undo').click();true`);
+    assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'Do not add: the composer line is gone');
+    assert.strictEqual(await js(`[...document.querySelectorAll('#chat .mem-stale button')].map(b=>b.textContent).join('|')`), 'Add the updated rules to my next message|Dismiss', 'the note has its buttons back');
+    assert.ok(await js(`document.activeElement===document.querySelector('#chat .mem-stale .mem-stale-add')`), 'focus is on Add');
+    await js(`document.querySelector('#chat .mem-stale .mem-stale-add').click();true`);
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) details summary')`), 'Add again: the line is back');
+    assert.strictEqual(await js(summary), 'Sent with your next message: updated rules');
+    const upd = await js(`document.querySelector('#memNote pre').textContent`);
+    assert.ok(/^\[Updated rules [0-9a-f]{16} from Agent Durbar\./.test(upd) && upd.includes('two ideas per line') && /\[End of updated rules [0-9a-f]{16}\]$/.test(upd), 'the line holds the Updated rules frame with the new text');
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .msg.user .bubble').length`), bubbles, 'still nothing sent: the person sees the text before Send');
+    await shotNote('stale-updated-preview');
+    await type('Now tell me the plan');
+    assert.ok(await until(`document.querySelectorAll('#chat .mem-note-sent').length===2`), `${w}: the updated rules went with the message`);
+    assert.strictEqual(await js(`[...document.querySelectorAll('#chat .mem-note-sent button span:last-child')].pop().textContent`), 'Updated rules sent', 'the line says Updated rules sent');
+    assert.ok(await until(`document.querySelectorAll('#chat .mem-stale').length===0&&document.getElementById('memNote').hidden===true`), 'sending clears the note and the line');
+    await saveRules('Answer in plain words, three ideas per line.');
+    assert.ok(await until(`document.querySelectorAll('#chat .mem-stale').length===1`), 'a new change after that shows the note again');
+    await js(`document.querySelector('#chat .mem-stale .mem-stale-x').click();true`);
+    assert.strictEqual(await js(`document.querySelectorAll('#chat .mem-stale').length`), 0, 'dismissing clears the note');
+    await shotNote('stale-dismissed');
+
     // T019 (FR-023): the Send rules switch for this chat: off records, the line says so, the first bubble's Sent first line lists no rules
     await open({ simrules: 'on', simmemory: 'on' });
     assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) #memRulesSw')`), `${w}: the Send rules switch is on the line`);
@@ -179,7 +231,7 @@ module.exports = async (ctx) => {
       assert.ok(seen.head.length > 0 && seen.ph.length > 0, `${world} ${w}: ${id} still shows a name (the folder's, when the title was only a frame)`);
       assert.ok(!seen.markup, `${world} ${w}: no frame in the page markup of ${id}`);
       heads.push(seen.head + '|' + seen.ph);
-      if (seen.head.includes('Release notes for v0.3')) releaseId = id;
+      if ((seen.head + '|' + seen.ph).includes('Release notes for v0.3')) releaseId = id; // the arcade shows the title in the message box's placeholder, the other worlds in the header too
       await H.key('Escape');
       await until(`!document.body.classList.contains('panel-open')`);
     }
@@ -188,7 +240,7 @@ module.exports = async (ctx) => {
     // the picture: the chat of the agent whose title began with the frame is open, the pointer is off the desks
     assert.ok(releaseId, 'the agent whose title began with the frame was found');
     await js(`(()=>{const d=document.querySelector(${jsLiteral(sel + '[data-id="' + releaseId + '"]')});if(d)d.click();return !!d})()`);
-    assert.ok(await until(`document.body.classList.contains('panel-open')&&/Release notes for v0.3/.test(document.getElementById('panelTitle')?.innerText||'')`), `${world} ${w}: the chat of the stripped title opens`);
+    assert.ok(await until(`document.body.classList.contains('panel-open')&&/Release notes for v0.3/.test((document.getElementById('panelTitle')?.innerText||'')+'|'+(document.getElementById('msgInput')?.placeholder||''))`), `${world} ${w}: the chat of the stripped title opens`);
     await shot('frame-title');
   }
   console.log('[114] send PASS ' + worlds.map((x) => x[0]).join(','));

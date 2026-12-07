@@ -72,9 +72,9 @@ const MUTANTS: Record<string, Mut> = {
   digestNotStored: { kind: 'js', mod: 'main/rulessource', from: '(0, firstmessage_1.partDigestOf)(part)', to: "Buffer.from(part.body).toString('hex').slice(0, 16)", section: 'record' },
   recordBeforeSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.flying.add(p.id);', to: 'this.flying.add(p.id); held.forEach((k) => k.s.commit(k.key));', section: 'record' },
   recordOnFailedSend: { kind: 'js', mod: 'main/agentops', from: 'taken?.release();', to: 'taken?.commit();', section: 'record' },
-  recordInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'd.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest);', to: '', section: 'record' },
+  recordInMemoryOnly: { kind: 'js', mod: 'main/rulessource', from: 'd.store()?.recordFirstSent(p.ws, p.sid, p.kind, p.digest, stamp(p.ws));', to: '', section: 'record' },
   firstSentExported: { kind: 'js', mod: 'main/folders', from: 'firstSent: false,', to: 'firstSent: true,', section: 'export' },
-  capOffByOne: { kind: 'js', mod: 'main/folders', from: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }].slice(-exports.MAX_FIRST_SENT);", to: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }].slice(-exports.MAX_FIRST_SENT - 1);", section: 'store' },
+  capOffByOne: { kind: 'js', mod: 'main/folders', from: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}), ...(known ? { keyId: known } : {}), ...(fl ? { floor: fl } : {}) }].slice(-exports.MAX_FIRST_SENT);", to: "{ id, parts, ...(old?.skipped ? { skipped: true } : {}), ...(known ? { keyId: known } : {}), ...(fl ? { floor: fl } : {}) }].slice(-exports.MAX_FIRST_SENT - 1);", section: 'store' },
   unchangedSkipLoosened: { kind: 'js', mod: 'main/folders', from: 'old?.parts.some((p) => p.kind === kind && p.digest === digest)', to: 'old?.parts.some((p) => p.kind === kind)', section: 'store' },
   upperHexDigest: { kind: 'js', mod: 'main/folders', from: 'const DIGEST16 = /^[0-9a-f]{16}$/;', to: 'const DIGEST16 = /^[0-9a-fA-F]{16}$/;', section: 'store' },
   lookupIgnoresKind: { kind: 'js', mod: 'main/rulessource', from: 'x.kind === kind && x.digest === digest', to: 'x.digest === digest', section: 'store' },
@@ -87,7 +87,7 @@ const MUTANTS: Record<string, Mut> = {
   hasByKind: { kind: 'js', mod: 'main/rulessource', from: 'return claimed.has(s) || recorded(p.ws, p.sid);', to: "return claimed.has(s) || !!d.store()?.firstSentOf(p.ws, p.sid)?.parts.some((x) => x.kind === p.kind);", section: 'record' },
   unsavedFolderGoes: { kind: 'js', mod: 'main/rulessource', from: 'if (!st || !st.get(ws) ||', to: 'if (!st ||', section: 'record' },
   skipDropsParts: { kind: 'js', mod: 'main/folders', from: '{ id, parts: old?.parts ?? [], skipped: true }', to: '{ id, parts: [], skipped: true }', section: 'store' },
-  recordDropsSkip: { kind: 'js', mod: 'main/folders', from: '{ id, parts, ...(old?.skipped ? { skipped: true } : {}) }]', to: '{ id, parts }]', section: 'store' },
+  recordDropsSkip: { kind: 'js', mod: 'main/folders', from: '{ id, parts, ...(old?.skipped ? { skipped: true } : {}), ...(known ? { keyId: known } : {})', to: '{ id, parts, ...(known ? { keyId: known } : {})', section: 'store' },
   shortKeyOk: { kind: 'js', mod: 'main/digestkey', from: 'const KEY_FILE_RE = /^[0-9a-f]{64}\\s*$/;', to: 'const KEY_FILE_RE = /^[0-9a-f]{2,64}\\s*$/;', section: 'digestkey' },
   constFallback: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(processKey ??= Buffer.alloc(32))', section: 'digestkey' },
   fallbackUncached: { kind: 'js', mod: 'main/firstmessage', from: '(processKey ??= (0, crypto_1.randomBytes)(32))', to: '(0, crypto_1.randomBytes)(32)', section: 'digestkey' },
@@ -506,7 +506,7 @@ section('wiring', () => {
   ok(ipcAgents.includes('if (r.refused) agentState.noteNotSent(id); else agentState.noteSendFailed(id);'), 'a refusal sent nothing: the chat is ready again, not in Error');
   ok(ipcAgents.includes("if (r.refused === 'inFlight') { /* the first message is still being sent: its state stands */ } else if (r.refused) agentState.noteNotSent(id); else agentState.noteSendFailed(id);"), 'an inFlight refusal leaves main\'s agent state as the running send left it');
   ok(sendOpBody.includes('error: refused.error, refused: refused.refused, '), 'sendOp names the refusal so the handler can tell it from a failed send');
-  ok(!main.includes('SEND_RULES') && main.includes('...(rulesStore ? rulesSources({'), 'the rules reach a session: the one rulesSources( call is in the chain, behind the store only (T015)');
+  ok(!main.includes('SEND_RULES') && main.includes('const sources = rulesSources(src);') && main.includes('if (SIMULATOR || !rulesStore) return undefined;') && main.includes('...(getRulesChain()?.sources ?? [])'), 'the rules reach a session: the one rulesSources( call is in the chain, behind the store only (T015; T018: shared with the stale check)');
   ok(sendOpBody.includes('if (refused) return { ok: false, error: refused.error, refused: refused.refused, ...(refused.refused === \'rulesChanged\' ? { rulesChanged: true as const } : {}) }'), 'a refusal answers ok false, with rulesChanged for a changed rules part, before the attachments are used up');
   ok(sendOpBody.indexOf('if (refused)') < sendOpBody.indexOf('pickedFiles.delete'), 'a refused send leaves the files picked');
   // `memoryNote` is gone from the answer: `sentFirst` in main, the API, the simulator and the window

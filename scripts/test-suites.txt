@@ -224,6 +224,7 @@ test:memory-note
 test:firstchain
 test:vendortitle
 test:rulessend
+test:rulesstale
 test:rulesnever
 test:memory-ui
 test:memoryroots
