@@ -2799,7 +2799,7 @@ function refreshMemNote(a,said){
   if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}
   if(!host||!M||!M.shown()||!a||!a.live||!bridge.firstMessagePreview){if(host){host.hidden=true;host.textContent='';delete host.dataset.noteId;}return;}
   const my=a.id;
-  Promise.resolve().then(()=>bridge.firstMessagePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r,said)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
+  Promise.resolve().then(()=>bridge.firstMessagePreview(my)).catch(()=>null).then(r=>{if(ui.selected!==my||$('memNote')!==host)return;if(M.paintNotePreview(host,r,said,bridge.rulesSkip?()=>{Promise.resolve().then(()=>bridge.rulesSkip(my)).catch(()=>null).then(k=>{if(ui.selected===my)refreshMemNote(byId(my)||a,k&&k.ok?undefined:'Could not turn off Send rules for this chat. The rules may already have gone.');});}:undefined)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$('memNote')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS);}});
 }
 async function sendMessage(text,forId,typed){
   const a=byId(forId||ui.selected); if(!a)return;

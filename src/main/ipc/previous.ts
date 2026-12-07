@@ -26,6 +26,8 @@ export interface PreviousIpcDeps {
   browserGone?(id: string): void;
   /** Spec 005 FR-411: drop main's kept tool-call values of a session that Resume with replace removes. */
   forgetToolCopies?(id: string): void;
+  /** Spec 114 T019 (R6): a session resumed from the folder's history has its first message gone (the "rules not sent" line stays hidden). */
+  noteResumed?(id: string): void;
   /** Spec 059: the rename operation, built in main.ts; it is given the ids open in the office. */
   renameSessionOpFor(openIds: () => ReadonlySet<string>): (id: unknown, sessionId: unknown, name: unknown) => unknown;
   dev: DevEnv;
@@ -87,6 +89,7 @@ export function register(deps: PreviousIpcDeps): void {
       // Spec 003 (2026-10-21): the session comes back in the mode last chosen for it, not in the mode of the session the list was opened from.
     const rm = resumeModeOp(folderStore()?.get(wsKey(a)), sessionId, a.permMode);
     const info = await addWorkspace(a.workspaceFile ?? a.cwd, rm.mode, { resumeSessionId: sessionId, silent: true, adapterId: router.adapterIdOf(a.id) });
+    deps.noteResumed?.(info.id);
     info.permFrom = rm.permFrom;
     info.permRestored = rm.permRestored;
     const modeWas = rm.modeWas;

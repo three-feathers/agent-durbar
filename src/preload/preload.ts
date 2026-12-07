@@ -174,6 +174,7 @@ const api: DurbarApi = {
   memoryApply: (token) => ipcRenderer.invoke('memory:apply', token),
   memorySetOn: (on) => ipcRenderer.invoke('memory:setOn', on),
   memoryStop: () => ipcRenderer.invoke('memory:stop'),
+  rulesSkip: (agentId) => ipcRenderer.invoke('rules:skip', agentId), // spec 114 T019
   firstMessagePreview: (agentId, opts) => ipcRenderer.invoke('firstmessage:preview', agentId, opts), // spec 116 T009, spec 114 T011
   onMemoryChanged: (cb) => sub('memory:changed', cb),
   teamsList: () => ipcRenderer.invoke('teams:list'), // spec 111 T007: team templates

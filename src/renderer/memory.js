@@ -17,6 +17,8 @@
     intro:'A folder of your own notes that every agent can read. Durbar never runs git, pushes or pulls.',
   };
   /* T009 (FR-022): the two words of the memory note. The text itself is main's (`src/main/memorynote.ts`) and is shown exactly as it came, with textContent. */
+  /* spec 114 T019 (FR-023): the Send rules switch of the composer line, state in words */
+  const RULES_WORDS={label:'Send rules',on:'On: the rules go with your next message.',wait:'Off: saving this choice...',off:'Rules not sent in this chat. It stays off here; a new chat sends them.'};
   const NOTE_WORDS={preview:'Sent with your next message: ',lead:'This is what the agent reads first:'};
   /* spec 114 T015 (FR-024): the composer line names the parts of the first-message chain that will go, in the order they go. PART_ORDER is a copy of `PART_ORDER` in
      `src/shared/rulesframe.ts` (the window cannot import it; `test:firstchain` keeps the two equal); `updated` is the Updated rules frame, which goes alone and first. */
@@ -207,22 +209,39 @@
     d.appendChild(s);d.appendChild(p);d.appendChild(pre);return d;
   }
   /* T009 US1.2: the preview above the composer. `p` is main's {id,text} or anything else (nothing to send: the box is empty and hidden). Only after `init` (`shown`). */
-  function paintNotePreview(host,p,said){
+  function paintNotePreview(host,p,said,onSkip){
     if(!host)return null;
     /* the 5-minute refresh paints again: an open disclosure stays open, and focus inside it moves to the new summary, so a person reading the note is not interrupted */
     const prev=host.querySelector?host.querySelector('details'):null,doc0=host.ownerDocument;
+    const hadSw=!!(doc0&&doc0.activeElement&&doc0.activeElement.id==='memRulesSw')||host.dataset&&host.dataset.swFocus==='1';if(host.dataset)delete host.dataset.swFocus; /* T019: the switch is replaced by the plain line: focus moves on, never to the page start */
     const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));
     host.textContent='';
     const ok=shown()&&p&&typeof p==='object'&&typeof p.id==='string'&&typeof p.text==='string'&&p.text!==''&&partsLine(p.parts)!=='';
     /* spec 114 T015: the gate is "there is a part": the line names exactly the parts main says will go, and nothing left to send hides it */
     const d=ok?noteDetails(host.ownerDocument,NOTE_WORDS.preview+partsLine(p.parts),p.text,'nt-notice mem-note-box'):null;
-    if(!d){host.hidden=true;delete host.dataset.noteId;return null;}
-    host.dataset.noteId=p.id;host.hidden=false;
-    if(wasOpen)d.open=true;
-    host.appendChild(d);
+    /* spec 114 T019 (FR-023): main says `rulesSkipped` when the person turned off Send rules for this chat: a plain line, also when nothing else goes (it stays after a restart: the record is on disk) */
+    const skippedLine=!!(p&&typeof p==='object'&&p.rulesSkipped===true);
+    if(!d&&!skippedLine){host.hidden=true;delete host.dataset.noteId;return null;}
+    host.hidden=false;
+    if(d){host.dataset.noteId=p.id;if(wasOpen)d.open=true;host.appendChild(d);}else delete host.dataset.noteId;
+    const doc=host.ownerDocument;
+    /* the switch only records: it is offered when a rules part goes and the window gave a way to record; once off it is this plain line (it is not turned on again here) */
+    if(d&&typeof onSkip==='function'&&(p.parts.includes('general')||p.parts.includes('floor'))){
+      const row=doc.createElement('div');row.className='su-swrow mem-rules-row';
+      const lab=doc.createElement('span');lab.id='memRulesLabel';lab.textContent=RULES_WORDS.label;
+      const sw=doc.createElement('button');sw.type='button';sw.className='swt on';sw.id='memRulesSw';sw.setAttribute('role','switch');sw.setAttribute('aria-checked','true');sw.setAttribute('aria-labelledby','memRulesLabel memRulesState');
+      sw.appendChild(doc.createElement('i'));
+      const state=doc.createElement('span');state.id='memRulesState';state.className='mem-rules-state';state.textContent=RULES_WORDS.on;
+      let used=false;
+      sw.addEventListener('click',()=>{if(used)return;used=true;if(doc.activeElement===sw&&host.dataset)host.dataset.swFocus='1';sw.disabled=true;sw.setAttribute('aria-checked','false');sw.className='swt';state.textContent=RULES_WORDS.wait;onSkip();}); /* once: the click records, the line is painted again from main */
+      row.appendChild(lab);row.appendChild(sw);row.appendChild(state);host.appendChild(row);
+    }
+    if(skippedLine){const q=doc.createElement('p');q.className='nt-notice mem-rules-off';q.textContent=RULES_WORDS.off;host.appendChild(q);}
     /* spec 114 T015 (FR-024): after a refusal of a send (`rulesChanged`, `tooLong`) the line says why, in main's own words, as text; the chat note already carries it for a screen reader */
     if(typeof said==='string'&&said!==''){const sd=safeText(said);if(sd!==null){const q=host.ownerDocument.createElement('p');q.className='nt-notice mem-note-said'; /* the box's own look: no new raw sizes (test:theme-tokens) */q.textContent=sd;host.appendChild(q);}}
-    if(hadFocus){const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
+    if(hadSw){const sm=d&&d.querySelector?d.querySelector('summary'):null,mi=doc.getElementById?doc.getElementById('msgInput'):null,t=sm||mi;if(t&&typeof t.focus==='function')t.focus({preventScroll:true});}
+    /* the disclosure may be gone (the switch is off and nothing else goes): focus then goes to the message box, never a throw */
+    if(hadFocus){const sm=d?(d.querySelector?d.querySelector('summary'):d.children&&d.children[0]):(doc.getElementById?doc.getElementById('msgInput'):null);if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}
     return p.id;
   }
   /* spec 114 T017 (FR-050): ONE label above the person's first bubble for the whole chain: "Sent first: rules, memory note" (the parts sent, in PART_ORDER; "memory note" alone and "role brief" too).
@@ -269,5 +288,5 @@
     }
     return it.note?sentLineBare(doc):null;
   }
-  return {WORDS,NOTE_WORDS,PART_ORDER,partsLine,sentLabel,paintNotePreview,sentLine,sentLineBare,sentLineFor,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
+  return {WORDS,NOTE_WORDS,RULES_WORDS,PART_ORDER,partsLine,sentLabel,paintNotePreview,sentLine,sentLineBare,sentLineFor,spokenPath,clashPath,statusLine,remoteLine,confirmParts,failText,withPaths,init,shown,mount};
 })());

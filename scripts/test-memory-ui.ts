@@ -53,10 +53,15 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   gateRemoved: ['screens', 'window.DurbarMemory&&window.DurbarMemory.shown()&&X.bridge.memoryStatus?', 'window.DurbarMemory&&X.bridge.memoryStatus?'],
   simFlag: ['app', 'DurbarMemory.init({bridge,sim:!!SIM,', 'DurbarMemory.init({bridge,sim:true,'],
   noUnhideWired: ['app', 'unhide:t=>window.DurbarRedact.unhide(t),', ''],
+  skipSwitchAlways: ['memory', "if(d&&typeof onSkip==='function'&&(p.parts.includes('general')||p.parts.includes('floor'))){", "if(d&&typeof onSkip==='function'){"],
+  skipClickRepeats: ['memory', 'if(used)return;used=true;', ''],
+  swFocusNotNoted: ['memory', "if(doc.activeElement===sw&&host.dataset)host.dataset.swFocus='1';", ''],
+  skipLineLost: ['memory', "if(skippedLine){const q=", "if(false){const q="],
   noteOpenLost: ['memory', 'if(wasOpen)d.open=true;', ''],
-  noteFocusLost: ['memory', 'if(hadFocus){const sm=d.querySelector?d.querySelector(\'summary\'):d.children&&d.children[0];if(sm&&typeof sm.focus===\'function\')sm.focus({preventScroll:true});}', ''],
+  noteFocusLost: ['memory', "if(hadFocus){const sm=d?(d.querySelector?d.querySelector('summary'):d.children&&d.children[0]):(doc.getElementById?doc.getElementById('msgInput'):null);if(sm&&typeof sm.focus==='function')sm.focus({preventScroll:true});}", ''],
+  noDisclosureCrash: ['memory', "const sm=d?(d.querySelector?d.querySelector('summary'):d.children&&d.children[0]):(doc.getElementById?doc.getElementById('msgInput'):null);", "const sm=d.querySelector?d.querySelector('summary'):d.children&&d.children[0];"],
   noteFocusStolen: ['memory', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(prev&&doc0&&doc0.activeElement&&prev.contains&&prev.contains(doc0.activeElement));', 'const wasOpen=!!(prev&&prev.open),hadFocus=!!(doc0&&doc0.activeElement);'],
-  timerNotClearedBeforeSet: ['app', 'if(M.paintNotePreview(host,r,said)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(', 'if(M.paintNotePreview(host,r,said)){memNoteFor=my;memNoteTimer=setTimeout('],
+  timerNotClearedBeforeSet: ['app', ')){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout(', ')){memNoteFor=my;memNoteTimer=setTimeout('],
   noteHtml: ['memory', 'pre.textContent=t;pre.tabIndex=0; /* spec 114 T015', 'pre.innerHTML=t;pre.tabIndex=0; /* spec 114 T015'],
   partsNotInOrder: ['memory', 'const have=PART_ORDER.filter(k=>parts.includes(k)),names=[];', 'const have=parts.filter(k=>PART_ORDER.includes(k)),names=[];'],
   emptyPartsShown: ['memory', "&&p.text!==''&&partsLine(p.parts)!==''", "&&p.text!==''"],
@@ -342,7 +347,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     const fn = SRC.app.slice(SRC.app.indexOf('function refreshMemNote(a,said){'), SRC.app.indexOf('async function sendMessage(text,forId,typed){'));
     ok(fn.includes('if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}') && fn.includes('setTimeout(()=>{memNoteTimer=null;const b=byId(ui.selected);if(b&&b.id===my&&$(\'memNote\')===host)refreshMemNote(b);},MEM_NOTE_REFRESH_MS)'), 'the refresh timer is cleared on every refresh and fires only for the same agent and host'); }
   // spec 114 T011 (round 3, R3): the old timer is cleared right before the new one is set, so two overlapping refreshes leave one timer
-  ok(SRC.app.includes('if(M.paintNotePreview(host,r,said)){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout('), 'the refresh timer is cleared again just before it is set (two overlapping refreshes leave one timer)');
+  ok(SRC.app.includes(')){memNoteFor=my;if(memNoteTimer){clearTimeout(memNoteTimer);memNoteTimer=null;}memNoteTimer=setTimeout('), 'the refresh timer is cleared again just before it is set (two overlapping refreshes leave one timer)');
   // spec 114 T011 (round 3, R1): a repaint of the shown preview keeps the disclosure open and the focus inside it; it never takes focus from elsewhere
   { class FEl { tag: string; children: FEl[] = []; dataset: Record<string, string> = {}; hidden = false; open = false; className = ''; text = ''; constructor(t: string, public ownerDocument: FDoc) { this.tag = t; }
       get textContent(): string { return this.text; } set textContent(v: string) { this.text = v; this.children = []; }
@@ -350,23 +355,26 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
       querySelector(sel: string): FEl | null { for (const c of this.children) { if (c.tag === sel) return c; const f = c.querySelector(sel); if (f) return f; } return null; }
       contains(n: unknown): boolean { return n === this || this.children.some((c) => c.contains(n)); }
       focus(): void { this.ownerDocument.activeElement = this; } }
-    class FDoc { activeElement: unknown = null; createElement(t: string): FEl { return new FEl(t, this); } }
-    const doc = new FDoc(); const host = doc.createElement('div'); const outside = doc.createElement('input');
+    class FDoc { activeElement: unknown = null; box: FEl | null = null; createElement(t: string): FEl { return new FEl(t, this); } getElementById(id: string): FEl | null { return id === 'msgInput' ? this.box : null; } }
+    const doc = new FDoc(); const host = doc.createElement('div'); const outside = doc.createElement('input'); doc.box = doc.createElement('textarea');
     const T = '[Memory note 0123456789abcdef from Agent Durbar. x]\nMemory folder: /example.invalid/m\n[End of memory note 0123456789abcdef]';
     eq(M.paintNotePreview(host, { id: 'one', text: T, parts: ['memory'] }), 'one', 'the preview is painted');
     const d1 = host.children[0]; ok(d1.open === false, 'a new preview starts closed');
     M.paintNotePreview(host, { id: 'two', text: T, parts: ['memory'] }); ok(host.children[0] !== d1 && host.children[0].open === false, 'a closed disclosure stays closed after a repaint');
     host.children[0].open = true; M.paintNotePreview(host, { id: 'three', text: T, parts: ['memory'] }); ok(host.children[0].open === true && host.dataset.noteId === 'three', 'an open disclosure stays open after a repaint, with the new id');
     doc.activeElement = outside; M.paintNotePreview(host, { id: 'four', text: T, parts: ['memory'] }); ok(doc.activeElement === outside, 'a repaint does not take focus from elsewhere');
-    const sm = host.children[0].children[0]; sm.focus(); M.paintNotePreview(host, { id: 'five', text: T, parts: ['memory'] }); ok(doc.activeElement === host.children[0].children[0] && doc.activeElement !== sm, 'focus inside the note moves to the new summary after a repaint'); }
+    const sm = host.children[0].children[0]; sm.focus(); M.paintNotePreview(host, { id: 'five', text: T, parts: ['memory'] }); ok(doc.activeElement === host.children[0].children[0] && doc.activeElement !== sm, 'focus inside the note moves to the new summary after a repaint');
+    // spec 114 T019 (review R1): the focus was inside the disclosure and the repaint has none (the switch is off and nothing else goes): no throw, the message box gets the focus
+    { const sm2 = host.children[0].children[0]; sm2.focus(); let threw = false; try { M.paintNotePreview(host, { ok: true, none: true, rulesSkipped: true }); } catch { threw = true; }
+      ok(!threw && doc.activeElement === doc.box, 'no disclosure left: the repaint does not throw and the focus goes to the message box'); M.paintNotePreview(host, { ok: true, none: true }); } }
 
   // spec 114 T015 (FR-024): the composer line names the parts that will go, in PART_ORDER, holds the exact chain text as text, says main's words after a refused send, and hides when nothing is left
-  { class LEl { tag: string; children: LEl[] = []; dataset: Record<string, string> = {}; hidden = false; open = false; className = ''; text = ''; innerHTML?: string; attrs: Record<string, string> = {}; constructor(t: string, public ownerDocument: LDoc) { this.tag = t; }
+  { class LEl { tag: string; children: LEl[] = []; dataset: Record<string, string> = {}; hidden = false; open = false; className = ''; text = ''; innerHTML?: string; attrs: Record<string, string> = {}; id = ''; type = ''; disabled = false; tabIndex = 0; handlers: Array<() => void> = []; addEventListener(_e: string, f: () => void): void { this.handlers.push(f); } click(): void { for (const f of this.handlers) f(); } constructor(t: string, public ownerDocument: LDoc) { this.tag = t; }
       get textContent(): string { return this.text; } set textContent(v: string) { this.text = v; this.children = []; }
       appendChild(c: LEl): LEl { this.children.push(c); return c; }
       setAttribute(k: string, v: string): void { this.attrs[k] = v; }
       querySelector(sel: string): LEl | null { for (const c of this.children) { if (c.tag === sel) return c; const f = c.querySelector(sel); if (f) return f; } return null; }
-      contains(n: unknown): boolean { return n === this || this.children.some((c) => c.contains(n)); } focus(): void { /* no focus in this fake */ } }
+      contains(n: unknown): boolean { return n === this || this.children.some((c) => c.contains(n)); } focus(): void { this.ownerDocument.activeElement = this; } }
     class LDoc { activeElement: unknown = null; createElement(t: string): LEl { return new LEl(t, this); } }
     const doc = new LDoc(); const host = doc.createElement('div');
     const CHAIN = '[General rules 0123456789abcdef from Agent Durbar. x]\nbe <b>brief</b> & "kind"\n[End of general rules 0123456789abcdef]\n\n[Memory note fedcba9876543210 from Agent Durbar. y]\nMemory folder: /example.invalid/m\n[End of memory note fedcba9876543210]';
@@ -392,6 +400,28 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     M.paintNotePreview(host, { id: 'x4', text: CHAIN, parts: ['general'] }, '<i>x</i>'); eq(host.children[1].textContent, '<i>x</i>', 'main\'s words are text, not HTML');
     M.paintNotePreview(host, { id: 'x5', text: CHAIN, parts: ['general'] }); ok(host.children.length === 1, 'the next repaint has no sentence');
     M.paintNotePreview(host, { ok: true, none: true }, SAID); ok(host.hidden === true && host.children.length === 0, 'nothing to send: the sentence alone does not show the line');
+    // spec 114 T019 (FR-023): the Send rules switch is offered only when a rules part goes and a way to record is given; one click records once; the plain line follows
+    { let skips = 0; const sk = (): void => { skips++; };
+      type Q = { tag: string; className: string; children: Q[]; attrs: Record<string, string>; disabled: boolean; textContent: string; click(): void };
+      const sw = (): Q | undefined => (host.children as Q[]).find((c) => c.children.some((g) => g.tag === 'button'))?.children.find((g) => g.tag === 'button');
+      M.paintNotePreview(host, { id: 's1', text: CHAIN, parts: ['general', 'memory'] }, undefined, sk);
+      const b = sw(); ok(b !== undefined && b.attrs.role === 'switch' && b.attrs['aria-checked'] === 'true', 'rules in the preview: a real switch, on');
+      const row = (host.children as Q[]).find((c) => /mem-rules-row/.test(c.className)) as Q;
+      eq(row.children[0].textContent, 'Send rules', 'the switch is labelled Send rules'); ok(/^On: /.test(row.children[2].textContent), 'its state is in words');
+      b!.click(); b!.click(); eq(skips, 1, 'a click records once, a second click does nothing'); ok(b!.attrs['aria-checked'] === 'false' && b!.disabled === true && /^Off: /.test(row.children[2].textContent), 'and the switch shows off, in words');
+      // finding 2: a disabled button may drop the page's focus; the click notes that the switch had it, so the repaint moves focus to the summary, not nowhere
+      { M.paintNotePreview(host, { id: 's1b', text: CHAIN, parts: ['general', 'memory'] }, undefined, sk); const b2 = sw()!; (b2 as unknown as { focus(): void }).focus(); b2.click(); doc.activeElement = null;
+        M.paintNotePreview(host, { id: 's1c', text: CHAIN, parts: ['memory'], rulesSkipped: true }, undefined, sk);
+        ok(doc.activeElement === host.children[0].children[0] && host.dataset.swFocus === undefined, 'the switch had focus when clicked: after the repaint the summary has it, though the disabled button dropped it');
+        M.paintNotePreview(host, { id: 's1d', text: CHAIN, parts: ['general', 'memory'] }, undefined, sk); const b3 = sw()!; doc.activeElement = null; b3.click(); doc.activeElement = null;
+        M.paintNotePreview(host, { id: 's1e', text: CHAIN, parts: ['memory'], rulesSkipped: true }, undefined, sk); ok(doc.activeElement === null, 'a switch clicked without focus does not take focus on the repaint'); }
+      M.paintNotePreview(host, { id: 's2', text: CHAIN, parts: ['memory'] }, undefined, sk); ok(sw() === undefined, 'no rules part, no switch (the memory note has its own record)');
+      M.paintNotePreview(host, { id: 's3', text: CHAIN, parts: ['floor'] }); ok(sw() === undefined, 'no way to record: no switch');
+      M.paintNotePreview(host, { id: 's4', text: CHAIN, parts: ['memory'], rulesSkipped: true }, undefined, sk);
+      ok(host.hidden === false && host.children.length === 2 && host.children[1].textContent === 'Rules not sent in this chat. It stays off here; a new chat sends them.' && sw() === undefined, 'a skipped chat: the note part still shows, the plain line says the rules are not sent, no switch');
+      M.paintNotePreview(host, { ok: true, none: true, rulesSkipped: true }); ok(host.hidden === false && host.children.length === 1 && /^Rules not sent in this chat/.test(host.children[0].textContent) && host.dataset.noteId === undefined, 'a skipped chat with nothing else to send keeps the plain line, with no preview id');
+      M.paintNotePreview(host, { ok: true, none: true }); ok(host.hidden === true && host.children.length === 0, 'and without the skip the line is hidden again'); }
+    ok(SRC.app.includes('bridge.rulesSkip?()=>{') && SRC.app.includes('bridge.rulesSkip(my)'), 'the window gives paintNotePreview the way to record through rulesSkip');
     // the window: a refusal refreshes the line with main's words; a send that went refreshes it (it then hides); a refusal refreshes once
     const sw = SRC.app.slice(SRC.app.indexOf('async function sendLive('), SRC.app.indexOf('async function sendLive(') + 9000);
     ok(sw.includes("refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;"), 'a refusal refreshes the line with the error text of main (rulesChanged: "The rules changed. Check what is sent and press Send again.")');
@@ -447,7 +477,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     }
     ok(SRC.app.includes('sentLine(document,r.sentFirst.text,r.sentFirst.parts)'), 'the window gives the sent line the parts that went');
     // spec 114 T015 (R3): the open text is capped and scrolls inside itself, so the message box stays in the window
-    ok(/\.mem-note-text\{[^}]*max-height:min\(28vh,220px\);overflow:auto/.test(SRC.styles), 'the open text is capped in height and scrolls');
+    ok(/\.mem-note-text\{[^}]*max-height:min\(24vh,200px\);overflow:auto/.test(SRC.styles), 'the open text is capped in height and scrolls');
     // PART_ORDER here is the one of src/shared/rulesframe.ts
     // eslint-disable-next-line @typescript-eslint/no-var-requires
     const frame = require(path.join(ROOT, 'dist', 'shared', 'rulesframe.js')) as { PART_ORDER: readonly string[] };

@@ -192,9 +192,9 @@ export interface FirstSource {
   commit(key: string): void;
   release(key: string): void;
 }
-export interface FirstPreview { id: string; text: string; parts: string[]; dropped?: Array<{ kind: string; reason: string }> }
+export interface FirstPreview { id: string; text: string; parts: string[]; dropped?: Array<{ kind: string; reason: string }>; /** spec 114 T019: the person chose no rules for this chat (the record says so) */ rulesSkipped?: true }
 /** Nothing will be sent; `dropped` says why when a part was refused (never its text). */
-export interface FirstNone { none: true; dropped?: Array<{ kind: string; reason: string }> }
+export interface FirstNone { none: true; dropped?: Array<{ kind: string; reason: string }>; rulesSkipped?: true }
 export interface FirstTaken { text: string; parts: string[]; commit(): void; release(): void }
 /** Spec 114 T012 (FR-024): `take` refuses; nothing is claimed and nothing goes to the adapter. `rulesChanged`: a rules part is no longer what was previewed (or the preview id was replaced, evicted or expired while it held rules); `inFlight`: the same preview is being sent by another send right now; `tooLong`: chain plus message is over `MAX_FIRST_CHARS`. */
 export interface FirstRefused { refused: 'rulesChanged' | 'tooLong' | 'inFlight'; error: string }
@@ -204,8 +204,9 @@ export type FirstTake = FirstTaken | FirstRefused | undefined;
 export const MAX_FIRST_CHARS = 262_144;
 export const RULES_CHANGED_ERROR = 'The rules changed. Check what is sent and press Send again.';
 export const IN_FLIGHT_ERROR = 'Your previous message is still being sent with the rules. Send this one when it has gone.';
-export const TOO_LONG_ERROR = 'Not sent: the rules and your message together are over 262,144 characters. Shorten the message or the rules and send again.';
-export interface FirstMessageDeps { nonce?: () => string; now?: () => number; id?: () => string }
+export const TOO_LONG_ERROR = 'Not sent: the rules and your message together are over 262,144 characters. Shorten the message or the rules, or turn off Send rules for this chat, and send again.';
+/** `skipped`: spec 114 T019, the person turned off Send rules for this chat (read from the folder record); the preview says so */
+export interface FirstMessageDeps { nonce?: () => string; now?: () => number; id?: () => string; skipped?: (agentId: string) => boolean }
 
 export const MAX_PENDING = 64;
 export const PREVIEW_MS = 10 * 60 * 1000;
@@ -241,9 +242,11 @@ export class FirstMessage {
   private readonly nonce: () => string;
   private readonly now: () => number;
   private readonly newId: () => string;
+  private readonly skipped: (agentId: string) => boolean;
   constructor(private readonly sources: readonly FirstSource[], deps: FirstMessageDeps = {}) {
     this.nonce = deps.nonce ?? drawNonce;
     this.now = deps.now ?? Date.now;
+    this.skipped = deps.skipped ?? (() => false);
     this.newId = deps.id ?? (() => randomBytes(16).toString('hex').slice(0, 16)); // 16 hex, apart from the nonces
   }
 
@@ -295,10 +298,12 @@ export class FirstMessage {
     const slot = slotOf(agentId, updated);
     this.drop(slot); // only its own kind: a preview for the Updated rules frame leaves the first-message preview as it was
     try {
+      let skip: { rulesSkipped?: true } = {};
+      try { if (!updated && this.skipped(agentId) === true) skip = { rulesSkipped: true }; } catch { /* no word about a skip: the line is only a line */ }
       const b = this.assemble(agentId, updated, undefined);
-      if (!b) return undefined;
+      if (!b) return skip.rulesSkipped ? { none: true, ...skip } : undefined;
       const dropped = b.dropped.length ? { dropped: b.dropped } : {};
-      if (!b.kept.length) return b.dropped.length ? { none: true, ...dropped } : undefined;
+      if (!b.kept.length) return b.dropped.length || skip.rulesSkipped ? { none: true, ...dropped, ...skip } : undefined;
       const now = this.now();
       for (const [k, v] of this.pending) if (v.expires <= now) this.drop(k);
       if (this.pending.size >= MAX_PENDING) this.drop(this.pending.keys().next().value as string);
@@ -306,7 +311,7 @@ export class FirstMessage {
       const kinds = b.kept.map((k) => k.kind);
       // a kind has exactly one source (`ids` and `byKind` are keyed by kind)
       this.pending.set(slot, { id, updated, byKind: new Map(b.ids.map((k, n) => [k, b.nonces[n]] as [string, string])), text: b.text, keys: b.kept.map((k) => k.key), kinds, blocks: b.kept.map((k) => k.block), expires: now + PREVIEW_MS });
-      return { id, text: b.text, parts: kinds, ...dropped };
+      return { id, text: b.text, parts: kinds, ...dropped, ...skip };
     } catch { return undefined; }
   }
 
