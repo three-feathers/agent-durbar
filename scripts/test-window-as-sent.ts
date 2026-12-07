@@ -627,6 +627,13 @@ const pending: Array<Promise<void>> = [];
     let grow = 1; for (let cp = 0; cp <= 0x10ffff; cp++) { if (cp >= 0xd800 && cp <= 0xdfff) continue; const c = String.fromCodePoint(cp); if (!HC.test(c)) continue; grow = Math.max(grow, MARK(c).length / c.length); }
     const MAXC = (MD as unknown as { MAX_CHARS: number }).MAX_CHARS;
     ok(grow >= 8 && Math.max(MAX_QUESTION_TEXT, MAX_ELICIT_MESSAGE) * grow <= MAXC, `CAP the adapters' caps (${MAX_QUESTION_TEXT}, ${MAX_ELICIT_MESSAGE}) times the longest mark per code unit (${grow}) stay within the renderer's ${MAXC}-character cut`); }
+  // FAIL-CLOSED (review of #2369, Ruben's side 1): without mdplain.js nothing is marked and qOdd cannot see a hidden character, so the card makes no link at all
+  { const w2 = { DurbarMD: MD } as Record<string, unknown>;
+    const c2 = vm.createContext({ window: w2, document: doc, DurbarCutText: CT });
+    vm.runInContext([one('const MDP='), one('const deskText='), one('const esc='), one('const Q_NAMED='), one('const Q_LEGACY='), block('function qNum('), one('const Q_REF='), block('function qRef('), one('const Q_URL='), one('function qDecodeRefs('), one('const qRefsLeft='),
+      one('const qOdd='), block('function qMdHTML(')].join('\n') + '\nthis.q=qMdHTML;', c2);
+    for (const [what, addr] of [['raw', 'https://example.com/x\u202eb'], ['percent-encoded', 'https://example.com/x%E2%80%AEb'], ['zero-width', 'https://example.com/x\u200bb']] as Array<[string, string]>)
+      eq(Array.from(tx((c2 as unknown as { q(s: string): string }).q('Read [the notes](' + addr + ') **now**')).querySelectorAll('a[href]')).length, 0, `FAIL-CLOSED without mdplain.js a link whose address holds a hidden character (${what}) is never a live link`); }
   // (b) the question card: header, text, options, labels, the announcement, the answer keys
   const lastCard = (): Element => box.lastElementChild as Element;
   {
@@ -685,6 +692,8 @@ const pending: Array<Promise<void>> = [];
       const t2 = lastCard().querySelector('.q-url')!.textContent!;
       eq(t2, (P.annCut as (t: string, n: number) => string)(MARK(u), 240), 'FORM-URL-CUT the address: marked, then cut at 240 code points');
       ok(!/\u27e6[^\u27e7]*$/.test(t2) && !t2.includes('\u202e'), 'FORM-URL-CUT no half mark and no raw override at the cut: ' + JSON.stringify(t2.slice(-14))); }
+    { const src = 'x'.repeat(36) + '\u202e' + 'yyyy'; P.showElicitation({ name: 'Ada' }, { requestId: 'e6', elicitation: { message: 'm', source: src, fields: [{ name: 'f', title: 'F', type: 'string' }] } });
+      eq(lastCard().querySelector('.q-text .tag')!.textContent, 'x'.repeat(36) + '…', 'FORM-SRC-CUT a mark across the source tag\'s 40 cut goes whole, never half of it'); }
     const host = 'ex\u202eample.test', url = 'https://' + host + '/a?k=' + V.tok + '\ufeff\u2028';
     P.showElicitation({ name: 'Ada' }, { requestId: 'e2', elicitation: { message: 'Open it', url, host, source: 'srv' } }); const u = lastCard();
     ok(u.querySelector('.q-host')!.textContent === MARK(host) && u.querySelector('.q-url')!.textContent!.includes('ex\u27e6U+202E\u27e7ample.test') && u.querySelector('.q-url')!.textContent!.includes(V.tok.slice(0, 12)) && u.querySelector('.q-url')!.textContent!.includes('\u27e6U+FEFF\u27e7\u27e6U+2028\u27e7'), 'FORM-URL the host and the address show the direction override as its mark, the address as sent');
