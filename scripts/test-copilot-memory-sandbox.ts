@@ -5,6 +5,7 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
+import { spawnSync } from 'child_process';
 import { copilotSandboxConfig } from '../src/adapters/copilotSandbox';
 import { HOME_SECRETS } from '../src/adapters/sandboxRoots';
 
@@ -101,81 +102,109 @@ for (const [name, m] of Object.entries(mutants)) assert.throws(() => checks(m), 
 
 // the adapter: the live session passes its readOnlyFolders (wiring), through sandboxRoots (realpath)
 const src = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'adapters', 'copilot.ts'), 'utf8');
-assert.ok(src.includes('extraRead: live.memoryRoots ?? []'), 'copilot.ts passes the live session memory roots, resolved at start');
 assert.ok(src.includes('memoryRoots: sandboxRoots(options.readOnlyFolders, this.sandboxRealpath)'), 'the session keeps the memory roots resolved from the start options');
-assert.ok(!src.includes('sandboxRoots(live.readOnlyFolders'), 'a mode change never re-resolves');
-{
-  // mutant modeChangeReresolves: the same greps fail on a copilot.ts that re-resolves at a mode change
-  const mut = src.replace('extraRead: live.memoryRoots ?? []', 'extraRead: sandboxRoots(live.readOnlyFolders ?? [], this.sandboxRealpath)');
-  assert.ok(!mut.includes('extraRead: live.memoryRoots ?? []') && mut.includes('sandboxRoots(live.readOnlyFolders'), 'modeChangeReresolves is caught by the wiring checks');
+assert.ok(src.includes('extraRead: this.memoryStillThere(live)'), 'the config gets the stored roots through memoryStillThere');
+
+
+// A mutant run (a child of this file, T621_MUT set): the compiled copilot.js is patched in memory, then the adapter tests run on it.
+const MUT = process.env.T621_MUT;
+const PATCHES: Record<string, Array<[string, string]>> = {
+  changedNotDropped: [['extraRead: this.memoryStillThere(live)', 'extraRead: live.memoryRoots ?? []']],
+  reresolveResolved: [['extraRead: this.memoryStillThere(live)', 'extraRead: (0, sandboxRoots_1.sandboxRoots)(live.memoryRoots ?? [], this.sandboxRealpath)']],
+  modeChangeReresolves: [
+    ['memoryRoots: (0, sandboxRoots_1.sandboxRoots)(options.readOnlyFolders, this.sandboxRealpath)', 'memoryRoots: [...options.readOnlyFolders]'],
+    ['extraRead: this.memoryStillThere(live)', 'extraRead: (0, sandboxRoots_1.sandboxRoots)(live.memoryRoots ?? [], this.sandboxRealpath)'],
+  ],
+};
+if (MUT) {
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const Mod = require('module') as { _extensions: Record<string, (m: { _compile(s: string, f: string): void }, f: string) => void> };
+  const orig = Mod._extensions['.js'];
+  Mod._extensions['.js'] = (m, filename) => {
+    if (filename.endsWith(path.join('adapters', 'copilot.js'))) {
+      let code = fs.readFileSync(filename, 'utf8');
+      for (const [from, to] of PATCHES[MUT]) {
+        assert.ok(code.includes(from), `mutant ${MUT}: the patch target exists`);
+        code = code.replace(from, to);
+      }
+      m._compile(code, filename);
+      return;
+    }
+    orig(m, filename);
+  };
+}
+
+async function updatesOf(fake: { sessions: Map<string, { calls: Array<{ name: string; args: unknown[] }> }> }, sid: string, n: number): Promise<Array<Cfg>> {
+  const get = (): Array<Cfg> => fake.sessions.get(sid)!.calls.filter((c) => c.name === 'options.update' && (c.args[0] as { sandboxConfig?: unknown }).sandboxConfig).map((c) => (c.args[0] as { sandboxConfig: Cfg }).sandboxConfig);
+  const end = Date.now() + 10000;
+  while (get().length < n && Date.now() < end) await new Promise((r) => setTimeout(r, 20));
+  return get();
 }
 
 async function adapter(): Promise<void> {
-  const os = await import('os');
+  const { tmpDir } = await import('./test-tmp');
   const { FakeClient, FakeCopilot } = await import('./fakes/copilot-sdk');
-  const ws = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-copilot-mem-')));
+  const ws = fs.realpathSync.native(tmpDir('durbar-copilot-mem-'));
   const memReal = path.join(ws, 'mem-real');
   fs.mkdirSync(memReal);
   const memLink = path.join(ws, 'mem-link');
   fs.symlinkSync(memReal, memLink, 'junction');
-  for (const mode of ['read-only', 'ask'] as const) {
+  const DOCS = '/home/me/Documents'; // a swap target that is NOT a credential folder: the filter alone would not stop it
+  for (const swap of [false, true]) {
     const fake = new FakeClient();
+    let redirect = false;
     class A extends FakeCopilot {
       constructor() {
         super(fake);
         this.sandboxPlatform = 'linux';
         this.sandboxHome = () => '/home/me';
         this.sandboxPathDirs = () => [];
-        this.sandboxRealpath = (p) => fs.realpathSync.native(p);
+        this.sandboxRealpath = (p) => (redirect && (p === memLink || p === memReal) ? DOCS : fs.realpathSync.native(p));
         this.sandboxTimeoutMs = 50;
       }
     }
     const ad = new A();
-    const sid = await ad.start({ workspace: ws, quiet: true, permissionMode: mode, readOnlyFolders: [memLink, '/home/me/../etc/..'] });
-    const u = fake.sessions.get(sid)!.calls.filter((c) => c.name === 'options.update' && (c.args[0] as { sandboxConfig?: unknown }).sandboxConfig).map((c) => c.args[0] as { sandboxConfig: Cfg });
-    assert.strictEqual(u.length, 1, `${mode}: one update`);
-    const fsys = u[0].sandboxConfig!.userPolicy.filesystem;
-    assert.ok(fsys.readonlyPaths.includes(memReal), `${mode}: the link target is in readonlyPaths`);
-    assert.ok(!fsys.readwritePaths.includes(memReal) && !fsys.readonlyPaths.includes(memLink), `${mode}: not writable, not the link`);
+    const sid = await ad.start({ workspace: ws, quiet: true, permissionMode: 'read-only', readOnlyFolders: [memLink, '/home/me/../etc/..'] });
+    const start = (await updatesOf(fake, sid, 1))[0]!.userPolicy.filesystem;
+    assert.ok(start.readonlyPaths.includes(memReal), 'start: the link target is in readonlyPaths');
+    assert.ok(!start.readwritePaths.includes(memReal) && !start.readonlyPaths.includes(memLink), 'start: not writable, not the link');
+    redirect = swap; // swap: the folder (and its link) now lead to Documents
+    ad.setPermMode(sid, 'ask');
+    const all = await updatesOf(fake, sid, 2);
+    assert.ok(all.length >= 2, 'the mode change sent a second config');
+    const last = all[all.length - 1]!.userPolicy.filesystem;
+    const granted = [...last.readonlyPaths, ...last.readwritePaths];
+    assert.ok(!last.readwritePaths.includes(memReal) && !last.readwritePaths.includes(DOCS), 'ask: the memory folder is never writable');
+    assert.ok(!granted.includes(DOCS), 'nothing new: the swapped target is never granted (kills reresolveResolved, modeChangeReresolves)');
+    if (swap) assert.ok(!granted.includes(memReal), 'a folder whose real path changed is dropped (kills changedNotDropped)');
+    else assert.ok(last.readonlyPaths.includes(memReal), 'unchanged: kept at the mode change');
   }
 }
-async function swapped(): Promise<void> {
-  // a link swapped after start (into a credential folder) changes nothing at a mode change
-  const os = await import('os');
-  const { FakeClient, FakeCopilot } = await import('./fakes/copilot-sdk');
-  const ws = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-copilot-swap-')));
-  const memReal = path.join(ws, 'mem-real');
-  fs.mkdirSync(memReal);
-  const memLink = path.join(ws, 'mem-link');
-  fs.symlinkSync(memReal, memLink, 'junction');
-  const fake = new FakeClient();
-  let target: string | undefined;
-  const ssh = '/home/me/' + HOME_SECRETS[0];
-  class A extends FakeCopilot {
-    constructor() {
-      super(fake);
-      this.sandboxPlatform = 'linux';
-      this.sandboxHome = () => '/home/me';
-      this.sandboxPathDirs = () => [];
-      this.sandboxRealpath = (p) => (target && p === memLink ? target : fs.realpathSync.native(p));
-      this.sandboxTimeoutMs = 50;
-    }
-  }
-  const ad = new A();
-  const sid = await ad.start({ workspace: ws, quiet: true, permissionMode: 'read-only', readOnlyFolders: [memLink] });
-  target = ssh; // the swap
-  ad.setPermMode(sid, 'ask');
-  await new Promise((r) => setTimeout(r, 300));
-  const us = fake.sessions.get(sid)!.calls.filter((c) => c.name === 'options.update' && (c.args[0] as { sandboxConfig?: unknown }).sandboxConfig).map((c) => (c.args[0] as { sandboxConfig: Cfg }).sandboxConfig!.userPolicy.filesystem);
-  assert.ok(us.length >= 2, 'the mode change sent a second config');
-  const last = us[us.length - 1];
-  assert.ok(last.readonlyPaths.includes(memReal), 'the start-time path is kept');
-  assert.ok(![...last.readonlyPaths, ...last.readwritePaths].includes(ssh), 'nothing new: the swapped target is not granted');
+
+if (MUT) {
+  adapter().then(
+    () => {
+      console.error(`mutant ${MUT} SURVIVED`);
+      process.exit(0);
+    },
+    (e) => {
+      console.error(String(e));
+      process.exit(7);
+    },
+  );
+} else {
+  adapter()
+    .then(() => {
+      // every mutant must be killed by an assert of the adapter test (exit 7), not by a crash
+      for (const name of Object.keys(PATCHES)) {
+        const r = spawnSync(process.execPath, [__filename], { env: { ...process.env, T621_MUT: name }, encoding: 'utf8' });
+        assert.strictEqual(r.status, 7, `mutant ${name} must fail the adapter test (status ${r.status}): ${(r.stderr || '').slice(0, 300)}`);
+        assert.ok(/AssertionError/.test(r.stderr), `mutant ${name} is killed by an assert`);
+      }
+      console.log('copilot memory sandbox (spec 116 T621): all checks passed');
+    })
+    .catch((e) => {
+      console.error(e);
+      process.exit(1);
+    });
 }
-adapter().then(swapped).then(
-  () => console.log('copilot memory sandbox (spec 116 T621): all checks passed'),
-  (e) => {
-    console.error(e);
-    process.exit(1);
-  },
-);
