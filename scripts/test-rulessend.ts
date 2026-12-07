@@ -986,6 +986,13 @@ section('skip', async () => {
       eq(run({ cl: 'L1' }, () => true).rec.skipped('cl'), false, 'after a restart a resumed chat (it has history) does not show the line'); ok(run({ cl: 'L1' }, () => false).rec.skipped('cl') === true, 'a restored chat with no history still shows it');
       eq(cl.rec.skip('cm'), { ok: true }, 'another chat skipped'); ok(cl.store.recordFirstSent(ws, 'L2', 'general', '0123456789abcdef') && cl.rec.skipped('cm') === false, 'a firstSent record with parts: the line is hidden'); }
 
+    // R10 (review round 3 of #2355): `hadHistory` only hides the line; it never changes what is sent
+    { const hh = run({ hs: 'H1', hn: 'H2' }, () => true);
+      eq(hh.rec.skip('hs'), { ok: true }, 'R10: a chat switched off (resumed from history)');
+      const hp = hh.first.preview('hs'); ok(hp === undefined || !(hp.parts ?? []).includes('general'), 'R10: with hadHistory a switched-off chat gets no rules from preview');
+      if (hp && hp.id) { const out: Sent[] = []; await ops.sendWithFirstMessage({ send: async (_i: string, m: Sent): Promise<void> => { out.push(m); } }, 'hs', { text: 'hi' }, (n: number) => hh.first.take('hs', hp.id, n));
+        ok(!out.some((m) => String(m.text).includes(TEXT)), 'R10: and none from take'); }
+      eq(hh.first.preview('hn').parts, ['general', 'memory'], 'R10: with hadHistory a chat with no saved record is still offered the rules'); }
     // a sent record is never removed by the carry's forget (mutant forgetRemovesSent)
     { const fz = run({ fz: 'FZ' }); ok(fz.store.recordFirstSent(ws, 'FZ', 'general', '0123456789abcdef') && fz.store.skipFirstSent(ws, 'FZ'), 'a sent part, then a skip'); ok(fz.store.forgetSkippedFirstSent(ws, 'FZ') === false && fz.store.firstSentOf(ws, 'FZ')?.parts.length === 1, 'a sent record is never removed'); }
     // harmless cases
@@ -1019,7 +1026,7 @@ section('skipwiring', () => {
   ok(source('src/main/ipc/memory.ts').includes("ipcHandle('rules:skip'"), 'rules:skip is a window-only handler');
   ok(fm.TOO_LONG_ERROR.includes('turn off Send rules for this chat'), 'the too-long words point to the switch');
   ok(m.includes('hadHistory: (id) => resumedChats.has(id)'), 'main hides the skipped line for a chat resumed from history (hadHistory)');
-  ok(m.includes('if (resume) noteResumed(a.id);') && source('src/main/ipc/previous.ts').includes('deps.noteResumed?.(info.id);') && m.includes('forgetToolCopies: (id) => toolArgCopies.forget(id), noteResumed }'), 'a restored session and a Previous sessions resume both count as resumed through one helper');
+  ok(m.includes('if (resume) noteResumed(a.id);') && source('src/main/ipc/previous.ts').includes('deps.noteResumed?.(info.id);') && m.includes('vsChatRefs, noteResumed, maskHistory,'), 'a restored session and a Previous sessions resume both count as resumed through one helper');
   { const at = m.indexOf('firstSentRecord.messageSent(id);'), ref = m.indexOf('if (refused) return { ok: false, error: refused.error'); ok(at > 0 && ref > 0 && at > ref, 'main notes the sent message after the refused return (a refusal sent nothing)'); }
 });
 
