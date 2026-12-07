@@ -65,10 +65,27 @@
   function legendRows(S){
     return LABEL_ORDER.map(g=>({sym:S.GLYPHS[g].symbol,word:S.GLYPHS[g].word,lobe:S.GLYPHS[g].lobeWord})).concat([{sym:'',word:'Reply',lobe:'calm glow'}]);
   }
+  /* FR-091: what the sentence MEANS, not its words: the tool kind, a wait, a loop, the end of a turn. Two states with one key say the same thing, so nothing is announced between them. Pure. */
+  function meaningKey(s){
+    const a=s.act||{}, t=s.turn;
+    return [a.kind||'', a.glyph||'', s.wait?'wait':'', s.loop?'loop:'+s.loop.a+s.loop.b:'', t&&t.endedAt!=null?'end:'+t.n+':'+t.result:''].join('|');
+  }
+  /* FR-091: at most one sentence per agent every SAY_GAP ms, and not while the chat's own region is speaking (busyMs: how long it still has). Pure: how long to wait, 0 = say it now */
+  const SAY_GAP=5000;
+  const sayWait=(lastSaid,now,busyMs)=>Math.max(0,(lastSaid==null?-Infinity:lastSaid)+SAY_GAP-now,busyMs||0);
+  /* FR-095: "Your door: 3 items", when the count changes, at most every DOOR_GAP ms, never while the person types (focus in an editable field with input in the last 2 s).
+     st {said: the count last said or shown when the chat opened, at: when it was said (null: never)}; returns {text, wait}: text '' when nothing is due, wait ms to try again (0: nothing pending) */
+  const DOOR_GAP=10000, TYPING_MS=2000;
+  function doorPlan(st,count,now,typing,busyMs){
+    if(st.said===count)return {text:'',wait:0};
+    const wait=Math.max(0,(st.at==null?-Infinity:st.at)+DOOR_GAP-now,typing?TYPING_MS:0,busyMs||0);
+    if(wait>0)return {text:'',wait};
+    return {text:'Your door: '+(count===0?'no items':count+(count===1?' item':' items')),wait:0};
+  }
   const LEGEND_TITLE='A picture of tools, not a real brain';
   const LEGEND_NOTES=['<b>looping?</b> two tools take turns and the last failed','<b>bloom</b> the lobes a turn used swell once at its end'];
 
-  /* opts: {doc, win, mask, now(), name(id), folder?(id), motion?: 'full'|'calm'|'still' (Settings > Brain motion, T426)} */
+  /* opts: {doc, win, mask, now(), name(id), folder?(id), say?(text) (the page's polite region), busy?() (ms the chat's own region still speaks), motion?: 'full'|'calm'|'still' (Settings > Brain motion, T426)} */
   function start(opts){
     const doc=opts.doc||document, win=opts.win||window, S=win.exports, SF=win.exports, DR=win.DurbarBrainDraw;
     if(!S||!S.brainState||!SF.cardLines||!SF.turnMapLine||!DR||!opts.mask)return null; /* fail closed: no mask, no brain */
@@ -157,6 +174,21 @@
     let skinId=draw.skin();
     function syncSkin(){const k=skinNow();if(k&&k.id!==skinId){skinId=k.id;draw.setSkin(k);if(lastView)paintLabels(lastView);}el.setAttribute('data-skin',skinId);}
     el.setAttribute('data-skin',skinId);
+    /* FR-091: the sentence to the page's one polite region (opts.say), only when its meaning changed, paced, and after the chat's own region has finished (opts.busy: ms it still speaks).
+       Opening a chat says nothing; only the newest pending change is kept. */
+    const sayKey=new Map(), sayLast=new Map(); let sayPend=null, sayTimer=0;
+    function sayPump(){
+      if(sayTimer||!sayPend||!opts.say)return;
+      const now=opts.now(), p=sayPend, w=sayWait(sayLast.get(p),now,opts.busy?opts.busy():0);
+      if(w>0){sayTimer=win.setTimeout(()=>{sayTimer=0;sayPump();},w);return;}
+      sayPend=null; if(p!==shownId)return;
+      sayLast.set(p,now); opts.say(SF.sentenceFor(stateOf(p),ctxOf(p)));
+    }
+    function sayConsider(id,s){
+      const k=meaningKey(s), prev=sayKey.get(id); sayKey.set(id,k);
+      if(prev===undefined||prev===k)return;
+      sayPend=id; sayPump();
+    }
     if(typeof win.MutationObserver==='function'&&rootEl&&rootEl.nodeType)new win.MutationObserver(syncSkin).observe(rootEl,{attributes:true,attributeFilter:['data-world']});
     applyMotion(); setLegend(false); setSteps(false);
 
@@ -176,7 +208,7 @@
       q('.bv-lobe').textContent=lobeText(S,s); q('.bv-sentence').textContent=SF.sentenceFor(s,ctx);
       q('.bv-c1').textContent=c.head; q('.bv-c2').textContent=c.preview; q('.bv-c3').textContent=c.why;
       const sp=stepsOf(S,SF,s,ctx); q('.bv-sum').textContent=sp.summary; q('.bv-list').innerHTML=sp.rows.map(r=>'<li>'+esc(r)+'</li>').join('');
-      const v=viewOf(S,s,shownId); draw.set(v); paintLabels(v); states.set(shownId,S.markPainted(s,opts.now()));
+      const v=viewOf(S,s,shownId); draw.set(v); paintLabels(v); sayConsider(shownId,s); states.set(shownId,S.markPainted(s,opts.now()));
     }
     function schedule(now){
       const s=states.get(shownId); if(timer||!s)return;
@@ -197,7 +229,7 @@
       if(timer){win.clearTimeout(timer);timer=0;}
       shownId=k;
       if(k==null){el.classList.add('is-empty');draw.set({id:null,lobe:null,state:'done',trail:[],bloom:[],rev:0});return;}
-      el.classList.remove('is-empty'); paint();
+      el.classList.remove('is-empty'); sayKey.delete(k); paint(); /* opening a chat says nothing */
     }
     /* the rail places the dock: in its slot, visible while the chat is */
     function mount(parent){if(parent&&el.parentNode!==parent)parent.appendChild(el);mounted=!!parent;syncVisible();}
@@ -212,5 +244,5 @@
     function forget(id){states.delete(String(id));if(shownId===String(id))show(null);}
     return {feed,show,mount,unmount,setRoomy,setLegend,setSteps,setMotion,setForceStill,motion:motionNow,bySystem,paint,forget,draw,el,labels:()=>labs,stats:()=>draw.stats,shown:()=>shownId,count:()=>states.size,roomy:()=>roomy,legend:()=>legendOpen};
   }
-  return {start,viewOf,lobeText,regionLabel,stepsOf,legendRows,lobeCounts,placeLabels,tipText,linesText,LABEL_ORDER,MARK_R,LABEL_GAP,LEGEND_TITLE,STEPS_SHOWN,W_COMPACT};
+  return {start,meaningKey,sayWait,doorPlan,SAY_GAP,DOOR_GAP,TYPING_MS,viewOf,lobeText,regionLabel,stepsOf,legendRows,lobeCounts,placeLabels,tipText,linesText,LABEL_ORDER,MARK_R,LABEL_GAP,LEGEND_TITLE,STEPS_SHOWN,W_COMPACT};
 })());
