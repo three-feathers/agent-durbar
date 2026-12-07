@@ -238,7 +238,7 @@ module.exports = async (ctx) => {
     await key('Return');
     check(await until(`[...document.querySelectorAll('#panel .note')].some(n=>/token-input\.prompt\.md/.test(n.textContent)&&/left as written/.test(n.textContent))`, 5000), 'secret: no note for the prompt file');
     const pnote = await js(`[...document.querySelectorAll('#panel .note')].filter(n=>/token-input/.test(n.textContent)).map(n=>n.textContent).join(' | ')`);
-    check(!leak(pnote) && /\[redacted\]/.test(pnote), `secret: the prompt file's note ${pnote.slice(0, 200)}`);
+    check(!!leak(pnote) && !/\[redacted\]/.test(pnote), `secret: AS-SENT the prompt file's note (main's slashNote, as sent: spec 120 slice 2a-2) ${pnote.slice(0, 200)}`);
   }
   console.log('[slash-suggest] screenshots in ' + OUT);
   assert.deepStrictEqual(fails, [], fails.join('\n'));

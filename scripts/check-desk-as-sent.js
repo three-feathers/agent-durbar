@@ -138,7 +138,31 @@ module.exports = async (ctx) => {
   const head = await until(`(()=>{const h=document.getElementById('panelTitle');return !!h&&(h.textContent+' '+(h.title||'')).includes('\u27e6U+202E\u27e7')})()`, 5000);
   const hv = await js(`(()=>{const h=document.getElementById('panelTitle'),c=document.getElementById('chat'),d=document.querySelector('#stage .desk[data-id='+JSON.stringify(${jsLiteral(sid)})+']');return {t:h.textContent,tip:h.title,chat:c?c.getAttribute('aria-label')||'':'',desk:d?(d.getAttribute('aria-label')||'')+' '+(d.title||''):''}})()`);
   assert.ok(head && hv.t.includes(GHP) && ['\u27e6U+202E\u27e7', '\u27e6U+200B\u27e7'].every((m) => hv.t.includes(m) && hv.chat.includes(m)) && !/[\u202e\u200b]/.test(hv.t + hv.tip + hv.chat + hv.desk), 'TITLE a runtime title shows as sent with its hidden characters as marks in the chat header and its label, no raw character on the desk: ' + JSON.stringify(hv).slice(0, 300));
-  await H.shot(path.join(OUT, '120-title-marks-1440x900.png'), { tag: 'title-marks' });
   await back();
+  //    d. pictures of slice 2a-2 part 1 at both sizes, in Open and Real office: a runtime title with marks on the floor and in the chat header, the restore strip
+  for (const [w, h] of [[1440, 900], [1280, 800]]) for (const view of ['open', 'real']) {
+    await H.load({ w, h, query: { simreply: 'secrets', ...(view === 'real' ? { officeview: 'real' } : {}) }, ready: 'fit' });
+    const id = await js(`(()=>{const a=window.__durbarSimUi.agents().find(x=>!x.parent&&x.live&&!x.alias);return a?a.id:''})()`);
+    assert.ok(id, `${w} ${view}: a live agent without a name of its own`);
+    await emit({ type: 'title', sessionId: id, timestamp: Date.now(), title: 'Fix report\u202etxt a\u200bb' });
+    assert.ok(await until(`window.__durbarSimUi.agents().find(x=>x.id===${jsLiteral(id)}).name.includes('\u27e6U+202E\u27e7')`, 5000), `${w} ${view}: TITLE-PIC the name holds the marks`);
+    await js(`window.__durbarSimUi.renderRestoreStrip();0`);
+    await H.shot(path.join(OUT, `120-2a2-office-${view}-${w}x${h}.png`), { tag: '2a2-office' });
+    if (view === 'real') { /* the hover card of the agent whose starting title is the long planted text: its head keeps two one-line rows (realoffice.css .ro-zh) */
+      const long = await js(`(()=>{const a=window.__durbarSimUi.agents().find(x=>!x.parent&&x.live&&/Token check/.test(x.name));if(!a)return null;const d=document.querySelector('#stage [data-id='+JSON.stringify(a.id)+']');if(!d)return null;const r=d.getBoundingClientRect();return {x:Math.round(r.left+r.width/2),y:Math.round(r.top+r.height/2)}})()`);
+      assert.ok(long, `${w} real: the long-titled agent's desk`);
+      for (const k of [0, 1, 2]) { ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: long.x + k, y: long.y + k }); await ctx.sleep(80); }
+      assert.ok(await until(`!!document.querySelector('.ro-zoom .ro-zh b')&&/Token check/.test(document.querySelector('.ro-zoom .ro-zh b').textContent)`, 5000), `${w} real: the hover card opens on the long-titled agent`);
+      const hd = await js(`(()=>{const h=document.querySelector('.ro-zoom .ro-zh');return {fit:h.scrollHeight<=h.clientHeight+1,rows:[...h.children].map(c=>c.getClientRects().length===0||c.getBoundingClientRect().height<=20)}})()`);
+      assert.ok(hd.fit && hd.rows.every(Boolean), `${w} real: HOVER-HEAD the card's head keeps one line per field, no overlap with the facts: ${JSON.stringify(hd)}`);
+      await H.shot(path.join(OUT, `120-2a2-hover-${w}x${h}.png`), { tag: '2a2-hover' });
+      ctx.win.webContents.sendInputEvent({ type: 'mouseMove', x: 4, y: h - 4 }); await ctx.sleep(200);
+    }
+    await js(`(()=>{const d=document.querySelector('#stage [data-id='+JSON.stringify(${jsLiteral(id)})+']');if(d)d.click();})()`);
+    if (await until(`document.body.classList.contains('panel-open')`, 5000)) {
+      await H.shot(path.join(OUT, `120-2a2-chat-${view}-${w}x${h}.png`), { tag: '2a2-chat' });
+      await back();
+    }
+  }
   console.log('[desk-as-sent] all checks passed');
 };

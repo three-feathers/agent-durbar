@@ -638,10 +638,10 @@ module.exports = async (ctx) => {
     await until(`!!document.querySelector('#slashList .sl-note')`, 4000);
     check(await js(`[...document.querySelectorAll('#slashList .sl-note .sl-name')].some(n=>n.textContent.includes(${jsLiteral('Raw ' + TOKEN)}))`), `${tag}: AS-STORED the planted raw note is in the "/" list as stored`);
     check(!leak(await ann()), `${tag}: the "/" announcement has no token piece`);
-    /* the planted raw note, picked from the "/" list: the box and the announcement are masked */
+    /* the planted raw note, picked from the "/" list: the box and the announcement give it as stored (spec 120 slice 2a-2) */
     await js(`[...document.querySelectorAll('#slashList .sl-note')].find(o=>o.querySelector('.sl-name').textContent.startsWith('Raw ')).click()`);
     check(await until(`document.getElementById('msgInput').value.includes('body')`, 3000) && (await value()).includes('body ' + TOKEN), `${tag}: AS-STORED a raw note picked from the "/" list is inserted as stored (${(await value()).slice(0, 50)})`);
-    check(await until(`/Inserted the note/.test(document.getElementById('srAnnounce').textContent)`, 3000) && !leak(await ann()), `${tag}: ...and the announcement is masked (${await ann()})`);
+    check(await until(`/Inserted the note/.test(document.getElementById('srAnnounce').textContent)`, 3000) && (await ann()).includes('Raw ' + TOKEN) && !/\[redacted\]/.test(await ann()), `${tag}: AS-STORED ...and the announcement names it as stored (${await ann()})`);
     await js(`(()=>{const m=document.getElementById('msgInput');m.value='';m.dispatchEvent(new Event('input',{bubbles:true}));})()`);
     await typeChars('/');
     await until(`!!document.querySelector('#slashList .sl-note')`, 4000);
