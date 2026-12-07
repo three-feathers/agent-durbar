@@ -16,6 +16,7 @@
     note:'Sent to every agent, in front of the first message of each chat. These are instructions to the agent, not permissions: Durbar’s mode, limits and approvals still apply.',
     more:'More: each agent app also loads the folder’s own instruction files, and they may disagree with these rules. Rules lower the risk; they are not a guarantee.',
     goes:'They go with a chat’s first typed message; the composer shows them before you send it.',
+    perChat:'In a chat, turn off Send rules above the message box to keep them out of that chat.',
     floorNote:'Instructions to the agent, not permissions: Durbar’s mode, limits and approvals still apply. They go with a chat’s first typed message.',
     none:'No general rules.',
     aside:'The rules file could not be read, so it was kept aside; rules that could not be read are not in the list.',
@@ -177,6 +178,7 @@
       const g=ST&&ST.general?ST.general:null, text=g&&g.text?g.text:'';
       box.appendChild(el('p','scr-note',WORDS.note));
       box.appendChild(el('p','scr-note small',WORDS.goes)).id='rlNotSent';
+      box.appendChild(el('p','scr-note small',WORDS.perChat)).id='rlPerChat';
       box.appendChild(el('p','scr-note small',WORDS.more)).id='rlMore';
       if(loadFailed){
         const f=el('p','scr-note warn',WORDS.loadFailed+' ');f.id='rlFailed';f.setAttribute('role','note');

@@ -7,6 +7,7 @@
 import * as path from 'path';
 import { isObj } from '../shared/guards';
 import { userMessageText, splitMemoryNote } from '../shared/memorynote';
+import { vendorTitle } from '../shared/vendortitle'; // spec 114 T041
 import type { FirstRemoved } from '../shared/memorynote';
 
 /** Spec 012 FR-183: longest tool name an agent event or a history tool item may carry; a longer one is left out (the event gate refuses it, `eventguard.ts`). */
@@ -105,7 +106,7 @@ export function previousSessionsFor(
     const modifiedTime = toMs(m.modifiedTime) || toMs(m.startTime);
     out.push({
       id: m.sessionId,
-      title: cleanSessionTitle(m.name, 120) ?? cleanTitle(userMessageText(m.summary)), // spec 116 T009: the summary is the first prompt: the memory note is not a title; a saved name (for example /rename) wins over the summary
+      title: cleanSessionTitle(vendorTitle(m.name), 120) ?? cleanTitle(vendorTitle(userMessageText(m.summary))), // spec 116 T009: the summary is the first prompt: the memory note is not a title; a saved name (for example /rename) wins over the summary
       startTime: toMs(m.startTime) || modifiedTime,
       modifiedTime,
       branch: typeof m.context?.branch === 'string' ? m.context.branch : undefined,

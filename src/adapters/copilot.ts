@@ -60,6 +60,7 @@ import type { SlashPlace } from './slashcommands';
 import { cleanPlanText } from './plan';
 import { copilotQuotaReset } from './usagelimit';
 import { cleanSessionTitle, eventsToHistory, previousSessionsFor } from './history';
+import { vendorTitle } from '../shared/vendortitle';
 import type { HistoryLimits, HistoryResult, PreviousSession } from './history';
 import { unpackedRuntimePath } from './runtime';
 import * as os from 'os';
@@ -2111,7 +2112,7 @@ export class CopilotAdapter implements AgentAdapter {
     void live.session.rpc.name
       .get()
       .then((r: { name?: string | null } | undefined) => {
-        const title = cleanSessionTitle(r?.name);
+        const title = cleanSessionTitle(vendorTitle(r?.name)); // spec 114 T041
         if (!title || live.titled || this.sessions.get(sid) !== live) return;
         live.titled = true;
         this.emit(sid, { type: 'title', title });

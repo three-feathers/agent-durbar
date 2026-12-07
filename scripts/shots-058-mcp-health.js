@@ -34,13 +34,15 @@ const OUT = process.env.OUT || '/tmp';
 
 /* a fake token (a ghp_ shape, 36 characters after the prefix): it must never be copied */
 const TOKEN = 'ghp_' + 'Z9y8X7w6V5u4T3s2R1q0P9o8N7m6L5k4J3i2';
+/* spec 120 FR-447 (owner decision 2026-12-07): the screen marks these, Copy diagnostics copies them as sent: a right-to-left override, a joiner between emoji, a joiner in a Latin word, a BOM, BEL and U+2028 */
+const HIDDEN = ' a\u202eb \u{1F468}\u200d\u{1F469} pay\u200dpal \ufeffX \x07 \u2028 end';
 const FAILED = [
   { name: 'playwright', status: 'failed', transport: 'stdio', source: 'user', error: 'spawn playwright ENOENT', errorClass: 'not-found' },
   { name: 'markitdown-mcp', status: 'failed', transport: 'stdio', source: 'user', error: `markitdown-mcp exited with code 1 (argv: markitdown-mcp ${TOKEN})` },
   { name: 'linkcheck', status: 'failed', transport: 'http', source: 'user' },
   { name: 'slowpoke', status: 'failed', transport: 'stdio', source: 'user', errorClass: 'timeout', error: 'MCP error -32001: Request timed out' },
   { name: 'refuser', status: 'failed', transport: 'http', source: 'user', error: 'connect ECONNREFUSED 127.0.0.1:9' },
-  { name: 'mystery', status: 'failed', transport: 'stdio', source: 'user', error: 'something odd happened' },
+  { name: 'mystery', status: 'failed', transport: 'stdio', source: 'user', error: 'something odd happened' + HIDDEN },
   { name: 'linear', status: 'needs-auth', transport: 'http', source: 'user', error: 'The server answered 401 Unauthorized: sign in to use its tools.', errorClass: 'auth' },
   { name: 'tidy', status: 'connected', transport: 'stdio', source: 'user' },
 ];
@@ -154,6 +156,13 @@ module.exports = async (ctx) => {
     checkDiag(await js(`window.__copied`), 'markitdown-mcp', `${w} dialog`);
     assert.ok(await until(`/Copied the diagnostics of markitdown-mcp\./.test([...document.querySelectorAll('#toasts .toast')].map(x=>x.textContent).join(' '))`), 'the toast says it');
     assert.ok(await js(`document.activeElement&&document.activeElement.dataset.diag==='markitdown-mcp'`), 'focus stays on the button');
+    // spec 120 FR-447: the text of an error with hidden characters is on the screen with marks and on the clipboard as sent
+    await clipboard();
+    await js(`(()=>{const b=document.querySelector('#agMcp button[data-diag="mystery"]');b.scrollIntoView({block:'center'});b.click();})()`);
+    assert.ok(await until(`typeof window.__copied==='string'`), 'Copy diagnostics of the hidden-character error wrote to the clipboard');
+    const rawCopy = await js(`window.__copied`);
+    assert.ok(rawCopy.includes('\nError: something odd happened' + HIDDEN), `${w}: Copy diagnostics copies the error byte-equal to the text sent: ${JSON.stringify(rawCopy)}`);
+    assert.ok(!rawCopy.includes('\u27e6'), `${w}: no mark on the clipboard`);
     // a reason with no class but the text: playwright copies its own reason
     await clipboard();
     await js(`document.querySelector('#agMcp button[data-diag="playwright"]').click()`);

@@ -18,6 +18,8 @@
  * 10. a source check (comments blanked with marker-scan.ts' withoutComments, also on a copy with Windows line ends): the window modules of the
  *     desk family call no mask; app.js no longer defines or calls the desk family's masks; the announcement mask is the only reader of
  *     `homeMask`; the readout, the monitor and the phrase of liveact.js read no mask.
+ * 11. spec 120 FR-447 (owner decision 2026-12-07): the three Copy handlers (Copy diagnostics, the Notes drawer's Copy, the tool chip's Copy) put the RAW
+ *     planted text on the clipboard byte for byte, while the screen still shows the marks (RAW-DIAG, RAW-NOTE, RAW-CHIP, RAW-SCREEN, RAW-SRC).
  * `npm run test:window-as-sent`. No credits.
  */
 import './safetext-shared'; // the compiled shared module for safetext.js and mdplain.js (HIDDEN_CHARS, the visible marks)
@@ -27,6 +29,9 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vm from 'vm';
 import { withoutComments } from './marker-scan';
+import { createToolArgsMasker, maskMcpEvent } from '../src/main/mcpmask';
+import { createToolArgCopies } from '../src/main/toolargcopy';
+const outward = (e: Parameters<typeof maskMcpEvent>[0]) => maskMcpEvent(e, [], createToolArgsMasker());
 
 const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
@@ -205,7 +210,9 @@ const CT = require(path.join(R, 'cuttext.js')) as { cutText(t: string, n: number
   ok(t.includes(V.url), 'Copy diagnostics copies the error as the screen shows it (Q43): ' + t);
   ok(/\nError: /.test(t) && !/masked/i.test(t), 'Copy diagnostics labels it Error, not masked');
   (W as unknown as { useShared(m: unknown): boolean }).useShared(require('../src/shared/redact'));
-  marksOk(W.diagnostics({ server: 's' + CC, entry: { status: 'failed', error: 'e ' + CC, transport: 't' + CC }, app: 'A' + CC, appVersion: '1' + CC }), 'Copy diagnostics (flattened)', true);
+  /* owner decision 2026-12-07 (spec 120 FR-447): Copy diagnostics copies the RAW text, no mark and no blank; the byte-for-byte tests of the three copies are section 11 */
+  const d = W.diagnostics({ server: 's' + CC, entry: { status: 'failed', error: 'e ' + CC, transport: 't' + CC }, app: 'A' + CC, appVersion: '1' + CC });
+  ok(d.includes('Error: e ' + CC) && d.includes('Server: s' + CC), 'Copy diagnostics copies the hidden characters as sent (RAW-DIAG)');
 }
 
 // 8. profileeditor.js
@@ -261,6 +268,65 @@ const upto = (head: string, end: (l: string) => boolean): string => { const i = 
   marksOk(P.shutReply({ lastOutput: 'Done ' + CC, st: 'done' }, 200), 'app shutReply'); marksOk(P.toolTask({ tool: 'bash', args: { command: 'echo ' + CC } }, '/w', 400), 'app toolTask'); marksOk(P.shownTool('t' + CC), 'app shownTool');
 }
 
+const pending: Array<Promise<void>> = [];
+// 11. spec 120 FR-447, owner decision 2026-12-07: every Copy puts the RAW text the agent sent on the clipboard; the marks of FR-441 are for the screen only.
+//     Each of the three copies is driven through its own handler with one planted text and the clipboard text compared byte for byte.
+{
+  const RAWT = 'a‮b \u{1F468}‍\u{1F469} क्‍ष pay‍pal ﻿X \x07   end';
+  const bytes = (t: unknown): string => Buffer.from(String(t), 'utf8').toString('hex');
+  const same = (got: unknown, want: string, m: string): void => { eq(bytes(got), bytes(want), m); };
+  const screen = (MP as unknown as { shown(t: string): string }).shown(RAWT);
+  ok(screen.includes('⟦U+202E⟧') && screen.includes('⟦U+FEFF⟧') && !screen.includes('‮'), 'RAW-SCREEN: the screen still shows the marks for the planted text: ' + screen);
+  // (a) Copy diagnostics: the real builder, then the handler of screens.js with a clipboard stub
+  {
+    const W = require(path.join(R, 'mcpwords.js')) as { diagnostics(o: unknown): string };
+    const t = W.diagnostics({ server: 'github', entry: { status: 'failed', error: RAWT, transport: 'http' }, app: 'Claude Code', appVersion: '2.1.0' });
+    ok(t.includes('\nError: ' + RAWT), 'RAW-DIAG: the diagnostics hold the error byte-equal to the text sent');
+    ok(!t.includes('\u27e6'), 'RAW-DIAG: no mark on the clipboard text');
+    const te = W.diagnostics({ server: 'github', entry: { status: 'failed', error: RAWT + ' pre\x1b[2Jmid\x1b]0;title\x07post lone\x1b' }, app: 'Claude Code' });
+    ok(te.includes('\nError: ' + RAWT + ' premidpost lone') && !te.includes('\x1b'), 'ESC-OUT: the diagnostics drop terminal sequences (as the screen does) and keep the rest byte-equal');
+    ok((MP as unknown as { TERMINAL: RegExp }).TERMINAL instanceof RegExp, 'ESC-OUT: the terminal sequences have one definition, TERMINAL of mdplain.js');
+    const SCR = fs.readFileSync(path.join(R, 'screens.js'), 'utf8').replace(/\r\n/g, '\n');
+    const i = SCR.indexOf('  async function copyText('), j = SCR.indexOf('  const btnRow=');
+    const code = SCR.slice(i, j);
+    let copied: string | null = null;
+    const win = vm.createContext({ window: { DurbarMcpWords: W }, X: { toast: () => ({ classList: { add: () => undefined } }) }, esc: (x: string) => x, navigator: { clipboard: { writeText: async (x: string) => { copied = x; } } } });
+    vm.runInContext(code + '\nthis.go=copyDiagnostics;', win);
+    pending.push((win as unknown as { go(s: string, x: unknown, a: string, v: string): Promise<void> }).go('github', { status: 'failed', error: RAWT, transport: 'http' }, 'Claude Code', '2.1.0')
+      .then(() => { same((copied || '').split('\nError: ')[1], RAWT, 'RAW-DIAG-HANDLER: the diagnostics handler puts the error on the clipboard byte-equal'); }));
+  }
+  // (b) the Notes drawer's copy: openNoteMenu's own click handler, on a note whose text holds the planted characters
+  {
+    const page = [one('const MDP='), one('const deskText='), upto('function openNoteMenu(', (l) => l === '}')].join('\n');
+    let copied: string | null = null; const handlers: Record<string, (e: unknown) => void> = {};
+    const el = (): Record<string, unknown> => ({ style: {}, setAttribute: () => undefined, getBoundingClientRect: () => ({ width: 1, height: 1 }), addEventListener: (t: string, f: (e: unknown) => void) => { handlers[t] = f; }, querySelector: () => ({}), querySelectorAll: () => [] });
+    const win = vm.createContext({ window: { DurbarMdPlain: MP }, document: { createElement: el, body: { appendChild: () => undefined }, contains: () => false }, innerWidth: 1000, innerHeight: 800, esc: (x: string) => String(x), closeModeMenu: () => undefined, focusIn: () => undefined,
+      toast: () => ({ classList: { add: () => undefined } }), navigator: { clipboard: { writeText: (x: string) => { copied = x; return Promise.resolve(); } } } });
+    vm.runInContext(page + '\nthis.open=openNoteMenu;this.deskText=deskText;', win);
+    const note = { id: 'n1', title: 'T', text: RAWT };
+    (win as unknown as { open(a: unknown, n: unknown, an: unknown, x: number, y: number, o: boolean): void }).open({ id: 'a' }, note, null, 1, 1, true);
+    handlers.click({ target: { closest: () => ({ dataset: { nmact: 'copy' } }) } });
+    same(copied, RAWT, 'RAW-NOTE: the Notes drawer Copy puts the note text on the clipboard byte-equal');
+    ok(String((win as unknown as { deskText(t: string): string }).deskText(note.text)).includes('⟦U+202E⟧'), 'RAW-NOTE: the same note still shows its marks on the screen');
+  }
+  // (c) the tool chip's Copy: main's real store (after main's own outward mask) and the window's copyChipArg handler
+  {
+    const writes: string[] = [];
+    const store = createToolArgCopies({ write: (t) => { writes.push(t); } });
+    const e = { type: 'toolCall', sessionId: 's1', callId: 'c1', tool: 'bash', phase: 'start', timestamp: 1, args: { command: RAWT } } as unknown as Parameters<typeof outward>[0];
+    const out = store.see(e as never, outward(e) as never);
+    const page = [one('const MDP='), one('const OUT_SHOWN='), one('const SHORT='), upto('function chipArg(', (l) => l === '}'), one('const CHIP_COPY_FAIL='), upto('async function copyChipArg(', (l) => l === '}')].join('\n');
+    const win = vm.createContext({ window: { DurbarMdPlain: MP }, esc: (x: string) => String(x), toast: () => ({ classList: { add: () => undefined } }), copiedLabel: () => undefined,
+      askDialog: async () => ({ value: 'copy' }), bridge: { copyToolArg: async (sid: string, cid: string, ok: boolean) => store.copy(sid, cid, ok) } });
+    vm.runInContext(page + '\nthis.go=copyChipArg;this.chipArg=chipArg;', win);
+    const b = { isConnected: true };
+    const done = (win as unknown as { go(b: unknown, cp: unknown): Promise<void> }).go(b, { sid: 's1', callId: 'c1', ask: (out as { argsMasked?: boolean }).argsMasked === true, rec: null });
+    pending.push(done.then(() => { same(writes[writes.length - 1], RAWT, 'RAW-CHIP: the tool chip Copy writes the argument byte-equal'); }));
+    const c = (win as unknown as { chipArg(t: string, r: string): { full: string; label: string } }).chipArg('bash', RAWT);
+    ok(c.full.includes('⟦U+202E⟧'), 'RAW-CHIP: the same chip still shows the marks on the screen');
+  }
+}
+
 // 10. source checks: comments blanked; also on a copy with Windows line ends
 const read = (f: string): string => fs.readFileSync(path.join(R, f), 'utf8');
 const MASK_CALL = /\b(?:redact|maskRaw|maskLabel|maskLabelPair|splitHides|maskHomePaths|maskSecretCommand|maskSecretUrl|maskNoteText|keepShownBy|maskLoose)\s*\(|DurbarRedact|DurbarSafeText|\brequire\(['"]\.\/safetext\.js['"]\)/;
@@ -308,7 +374,17 @@ function sourceChecks(nl: string, tag: string): void {
   ok(/q:deskText\(qt\.textContent\.replace\(/.test(app), `${tag}: PIN inboxQFit: the answer bar's question reads deskText`);
   ok(/^function requestText\(n\)\{return deskText\(requestRaw\(n\)\);\}/.test(defLine('function requestText(')), `${tag}: PIN requestText: the inbox's question reads deskText`);
   ok(/const HXC=window\.DurbarHelperCard\?window\.DurbarHelperCard\.create\(\{excerpt:\(t,n\)=>plainExcerpt\(t,n\),text:t=>deskText\(t\),toolLabel:\(tool,l,n\)=>labelText\(l,n\),toolName:t=>shownTool\(t\),/.test(app), `${tag}: app.js helper cards read deskText, plainExcerpt, labelText and shownTool`);
-  ok(/const plain=\(t,n\)=>\{const s=String\(t==null\?'':t\)\.slice\(0,n\+160\)\.replace\(hiddenRuns\(\),' '\)/.test(src('mcpwords.js')) && /h\.source/.test(src('mcpwords.js')), `${tag}: mcpwords.js flattens the shared HIDDEN_CHARS, no list of its own`);
+  { const mw = src('mcpwords.js'), di = mw.slice(mw.indexOf('function diagnostics('), mw.indexOf("}catch(err){return '';}", mw.indexOf('function diagnostics(')));
+    ok(!/\bplain\(|hiddenRuns|markHidden|HIDDEN/.test(di), `${tag}: RAW-SRC mcpwords.js diagnostics neither flattens nor marks hidden characters (the marks are for the screen only)`); }
+  { /* FAIL-CLOSED: liveact.js without mdplain.js still never shows a raw terminal sequence (review of #2363) */
+    const code = read('liveact.js');
+    const ctx = vm.createContext({ self: {} as Record<string, unknown> });
+    vm.runInContext(code, ctx);
+    const LA = (ctx as unknown as { self: { DurbarLiveAct: { stripAnsi(t: string): string } } }).self.DurbarLiveAct;
+    const out = LA.stripAnsi('a\x1b[2Jb \x1b]0;title\x07c \x9b31md e\x1b');
+    ok(!/[\x1b\x9b]/.test(out) && !/\[2J|title/.test(out) && out.startsWith('a'), `${tag}: FAIL-CLOSED liveact.js without mdplain.js shows no raw terminal sequence: ${JSON.stringify(out)}`);
+  }
+  ok(/const ANSI=MP\.TERMINAL/.test(src('liveact.js')) && /TERMINAL_OUT/.test(src('mcpwords.js')), `${tag}: ESC-SRC the terminal sequences have one definition (mdplain.js TERMINAL), read by liveact.js and Copy diagnostics`);
   ok(!/\bmask\s*:/.test(src('helpercard.js')) && !/\bD\.mask\b/.test(src('helpercard.js')), `${tag}: helpercard.js reads no injected mask`);
   // the notes drawer, the "/" list and the answer bar no longer call safeMask; what still does is slice 2a-2's (counted, so a new caller fails)
   const safeMaskLines = app.split(nl === '\r\n' ? '\r\n' : '\n').filter((l) => /\bsafeMask\(/.test(l)).length;
@@ -320,4 +396,4 @@ function sourceChecks(nl: string, tag: string): void {
 }
 sourceChecks('\n', 'LF');
 sourceChecks('\r\n', 'CRLF');
-console.log(`test-window-as-sent: ${n} checks passed`);
+void Promise.all(pending).then(() => console.log(`test-window-as-sent: ${n} checks passed`));

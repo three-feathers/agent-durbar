@@ -11,6 +11,7 @@ import { DEFAULT_HISTORY_LIMITS, TOOL_NAME_MAX, cleanSessionTitle, cut, sameDir,
 import type { HistoryItem, HistoryLimits, HistoryResult, PreviousSession } from './history';
 import { isObj } from '../shared/guards';
 import { userMessageText, splitMemoryNote } from '../shared/memorynote';
+import { vendorTitle } from '../shared/vendortitle'; // spec 114 T041
 import { isClaudeContinuation } from './autopilot';
 
 export const HEAD_BYTES = 256 * 1024;
@@ -57,12 +58,12 @@ export function parseSessionHead(text: string): ClaudeSessionHead {
   let named: string | undefined;
   for (const o of lines(text)) {
     if (o.type === 'custom-title' && typeof o.customTitle === 'string') named = o.customTitle;
-    else if (o.type === 'summary' && typeof o.summary === 'string' && !named) named = o.summary;
+    else if (o.type === 'summary' && typeof o.summary === 'string' && !named) named = vendorTitle(o.summary); // spec 114 T041: a summary the runtime made may start with the frame; `custom-title` is the person's name and is left as it is
     if (o.type !== 'user' || o.isSidechain === true) continue;
     if (h.cwd === undefined && typeof o.cwd === 'string') h.cwd = o.cwd;
     if (h.startTime === undefined) h.startTime = tsOf(o);
     if (h.branch === undefined && typeof o.gitBranch === 'string' && o.gitBranch && o.gitBranch !== 'HEAD') h.branch = o.gitBranch; // `HEAD`: not a git folder (or detached)
-    if (h.title === undefined) h.title = userMessageText(typedPrompt(o)); // spec 116 T009: the first prompt, without the memory note
+    if (h.title === undefined) h.title = typedPrompt(o) === undefined ? undefined : vendorTitle(userMessageText(typedPrompt(o))); // spec 116 T009: the first prompt, without the memory note
   }
   const title = cleanSessionTitle(named, 120) ?? cleanSessionTitle(h.title, 120);
   return { ...h, title };

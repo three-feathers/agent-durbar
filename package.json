@@ -1,6 +1,6 @@
 {
   "name": "agent-durbar",
-  "version": "0.1.39",
+  "version": "0.1.40",
   "description": "Office-style command center to see, chat with and coordinate AI agents across harnesses (GitHub Copilot, Claude Code, OpenAI Codex), for anyone who works with agents.",
   "private": true,
   "desktopName": "agent-durbar.desktop",
@@ -58,6 +58,7 @@
     "test:braindraw": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-braindraw.js",
     "test:brainloop": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainloop.js",
     "test:brainpoints": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainpoints.js",
+    "test:brainsay": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainsay.js",
     "test:brainstate": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainstate.js",
     "test:brainsurface": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-brainsurface.js",
     "test:broadfolder": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-broadfolder.js",
@@ -362,6 +363,7 @@
     "test:usagestore": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-usagestore.js",
     "test:usagetotals": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-usagetotals.js",
     "test:userthemes": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-userthemes.js",
+    "test:vendortitle": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-vendortitle.js",
     "test:verifytarball": "node scripts/test-verify-tarball.js",
     "test:vscode": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-vscode.js",
     "test:vscodechat": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-vscodechat.js",

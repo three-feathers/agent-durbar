@@ -293,10 +293,10 @@ for (const [name, mk] of [['Still', () => rig({ motion: 'still' })], ['forced co
   assert.strictEqual(fast.d.stats.degraded, false, 'frames inside the budget never degrade');
   assert.strictEqual(fast.d.stats.overBudget, 0);
 }
-// ---- skins (FR-110..FR-112): only the arcade has one; its colours come from the page's tokens, with a fallback; a skin carries no size
+// ---- skins (FR-110..FR-112): the arcade, the cave and the Photo office have one; its colours come from the page's tokens, with a fallback; a skin carries no size
 {
   const K = load(path.join(DIR, 'skins.js'));
-  assert.strictEqual(K.forWorld('', null).id, 'neutral'); assert.strictEqual(K.forWorld('photo', null).id, 'neutral'); assert.strictEqual(K.forWorld('cave', null).id, 'cave', 'the cave has its own skin (T027)');
+  assert.strictEqual(K.forWorld('', null).id, 'neutral'); assert.strictEqual(K.forWorld('photo', null).id, 'photo', 'the Photo office has its own skin (T020)'); assert.strictEqual(K.forWorld('flat', null).id, 'neutral'); assert.strictEqual(K.forWorld('cave', null).id, 'cave', 'the cave has its own skin (T027)');
   const a = K.forWorld('retro', (n: string) => (n === '--tone-warn-ink' ? ' #123456 ' : ''));
   assert.strictEqual(a.id, 'arcade'); assert.strictEqual(a.shape, 'square'); assert.strictEqual(a.colors.frontal, '#123456', 'a token the page has is read'); assert.strictEqual(a.colors.stem, '#ffec27', 'a missing token falls back');
   assert.deepStrictEqual(Object.keys(a.colors).sort(), [...P.LOBES].sort(), 'one colour per lobe');
@@ -347,6 +347,23 @@ for (const [name, mk] of [['Still', () => rig({ motion: 'still' })], ['forced co
     const n = rig({ skin: K.NEUTRAL });
     assert.strictEqual(r.d.stats.basePoints, n.d.stats.basePoints, 'cave skin: the same number of points as neutral'); assert.deepStrictEqual(r.d.geometry(), n.d.geometry(), 'cave skin: the same positions and size as neutral');
     assert.ok(baseOf(r).fillStyles.includes('#111111'), 'cave skin: drawn in the page-token colour');
+  }
+  // the Photo office skin (T020, #1275): read from the page's tokens, no literal colour, matte discs at the cave's geometry, its own id and a softer alpha than the cave
+  {
+    const toks: Record<string, string> = { '--tone-info-ink': ' #aa1111 ', '--focus': '#bb2222', '--sel-border': '#cc3333', '--ink-2': '#dd4444', '--ink': '#ee5555' };
+    const ph = K.forWorld('photo', (n: string) => toks[n] || '');
+    assert.strictEqual(ph.id, 'photo', 'photo skin: its own id'); assert.strictEqual(ph.shape, 'pebble', 'photo skin: round clay beads');
+    assert.strictEqual(ph.colors.occipital, '#aa1111', 'photo skin: the occipital lobe reads --tone-info-ink'); assert.strictEqual(ph.colors.stem, '#bb2222', 'photo skin: the stem reads the Photo --focus');
+    assert.strictEqual(ph.colors.port, '#cc3333', 'photo skin: the port reads --sel-border'); assert.strictEqual(ph.trail, '#dd4444'); assert.strictEqual(ph.marker, '#ee5555');
+    assert.strictEqual(ph.colors.frontal, undefined, 'photo skin: a token the page lacks leaves the lobe to draw.js');
+    assert.ok(ph.baseAlpha < K.forWorld('cave', null).baseAlpha && ph.baseAlpha > K.NEUTRAL.baseAlpha, 'photo skin: matte, softer than the cave and denser than the neutral cloud');
+    assert.deepStrictEqual(Object.keys(ph).sort(), ['baseAlpha', 'colors', 'id', 'marker', 'shape', 'trail'], 'photo skin: colours, a shape and inks, no size or position');
+    assert.strictEqual(K.forWorld('photo', () => { throw new Error('x'); }).id, 'photo'); assert.deepStrictEqual(K.forWorld('photo', null).colors, {}, 'photo skin: no page, no colours of its own');
+    const r = rig({ skin: ph }); const b = baseOf(r), n = rig({ skin: K.NEUTRAL });
+    assert.strictEqual(b.ops.arc, r.d.stats.basePoints, 'photo skin: one disc (arc) per point on the base layer'); assert.strictEqual(b.ops.fillRect || 0, 0, 'photo skin: no square on the base layer');
+    assert.deepStrictEqual(r.d.geometry(), n.d.geometry(), 'photo skin: the same positions and size as neutral'); assert.ok(b.fillStyles.includes('#aa1111'), 'photo skin: drawn in the page-token colour');
+    const css = fs.readFileSync(path.join(DIR, 'brain.css'), 'utf8'), blk = css.slice(css.indexOf('html[data-world="photo"] .bv{'));
+    assert.ok(blk.length > 50 && !/(^|[;{ ])(width|height|margin|padding|font|font-size)\s*:|#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(blk), 'photo skin css: colours only, no size, font or literal colour (070 D2)');
   }
   // a world switch repaints with the new colours (G1): setSkin rebuilds the base layer in the new lobe colours and drops the old ones
   {
@@ -428,10 +445,10 @@ console.log('braindraw: page load ok');
     const mqForced = { matches: false, listeners: [] as Fn[], addEventListener: (_: string, f: Fn) => { mqForced.listeners.push(f); } };
     const doc: { hidden: boolean; body: { classes: Set<string>; [k: string]: unknown }; [k: string]: unknown } = { hidden: false, hasFocus: () => true, body: { appendChild: () => undefined, classes: new Set<string>(), classList: { contains(c: string) { return (doc.body.classes as Set<string>).has(c); } } }, createElement: () => fakeEl(), addEventListener: (k: string, f: Fn) => { (docL[k] = docL[k] || []).push(f); } };
     const observers: { cb: Fn; target: unknown }[] = [];
-    const rootEl = { nodeType: 1, dataset: {} as Record<string, string> };
+    const rootEl = { nodeType: 1, dataset: {} as Record<string, string>, tokens: {} as Record<string, string> };
     doc.documentElement = rootEl;
     const win = {
-      DurbarBrainSkins: load(path.join(DIR, 'skins.js')), getComputedStyle: () => ({ getPropertyValue: () => '' }),
+      DurbarBrainSkins: load(path.join(DIR, 'skins.js')), getComputedStyle: () => ({ getPropertyValue: (n: string) => rootEl.tokens[n] || '' }),
       MutationObserver: class { constructor(public cb: Fn) { /* nothing */ } observe(target: unknown): void { observers.push({ cb: this.cb, target }); } },
       exports: { ...BS, ...SF }, DurbarBrainDraw: D, performance: { now: () => clock }, devicePixelRatio: 1,
       matchMedia: (q: string) => (q.includes('reduced') ? mqReduce : q.includes('forced') ? mqForced : { matches: false, addEventListener: () => undefined }),
@@ -684,7 +701,22 @@ console.log('braindraw: page load ok');
     assert.strictEqual(p.host.draw.skin(), 'arcade', 'live world: switching to the arcade repaints in the arcade skin without a reload');
     assert.strictEqual(p.host.draw.colors().frontal, '#ffc35c', 'live world: the colours are the arcade ones after the switch');
     assert.strictEqual(attr(), 'arcade', 'live world: the box says which skin it wears');
+    // to and from the Photo office (T020): the page's tokens are what the skin reads, so each world gets its own
+    p.rootEl.tokens = { '--tone-info-ink': '#2f5a7a', '--focus': '#9a5b12', '--sel-border': '#b07a3c' };
     p.rootEl.dataset.world = 'photo'; mine.forEach((o) => o.cb());
+    assert.strictEqual(p.host.draw.skin(), 'photo', 'live world: switching to the Photo office repaints in the photo skin without a reload');
+    assert.strictEqual(p.host.draw.colors().occipital, '#2f5a7a', 'live world: the occipital lobe is the Photo page token after the switch');
+    assert.strictEqual(p.host.draw.colors().port, '#b07a3c', 'live world: the port lobe is the Photo --sel-border after the switch');
+    assert.strictEqual(attr(), 'photo', 'live world: the box says it wears the photo skin');
+    p.rootEl.tokens = {}; p.rootEl.dataset.world = 'cave'; mine.forEach((o) => o.cb());
+    assert.strictEqual(p.host.draw.skin(), 'cave', 'live world: Photo to the cave repaints in the cave skin');
+    assert.strictEqual(attr(), 'cave', 'live world: the box wears the cave skin after leaving the Photo office');
+    assert.notStrictEqual(p.host.draw.colors().port, '#b07a3c', 'live world: no Photo colour is left after leaving it');
+    p.rootEl.dataset.world = 'retro'; mine.forEach((o) => o.cb());
+    p.rootEl.dataset.world = 'photo'; p.rootEl.tokens = { '--sel-border': '#b07a3c' }; mine.forEach((o) => o.cb());
+    assert.strictEqual(p.host.draw.skin(), 'photo', 'live world: the arcade to the Photo office repaints in the photo skin');
+    assert.strictEqual(p.host.draw.colors().port, '#b07a3c', 'live world: the arcade colours are gone after the switch to Photo'); p.rootEl.tokens = {};
+    p.rootEl.dataset.world = 'flat'; mine.forEach((o) => o.cb());
     assert.strictEqual(p.host.draw.skin(), 'neutral', 'live world: leaving the arcade goes back to neutral');
     assert.strictEqual(p.host.draw.colors().frontal, '#e0a458', 'live world: the neutral colours are back');
   }

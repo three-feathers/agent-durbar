@@ -8,6 +8,7 @@ import { cleanSessionTitle, cleanTitle, sameDir } from './history';
 import type { ModelOption } from '../shared/modelswitch';
 import { isObj, nonEmptyStr as str } from '../shared/guards';
 import { userMessageText, splitMemoryNote } from '../shared/memorynote';
+import { vendorTitle } from '../shared/vendortitle'; // spec 114 T041
 
 /** Codex sends seconds since the epoch; Durbar uses milliseconds. */
 const ms = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? (v < 1e12 ? Math.round(v * 1000) : Math.round(v)) : 0);
@@ -38,7 +39,7 @@ export function codexPreviousSessions(
     const git = isObj(t.gitInfo) ? t.gitInfo : undefined;
     out.push({
       id,
-      title: cleanSessionTitle(t.name, 120) ?? cleanTitle(userMessageText(t.preview)),
+      title: cleanSessionTitle(t.name, 120) ?? cleanTitle(vendorTitle(userMessageText(t.preview))),
       startTime: ms(t.createdAt) || modifiedTime,
       modifiedTime,
       branch: git && str(git.branch) && git.branch !== 'HEAD' ? (git.branch as string) : undefined,

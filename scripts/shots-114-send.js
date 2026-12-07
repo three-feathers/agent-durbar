@@ -119,6 +119,33 @@ module.exports = async (ctx) => {
     assert.strictEqual(await js(`document.querySelector('.dlg .mem-note-text').textContent`), fresh, 'and what went is the refreshed preview');
     assert.ok(await until(`document.getElementById('memNote').hidden===true`), 'the line is gone');
 
+    // T019 (FR-023): the Send rules switch for this chat: off records, the line says so, the first bubble's Sent first line lists no rules
+    await open({ simrules: 'on', simmemory: 'on' });
+    assert.ok(await until(`!!document.querySelector('#memNote:not([hidden]) #memRulesSw')`), `${w}: the Send rules switch is on the line`);
+    const sw = await js(`(()=>{const b=document.getElementById('memRulesSw'),l=document.getElementById('memRulesLabel'),s=document.getElementById('memRulesState');return {role:b.getAttribute('role'),checked:b.getAttribute('aria-checked'),tag:b.tagName,label:l.textContent,state:s.textContent,tab:b.tabIndex,small:[l,s].filter(e=>parseFloat(getComputedStyle(e).fontSize)<10.5).length,w:b.getBoundingClientRect().width,over:(()=>{const c=document.querySelector('.composer');return c.scrollWidth>c.clientWidth+1})()}})()`);
+    assert.deepStrictEqual({ role: sw.role, checked: sw.checked, tag: sw.tag, label: sw.label, small: sw.small, over: sw.over }, { role: 'switch', checked: 'true', tag: 'BUTTON', label: 'Send rules', small: 0, over: false }, 'a real switch, on, labelled, text at least 10.5px, no overflow');
+    assert.ok(/^On: /.test(sw.state) && sw.tab >= 0 && sw.w > 0, 'the state is in words and the switch is keyboard reachable');
+    await shot('switch-on');
+    await js(`document.getElementById('memRulesSw').focus();true`);
+    await H.key('Enter'); // the keyboard works the switch (a button)
+    assert.ok(await until(`!!document.querySelector('#memNote .mem-rules-off')`), `${w}: the line says the rules are not sent`);
+    assert.strictEqual(await js(`document.querySelector('#memNote .mem-rules-off').textContent`), 'Rules not sent in this chat. It stays off here; a new chat sends them.');
+    assert.strictEqual(await js(summary), 'Sent with your next message: memory note', 'the memory note still goes');
+    assert.ok(await js(`!document.getElementById('memRulesSw')&&!/General rules/.test(document.querySelector('#memNote pre').textContent)`), 'no switch and no rules in the preview any more');
+    assert.ok(await js(`document.activeElement===document.querySelector('#memNote summary')||document.activeElement===document.getElementById('msgInput')`), 'after Enter on the switch the focus is the summary or the message box, never lost to the page');
+    assert.strictEqual(await js(`[...document.querySelectorAll('#memNote .mem-rules-off,#memNote summary')].filter(e=>parseFloat(getComputedStyle(e).fontSize)<10.5).length`), 0, 'text is at least 10.5px');
+    await shot('switch-off');
+    await type('Tell me about the notes');
+    assert.ok(await until(`!!document.querySelector('#chat .mem-note-sent')`), `${w}: the sent line appears`);
+    assert.strictEqual(await js(`document.querySelector('#chat .mem-note-sent button span:last-child').textContent`), 'Sent first: memory note', 'the first bubble lists no rules');
+    await js(`document.querySelector('#chat .mem-note-sent button').click();true`);
+    assert.ok(await until(`!!document.querySelector('.dlg .mem-note-text')`), 'the line opens the dialog');
+    assert.ok(!/General rules|Answer in short plain sentences/.test(await js(`document.querySelector('.dlg .mem-note-text').textContent`)), 'what went holds no rules');
+    await js(`document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));true`);
+    assert.ok(await until(`!document.querySelector('.dlg')`), 'Esc closes the dialog');
+    assert.ok(await until(`document.getElementById('memNote').hidden===true&&!document.querySelector('#memNote .mem-rules-off')`), `${w}: after the first message has gone the skipped line is hidden (D1, FR-024)`);
+    await shot('skipped-after-send');
+
     // full-size rules (80 lines, under 4,000 characters), disclosure open: the text scrolls inside itself and the message box stays in the window
     await H.load({ w, h, query: { ...base, simrules: 'on', simmemory: 'on' }, ...opts(world) });
     const longRules = Array.from({ length: 80 }, (_, i) => `Rule ${i + 1}: answer briefly and name each file.`).join('\n');
@@ -133,6 +160,36 @@ module.exports = async (ctx) => {
     assert.ok(geo.bottom <= geo.h && geo.top >= 0 && geo.doc <= Math.max(docBefore, geo.h) + 1, `${world} ${w}: with long rules open the message box stays in the window (${JSON.stringify({ ...geo, docBefore })})`);
     assert.ok(geo.scroll && geo.tab === 0, 'the long text scrolls inside itself and the keyboard reaches it');
     await shot('long-open');
+    // T041 (FR-051): Copilot names a chat after its first message, so the vendor title starts with the rules frame; Durbar's views never show it
+    await H.load({ w, h, query: { ...base, simtitles: 'frame' }, ...opts(world) });
+    assert.ok(await until(`document.body.innerText.includes('Release notes for v0.3')`), `${world} ${w}: the title the frame was taken off shows`);
+    const FRAME = /\[(General|Floor) rules|Memory note [0-9a-f]|from Agent Durbar/;
+    assert.ok(!FRAME.test(await js(`document.body.innerText`)), `${world} ${w}: no frame in the office rows`);
+    // every agent is opened in turn: the one whose frame was taken off (it shows the words after it) and the frame-only one (it shows its folder name)
+    const sel = world !== 'flat' ? '#stage .ro .ro-plate[data-id]' : '#stage .desk[data-id]';
+    const ids = await js(`[...document.querySelectorAll(${jsLiteral(sel)})].filter(x=>!/needs your|asks you|waiting/i.test(x.innerText)).map(x=>x.dataset.id)`);
+    assert.ok(ids.length >= 5, `${world} ${w}: agents to open (${ids.length})`);
+    const heads = [];
+    let releaseId = '';
+    for (const id of ids) {
+      await js(`(()=>{const d=document.querySelector(${jsLiteral(sel + '[data-id="' + id + '"]')});if(d)d.click();return !!d})()`);
+      assert.ok(await until(`document.body.classList.contains('panel-open')&&!!document.getElementById('msgInput')`), `${world} ${w}: the chat of ${id} opens`);
+      const seen = await js(`({head:(document.getElementById('panelTitle')?.innerText||'').trim(),ph:document.getElementById('msgInput')?.placeholder||'',all:document.body.innerText,markup:(()=>{const c=document.body.cloneNode(true);c.querySelectorAll('style,script').forEach(x=>x.remove());return /\\[General rules|from Agent Durbar/.test(c.innerHTML)})()})`);
+      assert.ok(!FRAME.test(seen.head + '|' + seen.ph + '|' + seen.all), `${world} ${w}: no frame in the header, placeholder or text of ${id} (${seen.head.slice(0, 80)})`);
+      assert.ok(seen.head.length > 0 && seen.ph.length > 0, `${world} ${w}: ${id} still shows a name (the folder's, when the title was only a frame)`);
+      assert.ok(!seen.markup, `${world} ${w}: no frame in the page markup of ${id}`);
+      heads.push(seen.head + '|' + seen.ph);
+      if (seen.head.includes('Release notes for v0.3')) releaseId = id;
+      await H.key('Escape');
+      await until(`!document.body.classList.contains('panel-open')`);
+    }
+    assert.ok(heads.some((x) => x.includes('Release notes for v0.3')), `${world} ${w}: the agent whose title began with the frame shows the words after it (${heads.join(' ; ').slice(0, 300)})`);
+    assert.ok(!heads.every((x) => x.includes('Release notes')), 'other agents are unchanged');
+    // the picture: the chat of the agent whose title began with the frame is open, the pointer is off the desks
+    assert.ok(releaseId, 'the agent whose title began with the frame was found');
+    await js(`(()=>{const d=document.querySelector(${jsLiteral(sel + '[data-id="' + releaseId + '"]')});if(d)d.click();return !!d})()`);
+    assert.ok(await until(`document.body.classList.contains('panel-open')&&/Release notes for v0.3/.test(document.getElementById('panelTitle')?.innerText||'')`), `${world} ${w}: the chat of the stripped title opens`);
+    await shot('frame-title');
   }
   console.log('[114] send PASS ' + worlds.map((x) => x[0]).join(','));
 };

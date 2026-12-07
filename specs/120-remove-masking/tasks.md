@@ -45,3 +45,4 @@
 - [ ] T566 Dated deltas in specs 012, 041, 052, 084, 105, 005, 045, 058, 083 and 119 (status `superseded` for 119 and spec 012's masking FRs). [section 5 stage 5]
 - [ ] T567 Changelog fragment telling users (release notes, no in-app notice: Q44 option 1). [FR-451]
 - [ ] T568 `/speckit.converge`: this spec's status and evidence tags match what was built. [all]
+- [ ] T576 Copy buttons copy the raw text; the marks of FR-441 stay on the screen (owner decision 2026-12-07): *Copy diagnostics* stops flattening; byte-for-byte tests of the three copies with a mutant each; a driver step; changelog fragment. [FR-441, FR-447]

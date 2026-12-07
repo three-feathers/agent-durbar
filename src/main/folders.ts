@@ -932,6 +932,16 @@ export class FolderStore {
     return true;
   }
 
+  /** Spec 114 FR-023 (T019): forget a session's record that holds only a skip (no part): the chat id's skip once it has been carried to the thread id. A record with a sent part is never removed. True when one was removed. */
+  forgetSkippedFirstSent(workspace: string, id: string): boolean {
+    const cur = this.get(workspace);
+    const old = cur?.firstSent?.find((x) => x.id === id);
+    if (!cur || !old || !old.skipped || old.parts.length > 0) return false;
+    cur.firstSent = (cur.firstSent ?? []).filter((x) => x.id !== id);
+    this.save();
+    return true;
+  }
+
   /** Spec 058 (2026-11-14 delta): the servers switched off for one session of this folder (names only); empty when none or when nothing is saved. */
   sessionMcpOff(workspace: string, id: string): string[] {
     return [...(this.get(workspace)?.sessionMcpOff?.find((x) => x.id === id)?.off ?? [])];

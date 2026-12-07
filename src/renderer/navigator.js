@@ -163,6 +163,7 @@
     ['mod+shift+KeyA','the Needs you inbox'],['mod+shift+KeyN','the next agent that needs you'],['mod+shift+KeyH','Previous sessions'],
     ['mod+shift+KeyS','Schedules'], /* spec 044 FR-031: the top-bar Schedules button */
     ['mod+shift+KeyM','the Notes drawer'], /* spec 083 FR-026 (spec 074 FR-085): Ctrl+Shift+M, ⇧⌘M on a Mac */
+    ['mod+shift+KeyB','Brain view'], /* spec 106 FR-094: Ctrl+Shift+B, ⇧⌘B on a Mac (its default; Settings > Keyboard can change it) */
     ['mod+shift+KeyF','Search conversations'], /* spec 095 FR-003 (Q2): Ctrl+Shift+F, ⇧⌘F on a Mac (its default; Settings > Keyboard can change it) */
     ['mod+Backquote','Back to the previous chat','other'],['ctrl+Backquote','Back to the previous chat','mac'],['mod+Comma','Settings','mac'],
     ['alt+KeyA','Allow once in a waiting chat','other'],['alt+KeyS','Allow for this session in a waiting chat','other'],['alt+KeyD','Deny in a waiting chat','other'],['alt+KeyN','the next agent that needs you','other'],
@@ -215,18 +216,22 @@
     return c;
   }
   /* spec 095 FR-003: Ctrl+Shift+F too: a Go to saved on it before the search existed is kept, and the search key is then not bound */
-  const SAVED_BEFORE=[{mod:true,ctrl:false,alt:false,shift:true,code:'KeyM'},{mod:true,ctrl:false,alt:false,shift:true,code:'KeyF'}];
+  const SAVED_BEFORE=[{mod:true,ctrl:false,alt:false,shift:true,code:'KeyM'},{mod:true,ctrl:false,alt:false,shift:true,code:'KeyF'},{mod:true,ctrl:false,alt:false,shift:true,code:'KeyB'}]; /* spec 106 FR-094: Ctrl+Shift+B likewise */
 
   /* ---------------- the Search conversations shortcut (spec 095 FR-003, Q2) ---------------- */
   const SEARCH_COMBO=Object.freeze({mod:true,ctrl:false,alt:false,shift:true,code:'KeyF'});
+  /* '' when a key whose own default row is in TAKEN (owner = that row's words) may use the combination: the same rules as Go to, its own row aside */
+  function ownClashOf(c,mac,owner){
+    const own=validCode(c.code)&&(takenBy(c,mac)||[])[1]===owner;
+    if(!own)return clashOf(c,mac);
+    if(c.typed&&c.typed!==c.code){const why=clashOf(Object.assign({},c,{code:c.typed,typed:''}),mac);if(why)return 'On this keyboard layout it types '+keyName(c.typed)+'. '+why;}
+    return '';
+  }
   /* '' when the search may use the combination: the same rules as Go to, its own row of TAKEN aside, and never the Go to key */
   function searchClashOf(combo,mac,goTo){
     const c=combo||{};
     if(goTo&&sameCombo(c,goTo))return 'Already used for Go to.';
-    const own=validCode(c.code)&&(takenBy(c,mac)||[])[1]==='Search conversations';
-    if(!own)return clashOf(c,mac);
-    if(c.typed&&c.typed!==c.code){const why=clashOf(Object.assign({},c,{code:c.typed,typed:''}),mac);if(why)return 'On this keyboard layout it types '+keyName(c.typed)+'. '+why;}
-    return '';
+    return ownClashOf(c,mac,'Search conversations');
   }
   /* saved JSON -> the search combination, or its default when it is missing, damaged or no longer allowed */
   function loadSearchCombo(json,mac){
@@ -234,6 +239,23 @@
     if(!o||typeof o!=='object')return Object.assign({},SEARCH_COMBO);
     const c={mod:o.mod===true,ctrl:o.ctrl===true&&!!mac,alt:o.alt===true,shift:o.shift===true,code:String(o.code||'')};
     return searchClashOf(c,mac)?Object.assign({},SEARCH_COMBO):c;
+  }
+
+  /* ---------------- the Brain view shortcut (spec 106 FR-094) ---------------- */
+  const BRAIN_COMBO=Object.freeze({mod:true,ctrl:false,alt:false,shift:true,code:'KeyB'});
+  /* '' when Brain view may use the combination: Go to's rules, its own row aside, and never the Go to or the Search key (search: its combination when it is not the default, which TAKEN does not know) */
+  function brainClashOf(combo,mac,goTo,search){
+    const c=combo||{};
+    if(goTo&&sameCombo(c,goTo))return 'Already used for Go to.';
+    if(search&&sameCombo(c,search))return 'Already used for Search conversations.';
+    return ownClashOf(c,mac,'Brain view');
+  }
+  /* saved JSON -> the Brain combination, or its default when it is missing, damaged or no longer allowed */
+  function loadBrainCombo(json,mac,search){
+    let o=null; try{o=typeof json==='string'?JSON.parse(json):json;}catch(e){o=null;}
+    if(!o||typeof o!=='object')return Object.assign({},BRAIN_COMBO);
+    const c={mod:o.mod===true,ctrl:o.ctrl===true&&!!mac,alt:o.alt===true,shift:o.shift===true,code:String(o.code||'')};
+    return brainClashOf(c,mac,null,search)?Object.assign({},BRAIN_COMBO):c; /* search: the saved Search key, which an edited storage could repeat (fail closed to the default) */
   }
   const sameCombo=(a,b)=>!!a&&!!b&&sig(a)===sig(b);
 
@@ -257,5 +279,5 @@
 
   return {rank,assignNumbers,pruneNumbers,loadNumbers,levelItems,parseStart,pickNumber,view,pick,push,back,crumbs,
     DEFAULT_COMBO,comboFromEvent,comboMatches,comboParts,clashOf,loadCombo,sameCombo,validCode,takenBy,textSafeKey,
-    SEARCH_COMBO,searchClashOf,loadSearchCombo};
+    SEARCH_COMBO,searchClashOf,loadSearchCombo,BRAIN_COMBO,brainClashOf,loadBrainCombo};
 })());
