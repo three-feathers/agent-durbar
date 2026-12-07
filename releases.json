@@ -3,7 +3,7 @@
   "versions": {
     "0.1.40": {
       "breaking": false,
-      "notes": "Daily release: your general and floor rules now go in front of the first message you type in a new chat, shown before you send and after; the office floor shows an agent's text as sent, with hidden and direction-changing characters as visible marks; Durbar's own terminal and log lines no longer carry agent text when something fails. Nothing to do before or after you update; with rules set, each new chat's first message is longer and a Copilot chat may take the rules as its title.",
+      "notes": "Daily release: your general and floor rules now go in front of the first message you type in a new chat, shown before you send and after; the office floor shows an agent's text as sent, with direction-changing and most hidden characters as visible marks; Durbar's own terminal and log lines no longer carry agent text when something fails. Nothing to do before or after you update; with rules set, each new chat's first message is longer and a Copilot chat may take the rules as its title.",
       "action": ""
     },
     "0.1.39": {
