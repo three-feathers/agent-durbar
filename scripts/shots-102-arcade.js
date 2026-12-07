@@ -262,7 +262,7 @@ const run = async (ctx, reqs) => {
   ];
   const NOT_STATUS_QUOTED = [["document.createElement('label')", 'the HTML element <label>']];
   /* the EXACT census of app.js's `label` tokens (code, not strings or templates): one number per class; a token added, removed or moved to another class fails at LABEL_CENSUS with the classes that moved. read = status-key + status-assign; listed:* are the named exclusions above; key-other = object keys with no state:/paused:/spread (menus, dialogs, chips); the rest are not writes (reads, calls, variables, parameters, destructuring). */
-  const LABEL_CENSUS = { 'status-key': 3, 'status-assign': 2, 'listed:palette-item': 2, 'listed:tool-chip': 7, 'listed:helper-row-aria': 1, 'listed:plate-aria': 2, 'listed:chip-or-dialog-assign': 3, 'listed:setState-body-pass-on': 1, 'listed:quoted-createElement': 1, 'key-other': 178, 'destructure': 2, 'member-read': 41, 'call': 6, 'identifier': 50 }; /* 299 tokens */
+  const LABEL_CENSUS = { 'status-key': 3, 'status-assign': 2, 'listed:palette-item': 2, 'listed:tool-chip': 7, 'listed:helper-row-aria': 1, 'listed:plate-aria': 2, 'listed:chip-or-dialog-assign': 3, 'listed:setState-body-pass-on': 1, 'listed:quoted-createElement': 1, 'key-other': 174, 'destructure': 2, 'member-read': 42, 'call': 6, 'identifier': 50 }; /* 296 tokens; spec 120 stage 2 slice 2a-1: chipArg's fail-closed returns went (key-other -4) and the adapters' cut labels read chipArg(...).label (member-read +1), none a status label */
   const closed = (what) => assert.fail('issue 2206: STATUS_WORDS: fail closed: ' + what + ' (read it as a status label in the census of statusWordsOfSource, or list it by name as not one, with the reason; its words must be measured)');
   const statusWordsOfSource = () => { /* the words the renderer can put on a plate, read from app.js (patterns that need no line ending, so CRLF is no matter). ARCADE_MUTANT=new* (test only; newtoolkey, newnostate, newdestruct die at LABEL_CENSUS, newgetter at fail closed, newor|newnullish|newpostfix at STATUS_WORDS): the text read gains one more label of that shape while everything stays; the unmutated code passes. newover|newset|newternary|newvarstate|newlazy|newback|newassign|newlivecond: a word the check must name at STATUS_WORDS; newunknown|newagassign|newcomputed: a site or expression that must stop at "STATUS_WORDS: fail closed"; newlabelfirst|newstatevar|newobjassign|newspread: a label before the state, after a variable state, in Object.assign, in a spread object; newcomment|newslash: a string holding "/*" or " //" before a label, which a comment strip that ignores strings would blank. */
     let src = fs.readFileSync(path.join(__dirname, '..', 'src', 'renderer', 'app.js'), 'utf8');
@@ -876,7 +876,7 @@ const run = async (ctx, reqs) => {
 };
 
 /* The three listeners are on the session, which Electron keeps one per event: a later driver in the same process would inherit or replace them, and onBeforeRequest
-   must answer every request. So they are installed here and always removed (as check-done-desk-mask.js does), then a probe request proves they are gone (review of #1435). */
+   must answer every request. So they are installed here and always removed (as check-desk-as-sent.js does), then a probe request proves they are gone (review of #1435). */
 module.exports = async (ctx) => {
   const reqs = new Map();
   const wr = ctx.win.webContents.session.webRequest;

@@ -8,7 +8,6 @@ import {
   rawDigestInput, serializeNotesDoc, stripControls, utf8Len,
 } from '../src/shared/notes';
 import type { Note, NotesDoc } from '../src/shared/notes';
-import { redact } from '../src/shared/redact';
 
 const T0 = new Date('2026-10-24T10:00:00.000Z');
 const at = (s: number): Date => new Date(T0.getTime() + s * 1000);
@@ -218,7 +217,6 @@ assert.deepStrictEqual(o.map((n) => n.text), ['b', 'c', 'a']);
 // ---- the window helpers (spec 083 T021: src/renderer/notes.js, window.DurbarNotes), pure ----
 {
   const R = path.join(__dirname, '..', '..', 'src', 'renderer');
-  type Safe = { mask(t: unknown): string; excerpt(t: unknown, n?: number, fb?: string): string };
   const DN = require(path.join(R, 'notes.js')) as {
     groups(n: unknown, s?: string): { session: Note[]; folder: Note[] }; flat(n: unknown, s?: string): Note[]; when(i: string): string; fromLabel(n: unknown, a?: string): string;
     rowView(n: Note, safe: unknown, a?: string): Record<string, unknown>; insertInto(v: string, c: number | null, t: string): { value: string; caret: number };
@@ -226,9 +224,11 @@ assert.deepStrictEqual(o.map((n) => n.text), ['b', 'c', 'a']);
     findSaved(n: unknown, s: string, r: string, d: string): Note | null; slashEntries(n: unknown, s?: string): Array<Record<string, unknown>>; noticeText(n: unknown): string;
     showChatTab(bp: unknown): Promise<boolean>; SLASH_NOTES_MAX: number;
   };
-  const ST = require(path.join(R, 'safetext.js')) as { create(o: { redact: (s: string) => string; cut: (s: string, n: number) => string }): Safe };
+  /* the page's reading of a note (spec 120 stage 2 slice 2a-1: deskText and plainExcerpt, mdplain.js; the window masks nothing again) */
+  const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string; excerpt(t: unknown): string };
   const { cutText } = require(path.join(R, 'cuttext.js')) as { cutText: (t: unknown, n: number) => string };
-  const SAFE = ST.create({ redact: (t) => redact(t, {}), cut: cutText });
+  const SHOW = { text: (t: string) => MP.unesc(t), excerpt: (t: string, n: number) => cutText(MP.excerpt(t), n) };
+  const SAFE = { mask: (t: string) => MP.unesc(t) };
   const mk = (id: string, over: Partial<Note>): Note => ({ id: 'n-' + id.padStart(12, '0'), title: 'T' + id, text: 'text ' + id, createdAt: at(Number(id)).toISOString(), updatedAt: at(Number(id)).toISOString(), rev: 1, done: false, from: 'agent', fileEdited: false, hidden: false, ...over });
   const src = (session: string) => ({ app: 'copilot', session, role: 'agent' as const, ord: 0, digest: '0'.repeat(16), at: T0.toISOString() });
 
@@ -242,16 +242,16 @@ assert.deepStrictEqual(o.map((n) => n.text), ['b', 'c', 'a']);
   assert.deepStrictEqual(DN.flat(list, 'S1').map((n) => n.title), ['T3', 'T1', 'T5', 'T2']);
   assert.deepStrictEqual(DN.groups(undefined as unknown as Note[], 'S1'), { session: [], folder: [] });
 
-  // AC2: the row view masks title and excerpt, failing closed
+  // AC2: the row view shows the stored title and excerpt as they are (spec 120 stage 2 slice 2a-1)
   const tok = 'gh' + 'p_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5';
   const secretNote = mk('9', { title: `Deploy ${tok}`, text: `use **${tok.slice(0, 3)}**${tok.slice(3)} here\nsecond line`, from: 'file', hidden: true });
-  const rv = DN.rowView(secretNote, SAFE, 'Ada') as { title: string; excerpt: string; from: string; hidden: boolean; fromFile: boolean; when: string };
-  assert.ok(!rv.title.includes('a1B2c3') && !rv.excerpt.includes('a1B2c3') && /\[redacted\]/.test(rv.title + rv.excerpt), `masked: ${rv.title} | ${rv.excerpt}`);
+  const rv = DN.rowView(secretNote, SHOW, 'Ada') as { title: string; excerpt: string; from: string; hidden: boolean; fromFile: boolean; when: string };
+  assert.ok(rv.title === `Deploy ${tok}` && rv.excerpt.includes(tok.replace(/_/g, '')), `as sent (the excerpt plain): ${rv.title} | ${rv.excerpt}`);
   assert.deepStrictEqual([rv.from, rv.hidden, rv.fromFile], ['From the project file', true, true]);
   assert.match(rv.when, /^\d{1,2} [A-Z][a-z]{2} \d{2}:\d{2}$/);
-  for (const bad of [undefined, {}, { mask: () => 1, excerpt: () => 2 }, { mask: () => { throw new Error('x'); }, excerpt: () => { throw new Error('y'); } }]) {
+  for (const bad of [undefined, {}, { text: () => 1, excerpt: () => 2 }, { text: () => { throw new Error('x'); }, excerpt: () => { throw new Error('y'); } }]) {
     const r = DN.rowView(secretNote, bad, 'Ada') as { title: string; excerpt: string };
-    assert.deepStrictEqual([r.title, r.excerpt], ['', ''], 'no usable mask: empty fields, never the raw text');
+    assert.deepStrictEqual([r.title, r.excerpt], [secretNote.title, secretNote.text.slice(0, 200)], 'no usable reading: as written, never empty');
   }
   assert.strictEqual(DN.fromLabel(mk('1', { from: 'user' }), 'Ada'), 'You');
   assert.strictEqual(DN.fromLabel(mk('1', { from: 'agent' }), 'Ada'), 'Ada');
@@ -295,7 +295,7 @@ assert.deepStrictEqual(o.map((n) => n.text), ['b', 'c', 'a']);
 
   // FR-040: the header count and its tooltip
   const cl = [mk('1', { source: src('S1') }), mk('2', {}), mk('3', { done: true, source: src('S1') }), mk('4', { source: src('S2') })];
-  const DN2 = DN as unknown as { countOf(n: unknown, s?: string): { total: number; session: number }; countTip(c: { total: number; session: number }): string; markerFor(n: unknown, s: string, r: string, d: string, o: number, c: number): Note | null; search(g: unknown, q: string, rank: unknown, mask: unknown): { session: Note[]; folder: Note[] }; noMatch(q: string, mask: unknown): string };
+  const DN2 = DN as unknown as { countOf(n: unknown, s?: string): { total: number; session: number }; countTip(c: { total: number; session: number }): string; markerFor(n: unknown, s: string, r: string, d: string, o: number, c: number): Note | null; search(g: unknown, q: string, rank: unknown, mask: unknown): { session: Note[]; folder: Note[] }; noMatch(q: string): string };
   assert.deepStrictEqual(DN2.countOf(cl, 'S1'), { total: 3, session: 1 }, 'not-done notes only');
   assert.strictEqual(DN2.countTip(DN2.countOf(cl, 'S1')), '1 from this session, 3 in this folder');
   assert.deepStrictEqual(DN2.countOf([], 'S1'), { total: 0, session: 0 });
@@ -333,15 +333,15 @@ assert.deepStrictEqual(o.map((n) => n.text), ['b', 'c', 'a']);
     assert.deepStrictEqual(DN2.search(g, 'migrate cache', rank, SAFE.mask).session.map((n) => n.title), [], 'a word missing: no match');
     assert.strictEqual(DN2.search(g, '  ', rank, SAFE.mask), g, 'an empty query keeps everything');
     assert.ok(!([...r.session, ...r.folder].some((n) => n.title === 'Old')), 'a done note is never found');
-    // masked text: a token the note holds is not searchable, a word around it is; no mask function: nothing matches by text
+    // the text as shown (spec 120 stage 2 slice 2a-1): a token the note holds is searchable like any word; no reading, or a throwing one: as written
     const tk = mk('6', { title: 'Deploy', text: `use ${tok} now`, source: src('S1') });
-    assert.strictEqual(DN2.search({ session: [tk], folder: [] }, 'a1B2c3D4', rank, SAFE.mask).session.length, 0, 'the raw token is not found: the search reads the masked text');
+    assert.strictEqual(DN2.search({ session: [tk], folder: [] }, 'a1B2c3D4', rank, SAFE.mask).session.length, 1, 'the token is found as shown');
     assert.strictEqual(DN2.search({ session: [tk], folder: [] }, 'now', rank, SAFE.mask).session.length, 1, 'a word beside it is');
-    assert.strictEqual(DN2.search({ session: [tk], folder: [] }, 'now', rank, undefined).session.length, 0, 'no mask function: no text match (fail closed)');
-    assert.strictEqual(DN2.search({ session: [tk], folder: [] }, 'now', rank, () => { throw new Error('x'); }).session.length, 0, 'a throwing mask: no match');
-    // the title is ranked masked too: a raw token in a title (a note that reached the window raw) cannot be found by typing it
+    assert.strictEqual(DN2.search({ session: [tk], folder: [] }, 'now', rank, undefined).session.length, 1, 'no reading: the text as written');
+    assert.strictEqual(DN2.search({ session: [tk], folder: [] }, 'now', rank, () => { throw new Error('x'); }).session.length, 1, 'a throwing reading: the text as written');
+    // the title is ranked as shown too
     const tt = mk('7', { title: `Deploy ${tok}`, text: 'neutral words', source: src('S1') });
-    assert.strictEqual(DN2.search({ session: [tt], folder: [] }, 'a1B2c3D4', rank, SAFE.mask).session.length, 0, 'the raw token in a title is not found (ranking reads the masked title)');
+    assert.strictEqual(DN2.search({ session: [tt], folder: [] }, 'a1B2c3D4', rank, SAFE.mask).session.length, 1, 'a token in a title is found as shown');
     assert.strictEqual(DN2.search({ session: [tt], folder: [] }, 'Deploy', rank, SAFE.mask).session.length, 1, 'the words around it are');
     // a note whose title ranks AND whose text matches is listed once
     const both = mk('8', { title: 'Migrate', text: 'we migrate everything', source: src('S1') });
@@ -350,11 +350,11 @@ assert.deepStrictEqual(o.map((n) => n.text), ['b', 'c', 'a']);
     const twice = DN2.search({ session: [both, other], folder: [later] }, 'migrate', rank, SAFE.mask);
     assert.deepStrictEqual(twice.session.map((n) => n.id), [both.id, other.id], 'a title match that also matches by text is listed once, then the text-only match');
     assert.deepStrictEqual(twice.folder.map((n) => n.id), [later.id], 'and once in the folder group');
-    // the no-match line names the words, masked and cut
-    assert.strictEqual(DN2.noMatch('migrate me', SAFE.mask), 'No notes match "migrate me"');
-    assert.ok(!DN2.noMatch(tok, SAFE.mask).includes('a1B2c3') && /\[redacted\]/.test(DN2.noMatch(tok, SAFE.mask)), 'a pasted token is masked in the no-match line');
-    assert.strictEqual(DN2.noMatch(tok, undefined), 'No notes match', 'no mask function: no words shown');
-    assert.ok(DN2.noMatch('w'.repeat(200), SAFE.mask).length <= 80, 'long words are cut');
+    // the no-match line names the words the person typed, cut (spec 120 stage 2 slice 2a-1: their own text, not masked)
+    assert.strictEqual(DN2.noMatch('migrate me'), 'No notes match "migrate me"');
+    assert.strictEqual(DN2.noMatch(tok), `No notes match "${tok}"`, 'a pasted token is shown as typed');
+    assert.strictEqual(DN2.noMatch('  '), 'No notes match', 'no words: no quote');
+    assert.ok(DN2.noMatch('w'.repeat(200)).length <= 80, 'long words are cut');
   }
 
   // FR-042: the selected text as saved, and where the floating button goes
@@ -428,8 +428,8 @@ assert.deepStrictEqual(o.map((n) => n.text), ['b', 'c', 'a']);
   assert.ok(!/<img|<script|onerror=alert\(1\)>/i.test(html.replace(/&lt;/gi, '')) && /&lt;img/.test(html), `a hostile note title is escaped: ${html}`);
   const sec = { name: tok, description: `x ${tok}`, source: 'note', kind: 'note', scope: 'folder' };
   const sv = SL.view(sec, SAFE.mask), sh = SL.optionHtml(sv, 1, false, SL.tip(sec, SAFE.mask, cutText));
-  assert.ok(!sh.includes('a1B2c3') && /\[redacted\]/.test(sh), `a token in a note is masked in the row and its tooltip: ${sh}`);
-  assert.deepStrictEqual([SL.view(sec, undefined).name, SL.view(sec, undefined).description], ['', ''], 'no mask function: the row shows nothing');
+  assert.ok(sh.includes(tok) && sv.name === tok, `a token in a note is shown as sent in the row and its tooltip: ${sh}`);
+  assert.deepStrictEqual([SL.view(sec, undefined).name, SL.view(sec, undefined).description], [tok, `x ${tok}`], 'no reading: the row shows the note as written');
   assert.ok(/note · this session/.test(SL.optionHtml(SL.view(hostile, SAFE.mask), 0, false, '')) && /note · project file/.test(SL.optionHtml({ ...hv, scope: 'file' }, 0, false, '')), 'the row says where the note is from');
 }
 

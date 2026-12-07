@@ -322,3 +322,7 @@ T133 verification (2026-10-25, review on #698): typecheck, build and the offline
 ## Changes 2026-11-29 (a Windows network path's password: issue #2120)
 
 - [x] T624 (2026-11-29, issue #2120) FR-199: one `shape` in `HELD_PATTERNS` of `src/shared/redact.ts` hides the password of `\\user:password@host\share` (and `//`, `\\\\`); `scripts/test-unc-credentials.ts` in `test:runtime`.
+
+## Changes 2026-12-06 (network path lead on Markdown surfaces: issue #2113)
+
+- [ ] T713 (2026-12-06, issue #2113, from PR #2141) FR-513: the display `unesc` in `src/renderer/mdplain.js` keeps the doubled lead of a Windows network path; the `#2113` asserts in `scripts/test-window-as-sent.ts` (display reading, desk readout, monitor, helper card, `deskText`) and `check-015-bg-helper`. Built in spec 120 stage 2 slice 2a-1.

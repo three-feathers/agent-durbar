@@ -368,6 +368,7 @@
     "test:vscodechat": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-vscodechat.js",
     "test:weeklyaudit": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-weekly-audit.js",
     "test:weeklyretro": "node scripts/test-weekly-retro.js",
+    "test:window-as-sent": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-window-as-sent.js",
     "test:workflowconcurrency": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-workflow-concurrency.js",
     "test:worktreesclean": "node scripts/test-worktrees-clean.js",
     "test:world-catalogue": "node scripts/test-world-catalogue.js",

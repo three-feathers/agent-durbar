@@ -11,9 +11,9 @@
  *     than the one with fewer agents;
  *   - 1 and 2 agents always get grown desks; the simulator's 15 agents (5 folders, helpers) never do at 1440x900 and 1280x800.
  * Then, at 1440x900 and 1280x800 with 3 agents (default folders): a thinking stream shows its newest sentences on the grown desk,
- * streaming text moves nothing, and a finished reply shows its start, with a secret in it masked.
+ * streaming text moves nothing, and a finished reply shows its start as sent (spec 120 stage 2 slice 2a-1: a secret in it is shown, no longer masked).
  * Then (FR-047..FR-050, owner 2026-10-22), 1 and 2 agents at 1440x900, 1280x800 and 1920x1080: the desk shows its columns (main, last reply
- *   masked, facts), every grown line is at most 90 characters (measured per line), the columns stay apart and inside the desk, side text is
+ *   as sent, facts), every grown line is at most 90 characters (measured per line), the columns stay apart and inside the desk, side text is
  *   at least 10.5px, the desk stays at most 92 x 2.5 px tall, streaming moves nothing.
  * Spec 001 FR-089..FR-096 (issue #697): expanded helper cards (levels 1 and 2) in the two reported sparse offices, the Claude-shaped helper (`FILL_ONLY=claude`),
  * connectors, streaming (no box moves, at most 4 repaints a second), a theme switch, a late helper and the cases where nothing changes (`FILL_ONLY=hx`).
@@ -21,7 +21,7 @@
  *   001-fill-1-{1440x900,1920x1080}.png (one agent, the columns).
  * Spec 001 FR-051..FR-057 (finished agents rest in the lounge), at 1440x900 and 1280x800: a folder with 2 working agents, 2 that finished
  * minutes ago (couch) and 3 long ago (nap beds), next to a busy folder: the lounge is in the desk row at its height and its width is counted,
- * the bubbles are inside it and >= 10.5px (a masked token), every resting agent is a focusable character button with its label and in the
+ * the bubbles are inside it and >= 10.5px (a token shown as sent), every resting agent is a focusable character button with its label and in the
  * arrow-key order, the dreams take turns (a deterministic tick), the peek card opens beside the lounge without moving anything, Enter
  * opens the chat, the working desks are wider than with the setting off and the row no taller, the couch agents go to bed after 10
  * minutes and past 4 sleepers there is "+N asleep", an agent that starts again gets its desk back; and the simulator's 15 agents (Noor
@@ -110,6 +110,7 @@ function spareProblems(label, g) {
 }
 const MAX_CHARS = 90; /* owner 2026-10-22: a readable measure, about 80-90 characters a line */
 const GHP = 'ghp_' + 'Fill0Token0Value0123456789ab', PAT = 'github_pat_' + '11FILL0TOKEN_value0123456789abcdef';
+const GHP_PLAIN = GHP.replace(/_/g, ''), PAT_PLAIN = PAT.replace(/_/g, ''); /* spec 120 stage 2 slice 2a-1: a desk's plain reading drops `_` (Markdown emphasis), as before */
 
 module.exports = async (ctx) => {
   const H = helpers(ctx);
@@ -561,8 +562,8 @@ module.exports = async (ctx) => {
     await ctx.sleep(500);
     const d = await js(`(()=>{const e=document.querySelector('#stage .desk[data-id="sim-1"] .intent');return e?e.textContent:''})()`);
     check(/^Done\. I moved the handlers and kept the public API\./.test(d), `${w}: a done desk shows the start of its reply: ${d}`);
-    check(!d.includes(SECRET) && /\[redacted\]/.test(d), `${w}: the secret in the reply is masked: ${d}`);
-    check(!/Fill0Token0Value|0123456789ab|FILL0TOKEN|value0123456789/.test(d) && (d.match(/\[redacted\]/g) || []).length === 3, `${w}: the ghp_ and github_pat_ tokens are masked too: ${d}`);
+    check(d.includes(SECRET) && !/\[redacted\]/.test(d), `${w}: AS-SENT the key in the reply is shown as sent: ${d}`);
+    check(d.includes(GHP_PLAIN) && d.includes(PAT_PLAIN), `${w}: AS-SENT the ghp_ and github_pat_ tokens are shown too (plain): ${d}`);
   }
 
   /* ---- FR-047..FR-049 (owner 2026-10-22): one and two agents: the wide grown desk shows more, in columns, with a readable measure ---- */
@@ -585,7 +586,7 @@ module.exports = async (ctx) => {
       rows.push(`${label}: f=${st.gf} desk ${c && c.w}x${c && c.h}, ${c && c.gc} columns, longest line ${st.measure} characters`);
       check(st.gf >= 1.5 && c && c.gc >= 2, `${label}: no multi-column desk (f=${st.gf}, ${JSON.stringify(c)})`);
       check(c && c.gc === 3 && /^Earlier\. I moved the handlers/.test(c.rep), `${label}: the reply column shows the last reply (${c && c.gc}: ${c && c.rep})`);
-      check(c && !c.rep.includes(SECRET) && !/Fill0Token0Value/.test(c.rep) && (c.rep.match(/\[redacted\]/g) || []).length === 2, `${label}: the reply column is masked: ${c && c.rep}`);
+      check(c && c.rep.includes(SECRET) && c.rep.includes(GHP_PLAIN) && !/\[redacted\]/.test(c.rep), `${label}: AS-SENT the reply column shows the reply as sent: ${c && c.rep}`);
       check(c && c.facts.some((f) => /^Last tool Reading src\/tools\/registry\.ts/.test(f)) && c.facts.some((f) => /^Usage /.test(f)), `${label}: the facts show the tool and the usage: ${c && c.facts.join(' | ')}`);
       check(c && c.inside && c.apart, `${label}: the columns overlap or leave the desk`);
       check(c && c.font >= 10.5, `${label}: side text of ${c && c.font}px`);
@@ -665,7 +666,7 @@ module.exports = async (ctx) => {
     check(say && dream && a.bubs.every((b) => b.in && b.font >= 10.5), `${tag}: bubbles ${JSON.stringify(a.bubs)}`);
     check(a.bubs.every((b) => b.lines >= (a.lg.h - 7 >= 150 ? 3 : a.lg.h - 7 >= 100 ? 2 : 1)), `${tag}: bubbles of ${a.bubs.map((b) => b.lines)} lines in a ${a.lg.h}px lounge`);
     check(say && /^Done\. The edge cases/.test(say.on) && say.all.length === 2, `${tag}: the couch bubble says what Mira did: ${say && say.on}`);
-    check(say && !say.all.join(' ').match(/Fill0Token0Value|0123456789ab/) && /\[redacted\]/.test(say.all.join(' ')), `${tag}: the token is masked in the bubble: ${say && say.all}`);
+    check(say && say.all.join(' ').includes(GHP_PLAIN) && !/\[redacted\]/.test(say.all.join(' ')), `${tag}: AS-SENT the token is shown in the bubble (plain): ${say && say.all}`);
     check(dream && /^z z The README tool table/.test(dream.on) && dream.all.length === 3 && /Noor: .*\nTomas: .*\nPriya: /.test(dream.tip), `${tag}: the dream shows Noor's work first and the tooltip lists every dream: ${dream && dream.on} / ${dream && dream.tip}`);
     /* FR-055: the dreams take turns (the frozen simulator has no timer: one tick moves to the next sleeper, its tail follows) */
     await js(`window.__durbarSimUi.loungeTurn()`);

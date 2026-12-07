@@ -170,6 +170,7 @@ test:overmask
 test:maskpaths
 test:openwith
 test:liveact
+test:window-as-sent
 test:lookalike
 test:skeleton
 test:teamtemplate

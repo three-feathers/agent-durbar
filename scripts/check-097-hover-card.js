@@ -22,7 +22,7 @@
  * At 1440x900 and 1280x800, 15 agents, by real pointer moves, it fails (exit 1) when:
  *   - hovering a working desk's person, desk or plate (not only its monitor) does not open that agent's zoom, or moving between those parts of the same desk
  *     closes and reopens it (the panel node changes), or leaving the desk does not close it (FR-327);
- *   - hovering a lounge agent (resting, and asleep) opens nothing, or the card lacks the name, role, its status word, the masked last reply, or the "Last activity"
+ *   - hovering a lounge agent (resting, and asleep) opens nothing, or the card lacks the name, role, its status word, the last reply, or the "Last activity"
  *     fact (FR-328), or shows part of a token, a home folder or a link in the reply;
  *   - a lounge agent whose numbers are known has no "Changed" line in the flat office's words ("6 files changed, +120 −35, 1 commit, 40 min · counted by
  *     Agent Durbar"), or an agent at a desk has one (FR-329);
@@ -44,7 +44,10 @@ const { helpers, jsLiteral } = require('./driver-helpers');
 
 const SIZES = [[1440, 900], [1280, 800]];
 const TOKEN = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
-const BAD = ['ghp_', 'A1b2C3d4', 'E5f6G7h8', 'alice', 'evil.example', '\u001b', '‮'];
+/* spec 120 stage 2 slice 2a-1 (FR-441): the card shows the agent's reply as sent (its plain reading: Markdown and `_` out), so a token and a home path are shown;
+   still never a link's address, an escape or a direction control */
+const BAD = ['evil.example', '\u001b', '‮'];
+const TOKEN_PLAIN = TOKEN.replace(/_/g, '');
 
 module.exports = async (ctx) => {
   const OUT = process.env.SHOTS_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-097-hover-'));
@@ -239,12 +242,13 @@ module.exports = async (ctx) => {
       seats[what] = c;
       assert.ok(c.name && c.role && c.word, `${tag} ${what}: name, role and status word: ${c.head}`);
       assert.ok(/^Asleep/.test(c.word) === (what === 'asleep'), `${tag} ${what}: the status word says ${what}: ${c.word}`);
-      assert.ok(c.rows.join(' ').includes('Finished the change and ran the tests.'), `${tag} ${what}: the masked last reply is on the card: ${JSON.stringify(c.rows)}`);
+      assert.ok(c.rows.join(' ').includes('Finished the change and ran the tests.'), `${tag} ${what}: the last reply is on the card: ${JSON.stringify(c.rows)}`);
       assert.ok(c.facts.some(([k]) => k === 'Last activity'), `${tag} ${what}: the Last activity fact: ${JSON.stringify(c.facts)}`);
       const ch = c.facts.find(([k]) => k === 'Changed');
       const want = id === 'sim-4' ? /^6 files changed, \+120 −35, 1 commit, 40 min · counted by Agent Durbar$/ : /^2 files changed, \+8 −2, 12 min · counted by Agent Durbar$/;
       assert.ok(ch && want.test(ch[1]), `${tag} ${what}: the Changed line in the flat office's words: ${JSON.stringify(ch)}`);
       noBad(`${tag} ${what}`, c);
+      assert.ok(c.text.includes(TOKEN_PLAIN) && c.text.includes('/home/alice/work/x.ts'), `${tag} ${what}: AS-SENT the reply's token and path are shown as sent (plain): ${c.text.slice(0, 300)}`);
       await onTop(`${tag} ${what}`);
       assert.ok(!c.small.length && c.inside && !c.coversPlate && c.w >= 379 && c.w <= 481, `${tag} ${what}: the card: no text under 10.5 px (${c.small}), inside the window, not over its plate, 380-480 px wide (${c.w})`);
       assert.strictEqual(await js(`(()=>{const f=document.getElementById('floor');return f.scrollHeight<=f.clientHeight+1})()`), true, `${tag} ${what}: the office does not scroll`);
@@ -275,7 +279,7 @@ module.exports = async (ctx) => {
     await must(NONE, `${tag}: Esc closes it`);
     assert.ok(await js(`document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.id===${jsLiteral(S)}`), `${tag}: the focus stays on the plate`);
     await js(`document.activeElement.blur();0`);
-    /* ---- FR-328 (2026-11-08): an agent falls asleep while its card is open: the open card switches to the asleep view (the masked last reply, no tool log) ---- */
+    /* ---- FR-328 (2026-11-08): an agent falls asleep while its card is open: the open card switches to the asleep view (the last reply, no tool log) ---- */
     let wk2; /* used by the steps after this one */
     await H.pointerStep('check-097-hover-card', `${tag} falls asleep`, async () => {
       wk2 = await hoverWork('person', null, [R, S], `${tag} falls asleep`);

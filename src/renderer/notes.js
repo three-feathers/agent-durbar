@@ -1,5 +1,5 @@
 /* Notes in the window (spec 083, issue 699), pure helpers: which notes a drawer lists and in what order (FR-021), what a row shows
-   (every field masked with DurbarSafeText, failing closed, FR-005/FR-022), where inserted text goes in the message box (FR-024), the
+   (every field as stored, FR-005/FR-022; spec 120 stage 2: not masked again in the window), where inserted text goes in the message box (FR-024), the
    digest input both sides share (FR-009), the entries of the "/" list (FR-030) and the tab switch (FR-025). No DOM, no bridge call:
    app.js draws and talks to main. In the page: window.DurbarNotes; in Node (test-notes): module.exports. */
 (function(root, api){
@@ -36,11 +36,12 @@
     return String(agentName||'The agent');
   }
 
-  /* One row of the drawer (FR-022), masked: `safe` is DurbarSafeText's wrapper (mask, excerpt). A missing mask gives empty fields,
-     never the raw text (fail closed). Nothing here is HTML: the page sets these with textContent or escapes them. */
-  function rowView(n,safe,agentName){
-    const m=t=>{if(t==null||t==='')return '';if(!safe||typeof safe.mask!=='function')return '';try{const r=safe.mask(String(t));return typeof r==='string'?r:'';}catch(e){return '';}};
-    const ex=t=>{if(t==null||t==='')return '';if(!safe||typeof safe.excerpt!=='function')return '';try{const r=safe.excerpt(String(t),200,'');return typeof r==='string'?r:'';}catch(e){return '';}};
+  /* One row of the drawer (FR-022). Spec 120 stage 2: the stored title and text as they are (main still masks what it stores until stage 3), read through
+     `show` = {text, excerpt} (app.js passes deskText and plainExcerpt: Markdown escapes undone, the text made plain and cut to 200); a missing or throwing
+     one: as written (the excerpt cut to 200). Nothing here is HTML: the page sets these with textContent or escapes them. */
+  function rowView(n,show,agentName){
+    const s=show||{}, via=(f,t,fb)=>{if(t==null||t==='')return '';const x=String(t);if(typeof f!=='function')return fb(x);try{const r=f(x);return typeof r==='string'?r:fb(x);}catch(e){return fb(x);}};
+    const m=t=>via(s.text,t,x=>x), ex=t=>via(x=>s.excerpt(x,200),t,x=>x.slice(0,200));
     return {id:n.id,rev:n.rev,title:m(n.title),excerpt:ex(n.text),when:when(n.createdAt),from:fromLabel(n,agentName),hidden:n.hidden===true,fromFile:n.from==='file',done:n.done===true};
   }
 
@@ -118,14 +119,14 @@
     return c[0];
   }
 
-  /* FR-043: the drawer's search. Both groups are filtered the same way: the notes whose (masked) title ranks for the query, in rank order
-     (`rank` is DurbarNav.rank, as the "/" list uses it), then the others whose masked text holds every word, case-insensitive, in their own
-     order. `mask` is DurbarSafeText.mask (fail closed: a field that cannot be masked never matches). An empty query keeps everything. */
-  function search(g,query,rank,mask){
+  /* FR-043: the drawer's search. Both groups are filtered the same way: the notes whose title as shown ranks for the query, in rank order
+     (`rank` is DurbarNav.rank, as the "/" list uses it), then the others whose text as shown holds every word, case-insensitive, in their own
+     order. `show` is the page's reading of a field (deskText; none, or one that throws: as written). An empty query keeps everything. */
+  function search(g,query,rank,show){
     const q=String(query==null?'':query).trim();
     if(!q)return g;
     const words=q.toLowerCase().split(/\s+/).filter(Boolean);
-    const m=t=>{if(t==null||t==='')return '';if(typeof mask!=='function')return '';try{const r=mask(String(t));return typeof r==='string'?r:'';}catch(e){return '';}};
+    const m=t=>{if(t==null||t==='')return '';const x=String(t);if(typeof show!=='function')return x;try{const r=show(x);return typeof r==='string'?r:x;}catch(e){return x;}};
     const one=list=>{
       const items=list.map(n=>({label:m(n.title),kw:'',n}));
       const byTitle=typeof rank==='function'?rank(items,q).map(x=>x.n):[];
@@ -135,9 +136,9 @@
     };
     return {session:one(g.session),folder:one(g.folder)};
   }
-  /* the no-match line names the words, masked and cut (the query is typed or pasted, so it can hold a secret) */
-  function noMatch(query,mask){
-    let t='';try{const r=typeof mask==='function'?mask(String(query==null?'':query).trim()):'';t=typeof r==='string'?r:'';}catch(e){t='';}
+  /* the no-match line names the words the person typed, cut (spec 120 stage 2: their own text, not masked) */
+  function noMatch(query){
+    let t=String(query==null?'':query).trim();
     if(t.length>60)t=t.slice(0,60)+'…';
     return t?'No notes match "'+t+'"':'No notes match';
   }

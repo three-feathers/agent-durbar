@@ -3,11 +3,9 @@
  * window.DurbarNotesScreen), with the drawer's own search (notes.js), DurbarNav.rank and the page's masking. `npm run test:notes-core`.
  * No credits, no disk.
  */
-import './safetext-shared'; // the compiled hidden-character module for safetext.js (spec 084 FR-033)
 import * as assert from 'assert';
 import { assertLinearShape } from './redact-growth-lib';
 import * as path from 'path';
-import { redact } from '../src/shared/redact';
 import type { Note } from '../src/shared/notes';
 
 const R = path.join(__dirname, '..', '..', 'src', 'renderer');
@@ -19,10 +17,9 @@ const NSX = require(path.join(R, 'notesscreen.js')) as {
 };
 const DN = require(path.join(R, 'notes.js')) as { search: unknown; countOf(n: unknown, s?: string): { total: number }; slashEntries(n: unknown, s?: string): unknown[] };
 const { rank } = require(path.join(R, 'navigator.js')) as { rank: unknown };
-const ST = require(path.join(R, 'safetext.js')) as { create(o: unknown): { mask(t: unknown): string } };
-const { cutText } = require(path.join(R, 'cuttext.js')) as { cutText: (t: unknown, n: number) => string };
-const SAFE = ST.create({ redact: (t: string) => redact(t, {}), cut: cutText });
-const mask = (t: string): string => SAFE.mask(t);
+/* the page's reading of a field (deskText: mdplain.js's unesc; spec 120 stage 2 slice 2a-1: the window masks nothing again) */
+const MP = require(path.join(R, 'mdplain.js')) as { unesc(t: unknown): string };
+const mask = (t: string): string => MP.unesc(t);
 
 const T0 = Date.parse('2026-10-24T10:00:00.000Z');
 const mk = (id: string, o: Partial<Note> = {}, s = 0): Note => ({
@@ -52,7 +49,7 @@ const titles = (l: Note[]): string[] => l.map((n) => n.title);
   assert.strictEqual(NSX.doneLabel(undefined), 'Done (0)');
 }
 
-// ---- FR-043 on the screen: the drawer's search over both groups, on masked text ----
+// ---- FR-043 on the screen: the drawer's search over both groups, on the text as shown ----
 {
   const token = 'gh' + 'p_' + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5p6q7R8';
   const ns = [mk('1', { title: 'Migrate users' }, 4), mk('2', { title: 'Lunch', text: 'migrate the CACHE' }, 3), mk('3', { title: 'Old migrate', done: true }, 2),
@@ -62,14 +59,14 @@ const titles = (l: Note[]): string[] => l.map((n) => n.title);
   assert.deepStrictEqual(titles(r.open), ['Migrate users', 'Lunch'], 'title match first, then text, case-insensitive');
   assert.deepStrictEqual(titles(r.done), ['Old migrate'], 'the Done group is searched too');
   assert.strictEqual(NSX.filter(g, '  ', DN.search, rank, mask), g, 'an empty query keeps everything');
-  assert.deepStrictEqual(NSX.filter(g, token.slice(4, 20), DN.search, rank, mask).open, [], 'a secret in the stored text never matches (masked first)');
+  assert.deepStrictEqual(titles(NSX.filter(g, token.slice(4, 20), DN.search, rank, mask).open), ['Secret'], 'a token-shaped word in the stored text matches as shown (spec 120 stage 2: not masked again in the window)');
   assert.deepStrictEqual(titles(NSX.filter(g, 'café', DN.search, rank, mask).open), ['Café ☕ 日本語'], 'Unicode title');
   assert.deepStrictEqual(titles(NSX.filter(g, 'ünïcode', DN.search, rank, mask).open), ['Café ☕ 日本語'], 'Unicode text, case-insensitive');
   // fail closed: no search function, a throwing one, a bad answer
   assert.deepStrictEqual(NSX.filter(g, 'x', null, rank, mask), { open: [], done: [] });
   assert.deepStrictEqual(NSX.filter(g, 'x', () => { throw new Error('no'); }, rank, mask), { open: [], done: [] });
   assert.deepStrictEqual(NSX.filter(g, 'x', () => ({ session: 1 }), rank, mask), { open: [], done: [] });
-  assert.deepStrictEqual(NSX.filter(g, 'migrate', DN.search, rank, () => { throw new Error('no mask'); }), { open: [], done: [] }, 'no mask: nothing matches');
+  assert.deepStrictEqual(titles(NSX.filter(g, 'migrate', DN.search, rank, () => { throw new Error('no reading'); }).open), ['Migrate users', 'Lunch'], 'a throwing reading: the text as written');
 }
 
 // ---- the folder menu label (D10) ----
