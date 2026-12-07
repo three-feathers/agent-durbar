@@ -113,7 +113,7 @@ for (const [sample, found] of [["const { openExternal } = shell;", 1], ["shell['
   assert.ok(/toast\(esc\(\(r&&r\.reason\)\|\|REFUSED_LINK\),4200\)/.test(fn) && !/toastAction\([^)]*REFUSED_LINK/.test(fn), 'every other scheme: the refusal text, no button');
   assert.ok(!/\bshell\b|openExternal\(u\)/.test(fn.replace(/openLinkExternal\(u\)/g, '')), 'the handler reaches the system only through openLinkExternal');
   const ext = app.slice(app.indexOf('function openLinkExternal'), app.indexOf('function showSessionBrowser'));
-  assert.ok(/if\(!\/\^https\?:\\\/\\\/\/i\.test\(u\)\)return;/.test(ext) && /bridge\.openExternal\(u\)/.test(ext) && /safeMask\(u\)/.test(ext) && /esc\(/.test(ext), 'openLinkExternal: http(s) only, the demo toast masks and escapes the address');
+  assert.ok(/if\(!\/\^https\?:\\\/\\\/\/i\.test\(u\)\)return;/.test(ext) && /bridge\.openExternal\(u\)/.test(ext) && /deskText\(u\)/.test(ext) && /esc\(/.test(ext), 'openLinkExternal: http(s) only, the demo toast shows the address as sent (deskText, spec 120 slice 2a-2) and escapes it');
   const menu = app.slice(app.indexOf('function openLinkMenu'), app.indexOf("document.addEventListener('contextmenu',e=>{\n  const lk="));
   assert.ok(/id='modeMenu'/.test(menu) && /Open in system browser/.test(menu) && /openLinkExternal\(u\)/.test(menu), 'the menu is the shared menu element and its item goes to openExternal');
   // the markdown renderer: mail links keep their href, other schemes lose it, the simulator's pages only in the simulator

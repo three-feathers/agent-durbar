@@ -63,7 +63,7 @@ const MUTANTS: Record<string, [Which, string, string]> = {
   saidNotShown: ['memory', "q.textContent=sd;host.appendChild(q);", "q.textContent=sd;"],
   saidAsHtml: ['memory', "q.textContent=sd;", "q.innerHTML=sd;"],
   lineStaysAfterSend: ['app', 'if(noteId&&!(r&&r.refused))refreshMemNote(a);', ''],
-  refusalNoSaid: ['app', "refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;}", 'refreshMemNote(a);return;}'],
+  refusalNoSaid: ['app', "refreshMemNote(a,(r.error&&deskText(r.error))||'Not sent.');return;}", 'refreshMemNote(a);return;}'],
   sentLabelAlways: ['memory', "return l===''?'Sent first':'Sent first: '+l;", "return l===''||l==='memory note'?'Memory note sent':'Sent first: '+l;"],
   replayIgnoresFirst: ['memory', 'if(f&&typeof f===\'object\'&&Array.isArray(f.kinds)', 'if(false&&f&&typeof f===\'object\'&&Array.isArray(f.kinds)'],
   sentTextHtml: ['memory', 'const pre=doc.createElement(\'pre\');pre.className=\'mem-note-text\';pre.textContent=t;pre.tabIndex=0;\n      /* one Close', 'const pre=doc.createElement(\'pre\');pre.className=\'mem-note-text\';pre.innerHTML=t;pre.tabIndex=0;\n      /* one Close'],
@@ -394,7 +394,7 @@ async function run(status: unknown, remote: unknown, answer: string | null, pick
     M.paintNotePreview(host, { ok: true, none: true }, SAID); ok(host.hidden === true && host.children.length === 0, 'nothing to send: the sentence alone does not show the line');
     // the window: a refusal refreshes the line with main's words; a send that went refreshes it (it then hides); a refusal refreshes once
     const sw = SRC.app.slice(SRC.app.indexOf('async function sendLive('), SRC.app.indexOf('async function sendLive(') + 9000);
-    ok(sw.includes("refreshMemNote(a,(r.error&&safeMask(r.error))||'Not sent.');return;"), 'a refusal refreshes the line with the error text of main (rulesChanged: "The rules changed. Check what is sent and press Send again.")');
+    ok(sw.includes("refreshMemNote(a,(r.error&&deskText(r.error))||'Not sent.');return;"), 'a refusal refreshes the line with the error text of main (rulesChanged: "The rules changed. Check what is sent and press Send again.")');
     ok(sw.includes('if(noteId&&!(r&&r.refused))refreshMemNote(a);'), 'a typed send that went refreshes the line, which then hides (nothing left)');
     // spec 114 T015 (R4): the words above the first bubble follow what went
     // spec 114 T017 (FR-050): ONE label for every case; "Memory note sent" is gone
