@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.41": {
+      "breaking": false,
+      "notes": "Daily release: the chat's notes, toasts, question card and permission card now show an agent's text as it was sent, with direction-changing and hidden characters as visible marks, and Copy buttons copy that text exactly; the brain view gets a keyboard shortcut, screen reader support and a Photo office look; you can turn the rules off for one chat, and a chat whose rules changed shows a note. Nothing to do before or after you update.",
+      "action": ""
+    },
     "0.1.40": {
       "breaking": false,
       "notes": "Daily release: your general and floor rules now go in front of the first message you type in a new chat, shown before you send and after; the office floor shows an agent's text as sent, with direction-changing and most hidden characters as visible marks; Durbar's own terminal and log lines no longer carry agent text when something fails. Nothing to do before or after you update; with rules set, each new chat's first message is longer and a Copilot chat may take the rules as its title.",
