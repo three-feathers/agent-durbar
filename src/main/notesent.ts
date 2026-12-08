@@ -1,8 +1,9 @@
 /**
  * Spec 116 T009: which sessions have had the memory note. One small file in userData: SHA-256 fingerprints (32 hex) of `<app id>:<resume id>:<memory folder>`,
  * never an id, a path or a text. At most MAX entries (the oldest go). The store is read and written without following links, capped and never blocking:
- * read with `readCapped` (`O_NOFOLLOW`, `O_NONBLOCK`, a regular file only, at most MAX_FILE bytes); written to a fresh, randomly named temp file opened
- * exclusively (`wx`) with `O_NOFOLLOW` where it exists and mode 0600, then renamed over the store. A missing, linked, special, oversized or corrupt file
+ * read with `readCapped` (`O_NOFOLLOW`, `O_NONBLOCK`, a regular file only, at most MAX_FILE bytes); written through the shared atomic helper (`atomicWriteSync`, FR-515): a
+ * randomly named temp file (a leftover or planted file or link at that name is removed first, never followed), created new (`wx`, so `O_EXCL` refuses
+ * anything planted in the last moment) with mode 0600, flushed, then renamed over the store. A missing, linked, special, oversized or corrupt file
  * reads as empty: the note may go once more, never anything else. `claim` is taken before the send and `release`d if it fails, so two quick sends
  * carry the note at most once. No Electron: the file path (and, for tests, the fs and the random source) are injected.
  */
