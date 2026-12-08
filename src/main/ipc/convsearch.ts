@@ -52,8 +52,8 @@ export interface ConvSearchIpcDeps {
   scope(stop: () => boolean, keptLists: ListCache, onListing?: (done: number, total: number) => void, onSessions?: (sessions: readonly PlanSession[], values: (s: PlanSession) => readonly string[]) => void): Promise<Scope>;
   /** Tests: the cache (default: a new one). */
   keptLists?: ListCache;
-  /** The masker and the window's fold functions (loaded from the built tree when first needed). */
-  matcher(): Pick<ScanDeps, 'masker' | 'search'>;
+  /** The shown-text maker and the window's fold functions (loaded from the built tree when first needed). */
+  matcher(): Pick<ScanDeps, 'shown' | 'search'>;
   /** Tests: the clock and the timers (main: `performance.now`, `setImmediate`, `setTimeout`). */
   now?(): number;
   yieldNow?(): Promise<void>;
@@ -144,11 +144,11 @@ export function register(deps: ConvSearchIpcDeps): { cancelAll(): void; dropKept
           const sc = await deps.scope(
             () => cancelled, keptLists,
             (d, t) => send('search:batch', { kind: 'listing', searchId: id, done: d, total: t }), // issue 1904: progress while the plan is built
-            (added, values) => { if (cancelled) return; early ??= createEarlyTitles(q.query, { masker: m.masker, search: m.search, values, emit }); early.add(added); },
+            (added, values) => { if (cancelled) return; early ??= createEarlyTitles(q.query, { shown: m.shown, search: m.search, values, emit }); early.add(added); },
           );
           if (cancelled) return;
           extra = { ...sc.notes };
-          scan = startScan(sc.plan, q.query, { now, yieldNow, sleep, read: sc.read, values: sc.values, masker: m.masker, search: m.search, emit, early });
+          scan = startScan(sc.plan, q.query, { now, yieldNow, sleep, read: sc.read, values: sc.values, shown: m.shown, search: m.search, emit, early });
           const end = await scan.done;
           if (!end.cancelled) done(end.notes, end.progress, end.failed);
         } catch {

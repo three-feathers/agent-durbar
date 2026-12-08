@@ -2521,15 +2521,14 @@ async function csOpen(h,x,btn){
   if(x&&x.anchor)await csJump(t,x.anchor,vs);
 }
 /* FR-013 (T040, T042): the messages of the chat in order (user and agent bubbles, as the replay builds them), compared with anchorKey; a
-   head that matches nowhere shows the note instead of a wrong message. The shown text may be unmasked where main masked it (convmask, until spec 120
-   stage 3), so a second pass compares it read through the same shared mask (mainMasked). Not shown anywhere: only compared. */
+   head that matches nowhere shows the note instead of a wrong message. Main builds the head from the text as shown (spec 120 T560 slice 2: marks and
+   `••••••`), so the bubble's own text is compared. Not shown anywhere: only compared. */
 async function csJump(t,anchor,vs){
   await chatSettled();
   if(ui.selected!==t.id)return;
   const chatEl=$('chat'), root=vs?chatEl.querySelector('.vsbody'):(chatEl.querySelector('.chat-inner')||chatEl); if(!root)return;
   const bs=[...root.querySelectorAll('.msg.user .bubble, .msg.agent .bubble')], SS=window.DurbarSessionSearch;
   let i=CSU.pickAnchor(bs.map(b=>SS.anchorKey(bubbleText(b))),anchor);
-  if(i<0)i=CSU.pickAnchor(bs.map(b=>{const m=mainMasked(bubbleText(b));return m==null?'':SS.anchorKey(m);}),anchor);
   if(i<0){toast(CS_OLDER,5000);announce(CS_OLDER);return;}
   revealMessage(bs[i],chatEl,2000);
   focusIn(chatEl,{reveal:false});
@@ -3680,10 +3679,6 @@ async function deleteNote(a,note,after){
 /* ---- inserting into the message box (FR-024): never sends ---- */
 function boxUsable(){const i=$('msgInput');return !!i&&!i.disabled&&!i.readOnly&&!i.closest('.helper-ro');}
 const BOX_NO_REASON='This chat has no message box to put it in.';
-/* a chat message read the way main's conversation search masks it (the shared maskNoteText), for csJump's comparison only (never shown); null when it cannot be read */
-function mainMasked(text){
-  try{const r=window.DurbarRedact&&window.DurbarRedact.maskNoteText;if(typeof r!=='function')return null;const m=r(String(text==null?'':text));return m&&typeof m.text==='string'?m.text:null;}catch(e){return null;}
-}
 function ntNoticeShow(n){
   const el=$('ntNotice'); if(!el)return;
   const t=DN.noticeText(n); NT.notice=t?{text:t}:null;

@@ -3,7 +3,6 @@
  * window, the log or saved state; in error text they become `••••••` and the rest stays as sent. Pure: no Electron.
  */
 import type { McpServerSpec } from '../shared/mcp';
-import { sessionMaskValues } from './convmask';
 import { HIDDEN_CHARS } from '../shared/redact';
 
 export const HELD_MARK = '••••••';
@@ -169,4 +168,54 @@ export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[];
 /** One call for a text that goes to the window from a handler that has no session at hand: every session's held values, or the neutral sentence when they cannot be read. */
 export function hideHeldNow(text: string): string {
   try { return hideHeld(text, heldNow()); } catch { return HELD_UNCHECKED_NEUTRAL; }
+}
+
+/** The joiners `markHidden` marks or keeps by their neighbours (U+200C, U+200D, U+FE0F), at the start or end of a value. */
+const EDGE_JOINERS = /^[\u200c\u200d\ufe0f]+|[\u200c\u200d\ufe0f]+$/g;
+
+/**
+ * Spec 120 T560 slice 2: the forms the LAST hide of a text looks for (the order of slice 1): each value as sent, as it is shown (`shown`: marked, made one line, whatever
+ * the text went through) and, when it starts or ends with a joiner (marked or kept by the neighbours, not the value's), the shown form of the value without them (4+ characters).
+ */
+export function shownForms(values: readonly string[], shown: (t: string) => string): string[] {
+  const core = (v: string): string[] => { const c = v.replace(EDGE_JOINERS, ''); return c !== v && c.length >= 4 ? [shown(c)] : []; };
+  return values.flatMap((v) => (typeof v === 'string' ? [v, shown(v), ...core(v)] : []));
+}
+
+/** The MCP secret values (4 characters or more, longest first, as `mcpSecretValues` keeps them). */
+export function cleanValues(values: readonly unknown[] | undefined): string[] {
+  const out = new Set<string>();
+  for (const v of values ?? []) if (typeof v === 'string' && v.length >= 4) out.add(v);
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
+/** Where the MCP secret values come from (main: the folder store and the MCP manager). */
+export interface McpValueSources {
+  /** The folder's known values; never decrypts, so never prompts the keychain. */
+  knownSecretValues(folderKey: string): readonly string[];
+  /** True when the vault can be read without a prompt. */
+  noPrompt(): boolean;
+  /** An open agent's session values; can unlock the vault, so it is called only when `noPrompt()`. */
+  secretValuesFor(agentId: string): readonly string[];
+  /** Spec 069 FR-070: a Copilot agent's Copilot CLI list values only; never reads the vault, so it is used while `noPrompt()` is false. */
+  copilotValuesFor?(agentId: string): readonly string[];
+}
+
+/**
+ * Spec 069 FR-070 (second review of #1650): an open agent's session values for notes and search: all of them (`secretValuesFor`) when the
+ * vault needs no prompt, otherwise only the Copilot CLI list's (`copilotValuesFor`), which never need the vault. Throws when a source throws.
+ */
+export function sessionMaskValues(src: Pick<McpValueSources, 'noPrompt' | 'secretValuesFor' | 'copilotValuesFor'>, agentId: string): string[] {
+  return cleanValues(src.noPrompt() ? [...(src.secretValuesFor(agentId) ?? [])] : [...(src.copilotValuesFor?.(agentId) ?? [])]);
+}
+
+/**
+ * FR-030: the values one session is searched with, taken without any keychain prompt (as spec 083 Notes does): the folder's known values,
+ * plus the open agent's session values only when `noPrompt()` (otherwise its Copilot CLI list values, spec 069 FR-070). An earlier session gets its folder's values only. Fails closed: a throwing
+ * source throws (the caller then searches nothing of that session).
+ */
+export function scanSecretValues(src: McpValueSources, s: { folderKey: string; agentId?: string; open: boolean }): string[] {
+  const out = [...(src.knownSecretValues(s.folderKey) ?? [])];
+  if (s.open && s.agentId) out.push(...sessionMaskValues(src, s.agentId)); // FR-070: the Copilot-list values also while the vault would prompt
+  return cleanValues(out);
 }

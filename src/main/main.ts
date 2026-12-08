@@ -35,7 +35,8 @@ import { register as registerConvSearchIpc } from './ipc/convsearch';
 import { buildScope } from './convscope';
 import { createReadGate, rendererScript } from './convsearch';
 import type { SessionSearchApi } from './convsearch';
-import { createMasker, sessionMaskValues } from './convmask';
+import { createShown } from './convshown';
+import type { ShownLibs } from './convshown';
 import { register as registerProfilesIpc } from './ipc/profiles';
 import { createProfileFreshness } from './profilefiles';
 import { register as registerSlashIpc } from './ipc/slash';
@@ -88,7 +89,7 @@ import { missingChecker } from './mcpcmdcheck';
 import { mergeLoginPath, nodeLoginPathDeps, readLoginShellPath } from './loginpath';
 import { renameOp, titleSyncOf } from './sessionnames';
 import { adapterForAdd, createRouter, previousSessionsOf } from '../adapters/router';
-import { createHeldReader, hideHeldInEvent, setHeldSource } from './heldvalues';
+import { createHeldReader, hideHeldInEvent, sessionMaskValues, setHeldSource } from './heldvalues';
 import { assistedOnEvent, endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithFirstMessage, startGuardOp, stopTurnOp, validMode } from './agentops';
 import type { OpsDeps, StartGuardDeps } from './agentops';
 import { adapterOf } from './folders';
@@ -953,7 +954,7 @@ registerPreviousIpc({ browserGone, sessionsChanged: () => convSearch.dropKept(),
 // NotesOps); one cross-scan gate for what starts a Codex process; the matcher is the window's own file, loaded when first needed
 const convGate = createReadGate<unknown>();
 const convListings = new Map<string, Promise<unknown>>(); // FR-022: the folder listings running now, shared by scans
-let convMatcher: { masker: ReturnType<typeof createMasker>; search: SessionSearchApi } | undefined;
+let convMatcher: { shown: ReturnType<typeof createShown>; search: SessionSearchApi } | undefined;
 const convSearch = registerConvSearchIpc({
   hasSessions: () => agents.size > 0,
   scope: (stop, keptLists, onListing, onSessions) => buildScope({
@@ -962,7 +963,7 @@ const convSearch = registerConvSearchIpc({
     values: { knownSecretValues: (key) => mcpStore?.knownSecretValues(key) ?? [], noPrompt: () => !mcpStore || mcpStore.noPrompt(), secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id) },
     firstSent: firstSentLookup, gate: convGate, keptLists, listings: convListings, onListing, onSessions, // FR-026: the box session's Codex titles, memory only
   }, stop),
-  matcher: () => (convMatcher ??= { masker: createMasker({ unhide: (s) => rendererScript<{ unhide(s: string): string }>('safetext.js').unhide(s) }), search: rendererScript<SessionSearchApi>('sessionsearch.js') }),
+  matcher: () => (convMatcher ??= { shown: createShown(rendererScript<ShownLibs>('mdplain.js')), search: rendererScript<SessionSearchApi>('sessionsearch.js') }),
 });
 registerCheckpointsIpc({ agents, getCheckpointStore: () => checkpointStore, busyStatus });
 const worldsIpc = registerWorldsIpc({ simulator: SIMULATOR }); // spec 102 T022: installed worlds, read from disk after a re-check; no network

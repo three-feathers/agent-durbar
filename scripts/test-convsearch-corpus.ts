@@ -1,6 +1,6 @@
 /**
  * Spec 095 T016 (US4, SC-003): the scan over a GENERATED corpus of more than 40 MB of fake Claude Code session files, read with the real
- * streamed reader (`claudeStream.ts`) and the real masker, on a fake clock (masking costs 1 ms per 1 000 characters, every clock read
+ * streamed reader (`claudeStream.ts`) and the real shown-text maker, on a fake clock (showing costs 1 ms per 1 000 characters, every clock read
  * 0.2 ms). Checks: the longest slice between yields stays under 50 ms of that clock; a cancel lands within one slice; the live heap (after
  * a forced GC) stays under 64 MB above the start, also while the 45 MB file is read, so the file is never held whole; nothing is kept after
  * the scan (and the process's peak resident memory grows less than 64 MB, which a synchronous whole-file read would break). Part of `npm run test:convsearch`. No credits, no network; the temp folder is removed at the end.
@@ -15,8 +15,8 @@ import * as vm from 'vm';
 import { SEARCH_HISTORY_LIMITS } from '../src/adapters/history';
 import { claudeProjectSlug } from '../src/adapters/claudeHistory';
 import { readClaudeHistoryStream } from '../src/adapters/claudeStream';
-import { createMasker } from '../src/main/convmask';
-import type { Masker } from '../src/main/convmask';
+import { createShown } from '../src/main/convshown';
+import type { Shown, ShownLibs } from '../src/main/convshown';
 import { rendererScript, startScan } from '../src/main/convsearch';
 import type { PlanSession, ScanBatch, ScanDeps, SessionSearchApi } from '../src/main/convsearch';
 
@@ -30,8 +30,9 @@ const ROOT = ((): string => {
   }
 })();
 const S = rendererScript<SessionSearchApi>('sessionsearch.js', path.join(ROOT, 'src', 'main'));
-const ST = rendererScript<{ unhide(s: string): string }>('safetext.js', path.join(ROOT, 'src', 'main'));
-const MASKER = createMasker({ unhide: (s) => ST.unhide(s) });
+const SHOWN = createShown(rendererScript<ShownLibs>('mdplain.js', path.join(ROOT, 'src', 'main')));
+/** 600 held values: a 20,000-character message is over its work budget with them (`shownWork`). */
+const HELD = Array.from({ length: 600 }, (_, i) => `held-value-${String(i).padStart(4, '0')}-abc`);
 const GHP = 'gh' + 'p_' + 'Qw3Er4Ty5Ui6Op7As8Df9Gh0Jk1Lz2Xc3Vb4Nm';
 
 const CFG = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-095-corpus-'));
@@ -71,7 +72,7 @@ function write(): { bytes: number; sessions: PlanSession[]; needles: Set<string>
     sessions.push({ adapter: 'claude', app: 'Claude Code', folderKey: WS, folderName: 'work folder', sessionId: id(i), group: 'earlier', title: `Session ${i}`, time: 100 - i, content: 'read' });
     if (i % 3 === 0) needles.add(id(i));
   }
-  // review finding 4: a secret-dense session (Markdown and a token every 46 characters, 20 000-character messages) and one plain match
+  // review finding 4 (spec 120 T560 slice 2): a session held with many values (see `HELD`), 20 000-character messages with a token every 46 characters (shown as sent) and one plain match
   const tok = (k: number): string => 'gh' + 'p_' + (String(k).padStart(6, '0') + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6').slice(0, 36);
   const dense: string[] = [];
   for (let k = 0; k < 6; k++) {
@@ -96,9 +97,9 @@ function harness(base: number, onYield?: (n: number) => void): Run {
   let lastReal = process.hrtime.bigint();
   let yields = 0;
   const sample = (): void => { gc(); r.peak = Math.max(r.peak, process.memoryUsage().heapUsed - base); };
-  const masker: Masker = {
-    maskText: (raw, v) => { clock.t += raw.length / 1000; return MASKER.maskText(raw, v); },
-    maskedWindow: (raw, f, t, v, w) => { const m = MASKER.maskedWindow(raw, f, t, v, w); clock.t += m.text.length / 1000; return m; },
+  const shown: Shown = {
+    text: (raw, v, b) => { clock.t += raw.length / 1000; return SHOWN.text(raw, v, b); },
+    last: (t, v, then, cut) => SHOWN.last(t, v, then, cut),
   };
   r.deps = {
     now: () => (clock.t += 0.2),
@@ -126,8 +127,8 @@ function harness(base: number, onYield?: (n: number) => void): Run {
         lastReal = process.hrtime.bigint();
       }
     },
-    values: () => [],
-    masker,
+    values: (s) => (s.sessionId === id(99) ? HELD : []),
+    shown,
     search: S,
     emit: (b) => r.batches.push(JSON.parse(JSON.stringify(b)) as ScanBatch),
   };
@@ -152,13 +153,13 @@ async function main(): Promise<void> {
   const longest = Math.max(...r.slices);
   assert.ok(r.slices.length > 20, `it yields (${r.slices.length} slices)`);
   assert.ok(longest < 50, `longest slice ${longest.toFixed(1)} ms of the fake clock, under 50`);
-  // review finding 4: the dense messages stop at the per-message mask budget (counted, nothing shown), so no slice blocks the loop for
+  // review finding 4: the dense messages stop at the per-message work budget (many held values) (counted, nothing shown), so no slice blocks the loop for
   // long on a real clock either. An absolute ceiling, generous for a slow CI machine (here: about 40 ms; unbounded, one message took 75-260 ms).
   assert.ok(end.notes.bounded >= 6, `the dense messages are counted (${end.notes.bounded})`);
   const longestReal = Math.max(...r.real);
   assert.ok(longestReal < 250, `longest real slice ${longestReal.toFixed(1)} ms, under 250`);
   assert.ok(r.peak < 64 * 1024 * 1024, `live heap at most ${(r.peak / 1048576).toFixed(1)} MB above the start, under 64 MB`);
-  for (const h of hits) for (const e of h.excerpts) assert.ok(!e.text.includes('Qw3Er4Ty') && !e.text.includes('/home/'), `masked: ${e.text}`);
+  assert.ok(hits.some((h) => h.excerpts.some((e) => e.text.includes('Qw3Er4Ty'))), 'a token that is not held is shown as sent');
   const big = hits.find((h) => h.sessionId === id(0))!;
   assert.ok(big.excerpts.every((e) => !e.text.includes('tool output line')), 'the big file\'s tool output is never searched');
 
