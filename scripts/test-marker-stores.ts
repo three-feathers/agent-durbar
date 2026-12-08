@@ -103,6 +103,7 @@ function usageNames(api: Usage, dir: string): void {
   }
   s.record(label, { type: 'toolCall', phase: 'start', tool: 'p'.repeat(64) });
   s.record(label, { type: 'toolCall', phase: 'start', tool: 'q'.repeat(65) });
+  s.record(label, { type: 'toolCall', phase: 'start', tool: 'bash' + String.fromCharCode(0xe9) }); // a name with one letter beyond ASCII
   s.record(label, { type: 'toolCall', phase: 'start', tool: '' });
   s.record(label, { type: 'toolCall', phase: 'start', tool: '\u0001\u0002' });
   s.flush();
@@ -114,7 +115,7 @@ function usageNames(api: Usage, dir: string): void {
   const doc = JSON.parse(text) as { tools: Record<string, { calls: number }>; servers: Record<string, { calls: number }> };
   const n = planted.length;
   assert.deepStrictEqual(Object.keys(doc.tools).sort(), ['builtin:other', 'builtin:' + 'p'.repeat(64), 'mcp:other/list', 'mcp:srv/other'].sort(), `${SAYS_USAGE_NAMES}: tool keys`);
-  assert.strictEqual(doc.tools['builtin:other'].calls, n + 3, `${SAYS_USAGE_NAMES}: tool names counted under the one word (the 65-character one, an empty one and a control-only one too)`);
+  assert.strictEqual(doc.tools['builtin:other'].calls, n + 4, `${SAYS_USAGE_NAMES}: tool names counted under the one word (the 65-character one, bash plus e-acute, an empty one and a control-only one too)`);
   assert.strictEqual(doc.tools['builtin:' + 'p'.repeat(64)].calls, 1, `${SAYS_USAGE_NAMES}: a 64-character plain name is kept`);
   assert.strictEqual(doc.tools['mcp:srv/other'].calls, n, `${SAYS_USAGE_NAMES}: MCP tool names counted under the one word`);
   assert.deepStrictEqual(Object.keys(doc.servers).sort(), ['other', 'srv'], `${SAYS_USAGE_NAMES}: server keys`);
@@ -375,6 +376,7 @@ function main(): void {
   }
   const mutants: Mutant[] = [
     { name: 'usageNameLong: the limit back to 120 characters', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\)/, '!/^[A-Za-z0-9_.-]{1,120}$/.test(v)']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
+    { name: 'usageNameWide: the shape widened to letters beyond ASCII', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\)/, '!/^[\\p{L}\\p{N}_.-]{1,64}$/u.test(v)']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
     { name: 'usageNameShapeOff: the shape check removed (only a length cut)', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\)/, 'v.length > 120']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
     { name: 'usageLoadKeeps: a file read back is not re-bucketed', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\)/, '(!report && !(0, toolname_1.isActivityName)(v))']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
     { name: 'usage: a call is counted under its title too', file: 'main/usagestore.js', edits: [[/recordEvent\)\(this\.doc, label, ev\)/, 'recordEvent)(this.doc, ev && ev.title ? label + " " + ev.title : label, ev)']], run: (x) => usageSink(x as Usage, sub('m-usage')), says: SAYS_USAGE },
