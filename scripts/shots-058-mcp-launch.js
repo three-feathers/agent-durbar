@@ -32,7 +32,7 @@
  */
 const assert = require('assert');
 const path = require('path');
-const { helpers, jsLiteral } = require('./driver-helpers');
+const { helpers, jsLiteral, dprGuard } = require('./driver-helpers');
 const OUT = process.env.OUT || '/tmp';
 
 module.exports = async (ctx) => {
@@ -103,6 +103,9 @@ module.exports = async (ctx) => {
         if (want.includes('follow')) await js(`window.__durbarSimUi.afNotice.on(true);0`);
         for (const k of want) assert.ok(await until(`(()=>{const e=document.getElementById(${jsLiteral(IDS[k])});return !!e&&!e.hidden&&e.getClientRects().length>0})()`, 9000), `${name} ${w}: the ${k} strip shows`);
         await settle();
+        { /* T718 (issue #1625): the ratio is asserted when ui-suite forced one (dprGuard, driver-helpers.js); STRIPS_MUTANT=dprwrong expects one more */
+          dprGuard(await js(`window.devicePixelRatio`), `arcade ${name || 'no strip'} ${w}x${h}`, process.env.STRIPS_MUTANT === 'dprwrong' ? { ...process.env, DPR_WANT_PLUS: '1' } : process.env);
+        }
         if (process.env.STRIPS_MUTANT === 'taller') { /* test only: every strip a pixel taller, to prove the height assert below fails; the app is not changed */
           await js(`(()=>{const s=document.createElement('style');s.textContent='#restoreStrip,#awayStrip,#crashStrip,#followStrip{padding-bottom:2px!important}';document.head.appendChild(s);return 0})()`);
           await settle();
@@ -120,7 +123,7 @@ module.exports = async (ctx) => {
         assert.deepStrictEqual(Object.keys(strips).sort(), [...want].sort(), `${name || 'no strip'} ${w}: exactly the named strips are on show: ${JSON.stringify(strips)}`);
         for (const [k, px] of Object.entries(strips)) assert.ok(px <= (w === 1100 ? STRIP_MAX_1100 : STRIP_MAX)[k], `arcade ${name} strip ${w}x${h}: the ${k} strip is ${px} px, taller than the ${(w === 1100 ? STRIP_MAX_1100 : STRIP_MAX)[k]} px measured on Linux and Windows CI (Segoe UI and DejaVu Sans alike): a taller strip leaves the hall less room (the two-strip floor at 1280x800 has 3 px to spare)`);
         const F = JSON.parse(JSON.stringify(await js(`(()=>{const f=document.getElementById('floor'),r=document.querySelector('#stage .ro'),L=window.__durbarSimUi.realLayout();return {sh:f.scrollHeight,ch:f.clientHeight,roBottom:r?Math.round(r.getBoundingClientRect().bottom):0,fb:Math.round(f.getBoundingClientRect().bottom),fit:document.getElementById('stage').dataset.fit,tight:f.classList.contains('ro-tight'),scroll:!!(L&&L.scroll),lent:!!(L&&L.lent),H:L?Math.round(L.height):0}})()`)));
-        const tell = JSON.stringify({ strips, ...F, font: await js(`getComputedStyle(document.body).fontFamily.split(',')[0]`) });
+        const tell = JSON.stringify({ strips, ...F, dpr: await js(`window.devicePixelRatio`), font: await js(`getComputedStyle(document.body).fontFamily.split(',')[0]`) });
         console.log(`[058] strips ${w}x${h} ${name || 'none'} ${tell}`);
         if (w === 1100) { /* the hall needs 724 px here (narrow plates, 15 agents): the bare floor (721) is 3 px short, and each strip costs exactly its own height; nothing else grows */
           ran1100.add(name || 'none');
