@@ -771,7 +771,7 @@ export class CodexAdapter implements AgentAdapter {
           : await child.rpc.request('thread/start', threadParams);
       } catch (e) {
         // Never retried with a weaker setting (FR-087).
-        throw new ShownError(`Codex refused the session settings: ${reasonOf(e)}${linuxSandboxHint(reasonOf(e))}${macSandboxHint(reasonOf(e))}`);
+        { const r = reasonOf(e); throw new ShownError(`Codex refused the session settings.${linuxSandboxHint(r)}${macSandboxHint(r)} Codex said: ${r}`); } // spec 120 FR-449: Durbar's own hints come BEFORE the cut reason, so the cut text ends the message (`hideHeld` finds a value cut at its end)
       }
       if (resumeId !== undefined) codexResumeCheck(started, { cwd: (limited ? realCwd : cwd) as string, limited, realpath: this.realpath });
       const thread = isObj(started) && isObj(started.thread) ? started.thread : undefined;

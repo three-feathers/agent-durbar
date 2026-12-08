@@ -144,27 +144,53 @@ const CUT_SITES: Array<{ file: string; total: number; named: string[] }> = [
   { file: 'adapters/copilot.ts', total: 10, named: [] }, // ids, names and tools lists; no error text
   { file: 'adapters/claude.ts', total: 10, named: [] }, // model names, lists; the status intent goes through lineNotCleared
 ];
-function checkCutSites(held: Mods['held']): void {
-  const root = path.join(__dirname, '..', '..', 'src');
+/** Head cuts below `CUT_MIN_TEXT` that are NOT error or status text (ids, names, model flags, lists): per file, the N and how many. Anything else below 200 fails. */
+const SHORT_CUTS: Record<string, Record<number, number>> = {
+  'adapters/codex.ts': { 40: 2 }, // :190 a sandbox kind in a refusal sentence, :1175 a model name in a rejection (the person's own input)
+  'adapters/claudeMap.ts': { 100: 1, 20: 1 }, // :97 server list length, :536 model usage entries
+  'adapters/map.ts': { 100: 2, 64: 4 }, // :382 :399 schedule text, :396 :400 :409 :412 ids and time zone
+  'adapters/copilotSandbox.ts': { 50: 1, 60: 1 }, // :37 capability list and names
+  'adapters/copilot.ts': { 100: 3, 50: 1, 8: 3, 60: 1 }, // ids, tool lists, debug ids; :2237 the error TYPE code in "Copilot could not answer (type)"
+  'adapters/claude.ts': { 50: 2, 60: 1, 40: 1, 20: 1, 8: 1 }, // model lists and names, a rejected model flag, a debug id
+};
+function checkCutSites(held: Mods['held'], srcOf: (file: string) => string = (f) => fs.readFileSync(path.join(__dirname, '..', '..', 'src', f), 'utf8')): void {
   for (const c of CUT_SITES) {
-    const src = fs.readFileSync(path.join(root, c.file), 'utf8');
+    const src = srcOf(c.file);
     const n = (src.match(/\.(?:slice|substring)\(0, *[A-Za-z0-9_]*\)/g) ?? []).length;
     assert.strictEqual(n, c.total, `cut sites: ${c.file} has ${n} head cuts, the list names ${c.total}: name the new one in spec 120 and in CUT_SITES`);
     for (const x of c.named) assert.ok(src.includes(x), `cut sites: ${c.file} no longer has ${x}`);
-    for (const m of src.matchAll(/\.(?:slice|substring)\(0, *(\d+)\)/g)) {
-      const k = Number(m[1]);
-      if (c.named.some((x) => x.includes(`(0, ${k})`)) ) assert.ok(k >= held.CUT_MIN_TEXT, `cut sites: ${c.file} cuts at ${k}, below CUT_MIN_TEXT ${held.CUT_MIN_TEXT}`);
+    const shortCuts: Record<number, number> = {};
+    for (const m of src.matchAll(/\.(?:slice|substring)\(0, *(\d[\d_]*)\)/g)) {
+      const k = Number(m[1].replace(/_/g, ''));
+      if (k < held.CUT_MIN_TEXT) shortCuts[k] = (shortCuts[k] ?? 0) + 1;
     }
+    assert.deepStrictEqual(shortCuts, SHORT_CUTS[c.file] ?? {}, `cut sites: ${c.file} has a head cut below CUT_MIN_TEXT ${held.CUT_MIN_TEXT} that is not on the non-error list`);
   }
-  for (const [file, cst, min] of [['adapters/codexMap.ts', 'CODEX_INTENT_CAP', 0], ['adapters/claudeMap.ts', 'TOOL_OUTPUT_CAP', 0]] as const) {
-    const m = new RegExp(`${cst} = (\\d+)`).exec(fs.readFileSync(path.join(root, file), 'utf8'));
-    assert.ok(m && Number(m[1]) >= held.CUT_MIN_TEXT + min, `cut sites: ${cst} is below CUT_MIN_TEXT`);
+  for (const [file, cst] of [['adapters/codexMap.ts', 'CODEX_INTENT_CAP'], ['adapters/claudeMap.ts', 'TOOL_OUTPUT_CAP']] as const) {
+    const m = new RegExp(`${cst} = (\\d+)`).exec(srcOf(file));
+    assert.ok(m && Number(m[1]) >= held.CUT_MIN_TEXT, `cut sites: ${cst} is below CUT_MIN_TEXT`);
   }
+}
+
+/** Durbar's own words must never come after a cut reason: the cut text ends the message (`hideHeld`'s end rule). */
+function checkCutLast(src: string): void {
+  const line = src.split('\n').find((l) => l.includes('Codex refused the session settings')) ?? '';
+  const after = line.slice(line.indexOf('Codex said:'));
+  assert.ok(line.includes('Codex said: ${r}`') && !/\$\{(?:linux|mac)SandboxHint/.test(after), `cut sites: hintAfterReason: a hint comes after the cut reason in the start refusal: ${line.slice(0, 160)}`);
 }
 
 (async () => {
   await check(await real(), 'real');
   checkCutSites((await real()).held);
+  const codexSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'adapters', 'codex.ts'), 'utf8');
+  checkCutLast(codexSrc);
+  const fails = (name: string, f: () => void, says: RegExp): void => assert.throws(f, (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} failed at the wrong assert: ${e.message}`), true), `mutant ${name} survived`);
+  const withSrc = (file: string, edit: (s: string) => string) => (f: string): string => { const s = fs.readFileSync(path.join(__dirname, '..', '..', 'src', f), 'utf8'); return f === file ? edit(s) : s; };
+  const held = (await real()).held;
+  fails('hintAfterReason', () => checkCutLast(codexSrc.replace('Codex refused the session settings.${linuxSandboxHint(r)}${macSandboxHint(r)} Codex said: ${r}`', 'Codex refused the session settings. Codex said: ${r}${linuxSandboxHint(r)}${macSandboxHint(r)}`')), /hintAfterReason/);
+  fails('reasonOf150', () => checkCutSites(held, withSrc('adapters/codex.ts', (s) => s.replace(".slice(0, 300);\n\ninterface Live", ".slice(0, 150);\n\ninterface Live"))), /below CUT_MIN_TEXT/);
+  fails('newShortCut', () => checkCutSites(held, withSrc('adapters/claudeSdk.ts', (s) => s.replace('e.message.slice(0, 500)', 'e.message.slice(0, 150)'))), /cut sites/);
+  fails('addedShortCut', () => checkCutSites(held, withSrc('adapters/map.ts', (s) => `${s}\nconst x = (y: string) => y.slice(0, 150);\n`)), /head cuts/);
   // main wires the choke points (main.ts cannot run here: no Electron)
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
   for (const s of ['hideHeldInEvent(maskMcpEvent(', 'setHeldSource(allHeldValues)', 'held: () => allHeldValues()']) assert.ok(main.includes(s), `main.ts keeps ${s}`);
