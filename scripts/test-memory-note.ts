@@ -53,6 +53,9 @@ const MUTANTS: Record<string, Mut> = {
   // FR-515 (#1620): the write goes through atomicWriteSync; the exclusive create, link guard and cleanup are the helper's (test-atomicwrite), these pin that the store calls it with its own options
   writeNotThroughHelper: { kind: 'js', mod: 'main/notesent', from: "(0, atomicwrite_1.atomicWriteSync)(this.file, JSON.stringify({ sent: this.list }), (0, atomicwrite_1.nodeAtomicIo)(this.fs), { mode: 0o600, tmp })", to: '(() => { this.fs.writeFileSync(tmp, JSON.stringify({ sent: this.list })); this.fs.renameSync(tmp, this.file); })()', posixOnly: true, section: 'tmpplant' },
   writeNoCleanup: { kind: 'js', mod: 'main/notesent', from: '(0, atomicwrite_1.nodeAtomicIo)(this.fs), { mode: 0o600, tmp }', to: '{ ...(0, atomicwrite_1.nodeAtomicIo)(this.fs), rmSync: () => { } }, { mode: 0o600, tmp }', section: 'failrename' },
+  writeModeWide: { kind: 'js', mod: 'main/notesent', from: '{ mode: 0o600, tmp }', to: '{ mode: 0o644, tmp }', posixOnly: true, section: 'mode' },
+  tmpNameFixed: { kind: 'js', mod: 'main/notesent', from: '(0, crypto_1.randomBytes)(8).toString(\'hex\'))', to: '\'0123456789abcdef\')', posixOnly: true, section: 'tmpplant' },
+  writeEmptyList: { kind: 'js', mod: 'main/notesent', from: 'JSON.stringify({ sent: this.list })', to: 'JSON.stringify({ sent: [] })', posixOnly: true, section: 'tmpplant' },
   folderOutOfKey: { kind: 'js', mod: 'main/notesent', from: "folder === '' ? '' : ':' + folder", to: "''", section: 'restart' },
   folderNotGivenToKey: { kind: 'js', mod: 'main/memorynote', from: 'd.keyOf(agentId, dir)', to: "d.keyOf(agentId, '')", section: 'once' },
   mainKeyIgnoresFolder: { kind: 'src', file: 'src/main/main.ts', from: 'fingerprint(app, resumeIdFor(id), folder)', to: 'fingerprint(app, resumeIdFor(id))', section: 'wiring' },
@@ -409,12 +412,15 @@ section('tmpplant', () => {
     s.commit(fp);
     eq(fs.readFileSync(victim, 'utf8'), 'keep me', 'a link planted at the temp name is never written through');
     ok(s.has(fp), 'the key is still remembered for this run');
-    // a hard link planted at the temp name (a link that O_NOFOLLOW does not stop): only the exclusive open keeps the victim intact
+    ok(new sentMod.NoteSentStore(file).has(fp) && !fs.lstatSync(file + '.deadbeef.tmp', { throwIfNoEntry: false }), 'FR-515 notesent: the planted link is replaced, the write succeeds (the store file holds the key) and no temp is left');
+    // a hard link planted at the temp name: the helper (FR-482) removes the planted name first, then creates the temp new (`wx`, so O_EXCL refuses anything planted in the last moment); the victim keeps its bytes
     const victim2 = path.join(dir, 'victim2.txt');
     fs.writeFileSync(victim2, 'keep me too');
-    fs.linkSync(victim2, file + '.cafebabe.tmp');
-    new sentMod.NoteSentStore(file, { rand: () => 'cafebabe' }).commit(fp);
+    const file2 = path.join(dir, 'second.json'); // a fresh store: a key already stored would make commit write nothing
+    fs.linkSync(victim2, file2 + '.cafebabe.tmp');
+    new sentMod.NoteSentStore(file2, { rand: () => 'cafebabe' }).commit(fp);
     eq(fs.readFileSync(victim2, 'utf8'), 'keep me too', 'a file planted at the temp name is never opened (exclusive create)');
+    ok(new sentMod.NoteSentStore(file2).has(fp) && !fs.existsSync(file2 + '.cafebabe.tmp'), 'FR-515 notesent: the planted hard link is replaced, the store file holds the key and no temp is left');
     // a normal name: a random part, no leftovers
     const s2 = new sentMod.NoteSentStore(path.join(dir, 'b.json'));
     s2.commit(fp);
