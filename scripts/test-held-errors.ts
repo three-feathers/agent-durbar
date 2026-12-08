@@ -312,6 +312,9 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('optsValuesSkipped', 'ipcerror.js', '...(0, heldvalues_1.heldOfServers)(opts.mcpServers), ', '', /start error shows the (env|header) value/, true);
   await mutant('statusNotHidden', 'heldvalues.js', "x.type === 'status' ? 'intent'", "x.type === 'status' ? undefined", /status intent is not hidden/);
   await mutant('heldGetterOpen', 'ipcerror.js', 'return new shownerror_1.ShownError(heldvalues_1.HELD_UNCHECKED);', 'return err;', /throwing getter shows raw start text/, true);
+  await mutant('surrogateThrows', 'heldvalues.js', 'catch {\n    return [];', 'catch (e) {\n    throw e;', /surrogateThrows/);
+  await mutant('surrogateCopies', 'heldvalues.js', '...(0, redact_1.loneSurrogateCopies)(d).flatMap(formsOf)', '', /surrogateCopies/);
+  await mutant('lowerPercent', 'heldvalues.js', 'return [u, ...(0, redact_1.lowerPercent)(u)]', 'return [u]', /lowerPercent/);
   await mutant('thresholdFive', 'heldvalues.js', 'v.length >= 4 && !', 'v.length >= 5 && !', /thresholdFive/);
   await mutant('overlapRemainder', 'heldvalues.js', 'to = Math.max(to, b);', 'to = to;', /overlapRemainder/);
   await mutant('overlapEndsEarlier', 'heldvalues.js', 'to = Math.max(to, b);', 'to = b;', /overlapRemainder/);
@@ -389,6 +392,24 @@ function checkForms(held: Mods['held'], who: string): void {
   assert.ok(!sb.sandbox.reason.includes(v), `${who}: the sandbox reason is shown`);
   const nt = held.hideHeldInEvent({ type: 'sandbox', sessionId: 's', sandbox: { state: 'off', reason: `warn ${v}` }, notice: { text: `Copilot: warn ${v}`, actions: [] } } as never, () => [v]) as unknown as { notice: { text: string } };
   assert.ok(!nt.notice.text.includes(v) && nt.notice.text.includes(MARK), `${who}: noticeTextShown: the sandbox notice text is shown`);
+  { // a lone surrogate in a held value (built at run time) must not blank the text
+    const lone = 'example' + rnd(4) + String.fromCharCode(0xd800);
+    const other = 'oth' + '-' + rnd(10);
+    const shown = `ok ${lone} and ${other} end`;
+    assert.doesNotThrow(() => h(shown, [lone, other]), `${who}: surrogateThrows: a held value with a lone surrogate must not throw`);
+    assert.strictEqual(h(shown, [lone, other]), `ok ${MARK} and ${MARK} end`, `${who}: surrogateThrows: a held value with a lone surrogate is hidden as sent and another is too`);
+    // a child's env or a UTF-8 pipe turns the lone surrogate into U+FFFD: the echo is still hidden (copies, URL and Windows forms)
+    const fffd = lone.slice(0, -1) + '\uFFFD';
+    const echoes: Array<[string, string]> = [
+      ['the U+FFFD copy', fffd], ['its URL form', encodeURIComponent(fffd)], ['the Buffer round trip', Buffer.from(lone).toString()],
+      ['one U+FFFD per WTF-8 byte', lone.slice(0, -1) + '\uFFFD\uFFFD\uFFFD'], ['the WTF-8 percent form', encodeURIComponent(lone.slice(0, -1)) + '%ED%A0%80'],
+    ];
+    const low = 'p@ss' + 'wo/rd&' + rnd(6);
+    assert.strictEqual(h(`ok ${encodeURIComponent(low).toLowerCase()} end`, [low]), `ok ${MARK} end`, `${who}: lowerPercent: a lowercase-escaped value is hidden`);
+    echoes.push(['the lowercase WTF-8 percent form', encodeURIComponent(lone.slice(0, -1)) + '%ed%a0%80']);
+    for (const [what, e] of echoes) assert.strictEqual(h(`ok ${e} end`, [lone]), `ok ${MARK} end`, `${who}: surrogateCopies: ${what} is hidden`);
+    assert.strictEqual(h('plain text here', [lone, other]), 'plain text here', `${who}: surrogateThrows: ordinary text is shown`);
+  }
 }
 
 /** The reader main builds: a locked vault is never unlocked; `all` and `of` give the values; `of` is kept. */
