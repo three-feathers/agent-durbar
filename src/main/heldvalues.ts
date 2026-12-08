@@ -14,16 +14,20 @@ export const HELD_UNCHECKED = 'The agent app refused to start. Details were hidd
 /** Spec 069 FR-070: words that cannot be a secret (`AUTH_ENABLED: true`); also never hidden as a held value (so a held `true` is not hidden in error text: stated in spec 120). */
 export const NEVER_SECRET = /^(?:true|false|none|null)$/i;
 
-/** The forms an echo of a text can take: as it is, JSON-escaped once or twice, URL-encoded, and whitespace-normalized (Codex's reason turns control characters and newlines into spaces). Base64 is not found: `[KNOWN GAP]`. */
+/** The forms an echo of a text can take: as it is, JSON-escaped once or twice, URL-encoded, and whitespace-normalized, and as Codex's `reasonOf` writes it (each run of control characters becomes one space, no collapsing of a space beside it). Base64 is not found: `[KNOWN GAP]`. */
 export const echoForms = (d: string): string[] => {
   const once = JSON.stringify(d).slice(1, -1);
-  return [d, once, JSON.stringify(once).slice(1, -1), encodeURIComponent(d), d.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim()];
+  return [d, once, JSON.stringify(once).slice(1, -1), encodeURIComponent(d), d.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim(), d.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')];
 };
+
+/** The shortest text a cut can have produced: every adapter cut (`.slice(0, N)`, listed in spec 120 *Changes* 2026-12-07) is 200 characters or more (the lowest real N is 200, `copilotSandbox.ts` list; text cuts are 300 or more). */
+export const CUT_MIN_TEXT = 200;
 
 /**
  * The one exact-replace loop: values of 4+ characters (not a never-secret word), every form of `echoForms`; the UNION of all matched spans
  * is replaced by `••••••` (one value inside another, or two overlapping, leave no part). A cut text (an adapter's `.slice`) can keep only part
- * of a value: a 4+ character prefix of a form at the END of the text, or a 4+ character suffix at the START, is hidden too.
+ * of a value: a 4+ character prefix of a form at the END of a text of `CUT_MIN_TEXT` characters or more is hidden too (every adapter cut keeps the
+ * HEAD of the text, so no suffix rule). Limit: such a text that ends with the first 4+ characters of a held value loses them even when they were an ordinary word.
  * Limit: base64 and other encodings are not found by an exact match.
  */
 export function hideHeld(text: string, values: readonly string[]): string {
@@ -32,13 +36,9 @@ export function hideHeld(text: string, values: readonly string[]): string {
   const spans: [number, number][] = [];
   for (const f of forms) {
     for (let at = text.indexOf(f); at !== -1; at = text.indexOf(f, at + 1)) spans.push([at, at + f.length]);
-    const head = f.slice(0, 4); // the end of the text is the start of the form
-    for (let at = text.indexOf(head, Math.max(0, text.length - f.length + 1)); at !== -1; at = text.indexOf(head, at + 1)) {
+    const head = f.slice(0, 4); // the end of a CUT text is the start of the form
+    if (text.length >= CUT_MIN_TEXT) for (let at = text.indexOf(head, Math.max(0, text.length - f.length + 1)); at !== -1; at = text.indexOf(head, at + 1)) {
       if (f.startsWith(text.slice(at))) { spans.push([at, text.length]); break; }
-    }
-    const first = text.slice(0, 4); // the start of the text is the end of the form
-    if (first.length === 4) for (let p = f.indexOf(first, Math.max(1, f.length - text.length)); p !== -1 && f.length - p >= 4; p = f.indexOf(first, p + 1)) {
-      if (text.startsWith(f.slice(p))) { spans.push([0, f.length - p]); break; }
     }
   }
   if (!spans.length) return text;
@@ -73,13 +73,15 @@ export function heldNow(): readonly string[] { return source ? source() : []; }
  * values that cannot be read replace the text with `HELD_UNCHECKED_NEUTRAL`. Other events are returned as they are.
  */
 export function hideHeldInEvent<E extends { type: string; sessionId: string }>(e: E, valuesFor: (sessionId: string) => readonly string[]): E {
-  const x = e as unknown as { type: string; intent?: unknown; error?: unknown; sandbox?: { reason?: unknown } | null };
+  const x = e as unknown as { type: string; intent?: unknown; error?: unknown; sandbox?: { reason?: unknown } | null; notice?: { text?: unknown } };
   const hide = (t: string): string => {
     try { return hideHeld(t, valuesFor(e.sessionId)); } catch { return HELD_UNCHECKED_NEUTRAL; }
   };
-  if (x.type === 'sandbox' && x.sandbox && typeof x.sandbox.reason === 'string') { // Copilot's sandbox notice carries the runtime's own warning text
-    const t = hide(x.sandbox.reason);
-    return t === x.sandbox.reason ? e : ({ ...e, sandbox: { ...x.sandbox, reason: t } } as E);
+  if (x.type === 'sandbox') { // Copilot's sandbox state and notice carry the runtime's own warning text (the same reason in `sandbox.reason` and `notice.text`)
+    let out: Record<string, unknown> = e as unknown as Record<string, unknown>;
+    if (x.sandbox && typeof x.sandbox.reason === 'string') out = { ...out, sandbox: { ...x.sandbox, reason: hide(x.sandbox.reason) } };
+    if (x.notice && typeof x.notice.text === 'string') out = { ...out, notice: { ...x.notice, text: hide(x.notice.text) } };
+    return out as unknown as E;
   }
   const field = x.type === 'status' ? 'intent' : x.type === 'subagent' ? 'error' : undefined;
   if (!field || typeof x[field] !== 'string') return e;
@@ -100,6 +102,8 @@ export interface HeldReaderDeps {
   secretValuesFor(id: string): readonly string[];
   /** The Copilot CLI list's values only: never reads the vault. */
   copilotValuesFor?(id: string): readonly string[];
+  /** The agent app's user list's values (Claude Code's `~/.claude.json`): never the vault, so they count while it is locked. */
+  globalValuesFor?(id: string): readonly string[];
   now?(): number;
 }
 
@@ -113,7 +117,8 @@ export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[];
   const cache = new Map<string, { at: number; v: string[] }>();
   const read = (id: string): string[] => {
     const key = d.folderKeyOf(id);
-    return [...sessionMaskValues({ noPrompt: d.noPrompt, secretValuesFor: d.secretValuesFor, copilotValuesFor: d.copilotValuesFor }, id), ...(key ? d.knownSecretValues(key) : [])];
+    const locked = !d.noPrompt();
+    return [...sessionMaskValues({ noPrompt: d.noPrompt, secretValuesFor: d.secretValuesFor, copilotValuesFor: d.copilotValuesFor }, id), ...(locked ? d.globalValuesFor?.(id) ?? [] : []), ...(key ? d.knownSecretValues(key) : [])];
   };
   const of = (id: string): string[] => {
     const t = (d.now ?? Date.now)();

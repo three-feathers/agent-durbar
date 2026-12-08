@@ -72,14 +72,22 @@ async function check(m: Mods, who: string): Promise<void> {
   checkEvents(m.held, who);
 }
 
-/** A cut text (an adapter's `.slice(0, 300)`) keeps only the start or the end of a value: 4+ characters of it are hidden too. */
+/** The adapters' cuts keep the HEAD of a text (300 or more characters): a 4+ character start of a value at the end of such a text is hidden; a short text and a text's start are left as sent. */
 function checkCuts(held: Mods['held'], who: string): void {
   const v = 'Bea' + 'rer ' + rnd(10);
-  const head = held.hideHeld(`cut ${v.slice(0, 9)}`, [v]);
-  assert.ok(!head.includes(v.slice(0, 5)) && head.startsWith('cut ') && head.endsWith(MARK), `${who}: cutPrefixShown: the start of a value at the end of a cut text is shown: ${head}`);
-  const tail = held.hideHeld(`${v.slice(-8)} rest`, [v]);
-  assert.ok(!tail.includes(v.slice(-6)) && tail.startsWith(MARK) && tail.endsWith(' rest'), `${who}: cutPrefixShown: the end of a value at the start of a cut text is shown: ${tail}`);
-  assert.strictEqual(held.hideHeld(`cut ${v.slice(0, 3)}`, [v]), `cut ${v.slice(0, 3)}`, `${who}: cutPrefixShown: a 3-character piece is not replaced`);
+  const long = 'x'.repeat(held.CUT_MIN_TEXT + 91 - 9) + ' ' + v.slice(0, 9);
+  const head = held.hideHeld(long, [v]);
+  assert.ok(!head.includes(v.slice(0, 5)) && head.endsWith(MARK), `${who}: cutPrefixShown: the start of a value at the end of a cut text is shown: ${head.slice(-14)}`);
+  const short = `8080 is in use, expected ${v.slice(0, 6)}`;
+  assert.strictEqual(held.hideHeld(short, [v]), short, `${who}: prefixOnShort: a short text ending like a value's start was changed`);
+  const startsLike = `${v.slice(-4)} is already in use`;
+  assert.strictEqual(held.hideHeld(startsLike, [v]), startsLike, `${who}: suffixBack: a text starting like a value's end was changed`);
+  assert.strictEqual(held.hideHeld(long.slice(0, -6) + v.slice(0, 3), [v]), long.slice(0, -6) + v.slice(0, 3), `${who}: a 3-character piece is not replaced`);
+  held.setHeldSource(() => { throw new Error('unreadable'); });
+  assert.strictEqual(held.hideHeldNow(`x ${v}`), NEUTRAL, `${who}: nowCatchRaw: hideHeldNow shows raw text when the values cannot be read`);
+  held.setHeldSource(() => [v]);
+  assert.ok(!held.hideHeldNow(`x ${v}`).includes(v), `${who}: hideHeldNow shows a held value`);
+  held.setHeldSource(undefined);
 }
 
 /** status.intent and a failed subagent's error. */
@@ -115,7 +123,7 @@ async function mutant(name: string, rel: string, from: string, to: string, says:
       fs.writeFileSync(opsCopy, o);
       mods.ops = await load(path.basename(opsCopy));
     }
-    await assert.rejects(rel.startsWith('heldvalues') ? Promise.resolve().then(() => checkEvents(mods.held, name)) : check(mods, name), (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} failed at the wrong assert: ${e.message}`), true));
+    await assert.rejects(rel.startsWith('heldvalues') ? Promise.resolve().then(() => checkEvents(mods.held, name)) : check(mods, name), (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} failed at the wrong assert: ${e.message}`), true), `mutant ${name} survived`);
   } finally {
     fs.rmSync(copy, { force: true });
     if (opsCopy) fs.rmSync(opsCopy, { force: true });
@@ -123,8 +131,40 @@ async function mutant(name: string, rel: string, from: string, to: string, says:
 }
 const real = async (): Promise<Mods> => ({ ops: await load('agentops.js'), err: await load('ipcerror.js'), held: await load('heldvalues.js') });
 
+/** Every cut that shapes an error or status text before a choke point, by file: the number of `.slice(0, N)` / `.substring(0, N)` in it, and the cuts that matter with N (spec 120 *Changes* 2026-12-07). A new cut or a cut below `CUT_MIN_TEXT` fails here: name it in the spec list and in the table. */
+const CUT_SITES: Array<{ file: string; total: number; named: string[] }> = [
+  { file: 'adapters/codex.ts', total: 6, named: ['.slice(0, 300)'] }, // reasonOf :238, status intent :936 :1066, MCP error :1407
+  { file: 'adapters/codexMap.ts', total: 3, named: ['CODEX_INTENT_CAP', 'CODEX_OUTPUT_CAP', 'CODEX_TEXT_CAP'] }, // capIntent 300, cap 2000, capText 20000
+  { file: 'adapters/claudeMap.ts', total: 6, named: ['error.slice(0, 300)', 'message.slice(0, 300)', 'TOOL_OUTPUT_CAP'] }, // :108 :127 300, :566 300, cap 4000
+  { file: 'adapters/claudeSdk.ts', total: 1, named: ['e.message.slice(0, 500)'] },
+  { file: 'adapters/map.ts', total: 7, named: ['str(s.error)?.slice(0, 300)'] }, // :494; the others are ids and cron text
+  { file: 'adapters/autopilotHost.ts', total: 1, named: ['.slice(0, 300)'] }, // lineNotCleared :32
+  { file: 'adapters/copilotmodel.ts', total: 3, named: ['.slice(0, 300)'] }, // :193 :194 :210
+  { file: 'adapters/copilotSandbox.ts', total: 3, named: ['out.slice(0, 200)'] }, // paths list; the reason is cut by `sandboxReason` (200, on a word boundary, ends with an ellipsis)
+  { file: 'adapters/copilot.ts', total: 10, named: [] }, // ids, names and tools lists; no error text
+  { file: 'adapters/claude.ts', total: 10, named: [] }, // model names, lists; the status intent goes through lineNotCleared
+];
+function checkCutSites(held: Mods['held']): void {
+  const root = path.join(__dirname, '..', '..', 'src');
+  for (const c of CUT_SITES) {
+    const src = fs.readFileSync(path.join(root, c.file), 'utf8');
+    const n = (src.match(/\.(?:slice|substring)\(0, *[A-Za-z0-9_]*\)/g) ?? []).length;
+    assert.strictEqual(n, c.total, `cut sites: ${c.file} has ${n} head cuts, the list names ${c.total}: name the new one in spec 120 and in CUT_SITES`);
+    for (const x of c.named) assert.ok(src.includes(x), `cut sites: ${c.file} no longer has ${x}`);
+    for (const m of src.matchAll(/\.(?:slice|substring)\(0, *(\d+)\)/g)) {
+      const k = Number(m[1]);
+      if (c.named.some((x) => x.includes(`(0, ${k})`)) ) assert.ok(k >= held.CUT_MIN_TEXT, `cut sites: ${c.file} cuts at ${k}, below CUT_MIN_TEXT ${held.CUT_MIN_TEXT}`);
+    }
+  }
+  for (const [file, cst, min] of [['adapters/codexMap.ts', 'CODEX_INTENT_CAP', 0], ['adapters/claudeMap.ts', 'TOOL_OUTPUT_CAP', 0]] as const) {
+    const m = new RegExp(`${cst} = (\\d+)`).exec(fs.readFileSync(path.join(root, file), 'utf8'));
+    assert.ok(m && Number(m[1]) >= held.CUT_MIN_TEXT + min, `cut sites: ${cst} is below CUT_MIN_TEXT`);
+  }
+}
+
 (async () => {
   await check(await real(), 'real');
+  checkCutSites((await real()).held);
   // main wires the choke points (main.ts cannot run here: no Electron)
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
   for (const s of ['hideHeldInEvent(maskMcpEvent(', 'setHeldSource(allHeldValues)', 'held: () => allHeldValues()']) assert.ok(main.includes(s), `main.ts keeps ${s}`);
@@ -134,13 +174,18 @@ const real = async (): Promise<Mods> => ({ ops: await load('agentops.js'), err: 
   await mutant('heldGetterOpen', 'ipcerror.js', 'return new shownerror_1.ShownError(heldvalues_1.HELD_UNCHECKED);', 'return err;', /throwing getter shows raw start text/, true);
   await mutant('thresholdFive', 'heldvalues.js', 'v.length >= 4 && !', 'v.length >= 5 && !', /thresholdFive/);
   await mutant('overlapRemainder', 'heldvalues.js', 'to = Math.max(to, b);', 'to = to;', /overlapRemainder/);
+  await mutant('overlapEndsEarlier', 'heldvalues.js', 'to = Math.max(to, b);', 'to = b;', /overlapRemainder/);
+  await mutant('noticeTextShown', 'heldvalues.js', 'if (x.notice && typeof x.notice.text', 'if (false && typeof x.notice.text', /noticeTextShown/);
+  await mutant('lockedSkipsUserList', 'heldvalues.js', '(locked ? d.globalValuesFor?.(id) ?? [] : [])', '[]', /lockedSkipsUserList/);
   await mutant('hideUnlocks', 'heldvalues.js', 'noPrompt: d.noPrompt,', 'noPrompt: () => true,', /hideUnlocks/);
   await mutant('allHeldEmpty', 'heldvalues.js', 'all: () => [...d.agentIds()].flatMap(read)', 'all: () => []', /allHeldEmpty/);
   await mutant('outwardGetterEmpty', 'heldvalues.js', 'return { of,', 'return { of: () => [],', /outwardGetterEmpty/);
   await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
   await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
   await mutant('cutPrefixShown', 'heldvalues.js', 'if (f.startsWith(text.slice(at)))', 'if (false)', /cutPrefixShown/);
-  await mutant('cutSuffixShown', 'heldvalues.js', 'if (text.startsWith(f.slice(p)))', 'if (false)', /cutPrefixShown/);
+  await mutant('suffixBack', 'heldvalues.js', 'if (!spans.length)\n        return text;', 'if (text.startsWith(forms[0].slice(-4))) spans.push([0, 4]);\n    if (!spans.length)\n        return text;', /suffixBack/);
+  await mutant('prefixOnShort', 'heldvalues.js', 'if (text.length >= exports.CUT_MIN_TEXT)', 'if (true)', /prefixOnShort/);
+  await mutant('nowCatchRaw', 'heldvalues.js', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return exports.HELD_UNCHECKED_NEUTRAL;', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return text;', /nowCatchRaw/);
   console.log('held-errors: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
 
@@ -155,6 +200,10 @@ function checkForms(held: Mods['held'], who: string): void {
   const b = core + 'efgh';
   assert.strictEqual(h(`x ${'abcd' + core + 'efgh'} y`, [a, b]), `x ${MARK} y`, `${who}: overlapRemainder: overlapping values leave a rest`);
   assert.strictEqual(h(`x ${a} y`, [core, a]), `x ${MARK} y`, `${who}: overlapRemainder: a value inside another leaves a rest`);
+  const long = 'abcd' + core + 'efgh';
+  assert.strictEqual(h(`x ${long} y`, [core, long]), `x ${MARK} y`, `${who}: overlapRemainder: a value inside a longer one that ends earlier leaves a rest`);
+  const sp = `line one\n ${rnd(10)}\n\t${rnd(10)}`; // codex.ts reasonOf: a run of control characters becomes one space, a space beside it stays
+  assert.ok(!h(`e ${sp.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')} e`, [sp]).includes('line one'), `${who}: the reasonOf form is shown`);
   const pem = `-----BEGIN KEY-----\n${rnd(20)}\n${rnd(20)}\n-----END KEY-----`;
   assert.ok(!h(`e ${pem.replace(/\n/g, ' ')} e`, [pem]).includes('BEGIN KEY'), `${who}: the whitespace-normalized form is shown`);
   assert.ok(!h(`e ${JSON.stringify(pem).slice(1, -1)} e`, [pem]).includes('BEGIN KEY'), `${who}: the JSON-escaped form is shown`);
@@ -168,12 +217,15 @@ function checkForms(held: Mods['held'], who: string): void {
   assert.ok(!ev.intent.includes('Bearer'), `${who}: cutPrefixShown: a value cut at 300 shows its start: ${ev.intent.slice(-12)}`);
   const sb = held.hideHeldInEvent({ type: 'sandbox', sessionId: 's', sandbox: { state: 'off', reason: `warn ${v}` } } as never, () => [v]) as unknown as { sandbox: { reason: string } };
   assert.ok(!sb.sandbox.reason.includes(v), `${who}: the sandbox reason is shown`);
+  const nt = held.hideHeldInEvent({ type: 'sandbox', sessionId: 's', sandbox: { state: 'off', reason: `warn ${v}` }, notice: { text: `Copilot: warn ${v}`, actions: [] } } as never, () => [v]) as unknown as { notice: { text: string } };
+  assert.ok(!nt.notice.text.includes(v) && nt.notice.text.includes(MARK), `${who}: noticeTextShown: the sandbox notice text is shown`);
 }
 
 /** The reader main builds: a locked vault is never unlocked; `all` and `of` give the values; `of` is kept. */
 function checkReader(held: Mods['held'], who: string): void {
   const v = 'sec' + '-' + rnd(10);
   const known = 'knw' + '-' + rnd(10);
+  const user = 'usr' + '-' + rnd(10); // Claude Code's user list: not in the vault
   let unlocks = 0;
   let locked = true;
   let t = 0;
@@ -183,8 +235,13 @@ function checkReader(held: Mods['held'], who: string): void {
     knownSecretValues: () => [known],
     noPrompt: () => !locked,
     secretValuesFor: () => { unlocks++; return [v]; },
+    globalValuesFor: () => [user],
     now: () => t,
   });
+  const ev = held.hideHeldInEvent({ type: 'status', sessionId: 'a1', intent: `401 for ${user}` } as never, (id) => reader.of(id)) as unknown as { intent: string };
+  assert.ok(!ev.intent.includes(user), `${who}: lockedSkipsUserList: a user-list value is shown in a status while the vault is locked`);
+  assert.strictEqual(unlocks, 0, `${who}: hideUnlocks: the user list path unlocked the vault`);
+  assert.ok(reader.all().includes(user), `${who}: lockedSkipsUserList: all() (failText, starts) lacks a user-list value while locked`);
   assert.ok(reader.all().includes(known) && !reader.all().includes(v), `${who}: allHeldEmpty: a locked vault gives the known values only`);
   assert.strictEqual(unlocks, 0, `${who}: hideUnlocks: a hide path unlocked the vault`);
   assert.ok(reader.of('a1').includes(known), `${who}: outwardGetterEmpty: the event getter gives no value`);

@@ -327,7 +327,7 @@ const toRenderer = (channel: string, payload: unknown): void => {
 /** Spec 005 FR-342 (main half): masks a call's arguments once per arguments object and stops at once for a call that went over the budget. */
 const toolArgsMasker = createToolArgsMasker();
 /** Spec 120 FR-449: the held values the hide paths use (never unlocks the vault: `createHeldReader`). */
-const held = createHeldReader({ agentIds: () => agents.keys(), folderKeyOf: (id) => { const a = agents.get(id); return a ? wsKey(a) : undefined; }, knownSecretValues: (k) => mcpStore?.knownSecretValues(k) ?? [], noPrompt: () => mcpStore?.noPrompt() === true, secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id) });
+const held = createHeldReader({ agentIds: () => agents.keys(), folderKeyOf: (id) => { const a = agents.get(id); return a ? wsKey(a) : undefined; }, knownSecretValues: (k) => mcpStore?.knownSecretValues(k) ?? [], noPrompt: () => mcpStore?.noPrompt() === true, secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id), globalValuesFor: (id) => mcp.globalValuesFor(id) });
 const allHeldValues = (): string[] => held.all();
 setHeldSource(allHeldValues);
 const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(maskMcpEvent(e, e.type === 'mcp' || (e.type === 'toolCall' && ((e.phase !== 'start' && e.mcpServer) || e.edit || e.args !== undefined)) ? mcp.secretValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.of(id)); // spec 005 FR-024: edits too; FR-342: arguments too; spec 120 FR-449: status and subagent error text

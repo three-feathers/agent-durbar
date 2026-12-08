@@ -981,7 +981,7 @@ ok('FR-070 (issue #1639): the Copilot CLI list\'s header and env values mask a C
     const rows = reply.servers.filter((x) => x.name === 'remote' || x.name === 'local');
     assert.strictEqual(rows.length, 2, `both Copilot-list rows are in the reply: ${JSON.stringify(reply.servers.map((x) => x.name))}`);
     for (const r of rows) {
-      assert.ok(typeof r.error === 'string' && r.error.includes('[redacted]'), `FR-070 Details: ${r.name}'s error is there, masked: ${r.error}`);
+      assert.ok(typeof r.error === 'string' && r.error.includes('••••••'), `FR-070 Details: ${r.name}'s error is there, masked: ${r.error}`);
       assert.ok(!r.error?.includes(HDR), `FR-070 Details header: ${r.name}'s error does not show the header value`);
       assert.ok(!r.error?.includes(ENV), `FR-070 Details env: ${r.name}'s error does not show the env value`);
       assert.ok(/DEBUG true production 1234/.test(r.error ?? ''), `FR-070 Details plain: plain words stay readable: ${r.error}`);
