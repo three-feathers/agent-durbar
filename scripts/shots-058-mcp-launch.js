@@ -125,7 +125,7 @@ module.exports = async (ctx) => {
           if (process.env.STRIPS_MUTANT === 'hall760') await settle();
           const Fh = process.env.STRIPS_MUTANT === 'hall760' ? { ...F, sh: await js(`document.getElementById('floor').scrollHeight`) } : F;
           const stack = process.env.STRIPS_MUTANT === 'nostack' ? 0 : Object.values(strips).reduce((a, b) => a + b, 0);
-          assert.ok(Fh.sh <= 725 && Fh.sh - Fh.ch <= 3 + stack + 1, `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px and overflows by the strips' height plus the bare 3 px (scrollHeight ${Fh.sh} against ${Fh.ch}, strips ${stack} px): ${tell}`);
+          assert.ok((Fh.sh <= 725 || Fh.sh <= Fh.ch + 1) && Fh.sh - Fh.ch <= 3 + stack + 1, `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px (scrollHeight cannot read below the floor's clientHeight: a floor taller than the hall, Windows 752, does not overflow) and overflows by the strips' height plus the bare 3 px (scrollHeight ${Fh.sh} against ${Fh.ch}, strips ${stack} px): ${tell}`);
           if (process.env.SHOTS && (name === 'restore+away' || name === 'crash' || !name)) await H.shot(require('path').join(process.env.OUT || '/tmp', `102-1625-${name || 'none'}-${w}x${h}.png`), { prep: 'mouse', tag: '102' });
           continue;
         }
