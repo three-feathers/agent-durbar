@@ -3,7 +3,7 @@
  * changes. Pure: no Electron, no Node-only imports, so the main store and the tests share it.
  *
  * A row holds names and short summaries only: never a prompt, a reply, file contents or tool output. The folder's full path is kept as written (spec 052 FR-071, owner decision 2026-11-23: a path is not a secret), masked like the action. Every text
- * field is cut to a fixed length; the action goes through `redact()` first (the main process masks it with the permission-card mask before that, `src/main/activitymask.ts`).
+ * field is cut to a fixed length; the action goes through `redact()` first (the main process shows it as sent, hidden characters marked and held values hidden, before that, `src/main/activityaction.ts`).
  *
  * Spec 120 FR-443 (D1, structure, not text checks): a permission row's action is built from fields that cannot hold agent text: the kind
  * of request as a fixed word, an MCP or custom tool's name (name characters only) and the request's length (`permissionActivity`); a loop
@@ -118,7 +118,8 @@ function loopRowAction(decision: 'loop-pass' | 'loop-end', v: unknown): string {
 export const ACTIVITY_FIELDS = ['t', 'agent', 'folder', 'path', 'app', 'mode', 'action', 'decision'] as const;
 
 /** One line, no control characters, cut to `n`. */
-function oneLine(v: unknown, n: number): string {
+/** The row cleaner's own normalisation (controls to spaces, blank runs to one, trimmed, cut to `n`); `activityAction` runs the same function, so the cleaner finds nothing left to change. */
+export function oneLine(v: unknown, n: number): string {
   const s = typeof v === 'string' ? v : v == null ? '' : String(v);
   // eslint-disable-next-line no-control-regex
   return s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);

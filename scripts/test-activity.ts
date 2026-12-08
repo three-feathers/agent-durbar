@@ -1,11 +1,12 @@
 /** Activity log (spec 052 FR-071): store cap, redaction, CSV escaping and formula-injection guard, only the listed fields. `npm run test:activity`. No credits spent. */
 import * as assert from 'assert';
-import './safetext-shared'; // hands the compiled shared mask to the window scripts (liveact.js) before they load
+import './safetext-shared'; // hands the compiled shared hidden-character list to the window scripts (mdplain.js) before they load
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ActivityStore } from '../src/main/activitystore';
-import { activityKind, maskActivityAction } from '../src/main/activitymask';
+import { activityAction } from '../src/main/activityaction';
+import { setHeldSource } from '../src/main/heldvalues';
 import { ACTIVITY_DECISIONS, ACTIVITY_FIELDS, ACTIVITY_MAX_ROWS, activityCsv, activityJson, csvCell, decisionOf, sanitizeActivityRow } from '../src/shared/activity';
 import type { ActivityRow } from '../src/shared/activity';
 import { setCapOp, setModeOp } from '../src/main/agentops';
@@ -165,51 +166,194 @@ try {
     assert.strictEqual(decisionOf({ state: 'denied' }), undefined, 'a Read-only denial is not logged');
   }
 
-  // spec 012 FR-175 (issue #1295): the activity log masks an action the way the chat masks a permission request. Every value is made up at run time.
+  // spec 120 T560 slice 1: the activity log shows a row's words as sent (FR-441), marks hidden characters and hides held values (FR-449). Every value is made up at run time.
   {
     const body = (n: number): string => 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7aB3dE6gH9jK2'.slice(0, n);
-    const baseDir = path.join(__dirname, '..', '..', 'src', 'main'); // rendererScript reads <baseDir>/../renderer/liveact.js (the source tree, as the other window-script tests do)
-    const mask = (action: string, kind?: string): string => maskActivityAction(action, kind, baseDir);
+    const baseDir = path.join(__dirname, '..', '..', 'src', 'main'); // rendererScript reads <baseDir>/../renderer/mdplain.js (the source tree, as the other window-script tests do)
     const tok = 'gh' + 'p_' + body(36);
-    // a token-shaped tool name is not stored (the chat shows `tool`)
+    const HELD = 'Bea' + 'rer ' + body(14);
+    const MARK = '••••••';
+    const ODD = 'sec' + 'ret\u200B-' + body(10); // a held value with a zero-width character inside
+    const NEUTRAL = 'Details were hidden because they could not be checked.';
+    const halfTree = path.join(dir, 'half-tree'); // a tree with mdplain.js but no shared/redact.js
+    fs.mkdirSync(path.join(halfTree, 'renderer'), { recursive: true });
+    fs.mkdirSync(path.join(halfTree, 'main'), { recursive: true });
+    fs.copyFileSync(path.join(baseDir, '..', 'renderer', 'mdplain.js'), path.join(halfTree, 'renderer', 'mdplain.js'));
+    const halfBase = path.join(halfTree, 'main');
+    const act = (a: unknown, held: () => readonly string[] = () => [HELD]): string => activityAction(a, held, baseDir);
+    // a planted held value is hidden, stored and shown as the mark; the rest is as sent
     {
-      const out = mask('mcp srv › ' + tok, 'mcp');
-      assert.ok(!out.includes(body(12)), `#1295: a token-shaped tool name is hidden: ${out}`);
-      assert.strictEqual(out, 'mcp srv › tool', '#1295: the name is shown as the generic word `tool`');
-      assert.strictEqual(mask('custom-tool ' + tok, 'custom-tool'), 'custom-tool tool', '#1295: a custom tool name too');
-      assert.strictEqual(mask('mcp github › search', 'mcp'), 'mcp github › search', 'a plain tool name stays');
+      const out = act(`MCP server srv restarted with ${HELD} and plain words`);
+      assert.ok(!out.includes(HELD) && !out.includes(body(14)), `heldShown: a held value is shown in the activity text: ${out}`);
+      assert.strictEqual(out, `MCP server srv restarted with ${MARK} and plain words`, 'heldRest: the rest of the text is as sent');
+      const row = sanitizeActivityRow({ ...base, t: new Date().toISOString(), action: out }, {})!;
+      assert.ok(row.action.includes(MARK) && !row.action.includes(body(14)), `heldStored: the stored row shows the mark: ${row.action}`);
+      assert.strictEqual(act('x ' + HELD.slice(0, 3)), 'x ' + HELD.slice(0, 3), 'a 3-character piece is not hidden');
     }
-    // a token split by an escape sequence (ANSI CSI, OSC) is hidden whole: the old redact-only path left its body readable
+    // a bidi override and a control character are marked, not stripped and not raw; a line break and a tab are spaces
     {
-      const csi = mask('run echo gh\x1b[0m' + 'p_' + body(36), 'shell');
-      assert.ok(!csi.includes(body(12)) && !csi.includes('p_'), `#1295: a token split by an ANSI escape is hidden: ${csi}`);
-      const osc = mask('run echo gh\x1b]0;title\x07' + 'p_' + body(36), 'shell');
-      assert.ok(!osc.includes(body(12)), `#1295: a token split by an OSC is hidden: ${osc}`);
-      const zw = mask('run echo gh​' + 'p_' + body(36), 'shell');
-      assert.ok(!zw.includes(body(12)), `#1295: a token split by a zero-width space is hidden: ${zw}`);
+      const out = act('Loop note \u202Eevil\u200B end\x1b[0m');
+      assert.ok(out.includes('⟦U+202E⟧') && out.includes('⟦U+200B⟧'), `marksMissing: a bidi or zero-width character is not marked: ${JSON.stringify(out)}`);
+      assert.ok(!/[\u202E\u200B\x1b]/.test(out), `marksRaw: a hidden character is left raw: ${JSON.stringify(out)}`);
+      assert.strictEqual(act('line one\r\nline two\tend'), 'line one line two end', 'breakKept: line breaks and tabs are spaces');
     }
-    // the command mask, not redact alone: a secret flag's value goes
+    // an ordinary command and a token-shaped word are stored as sent (the shared redact of the row stays until stage 4)
     {
-      const out = mask('run mytool --pass' + 'word ' + body(12) + ' db', 'shell');
-      assert.strictEqual(out, 'run mytool --pass' + 'word [redacted] db', '#1295: the command mask hides a secret flag value');
-      assert.ok(!mask('run echo \'pass\'"word"=' + body(12), 'shell').includes(body(12)), '#1295: a quote-split name in a command (FR-174) is hidden in the log too');
-      assert.strictEqual(mask('run npm test', 'shell'), 'run npm test', 'a plain command stays');
-      assert.strictEqual(mask('Read-only to Ask first'), 'Read-only to Ask first', 'a fixed phrase stays');
+      assert.strictEqual(act('run npm test'), 'run npm test', 'plainChanged: an ordinary command is stored as sent');
+      assert.strictEqual(act('Read-only to Ask first'), 'Read-only to Ask first', 'a fixed phrase stays');
+      assert.strictEqual(act('mcp github › search'), 'mcp github › search', 'a tool name stays');
+      assert.strictEqual(act(undefined), '', 'no text is no text');
     }
-    // kinds as the page maps them, and a mask that cannot load stores the neutral word
-    assert.deepStrictEqual(['shell', 'shell-exact:ls', 'shell:git', 'mcp', 'custom-tool', 'mcp:a/b', 'write', undefined].map(activityKind), ['shell', 'shell', 'shell', 'tool', 'tool', 'tool', 'other', 'other'], '#1295: the kind words are the page\'s');
-    assert.strictEqual(maskActivityAction('run ' + tok, 'shell', path.join(dir, 'no-such-tree', 'main')), 'a command', '#1295: no script, no text');
+    // hidden before marked: a held value is found as it was sent
+    {
+      assert.strictEqual(act(`a ${ODD} b`, () => [ODD]), `a ${MARK} b`, 'orderKept: the held value is found before marks are made');
+    }
+    // review of #2385: a held value is hidden as it was sent, and nothing after the last hide joins text back into one (breaks, tabs, blank runs, line and paragraph separators)
+    {
+      const A = 'example' + 'AAA', B = 'example' + 'BBB';
+      const SEPS: Array<[string, string]> = [['VT+LF', '\v\n'], ['SOH+TAB', '\u0001\t'], ['FF+CR', '\f\r'], ['CR', '\r'], ['FF', '\f'], ['NEL', '\u0085'], ['LS', '\u2028'], ['PS', '\u2029'], ['LF', '\n'], ['tab+space', ' \t '], ['space+tab', '\t ']];
+      const through = (action: string, values: string[]): string[] => { // the same text through the file write (read back from disk), a fresh load, the CSV and the JSON export
+        const f = path.join(dir, `leak-${Math.random().toString(36).slice(2)}.json`);
+        const st = new ActivityStore(f, { ...noTimer, env: {} });
+        const row = st.record({ ...base, action: act(action, () => values) })!;
+        st.flush();
+        const disk = fs.readFileSync(f, 'utf8');
+        const back = new ActivityStore(f, { ...noTimer, env: {} });
+        back.load();
+        return [row.action, (JSON.parse(disk) as { rows: Array<{ action: string }> }).rows[0].action, back.list()[0].action, disk, activityCsv(back.all()), activityJson(back.all())];
+      };
+      const leaks = (s: string): boolean => s.includes(A) && s.includes(B) && /example(?:AAA)[\s\S]{0,40}example(?:BBB)/.test(s);
+      for (const [name, sep] of SEPS) {
+        // the separator is inside the held value and in the action around it
+        const v = A + sep + B;
+        for (const out of through(`restart ${v} done`, [v])) {
+          assert.ok(!out.includes(A) && !out.includes(B), `sepInValue ${name}: a held value shows through the write or export: ${JSON.stringify(out)}`);
+        }
+        assert.strictEqual(act(`restart ${v} done`, () => [v]), `restart ${MARK} done`, `sepInValue ${name}: the stored action shows the mark`);
+        // the value has a plain space; the action has the separator (a break or tab becomes the space, the rest is marked, never the value rebuilt)
+        const joined = A + ' ' + B;
+        for (const out of through(`x ${A}${sep}${B} y`, [joined])) assert.ok(!out.includes(joined), `sepInAction ${name}: a held value is rebuilt: ${JSON.stringify(out)}`);
+        if (!/[\u0001\f\u0085\u2028\u2029\v]/.test(sep)) assert.strictEqual(act(`x ${A}${sep}${B} y`, () => [joined]), `x ${MARK} y`, `sepInAction ${name}: a break or tab between the words is hidden as the value`);
+      }
+      // blank runs: two, three and more spaces, inside the held value and in the action
+      const joined = A + ' ' + B;
+      for (const n of [2, 3, 7]) {
+        const gap = ' '.repeat(n);
+        assert.strictEqual(act(`x ${A}${gap}${B} y`, () => [joined]), `x ${MARK} y`, `gap${n}: a run of ${n} spaces in the action rebuilt the value`);
+        assert.strictEqual(act(`x ${A}${gap}${B} y`, () => [A + gap + B]), `x ${MARK} y`, `gap${n}: a value with ${n} spaces is found`);
+        for (const out of through(`x ${A}${gap}${B} y`, [joined])) assert.ok(!out.includes(joined) && !leaks(out), `gap${n}: a value is rebuilt in a write or export: ${JSON.stringify(out)}`);
+      }
+      // review of #2385 (round 3): text that SHOWS the same as a held value (equal after the marks and the one-line step) is hidden, whatever spacing is around a
+      // control or invisible character, in the value or in the action, both ways round
+      {
+        const shownMemo = new Map<string, string>();
+        const shownOf = (t: string): string => shownMemo.get(t) ?? (shownMemo.set(t, act(t, () => [])), shownMemo.get(t)!); // marks and one line, nothing held
+        const CHARS: Array<[string, string]> = [['SOH', '\u0001'], ['VT', '\v'], ['ESC', '\u001b'], ['RLO', '\u202E'], ['ZWSP', '\u200B'], ['NEL', '\u0085'], ['LS', '\u2028'], ['NBSP', '\u00A0'], ['IDSP', '\u3000']];
+        const SP = ['', ' ', '  ', '\n', '\t', '\r\n'];
+        let same = 0, valueMore = 0, actionMore = 0;
+        for (const [name, c] of CHARS) {
+          for (const v1 of SP) for (const v2 of SP) for (const a1 of SP) for (const a2 of SP) {
+            const v = A + v1 + c + v2 + B, action = `x ${A}${a1}${c}${a2}${B} y`;
+            if (!shownOf(action).includes(shownOf(v))) continue;
+            same++;
+            if ((v1 + v2).length > (a1 + a2).length) valueMore++;
+            if ((v1 + v2).length < (a1 + a2).length) actionMore++;
+            const out = sanitizeActivityRow({ ...base, t: new Date().toISOString(), action: act(action, () => [v]) }, {})!.action;
+            assert.ok(!out.includes(A) && !out.includes(B), `shownSame ${name}: text that shows as the held value is stored: ${JSON.stringify(v)} in ${JSON.stringify(action)} -> ${JSON.stringify(out)}`);
+          }
+          // the same through the file write, a fresh load, the CSV and the JSON export: the value has more spacing, then the action has more
+          for (const [vs, as] of [[' ', '  '], ['  ', ' '], [' ', '\n'], ['\n', ' '], [' ', '\t'], ['\t', '\r\n'], [' ', '\r\n'], ['\r\n', ' ']]) {
+            const v = A + c + vs + B;
+            for (const out of through(`x ${A}${c}${as}${B} y`, [v])) assert.ok(!out.includes(A) && !out.includes(B), `shownSame ${name}: a write or export shows the value (${JSON.stringify(vs)} held, ${JSON.stringify(as)} sent): ${JSON.stringify(out)}`);
+            for (const out of through(`x ${A}${as}${c}${B} y`, [A + vs + c + B])) assert.ok(!out.includes(A) && !out.includes(B), `shownSame ${name}: a write or export shows the value (spacing before): ${JSON.stringify(out)}`);
+          }
+        }
+        assert.ok(same > 1000 && valueMore > 100 && actionMore > 100, `shownSame: the matrix covers both ways round (${same} same, ${valueMore} value has more, ${actionMore} action has more)`);
+        // a value whose shown form is too short or a never-secret word: hidden as sent only; ordinary text with those words stays
+        assert.strictEqual(act('a \tab\n b', () => ['\tab\n']), `a ${MARK} b`, 'shownShort: a value is hidden as sent even when its shown form is under 4 characters');
+        assert.strictEqual(act('ab cd', () => ['\tab\n']), 'ab cd', 'shownShort: a shown form under 4 characters does not hide ordinary text');
+        // a joiner at the edge of a value is marked alone but kept beside an emoji (or a keycap) in the action: the value's shown form without its edge joiners is hidden
+        const E = String.fromCodePoint(0x1F468);
+        const JOINED: Array<[string, string, string]> = [
+          ['ZWJ start', '\u200D' + E + A + '\u0001 ' + B, `${E}\u200D${E}${A}\u0001  ${B} y`],
+          ['ZWJ end', A + '\u0001 ' + B + E + '\u200D', `x ${A}\u0001\n${B}${E}\u200D${E}`],
+          ['FE0F end', A + '\u0001 ' + B + '1\uFE0F', `x ${A}\u0001\t${B}1\uFE0F\u20E3 y`],
+          ['ZWJ both', '\u200D' + E + A + '  \u202E' + B + E + '\u200D', `${E}\u200D${E}${A} \u202E${B}${E}\u200D${E}`],
+        ];
+        for (const [name, v, action] of JOINED) {
+          for (const out of through(action, [v])) assert.ok(!out.includes(A) && !out.includes(B), `shownJoiner ${name}: a write or export shows the value: ${JSON.stringify(out)}`);
+        }
+        assert.strictEqual(act(JOINED[0][2], () => [JOINED[0][1]]), `${E}\u200D${MARK} y`, 'shownJoiner: the value without its edge joiner is hidden, the emoji before it stays');
+        assert.strictEqual(act('\u200Dab\u200D cd', () => ['\u200Dab\u200D']), `${MARK} cd`, 'shownJoiner: a value of joiners and fewer than 4 other characters is hidden as sent');
+        assert.strictEqual(act('ab cd', () => ['\u200Dab\u200D']), 'ab cd', 'shownJoiner: its 2-character core does not hide ordinary text');
+        // several held values: the shown form of the second and third is hidden as well as the first
+        for (const [name, c] of CHARS) {
+          const v = A + c + ' ' + B;
+          for (const values of [['other' + 'Held1', v], ['other' + 'Held1', 'other' + 'Held22', v], ['other' + 'Held1', v, 'other' + 'Held22']]) {
+            for (const out of through(`x ${A}${c}\n\t${B} y`, values)) assert.ok(!out.includes(A) && !out.includes(B), `shownMany ${name}: held value ${values.indexOf(v) + 1} of ${values.length} shows: ${JSON.stringify(out)}`);
+          }
+        }
+      }
+      // a run of spaces right next to the 160-character cut
+      for (const pad of [140, 150, 155, 158, 159, 160]) {
+        const out = through('w'.repeat(pad) + '   ' + A + '  ' + B + ' end', [joined]);
+        for (const o of out) assert.ok(!o.includes(joined) && !o.includes(A + ' ' + B), `cut${pad}: a value shows next to the cut: ${JSON.stringify(o.slice(120))}`);
+        assert.ok(!out[0].includes(A), `cut${pad}: a piece of the value shows`);
+      }
+      // review of #2385 (round 4): whether the text was cut is decided as sent; marks and the one-line step can make a cut text look whole
+      {
+        const V = A + '\u0001 ' + B;
+        // round 6: every character Durbar marks as hidden (`HIDDEN_CHARS`), alone, doubled with a tab, and before a mark; and more than one `…`
+        const HIDDEN_TAILS: Array<[string, string]> = [0xFE0F, 0xFE0E, 0xFE00, 0x034F, 0x180B, 0xE0100, 0x115F, 0x3164, 0x17B4, 0xFFF0, 0x2800].flatMap((cp) => {
+          const c = String.fromCodePoint(cp), n = 'U+' + cp.toString(16).toUpperCase();
+          return [[n, c], [`${n}+TAB+${n}`, c + '\t' + c], [`${n}+SOH`, c + '\u0001']] as Array<[string, string]>;
+        }).concat([['……', '…'], ['… …', ' …'], ['…ㅤ…', '\u3164…\u200B']]);
+        const pad = (t: string, n = 202): string => 'w'.repeat(n - 1 - t.length) + ' ' + t;
+        for (const [name, start] of [['shown', A + '\u0001  ' + B.slice(0, 3)], ['raw', V.slice(0, 13)]] as Array<[string, string]>) {
+          const long = pad(start + '\t'.repeat(12));
+          assert.ok(long.length === 202 && act(long, () => []).length < 200, `cutAsSent: the 202-character text shows shorter than 200 (${act(long, () => []).length})`);
+          for (const out of through(long, [V])) assert.ok(!out.includes(A), `cutAsSent ${name} tabs: the start of a held value shows at the end of a cut text: ${JSON.stringify(out.slice(-60))}`);
+          for (const [tn, tail] of [['BOM', '\uFEFF'], ['VT', '\v'], ['LS', '\u2028'], ['BOM+VT', '\uFEFF\v'], ['SOH', '\u0001'], ['ZWSP', '\u200B'], ['NEL', '\u0085'], ['ESC', '\u001b'], ['RLO', '\u202E'], ['SOH+ZWSP+TAB', '\u0001\u200B\t'], ['tag', '\u{E0001}'], ...HIDDEN_TAILS]) {
+            for (const out of through(`x ${start}  …${tail}`, [V])) assert.ok(!out.includes(A), `cutAsSent ${name} …${tn}: the start of a held value shows before a cut mark: ${JSON.stringify(out.slice(-60))}`);
+          }
+        }
+        assert.strictEqual(act(`x ${A}\u0001  exa  …\uFEFF`, () => [V]), `x ${MARK} …⟦U+FEFF⟧`, 'cutAsSent: the start is hidden, the cut mark and the mark after it stay');
+        assert.strictEqual(act('x exam  …', () => []), 'x exam …', 'cutAsSent: nothing held, nothing hidden');
+        assert.strictEqual(act('wwwww example' + 'SEC…\u0001', () => ['example' + 'SECRET99']), `wwwww ${MARK}…⟦U+0001⟧`, 'cutAsSent: a control character after the … does not hide the cut');
+        assert.strictEqual(act('wwwww example' + 'SEC…\u3164', () => ['example' + 'SECRET99']), `wwwww ${MARK}…⟦U+3164⟧`, 'cutAsSent: a Hangul filler after the … does not hide the cut');
+        assert.strictEqual(act('wwwww example' + 'SEC… …', () => ['example' + 'SECRET99']), `wwwww ${MARK}… …`, 'cutAsSent: two ellipses are a cut');
+        assert.strictEqual(act('x example' + 'SEC…\uE000', () => ['example' + 'SECRET99']), 'x example' + 'SEC…\uE000', 'cutAsSent: a private-use character is not marked, so it is visible text after the …: not a cut');
+        // linear: a long run of marks at the end of a long text (loose bound)
+        const t0 = Date.now();
+        act('w'.repeat(100_000) + '\u0001'.repeat(100_000), () => [V]);
+        assert.ok(Date.now() - t0 < 5000, `cutAsSent: 200k characters with a long tail of marks in ${Date.now() - t0} ms`);
+      }
+      // several held values in one action: each is hidden, the first alone is not enough
+      const [H1, H2, H3] = ['one' + 'Held1', 'two' + 'Held22', 'three' + 'Held333'];
+      assert.strictEqual(act(`a ${H1} b ${H2}\tc ${H3} d ${H2}`, () => [H1, H2, H3]), `a ${MARK} b ${MARK} c ${MARK} d ${MARK}`, 'manyHeld: every held value is hidden, each time');
+      assert.strictEqual(act(`${H3} ${H2}`, () => [H1, H2, H3]), MARK + ' ' + MARK, 'manyHeld: two values side by side');
+      // an action that is not a string: a number is its digits (hidden when held), nothing is nothing, an object is its default text
+      assert.strictEqual(act(12345678, () => ['12345678']), MARK, 'nonString: a held number is hidden');
+      assert.strictEqual(act(12345678, () => []), '12345678', 'nonString: a number is its digits');
+      assert.strictEqual(act(null), '', 'nonString: null is empty');
+      assert.strictEqual(act({}, () => []), '[object Object]', 'nonString: an object is its default text');
+      // the shared hidden-character module is missing in a tree: the neutral sentence, never the text
+      assert.strictEqual(activityAction(`x ${HELD}`, () => [HELD], halfBase), NEUTRAL, 'sharedUnchecked: no shared hidden-character module shows the neutral sentence');
+    }
+    // fail closed: values that cannot be read, a marker that cannot load
+    {
+      assert.strictEqual(act(`x ${HELD}`, () => { throw new Error('unreadable'); }), NEUTRAL, 'getterOpen: a throwing getter shows raw text');
+      assert.strictEqual(activityAction(`x ${HELD}`, () => [HELD], path.join(dir, 'no-such-tree', 'main')), NEUTRAL, 'markerMissing: no marker script shows text');
+    }
+    // the process-wide source (`setHeldSource`) is the default
+    {
+      setHeldSource(() => [HELD]);
+      try { assert.ok(!activityAction(`y ${HELD}`, undefined, baseDir).includes(body(14)), 'defaultSource: the default getter is the process-wide held source'); } finally { setHeldSource(undefined); }
+    }
     // mask, then cut: a token that straddles the old 2,000-character cut is masked whole (a long token before it shrinks the text so the rest is within the 160 characters shown)
     {
       const row = sanitizeActivityRow({ ...base, t: new Date().toISOString(), action: 'sk-' + 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7'.repeat(80).slice(0, 1975) + ' ' + tok }, {})!;
       assert.strictEqual(row.action, '[redacted] [redacted]', `#1295: mask before cut: ${row.action}`);
-    }
-    // pre-review of PR 1317: a row that is not a permission request (no kind: a loop note, a mode change) shows a line break or a tab as a space, as before; a permission summary shows the marker, as the chat does
-    {
-      assert.strictEqual(mask('Loop pass 1 of 3: line one\nline two\tend'), 'Loop pass 1 of 3: line one line two end', '#1295: a row without a kind shows line breaks and tabs as spaces');
-      assert.strictEqual(mask('run echo a\nb', 'shell'), 'run echo a⟦LF⟧b', '#1295: a permission summary keeps the visible marker');
-      assert.ok(!mask('Loop pass: ' + tok + '\nnext').includes(body(12)), '#1295: a token in a row without a kind is still hidden');
-      assert.ok(!mask('Loop pass: gh\x1b[0m' + 'p_' + body(36)).includes(body(12)), '#1295: an escape-split token in a row without a kind is still hidden');
     }
     // pre-review of PR 1317: the row's input is read to a bound before the mask (a stored row of 50 million characters cost seconds); the text is still masked
     {
@@ -221,28 +365,95 @@ try {
       assert.ok(row.action.startsWith('run echo hello world'), `#1295: a very long action is still cleaned: ${row.action.slice(0, 40)}`);
       assert.ok(cpu < 1500, `#1295: the input of sanitizeActivityRow is bounded: ${cpu.toFixed(0)} ms CPU for 50 million characters`);
     }
-    // pre-review of PR 1317: the BUILT tree (what the app runs: `<dist>/main/../renderer/liveact.js`, which finds `dist/shared/redact.js` itself; the tests above get the shared mask from the shim)
+    // a held value is not a cost of speed: 200k characters, no value, stays quick (loose bound)
+    {
+      const t0 = Date.now();
+      const out = act('run echo hello  world '.repeat(10_000));
+      assert.ok(out.startsWith('run echo hello') && Date.now() - t0 < 5000, `a 220k-character action is read in a bounded time: ${Date.now() - t0} ms`);
+    }
+    // the build copies the marker script next to main; the built tree runs it
     {
       const root = path.join(__dirname, '..', '..');
       const copy = fs.readFileSync(path.join(root, 'scripts', 'copy-assets.js'), 'utf8');
-      assert.ok(copy.includes("'liveact.js'") && copy.includes("'safetext.js'"), '#1295: the build copies liveact.js and safetext.js next to main');
+      assert.ok(copy.includes("'mdplain.js'"), 'the build copies mdplain.js next to main');
       const distMain = path.join(root, 'dist', 'main');
-      if (fs.existsSync(path.join(root, 'dist', 'renderer', 'liveact.js')) && fs.existsSync(path.join(root, 'dist', 'shared', 'redact.js'))) {
-        assert.strictEqual(maskActivityAction('run npm test', 'shell', distMain), 'run npm test', '#1295: the built tree runs the mask (a plain command is shown, not the neutral word)');
-        assert.ok(!maskActivityAction('run echo ' + tok, 'shell', distMain).includes(body(12)), '#1295: the built tree hides a token');
-        assert.strictEqual(maskActivityAction('mcp srv › ' + tok, 'mcp', distMain), 'mcp srv › tool', '#1295: the built tree shows a token-shaped tool name as `tool`');
-      } else console.log('activity: no dist build here, the built-tree mask not checked');
+      if (fs.existsSync(path.join(root, 'dist', 'renderer', 'mdplain.js')) && fs.existsSync(path.join(root, 'dist', 'shared', 'redact.js'))) {
+        assert.strictEqual(activityAction('run npm test', () => [], distMain), 'run npm test', 'the built tree shows a plain command, not the neutral sentence');
+        assert.ok(activityAction('a\u202Eb', () => [], distMain).includes('⟦U+202E⟧'), 'the built tree marks a bidi character');
+      } else console.log('activity: no dist build here, the built-tree marker not checked');
     }
-    // main's wiring: the permission handler logs `permissionActivity` (spec 120 FR-443: kind, tool name, length); the other rows' words still go through maskActivityAction until stage 3
-    // review of #2332 (R1, then Ruben 3): a Windows checkout has CRLF. Each variant is matched as it is (no normalising back), so the
-    // patterns themselves must accept both line ends; the CRLF variant is checked to really hold CRLF
+    // main's wiring: a permission row is logged as built from fields (FR-443); the other rows go through activityAction. CRLF checkouts read the same.
     const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
     for (const eol of ['\n', '\r\n']) {
       const main = mainSrc.replace(/\r?\n/g, eol);
       assert.strictEqual(main.includes('\r\n'), eol === '\r\n', `the ${eol === '\n' ? 'LF' : 'CRLF'} variant has that line end`);
-      assert.match(main, /const logActivity = [^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}?[^\r\n]*action: isPermissionDecision\(decision\) \? action : maskActivityAction\(action\)/, `#1295: logActivity masks the words of a row that is not a permission answer (${eol === '\n' ? 'LF' : 'CRLF'})`);
+      assert.match(main, /const logActivity = [^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}?[^\r\n]*action: isPermissionDecision\(decision\) \? action : activityAction\(action\)/, `wiring: logActivity shows the words of a row that is not a permission answer (${eol === '\n' ? 'LF' : 'CRLF'})`);
+      assert.ok(!/maskActivityAction|activitymask/.test(main), 'the activity mask is gone from main');
       assert.match(main, /const row = permissionActivity\(e\.permission\);\r?\n\s*if \(a && row\) logActivity\(a, row\.decision, row\.action\)/, `spec 120 FR-443: the permission handler logs the structured row (${eol === '\n' ? 'LF' : 'CRLF'})`);
       assert.ok(!/e\.permission\.summary/.test(main.slice(main.indexOf('const logActivity'), main.indexOf('const logActivity') + 2000)), 'spec 120 FR-443: no summary text reaches logActivity');
+    }
+    // mutants: a compiled copy of activityaction.js with one site changed; each must die at its own assert
+    {
+      const real = path.join(__dirname, '..', 'src', 'main', 'activityaction.js');
+      const src = fs.readFileSync(real, 'utf8');
+      const scenario = (o: (a: unknown, h?: () => readonly string[], b?: string) => string): void => {
+        assert.ok(!o(`MCP server srv restarted with ${HELD} and plain words`).includes(HELD), 'heldShown: a held value is shown');
+        const bidi = o('Loop note \u202Eevil\u200B end');
+        assert.ok(bidi.includes('⟦U+202E⟧'), 'marksMissing: a bidi character is not marked');
+        assert.ok(!/[\u202E\u200B]/.test(bidi), 'marksRaw: a hidden character is left raw');
+        assert.strictEqual(o('line one\r\nline two\tend'), 'line one line two end', 'breakKept: a line break or tab is kept');
+        assert.strictEqual(o(`a ${ODD} b`, () => [ODD]), `a ${MARK} b`, 'orderKept: marks were made before the held values were hidden');
+        assert.strictEqual(o('a \tab\n b', () => ['\tab\n']), `a ${MARK} b`, 'orderKept: a value whose shown form is too short to hide was not hidden as sent');
+        assert.strictEqual(o(`x ${HELD}`, () => { throw new Error('unreadable'); }), NEUTRAL, 'getterOpen: a throwing getter shows raw text');
+        for (const sep of ['\v\n', '\u0001\t', '\f\r']) { const v = 'example' + 'AAA' + sep + 'example' + 'BBB'; assert.strictEqual(o(`restart ${v} done`, () => [v]), `restart ${MARK} done`, `convertFirst: a value with a break or control character inside is converted before it is hidden (${JSON.stringify(sep)})`); }
+        for (const gap of ['  ', ' \t ', '   ']) assert.strictEqual(o(`x exampleAAA${gap}exampleBBB y`, () => ['exampleAAA exampleBBB']), `x ${MARK} y`, `finalHide: blanks collapsed after the hide rebuilt the value (${JSON.stringify(gap)})`);
+        assert.strictEqual(o(`x exampleAAA\u0001  exampleBBB y`, () => ['exampleAAA\u0001 exampleBBB']), `x ${MARK} y`, 'shownSame: text that shows as the held value is left');
+        assert.strictEqual(o(`x exampleAAA\u202E exampleBBB y`, () => ['exampleAAA\u202E\n\texampleBBB']), `x ${MARK} y`, 'shownSame: text that shows as the held value is left (value has more spacing)');
+        assert.strictEqual(o(`\u{1F468}\u200D\u{1F468}exampleAAA\u0001  exampleBBB y`, () => ['\u200D\u{1F468}exampleAAA\u0001 exampleBBB']), `\u{1F468}\u200D${MARK} y`, 'shownJoiner: a value with an edge joiner shows beside an emoji');
+        assert.strictEqual(o('a one' + 'Held1 b two' + 'Held22\tc', () => ['one' + 'Held1', 'two' + 'Held22']), `a ${MARK} b ${MARK} c`, 'manyHeld: only the first held value is hidden');
+        assert.strictEqual(o(`x exampleAAA\u0001  exampleBBB y`, () => ['other' + 'Held1', 'exampleAAA\u0001 exampleBBB']), `x ${MARK} y`, 'shownMany: the shown form of a second held value is left');
+        assert.strictEqual(o(`x exampleAAA\u202E\n exampleBBB y`, () => ['other' + 'Held1', 'other' + 'Held22', 'exampleAAA\u202E exampleBBB']), `x ${MARK} y`, 'shownMany: the shown form of a third held value is left');
+        assert.ok(!o('w'.repeat(173) + ' exampleAAA\u0001  exa' + '\t'.repeat(12), () => ['exampleAAA\u0001 exampleBBB']).includes('exampleAAA'), 'cutAsSent: a cut text that shows shorter than 200 shows the start of a held value');
+        assert.ok(!o('x exampleAAA\u0001  exa  …\u2028', () => ['exampleAAA\u0001 exampleBBB']).includes('exampleAAA'), 'cutAsSent: a mark after the … shows the start of a held value');
+        assert.strictEqual(o(12345678, () => ['12345678']), MARK, 'nonString: a number as the action is dropped');
+        assert.strictEqual(o(`x ${HELD}`, () => [HELD], halfBase), NEUTRAL, 'sharedUnchecked: no shared module shows the text');
+      };
+      scenario((a, h, b) => activityAction(a, h ?? (() => [HELD]), b ?? baseDir)); // the real module passes every assert of the scenario
+      const H1 = 'const hidden = (0, heldvalues_1.hideHeld)(text, values);';
+      const R1 = 'return (0, heldvalues_1.hideHeld)(shown(hidden), last, { cut: (0, heldvalues_1.looksCut)(text) });';
+      const L1 = "const last = values.flatMap((v) => (typeof v === 'string' ? [v, shown(v), ...core(v)] : []));";
+      const SH = "if (typeof md.hasShared === 'function' && !md.hasShared())\n            return heldvalues_1.HELD_UNCHECKED_NEUTRAL; // the list of hidden characters is missing: a mark could not be made\n        ";
+      const BRK = "text.replace(/[\\t\\r\\n]+/g, ' ')";
+      const mutants: Array<[string, Array<[string, string]>, RegExp]> = [
+        ['activityHeldSkipped', [[H1, `const hidden = ${BRK};`], [R1, 'return shown(hidden);']], /heldShown/],
+        ['activityMarkSkipped', [[R1, 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(hidden, Infinity), last, { cut: (0, heldvalues_1.looksCut)(text) });']], /marksMissing/],
+        ['activityMarkRaw', [[R1, "return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(hidden) + hidden.replace(/[^\\u202e\\u200b]/g, ''), Infinity), last, { cut: (0, heldvalues_1.looksCut)(text) });"]], /marksRaw/],
+        ['activityBreakKept', [[R1, 'return (0, heldvalues_1.hideHeld)(md.markHidden(hidden), last, { cut: (0, heldvalues_1.looksCut)(text) });']], /breakKept/],
+        ['activityMarkOrder', [[R1, 'return (0, heldvalues_1.hideHeld)(shown(text), last, { cut: (0, heldvalues_1.looksCut)(text) });']], /orderKept/],
+        ['activityGetterOpen', [['return heldvalues_1.HELD_UNCHECKED_NEUTRAL;\n    }\n}', 'return String(action);\n    }\n}']], /getterOpen/],
+        ['activityConvertFirst', [[H1, `const hidden = (0, heldvalues_1.hideHeld)(${BRK}, values);`], [R1, 'return md.markHidden(hidden);']], /convertFirst/],
+        ['activityFinalHideDropped', [[R1, 'return shown(hidden);']], /finalHide/],
+        ['activityDisplayedFormSkipped', [[L1, 'const last = values;']], /shownSame/],
+        ['activityJoinerCoreSkipped', [[L1, L1.replace(', ...core(v)]', ']')]], /shownJoiner/],
+        ['activityCutOnShown', [['{ cut: (0, heldvalues_1.looksCut)(text) }', '{ cut: (0, heldvalues_1.looksCut)((0, activity_1.oneLine)(md.markHidden(hidden), Infinity)) }']], /cutAsSent/],
+        ['activityShownFirstOnly', [[L1, L1.replace('values.flatMap', 'values.slice(0, 1).flatMap')]], /shownMany/],
+        ['activityFirstHeldOnly', [['const values = held();', 'const values = held().slice(0, 1);']], /manyHeld/],
+        ['activityNonStringDropped', [['String(action)', "''"]], /nonString/],
+        ['activitySharedUnchecked', [[SH, '']], /sharedUnchecked/],
+      ];
+      for (const [name, edits, says] of mutants) {
+        let mutated = src;
+        for (const [from, to] of edits) {
+          assert.strictEqual(mutated.split(from).length, 2, `mutant ${name} applies once`);
+          mutated = mutated.replace(from, () => to);
+        }
+        const copy = path.join(path.dirname(real), `activityaction.${name}.js`);
+        fs.writeFileSync(copy, mutated);
+        try {
+          const m = require(copy) as { activityAction(a: unknown, h?: () => readonly string[], b?: string): string };
+          assert.throws(() => scenario((a, h, b) => m.activityAction(a, h ?? (() => [HELD]), b ?? baseDir)), (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} died at the wrong assert: ${e.message}`), true), `mutant ${name} survived`);
+        } finally { fs.rmSync(copy, { force: true }); }
+      }
     }
   }
 
@@ -429,7 +640,7 @@ try {
     // Review of PR 2067 (finding 3): matched case-insensitively, by MODULE (an import, a re-export, a require or a dynamic import of `activitystore` or `shared/activity`, resolved from the importing file, whatever
     // the identifier is called), and closed: any such file not on the list fails. `[KNOWN GAP]`: a file that reaches rows by a path built at run time (a computed module name) is not seen.
     {
-      const ALLOWED = new Set(['src/main/ipc/activity.ts', 'src/main/main.ts', 'src/main/activitystore.ts', 'src/shared/activity.ts', 'src/shared/api.ts', 'src/preload/preload.ts', 'src/renderer/sim.ts', 'src/renderer/screens.js', 'src/renderer/activitytable.js',
+      const ALLOWED = new Set(['src/main/ipc/activity.ts', 'src/main/main.ts', 'src/main/activitystore.ts', 'src/main/activityaction.ts', /* oneLine only, no rows */ 'src/shared/activity.ts', 'src/shared/api.ts', 'src/preload/preload.ts', 'src/renderer/sim.ts', 'src/renderer/screens.js', 'src/renderer/activitytable.js',
         // writers: these import only the `ActivityDecision` type or build a row to record; none reads stored rows
         'src/main/ipc/previous.ts', 'src/main/ipc/remote.ts', 'src/main/loopwiring.ts']);
       const MODULES = ['src/main/activitystore', 'src/shared/activity'];

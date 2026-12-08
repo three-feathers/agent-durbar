@@ -2,7 +2,7 @@
    plain-kept text (shown if it found more). A second pass over an earlier mask's output leaves the tail of a late-split token in clear (`[redacted]` glued to its tail).
    Spec 120 stage 2 slice 2a-1: the window's desk family (desks, cards, the live readout, tool chips, notes, the "/" list) no longer calls these; the desk excerpt
    (`excerpt`, `create().excerpt`) is gone, and the Markdown helpers (`plain`, `plainKeep`, `plainMarks`) live in mdplain.js (re-exported here, one copy).
-   Still read until their callers go: by main through liveact.js (the activity row mask and the app reviewer's card check: `maskRaw`, `maskLabel`, `maskLabelPair`,
+   Still read until their callers go: by main through liveact.js (the app reviewer's card check: `maskRaw`, `maskLabel`, `maskLabelPair`,
    `splitHides`, `unhide`; stage 3). Slice 2a-2 part 3: the page no longer loads this file and the window's wrapper (`create`) is gone.
    Fails closed: no redact function, a throwing one, a result that is not a string, or no shared hidden-character module (`unhide`, from
    src/shared/redact.ts) gives ''. Pure: no DOM. In Node (main, tests): module.exports; as a plain script (no page loads it): window.DurbarSafeText. */

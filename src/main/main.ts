@@ -135,7 +135,7 @@ import type { SchedulerDeps } from './schedules';
 import { loopActivity, loopPrompt, loopPush, loopStillWanted, loopWaitOf, routeLoopEvent } from './loopwiring';
 import { UsageTotalsStore } from './usagetotalsstore';
 import { ActivityStore } from './activitystore';
-import { maskActivityAction } from './activitymask';
+import { activityAction } from './activityaction';
 import { isPermissionDecision, permissionActivity } from '../shared/activity';
 import type { ActivityDecision } from '../shared/activity';
 import { folderKeyOf, folderNameOf } from '../shared/usagedoc';
@@ -427,8 +427,8 @@ router.onEvent((e) => {
 });
 /** One activity row for agent `a` (spec 052 FR-071): names, the folder's base name, the adapter's display name and a short summary. */
 const logActivity = (a: AgentInfo, decision: ActivityDecision, action: string): void => {
-  // spec 120 FR-443: a permission row's action is built from fields (`permissionActivity`), so it is not masked; the other rows' words still go through the row mask (spec 012 FR-175) until stage 3
-  activityStore?.record({ agent: a.alias || a.label || a.name, folder: folderNameOf(a), path: a.workspaceFile || a.cwd, app: registry.get(a.adapterId)?.displayName ?? a.adapterId, mode: a.permMode, action: isPermissionDecision(decision) ? action : maskActivityAction(action), decision });
+  // spec 120 FR-443: a permission row's action is built from fields (`permissionActivity`), so it needs no text check; the other rows' words are shown as sent, with hidden characters marked and held values hidden (`activityAction`, T560 slice 1)
+  activityStore?.record({ agent: a.alias || a.label || a.name, folder: folderNameOf(a), path: a.workspaceFile || a.cwd, app: registry.get(a.adapterId)?.displayName ?? a.adapterId, mode: a.permMode, action: isPermissionDecision(decision) ? action : activityAction(action), decision });
 };
 // The answer to a permission request, or an automatic approval (Allow all, a session permission), arrives as a `permission` event;
 // it is logged here, in main, so the window cannot add or change rows. Pending requests, plain reads and stopped sessions are not logged.

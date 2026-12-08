@@ -4,7 +4,7 @@
  */
 import type { McpServerSpec } from '../shared/mcp';
 import { sessionMaskValues } from './convmask';
-import { loneSurrogateCopies, lowerPercent } from '../shared/redact';
+import { HIDDEN_CHARS, loneSurrogateCopies, lowerPercent } from '../shared/redact';
 
 export const HELD_MARK = '••••••';
 /** Shown instead of an error text when the held values could not be read: fail closed, never the raw text. */
@@ -31,21 +31,49 @@ export const echoForms = (d: string): string[] => [...formsOf(d), ...loneSurroga
 export const CUT_MIN_TEXT = 200;
 
 /**
+ * Whether a text may have been cut: 200+ characters (an adapter's `.slice(0, N)`), or one that ends with `…` before trailing blanks, invisible or control characters
+ * and marks, whatever its length (`sandboxReason` steps back to a word boundary and adds it). Decide it on the text as sent: a text that is changed after (marked,
+ * made one line) can stop looking cut.
+ */
+export function looksCut(text: string): boolean {
+  return text.length >= CUT_MIN_TEXT || cutEndOf(text).ellipsis;
+}
+
+const MARK_AT_END = /⟦[^⟦⟧\s]{1,12}⟧$/;
+/** A character that shows nothing, so it cannot hide a cut: whitespace or a character Durbar marks as hidden (the shared `HIDDEN_CHARS`: every default-ignorable and format character, the controls, U+2800 and the other blank glyphs). One definition (FR-031). */
+const INVISIBLE = new RegExp(`^(?:\\s|${HIDDEN_CHARS.source})$`, 'u');
+
+/**
+ * Where the cut part of a text ends: before trailing blanks, hidden characters (`HIDDEN_CHARS`), marks (`⟦U+FEFF⟧`, `⟦ESC⟧`: a mark made after the cut) and any
+ * `…` among them; `ellipsis` says whether that `…` was there. Walked from the end, one step per character: linear.
+ */
+function cutEndOf(text: string): { end: number; ellipsis: boolean } {
+  let end = text.length;
+  let ellipsis = false;
+  for (;;) {
+    if (end > 0 && INVISIBLE.test(text[end - 1])) { end--; continue; }
+    if (end > 1 && INVISIBLE.test(text.slice(end - 2, end))) { end -= 2; continue; } // a format character outside the BMP (a surrogate pair)
+    if (text[end - 1] === '⟧') {
+      const open = text.lastIndexOf('⟦', end - 2);
+      if (open !== -1 && end - open <= 14 && MARK_AT_END.test(text.slice(open, end))) { end = open; continue; }
+    }
+    if (text[end - 1] === '…') { end--; ellipsis = true; continue; } // `……` or `… …`: every ellipsis among the invisible characters is part of the cut
+    return { end, ellipsis };
+  }
+}
+
+/**
  * The one exact-replace loop: values of 4+ characters (not a never-secret word), every form of `echoForms`; the UNION of all matched spans
  * is replaced by `••••••` (one value inside another, or two overlapping, leave no part). A cut text (an adapter's `.slice`) can keep only part
  * of a value: a 4+ character prefix of a form at the END of a text of `CUT_MIN_TEXT` characters or more, or of any text that ends with `…` (before it), is hidden too (every adapter cut keeps the
- * HEAD of the text, so no suffix rule). Limit: such a text that ends with the first 4+ characters of a held value loses them even when they were an ordinary word (a short "Waiting for localhost…" with a held `localhost:8080` becomes "Waiting for ••••••…").
+ * HEAD of the text, so no suffix rule). `opts.cut` gives that decision when the caller made it on the text as sent (`looksCut`); the end of the cut part is found the same way either way. Limit: such a text that ends with the first 4+ characters of a held value loses them even when they were an ordinary word (a short "Waiting for localhost…" with a held `localhost:8080` becomes "Waiting for ••••••…").
  * Limit: base64 and other encodings are not found by an exact match.
  */
-export function hideHeld(text: string, values: readonly string[]): string {
+export function hideHeld(text: string, values: readonly string[], opts: { cut?: boolean } = {}): string {
   const forms = [...new Set(values.filter((v) => typeof v === 'string' && v.length >= 4 && !NEVER_SECRET.test(v)).flatMap(echoForms))].filter((f) => f.length >= 4);
   if (!forms.length || !text) return text;
   const spans: [number, number][] = [];
-  // A text that may have been cut: 200+ characters (an adapter's `.slice(0, N)`), or one that ends with `…` whatever its length (`sandboxReason` steps back to a word boundary and adds it); the cut part is what is before the `…`.
-  const trimmed = text.trimEnd();
-  let cutEnd: number | undefined;
-  if (trimmed.endsWith('…')) cutEnd = trimmed.slice(0, -1).trimEnd().length;
-  else if (text.length >= CUT_MIN_TEXT) cutEnd = text.length;
+  const cutEnd = (opts.cut ?? looksCut(text)) ? cutEndOf(text).end : undefined;
   for (const f of forms) {
     for (let at = text.indexOf(f); at !== -1; at = text.indexOf(f, at + 1)) spans.push([at, at + f.length]);
     const head = f.slice(0, 4); // the end of a CUT text is the start of the form
