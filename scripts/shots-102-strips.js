@@ -46,7 +46,7 @@ module.exports = async (ctx) => {
     if (c.strips.includes('crash')) q.simcrash = '3';
     if (c.strips.includes('mcp')) { q.simmcplaunch = '1'; q.simmcpauth = '1'; }
     await H.load({ w, h, ready: 'fit', focus: true, query: q });
-    if (process.env.STRIPS_FONT) { /* test only (T717): another body font than system-ui's, e.g. STRIPS_FONT="DejaVu Sans" (Linux machines without Noto Sans, the nearest stand-in for Segoe UI here); the app is not changed */
+    if (process.env.STRIPS_FONT) { /* test only (T718): another body font than system-ui's, e.g. STRIPS_FONT="DejaVu Sans" (Linux machines without Noto Sans, the nearest stand-in for Segoe UI here); the app is not changed */
       await js(`(()=>{const s=document.createElement('style');s.textContent='body,button{font-family:'+${jsLiteral(JSON.stringify(process.env.STRIPS_FONT))}+'!important}';document.head.appendChild(s);return 0})()`);
       await settle();
     }
@@ -58,7 +58,7 @@ module.exports = async (ctx) => {
     }
     for (const s of c.strips) assert.ok(await until(SHOW(s + 'Strip'), 6000), `${c.id} ${w}: the ${s} strip shows`);
     await settle();
-    { /* T717 (issue #1625): the scene ran at the device ratio the suite forced (UI_SUITE_DPR, default 1); STRIPS_DPR_MUTANT=1 expects one more */
+    { /* T718 (issue #1625): the scene ran at the device ratio the suite forced (UI_SUITE_DPR, default 1); STRIPS_DPR_MUTANT=1 expects one more */
       const want = Number(process.env.UI_SUITE_DPR || 1) + (process.env.STRIPS_DPR_MUTANT ? 1 : 0), got = await js(`window.devicePixelRatio`);
       assert.strictEqual(got, want, `${c.id} ${w}x${h}: devicePixelRatio ${got}, the suite forced ${want}`);
     }

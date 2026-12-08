@@ -103,7 +103,7 @@ module.exports = async (ctx) => {
         if (want.includes('follow')) await js(`window.__durbarSimUi.afNotice.on(true);0`);
         for (const k of want) assert.ok(await until(`(()=>{const e=document.getElementById(${jsLiteral(IDS[k])});return !!e&&!e.hidden&&e.getClientRects().length>0})()`, 9000), `${name} ${w}: the ${k} strip shows`);
         await settle();
-        { /* T717 (issue #1625): the device ratio the suite forced (UI_SUITE_DPR) is the one this scene ran at, so a "measured at ratio 2" line is true; STRIPS_MUTANT=dprwrong expects one more */
+        { /* T718 (issue #1625): the device ratio the suite forced (UI_SUITE_DPR) is the one this scene ran at, so a "measured at ratio 2" line is true; STRIPS_MUTANT=dprwrong expects one more */
           const want = Number(process.env.UI_SUITE_DPR || 1) + (process.env.STRIPS_MUTANT === 'dprwrong' ? 1 : 0), got = await js(`window.devicePixelRatio`);
           assert.strictEqual(got, want, `arcade ${name || 'no strip'} ${w}x${h}: devicePixelRatio ${got}, the suite forced ${want}`);
         }
