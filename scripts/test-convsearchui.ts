@@ -174,6 +174,9 @@ assert.ok(C.announceDue(undefined, 0) && !C.announceDue(1000, 2500) && C.announc
   assert.strictEqual(C.pickAnchor(['i will use the new key', 'x'], { n: 0, head: `i ${M6} the build` }), -1, 'heldSegments: the same, a later segment that is not there');
   assert.strictEqual(C.pickAnchor(['i the build'], { n: 0, head: `i ${M6} the build` }), -1, 'heldSegments: a mark stands for at least one character');
   assert.strictEqual(C.pickAnchor(['i x the build', 'a'], { n: 0, head: `i ${M6} the build` }), 0, 'heldSegments: one character is enough');
+  assert.strictEqual(C.pickAnchor(['fix the then the invoice'], { n: 0, head: `fix the ${M6} then` }), -1, 'markNonEmpty: a mark between blanks is not an empty run');
+  assert.strictEqual(C.pickAnchor(['fix the then the invoice'], { n: 0, head: `fix the ${M6}then` }), -1, 'markNonEmpty: a mark next to the segment after it is not an empty run (a value inside a word, `token=${M6};`)');
+  assert.strictEqual(C.pickAnchor(['token=;', 'token=x;'], { n: 0, head: `token=${M6};` }), 1, 'markNonEmpty: the message where the mark stands for a character');
   assert.strictEqual(C.pickAnchor(['hello', 'fix the secret then the invoice'], { n: 0, head: `${M6} then the invoice` }), 1, 'a head that starts with a mark is compared by the rest');
   assert.strictEqual(C.pickAnchor(keys, { n: 0, head: `${M6}${M6}` }), -1, 'a head of marks only has nothing to compare');
   assert.strictEqual(C.pickAnchor([`a${'b '.repeat(50_000)}`], { n: 0, head: `a ${M6} ${M6} ${M6} zz` }), -1, 'linear: a long key with many marks is not a backtracking case');
@@ -191,6 +194,16 @@ assert.ok(C.announceDue(undefined, 0) && !C.announceDue(1000, 2500) && C.announc
     const m = require(copy) as typeof C;
     assert.throws(() => assert.strictEqual(m.pickAnchor(['ok thanks', 'something'], { n: 7, head: `ok ${M6} then deploy` }), -1, 'heldSegments: a head whose later segment is nowhere is older'), /heldSegments/, 'mutant firstSegmentOnly survived');
   } finally { fs.rmSync(copy, { force: true }); }
+  // mutant: a mark that may stand for nothing must die at markNonEmpty
+  const fromE = 'const from=pos+1;';
+  assert.strictEqual(src.split(fromE).length, 2, 'the mutant applies once');
+  const copyE = path.join(path.dirname(real), 'convsearch.markMayBeEmpty.js');
+  fs.writeFileSync(copyE, src.replace(fromE, 'const from=pos;'));
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const m = require(copyE) as typeof C;
+    assert.throws(() => assert.strictEqual(m.pickAnchor(['fix the then the invoice'], { n: 0, head: `fix the ${M6}then` }), -1, 'markNonEmpty: a mark next to the segment after it is not an empty run'), /markNonEmpty/, 'mutant markMayBeEmpty survived');
+  } finally { fs.rmSync(copyE, { force: true }); }
 }
 
 // ---- issue 1904, FR-015: while main lists sessions the state says so; "Searching, 0 of 0 sessions" is never shown

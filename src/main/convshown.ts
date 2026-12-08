@@ -36,8 +36,11 @@ export class ShownBudgetError extends Error {
 }
 
 export interface Shown {
-  /** The text as sent, hidden and marked, held values hidden last. Throws when it cannot be done (`ShownBudgetError` over `budget`). */
-  text(raw: string, values: readonly string[], budget?: number): string;
+  /**
+   * The text as sent, hidden and marked, held values hidden last. Throws when it cannot be done (`ShownBudgetError` over `budget`). `cut`: the caller cut the text
+   * (the scan's step back to a blank at its cap), so its end is a cut whatever `looksCut` says.
+   */
+  text(raw: string, values: readonly string[], budget?: number, cut?: boolean): string;
   /**
    * Step 4 for a text derived from `text(...)`: held values hidden by each value as sent, as `then` shows it (`then` gets the marked form: the one-line step, `anchorKey`)
    * and without its edge joiners. `cut`: the text ends where a cut text ends (decided on the text as sent by the caller).
@@ -53,12 +56,12 @@ export function createShown(libs: ShownLibs): Shown {
     if (typeof m !== 'string') throw new Error('shown failed');
     return m;
   };
-  const text = (raw: string, values: readonly string[], budget = SHOWN_CALL_WORK): string => {
+  const text = (raw: string, values: readonly string[], budget = SHOWN_CALL_WORK, cutBy = false): string => {
     const s = String(raw);
     const vals = values.filter((v): v is string => typeof v === 'string');
     let work = shownWork(s.length, vals);
     if (work > budget) throw new ShownBudgetError();
-    const cut = looksCut(s); // decided on the text as sent: marks make it longer, and a mark after a `…` hides it
+    const cut = cutBy || looksCut(s); // decided on the text as sent: marks make it longer, and a mark after a `…` hides it
     const marked = mark(hideHeld(s, vals, { cut }));
     work += shownWork(marked.length, vals); // the marks can make the text eight times longer, and the last hide reads all of it
     if (work > budget) throw new ShownBudgetError();

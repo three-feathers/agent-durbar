@@ -25,6 +25,8 @@ const MAIN_DIR = path.join(ROOT, 'src', 'main');
 const MD = rendererScript<ShownLibs>('mdplain.js', MAIN_DIR);
 const S = rendererScript<SessionSearchApi>('sessionsearch.js', MAIN_DIR);
 const SHOWN = createShown(MD);
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const PICK = (require(path.join(ROOT, 'src', 'renderer', 'convsearch.js')) as { pickAnchor(keys: string[], a: unknown): number }).pickAnchor; // the window's jump (FR-013)
 
 const MARK = '••••••';
 const GHP = 'gh' + 'p_' + 'Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8'; // a token that is not held: shown as sent
@@ -274,6 +276,7 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     assert.strictEqual(sh.text(`${HELD} and ${A} and ${SPACED}`, [A, SPACED, HELD]), `${MARK} and ${MARK} and ${MARK}`, 'manyHeld: only some held values are hidden');
     assert.ok(!sh.text('w'.repeat(200) + ' ' + A.slice(0, 5), [A]).includes(A.slice(0, 4)), 'cutDropped: the start of a held value at the end of a cut text shows');
     assert.ok(sh.text('\u200B'.repeat(40) + ' the word ' + A.slice(0, 5), [A]).endsWith(' the word ' + A.slice(0, 5)), 'cutMarked: the cut was decided on the marked text');
+    assert.strictEqual(sh.text('x open sesame ', [SPACED], undefined, true), `x ${MARK} `, 'cutGiven: a short text the caller cut shows the start of a held value at its end');
     assert.strictEqual(sh.last('x exampleaaa1 y', ['ExampleAAA1'], (x) => x.toLowerCase(), false), `x ${MARK} y`, 'thenKept: the transform of a derived text is not applied to the value');
     assert.throws(() => mod.createShown({ markHidden: () => 42 as unknown as string }).text(`x ${HELD}`, [HELD]), /shown failed/, 'nonString: a marker that gives a non-string is accepted');
     assert.throws(() => mod.createShown({ markHidden: (t) => String(t), hasShared: () => false }).text(`x ${HELD}`, [HELD]), /shown failed/, 'sharedUnchecked: a missing shared list is accepted');
@@ -297,7 +300,8 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     ['shownCoreSkipped', [[F1, 'vals.flatMap((v) => [v, mark(v)])']], /shownJoiner/],
     ['shownFirstOnly', [[F1, '(0, heldvalues_1.shownForms)(vals.slice(0, 1), mark)'], [H1, '(0, heldvalues_1.hideHeld)(s, vals.slice(0, 1), { cut })']], /manyHeld/],
     ['shownCutDropped', [[H1, '(0, heldvalues_1.hideHeld)(s, vals, { cut: false })'], [L1, '(0, heldvalues_1.hideHeld)(marked, (0, heldvalues_1.shownForms)(vals, mark), { cut: false })']], /cutDropped/],
-    ['shownCutOnMarked', [['const cut = (0, heldvalues_1.looksCut)(s);', 'const cut = (0, heldvalues_1.looksCut)(mark(s));']], /cutMarked/],
+    ['shownCutGivenIgnored', [['cutBy || ', '']], /cutGiven/],
+    ['shownCutOnMarked', [['const cut = cutBy || (0, heldvalues_1.looksCut)(s);', 'const cut = cutBy || (0, heldvalues_1.looksCut)(mark(s));']], /cutMarked/],
     ['shownThenDropped', [['then(mark(x))', 'mark(x)']], /thenKept/],
     ['shownNonStringKept', [["if (typeof m !== 'string')\n            throw new Error('shown failed');", '']], /nonString/],
     ['shownSharedUnchecked', [["if (typeof libs.hasShared === 'function' && !libs.hasShared())\n            throw new Error('shown failed'); // the list of hidden characters is missing", '']], /sharedUnchecked/],
@@ -325,6 +329,23 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     assert.strictEqual(ex('w '.repeat(25) + ' '.repeat(969) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headGrow: a prefix whose key is short (blanks collapse) grows until the value is whole');
     assert.ok(!ex(`${(HELD + ' ').repeat(9)}w w … invoice ${A}\u0001  exa`, 'invoice', [HELD, A + '\u0001 ' + B])!.excerpts[0].text.includes(A), 'cutOnShown: the cut is decided on the shown text');
     assert.strictEqual(ex('w '.repeat(25) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headWindow: the head reads only its own 60 characters of key');
+    assert.ok(!messageEx('invoice open sesame ', 'invoice', { n: 0, speaker: 'agent', values: [SPACED], shown: SHOWN, search: S, cutEnd: true })!.excerpts[0].text.includes('sesame'), 'cutByScan: a short text the scan cut back to a blank shows the start of a held value at its end');
+    assert.strictEqual(ex('w '.repeat(27) + 'exa*mple_' + 'a'.repeat(100) + '1 then the invoice', 'invoice', ['Example' + 'A'.repeat(100) + '1'])!.excerpts[0].anchor.head, 'w '.repeat(27) + MARK, 'headWindow: a long value that starts inside the head is read whole');
+    // headWholeMark: a held value that starts at key positions 50 to 62 (55 to 59 put the 60th character inside its mark); the head never ends in part of a
+    // `••••••` (the jump would read the dots as text and give the "older" note for the right message), and the jump finds the message
+    for (let k = 50; k <= 62; k++) {
+      const raw = 'v'.repeat(k - 1) + ' ' + HELD + ' then the invoice';
+      const head = ex(raw, 'invoice')!.excerpts[0].anchor.head;
+      assert.ok(!head.split(MARK).join('').includes('\u2022'), `headWholeMark: the head ends in part of a mark (value at ${k}): ${head}`);
+      assert.strictEqual(PICK(['hello', S.anchorKey(MD.markHidden(raw))], { n: 3, head }), 1, `headWholeMark: the jump finds the message (value at ${k}): ${head}`);
+    }
+    {
+      const raw = 'w '.repeat(28) + HELD + ' then the invoice';
+      const head = ex(raw, 'invoice')!.excerpts[0].anchor.head;
+      assert.strictEqual(head, 'w '.repeat(28), `headWholeMark: the head stops before a mark the cut falls in: ${head}`);
+      assert.strictEqual(PICK(['hello', S.anchorKey(MD.markHidden(raw))], { n: 1, head }), 1, 'headWholeMark: the jump finds the message');
+    }
+    assert.strictEqual([...ex('\u{1F600}'.repeat(70) + ' invoice', 'invoice', [])!.excerpts[0].anchor.head].length, BUDGET.headChars, 'headAstral: the head holds 60 characters of a key in astral characters');
     {
       const big = ('invoice export csv total ' + 'filler words of a long chat '.repeat(2)).repeat(250).slice(0, 19_990); // 20,000 characters, every word many times
       let ranked = 0;
@@ -344,17 +365,20 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
   searchScenario(messageExcerpts, ShownBudgetError);
   const CUT = '{ hide: (t, atEnd) => o.shown.last(t, o.values, (x) => x.replace(/\\s+/g, \' \'), cut && atEnd) }';
   const searchMutants: Array<[string, Array<[string, string]>, RegExp]> = [
-    ['searchShownSkipped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork)', 'raw']], /windowEdge/],
+    ['searchShownSkipped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut)', 'raw']], /windowEdge/],
     ['searchExcerptLastDropped', [[CUT, '{ hide: (t) => t }']], /excerptBlanks/],
     ['searchCutIgnored', [['cut && atEnd', 'false']], /cutAsSent/],
+    ['searchCutByScanDropped', [['o.cutEnd === true || ', '']], /cutByScan/],
     ['searchCutAlways', [['cut && atEnd', 'cut']], /cutMid/],
     ['searchHeadLastDropped', [['o.shown.last(key, o.values, (x) => search.anchorKey(x), false)', 'key']], /headKey/],
-    ['searchCutOnShown', [['const cut = (0, heldvalues_1.looksCut)(raw);', 'const cut = (0, heldvalues_1.looksCut)(text);']], /cutOnShown/],
-    ['searchHeadWindowShort', [['exports.BUDGET.headChars + FORM_FACTOR * values.reduce', 'exports.BUDGET.headChars + 0 * values.reduce']], /headWindow|headGrow/],
+    ['searchCutOnShown', [['(0, heldvalues_1.looksCut)(raw);', '(0, heldvalues_1.looksCut)(o.shown.text(raw, o.values));']], /cutOnShown/],
+    ['searchHeadWindowShort', [['2 * exports.BUDGET.headChars + FORM_FACTOR * values.reduce', '2 * exports.BUDGET.headChars + 0 * values.reduce']], /headWindow|headGrow/],
+    ['searchHeadUnitsShort', [['2 * exports.BUDGET.headChars + FORM_FACTOR', 'exports.BUDGET.headChars + FORM_FACTOR']], /headAstral/],
+    ['searchHeadPartialMark', [['cps[end] === HELD_DOT', 'false']], /headWholeMark/],
     ['searchHeadGrowDropped', [['while (key.length < need && len < shown.length) {', 'while (false) {']], /headGrow/],
     ['searchHeadWholeKey', [['let len = Math.max(1024, need);', 'let len = shown.length;']], /headBounded/],
     ['searchHeadKeyDropped', [['(x) => search.anchorKey(x), false)', '(x) => x, false)']], /headKey/],
-    ['searchBudgetDropped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork)', 'o.shown.text(raw, o.values, Infinity)']], /budgetMissing/],
+    ['searchBudgetDropped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut)', 'o.shown.text(raw, o.values, Infinity, cut)']], /budgetMissing/],
     ['searchRawMatched', [['search.locateRanked(text, query, 64)', 'search.locateRanked(raw, query, 64)'], ['cutIn(search, text, r, query, last)', 'cutIn(search, raw, r, query, last)']], /windowEdge|matchInside/],
   ];
   for (const [name, edits, says] of searchMutants) kill('convsearch.js', name, edits, says, (mod) => searchScenario(mod.messageExcerpts as Excerpts, ShownBudgetError));

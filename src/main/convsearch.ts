@@ -15,7 +15,7 @@ import type { HistoryItem } from '../adapters/history';
 import { SEARCH_MAX_TEXT_CHARS, normDir } from '../adapters/history';
 import { ShownBudgetError } from './convshown';
 import type { Shown } from './convshown';
-import { looksCut } from './heldvalues';
+import { HELD_MARK, looksCut } from './heldvalues';
 
 /** FR-022 budgets and FR-011 / FR-013 / FR-031 sizes: the one place for them. */
 export const BUDGET = {
@@ -252,16 +252,22 @@ type Ranked = { terms: Set<number>; tiers: Map<number, number>; tier: number; fo
 
 /**
  * The jump head: the first `headChars` characters of the key of the shown message, hidden once more (a held value the key assembles). The key is built from a
- * prefix of the text (never the whole 20,000 characters), long enough for `headChars` plus the longest form a held value takes there (`FORM_FACTOR` times its
- * length: marks, the URL and JSON copies), so a value that starts inside the head is read whole; a prefix whose key is shorter (fences, blanks) grows 4 times.
+ * prefix of the text (never the whole 20,000 characters), long enough for `headChars` (twice, in UTF-16 units) plus the longest form a held value takes there (`FORM_FACTOR` times its
+ * length: marks, the URL and JSON copies), so a value that starts inside the head is read whole; a prefix whose key is shorter (fences, blanks) grows 4 times. The head never ends inside a `••••••` (it stops before the run of `•` the cut falls in).
  */
 const FORM_FACTOR = 30;
+const HELD_DOT = HELD_MARK[0];
 function headOf(search: SessionSearchApi, shown: string, values: readonly string[], last: (key: string) => string): string {
-  const need = BUDGET.headChars + FORM_FACTOR * values.reduce((n, v) => Math.max(n, typeof v === 'string' ? v.length : 0), 0);
+  // `need` counts UTF-16 units and the head code points: twice `headChars` so 60 astral characters fit, and a pair split at `need` is past the head's end
+  const need = 2 * BUDGET.headChars + FORM_FACTOR * values.reduce((n, v) => Math.max(n, typeof v === 'string' ? v.length : 0), 0);
   let len = Math.max(1024, need);
   let key = search.anchorKey(shown.slice(0, len));
   while (key.length < need && len < shown.length) { len *= 4; key = search.anchorKey(shown.slice(0, len)); }
-  return [...last(key.slice(0, need))].slice(0, BUDGET.headChars).join('');
+  const cps = [...last(key.slice(0, need))];
+  let end = Math.min(cps.length, BUDGET.headChars);
+  // never part of a `••••••`: when the cut falls inside a run of `•`, the head stops before the run (the jump would read the dots as text and find nothing)
+  if (cps[end] === HELD_DOT) while (end > 0 && cps[end - 1] === HELD_DOT) end--;
+  return cps.slice(0, end).join('');
 }
 
 /**
@@ -274,7 +280,7 @@ function headOf(search: SessionSearchApi, shown: string, values: readonly string
 export function messageExcerpts(
   raw: string,
   query: string,
-  o: { n: number; speaker: Speaker; values: readonly string[]; shown: Shown; search: SessionSearchApi },
+  o: { n: number; speaker: Speaker; values: readonly string[]; shown: Shown; search: SessionSearchApi; cutEnd?: boolean },
 ): { excerpts: Array<Excerpt & Ranked>; confirmed: Set<number> } | undefined {
   const { search } = o;
   const words = [...new Set(search.terms(query))];
@@ -283,8 +289,8 @@ export function messageExcerpts(
   const confirmed = new Set<number>();
   const out: Array<Excerpt & Ranked> = [];
   const tries = new Map<number, number>();
-  const text = o.shown.text(raw, o.values, BUDGET.messageWork);
-  const cut = looksCut(raw); // decided on the text as sent, once
+  const cut = o.cutEnd === true || looksCut(raw); // decided on the text as sent, once; `cutEnd`: the scan cut it back to a blank at its cap (short or not)
+  const text = o.shown.text(raw, o.values, BUDGET.messageWork, cut);
   const last: Last = { hide: (t, atEnd) => o.shown.last(t, o.values, (x) => x.replace(/\s+/g, ' '), cut && atEnd) };
   let head: string | undefined;
   for (const r of search.locateRanked(text, query, 64)) { // once for the whole message; issue 1904: each word's best occurrence first, so the excerpt is the whole word before the in-word hit
@@ -606,7 +612,7 @@ export function startScan(plan: ScanPlan, query: string, deps: ScanDeps): { canc
         }
         let m: ReturnType<typeof messageExcerpts>;
         try {
-          m = messageExcerpts(text, query, { n, speaker: it.type === 'user' ? 'you' : 'agent', values, shown: deps.shown, search: deps.search });
+          m = messageExcerpts(text, query, { n, speaker: it.type === 'user' ? 'you' : 'agent', values, shown: deps.shown, search: deps.search, cutEnd });
         } catch (e) {
           if (e instanceof ShownBudgetError) notes.bounded++;
           else notes.maskFailed++;
