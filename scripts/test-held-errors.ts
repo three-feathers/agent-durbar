@@ -306,6 +306,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('optsValuesSkipped', 'ipcerror.js', '...(0, heldvalues_1.heldOfServers)(opts.mcpServers), ', '', /start error shows the (env|header) value/, true);
   await mutant('statusNotHidden', 'heldvalues.js', "x.type === 'status' ? 'intent'", "x.type === 'status' ? undefined", /status intent is not hidden/);
   await mutant('heldGetterOpen', 'ipcerror.js', 'return new shownerror_1.ShownError(heldvalues_1.HELD_UNCHECKED);', 'return err;', /throwing getter shows raw start text/, true);
+  await mutant('surrogateThrows', 'heldvalues.js', 'catch {\n    return [];', 'catch (e) {\n    throw e;', /surrogateThrows/);
   await mutant('thresholdFive', 'heldvalues.js', 'v.length >= 4 && !', 'v.length >= 5 && !', /thresholdFive/);
   await mutant('overlapRemainder', 'heldvalues.js', 'to = Math.max(to, b);', 'to = to;', /overlapRemainder/);
   await mutant('overlapEndsEarlier', 'heldvalues.js', 'to = Math.max(to, b);', 'to = b;', /overlapRemainder/);
@@ -354,6 +355,14 @@ function checkSandboxBuilders(m: Mods, who: string): void {
 function checkForms(held: Mods['held'], who: string): void {
   const h = held.hideHeld;
   const four = 'q' + rnd(3);
+  { // a lone surrogate in a held value (built at run time) must not blank the text
+    const lone = 'example' + rnd(4) + String.fromCharCode(0xd800);
+    const other = 'oth' + '-' + rnd(10);
+    const shown = `ok ${lone} and ${other} end`;
+    assert.doesNotThrow(() => h(shown, [lone, other]), `${who}: surrogateThrows: a held value with a lone surrogate must not throw`);
+    assert.strictEqual(h(shown, [lone, other]), `ok ${MARK} and ${MARK} end`, `${who}: surrogateThrows: a held value with a lone surrogate is hidden as sent and another is too`);
+    assert.strictEqual(h('plain text here', [lone, other]), 'plain text here', `${who}: surrogateThrows: ordinary text is shown`);
+  }
   assert.ok(!h(`a ${four} b`, [four]).includes(four), `${who}: thresholdFive: a 4-character value is shown`);
   assert.strictEqual(h(`a ${four.slice(0, 3)} b`, [four]), `a ${four.slice(0, 3)} b`, `${who}: a 3-character piece stays`);
   const core = rnd(6);

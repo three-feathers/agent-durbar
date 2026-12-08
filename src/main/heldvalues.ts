@@ -14,10 +14,13 @@ export const HELD_UNCHECKED = 'The agent app refused to start. Details were hidd
 /** Spec 069 FR-070: words that cannot be a secret (`AUTH_ENABLED: true`); also never hidden as a held value (so a held `true` is not hidden in error text: stated in spec 120). */
 export const NEVER_SECRET = /^(?:true|false|none|null)$/i;
 
+/** The URL-encoded form; a lone surrogate has no UTF-8 form, so `encodeURIComponent` throws and that one form is skipped (the others still hide the value). */
+const urlForm = (d: string): string[] => { try { return [encodeURIComponent(d)]; } catch { return []; } };
+
 /** The forms an echo of a text can take: as it is, JSON-escaped once or twice, URL-encoded, and whitespace-normalized, and as Codex's `reasonOf` writes it (each run of control characters becomes one space, no collapsing of a space beside it). Base64 is not found: `[KNOWN GAP]`. */
 export const echoForms = (d: string): string[] => {
   const once = JSON.stringify(d).slice(1, -1);
-  return [d, once, JSON.stringify(once).slice(1, -1), encodeURIComponent(d), d.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim(), d.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')];
+  return [d, once, JSON.stringify(once).slice(1, -1), ...urlForm(d), d.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim(), d.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')];
 };
 
 /** The shortest text a cut can have produced: every adapter cut (`.slice(0, N)`, listed in spec 120 *Changes* 2026-12-07) is 200 characters or more (the lowest real N is 200, `copilotSandbox.ts` list; text cuts are 300 or more). */
