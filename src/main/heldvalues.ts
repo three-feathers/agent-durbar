@@ -26,8 +26,8 @@ export const CUT_MIN_TEXT = 200;
 /**
  * The one exact-replace loop: values of 4+ characters (not a never-secret word), every form of `echoForms`; the UNION of all matched spans
  * is replaced by `••••••` (one value inside another, or two overlapping, leave no part). A cut text (an adapter's `.slice`) can keep only part
- * of a value: a 4+ character prefix of a form at the END of a text of `CUT_MIN_TEXT` characters or more, or before a final `…`, is hidden too (every adapter cut keeps the
- * HEAD of the text, so no suffix rule). Limit: such a text that ends with the first 4+ characters of a held value loses them even when they were an ordinary word.
+ * of a value: a 4+ character prefix of a form at the END of a text of `CUT_MIN_TEXT` characters or more, or of any text that ends with `…` (before it), is hidden too (every adapter cut keeps the
+ * HEAD of the text, so no suffix rule). Limit: such a text that ends with the first 4+ characters of a held value loses them even when they were an ordinary word (a short "Waiting for localhost…" with a held `localhost:8080` becomes "Waiting for ••••••…").
  * Limit: base64 and other encodings are not found by an exact match.
  */
 export function hideHeld(text: string, values: readonly string[]): string {
@@ -78,7 +78,7 @@ export function heldNow(): readonly string[] { return source ? source() : []; }
  * values that cannot be read replace the text with `HELD_UNCHECKED_NEUTRAL`. Other events are returned as they are.
  */
 export function hideHeldInEvent<E extends { type: string; sessionId: string }>(e: E, valuesFor: (sessionId: string) => readonly string[]): E {
-  const x = e as unknown as { type: string; intent?: unknown; error?: unknown; sandbox?: { reason?: unknown } | null; notice?: { text?: unknown } };
+  const x = e as unknown as { type: string; intent?: unknown; error?: unknown; reason?: unknown; sandbox?: { reason?: unknown } | null; notice?: { text?: unknown } };
   const hide = (t: string): string => {
     try { return hideHeld(t, valuesFor(e.sessionId)); } catch { return HELD_UNCHECKED_NEUTRAL; }
   };
@@ -88,7 +88,7 @@ export function hideHeldInEvent<E extends { type: string; sessionId: string }>(e
     if (x.notice && typeof x.notice.text === 'string') out = { ...out, notice: { ...x.notice, text: hide(x.notice.text) } };
     return out as unknown as E;
   }
-  const field = x.type === 'status' ? 'intent' : x.type === 'subagent' ? 'error' : undefined;
+  const field = x.type === 'status' ? 'intent' : x.type === 'subagent' ? 'error' : x.type === 'remote' ? 'reason' : undefined;
   if (!field || typeof x[field] !== 'string') return e;
   const t = hide(x[field] as string);
   return t === x[field] ? e : ({ ...e, [field]: t } as E);

@@ -97,7 +97,7 @@ async function main(): Promise<void> {
     await ad.send(sid, { text: 'run it' });
     assert.strictEqual(sends(fake, sid), 0, 'held: nothing sent');
     const n = sbx(events, sid).find((e) => e.notice)!;
-    assert.match(n.notice!.text, /Copilot could not start its OS sandbox: .*Nothing was sent\.$/);
+    assert.match(n.notice!.text, /Copilot could not start its OS sandbox\. Nothing was sent\. Copilot said: /);
     assert.deepStrictEqual(n.notice!.actions, ['continue'], 'AC3: Copilot never offers Always');
     await assert.rejects(ad.continueWithoutSandbox!(sid, { always: true }), /not offered for Copilot/);
     await ad.continueWithoutSandbox!(sid);
@@ -671,7 +671,7 @@ async function main(): Promise<void> {
     await new Promise((r) => setTimeout(r, 5));
     await ad.send(sid, { text: 'x' });
     const note = sbx(events, sid).filter((e) => e.notice).pop()!.notice!.text;
-    assert.strictEqual(note, 'Copilot could not start its OS sandbox: it has not answered the earlier request to turn its sandbox off yet. End the session (or restart it) to start again with the sandbox. Nothing was sent.', 'the held note names the way back');
+    assert.strictEqual(note, 'Copilot could not start its OS sandbox. Nothing was sent. Copilot said: it has not answered the earlier request to turn its sandbox off yet. End the session (or restart it) to start again with the sandbox', 'the held note names the way back');
     await ad.stop(sid);
     fake.onDisk.add(sid);
     await ad.start({ workspace: WS, quiet: true, permissionMode: 'ask', resumeSessionId: sid });

@@ -11,6 +11,8 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { ShownError } from '../src/shared/shownerror';
 import { sandboxReason } from '../src/shared/sandbox';
+import { copilotSandboxNotice, copilotSandboxRefusal } from '../src/adapters/copilot';
+import { claudeSandboxNotice, claudeSandboxRefusal } from '../src/adapters/claude';
 
 const rnd = (n: number): string => Array.from({ length: n }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[randomInt(31)]).join('');
 const ENV_VAL = 'k' + 'ey-' + rnd(12); // sent in this start's env
@@ -209,25 +211,53 @@ function checkCutSites(held: Mods['held'], srcOf: (file: string) => string = rea
   }
 }
 
-/** Durbar's own words must never come after a cut reason: the cut text ends the message (`hideHeld`'s end rule). */
-function checkCutLast(src: string): void {
-  const line = src.split('\n').find((l) => l.includes('Codex refused the session settings')) ?? '';
-  const after = line.slice(line.indexOf('Codex said:'));
-  assert.ok(line.includes('Codex said: ${r}`') && !/\$\{(?:linux|mac)SandboxHint/.test(after), `cut sites: hintAfterReason: a hint comes after the cut reason in the start refusal: ${line.slice(0, 160)}`);
+/** Durbar's own words must never come after a cut reason: the cut text ends the message (`hideHeld`'s end rule). One entry per builder of such a message. */
+const CUT_LAST: Array<{ file: string; marker: string; said: RegExp }> = [
+  { file: 'adapters/codex.ts', marker: 'Codex refused the session settings', said: /Codex said: \$\{r\}`/ },
+  { file: 'adapters/copilot.ts', marker: 'Copilot could not start its OS sandbox', said: /Copilot said: \$\{reason\}`/ },
+  { file: 'adapters/claude.ts', marker: 'Claude Code could not start its OS sandbox', said: /Claude Code said: \$\{reason\}`/ },
+  { file: 'adapters/claude.ts', marker: 'could not turn remote control back on', said: /Claude said: \$\{cleanRemoteError\(e\)\}`/ },
+];
+function checkCutLast(srcOf: (file: string) => string = readSrc): void {
+  for (const c of CUT_LAST) {
+    const lines = srcOf(c.file).replace(/\r\n/g, '\n').split('\n').filter((l) => l.includes(c.marker));
+    assert.ok(lines.length >= 1, `cut sites: ${c.file} no longer has ${c.marker}`);
+    for (const line of lines) assert.ok(c.said.test(line), `cut sites: noticeReasonFirst: Durbar's words come after the cut reason in ${c.file} (${c.marker}): ${line.slice(0, 150)}`);
+  }
+}
+
+/** The real `sandboxReason` cut (200, a word boundary, ends with `…`) through the four builders, the notice text and the refusal through `failText`: no part of the held phrase is left. */
+function checkSandboxBuilders(m: Mods, who: string): void {
+  const phrase = 'correct horse battery staple qzx9';
+  const reason = sandboxReason('z '.repeat(85) + phrase + ' and more words after it')!;
+  const pairs: Array<[string, string, string]> = [['copilot', copilotSandboxNotice(reason), copilotSandboxRefusal(reason)], ['claude', claudeSandboxNotice(reason), claudeSandboxRefusal(reason)]];
+  m.held.setHeldSource(() => [phrase]);
+  try {
+    for (const [name, notice, refusal] of pairs) {
+      assert.ok(m.held.hideHeld(notice, [phrase]).indexOf('correct') === -1, `${who}: noticeReasonFirst: the ${name} notice shows the start of a held value`);
+      assert.ok(m.err.failText(new ShownError(refusal), 'agents').indexOf('correct') === -1, `${who}: noticeReasonFirst: the ${name} refusal shows the start of a held value through failText`);
+    }
+  } finally {
+    m.held.setHeldSource(undefined);
+  }
 }
 
 (async () => {
   await check(await real(), 'real');
   checkCutSites((await real()).held);
-  const codexSrc = readSrc('adapters/codex.ts');
-  checkCutLast(codexSrc);
+  checkCutLast();
+  checkSandboxBuilders(await real(), 'real');
   const fails = (name: string, f: () => void, says: RegExp): void => assert.throws(f, (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} failed at the wrong assert: ${e.message}`), true), `mutant ${name} survived`);
   const withSrc = (file: string, edit: (s: string) => string, crlf = false) => (f: string): string => { const s = crlf ? readSrc(f).replace(/\n/g, '\r\n') : readSrc(f); return f === file ? edit(s) : s; };
   // a Windows checkout (CRLF) reads the same: the real source passes, and the mutant still dies
   checkCutSites((await real()).held, (f) => readSrc(f).replace(/\n/g, '\r\n'));
-  checkCutLast(codexSrc.replace(/\n/g, '\r\n'));
+  checkCutLast((f) => readSrc(f).replace(/\n/g, '\r\n'));
   const held = (await real()).held;
-  fails('hintAfterReason', () => checkCutLast(codexSrc.replace('Codex refused the session settings.${linuxSandboxHint(r)}${macSandboxHint(r)} Codex said: ${r}`', 'Codex refused the session settings. Codex said: ${r}${linuxSandboxHint(r)}${macSandboxHint(r)}`')), /hintAfterReason/);
+  const tail = (file: string, from: string, to: string) => (src: string): string => { assert.ok(src.includes(from), `mutant anchor ${from.slice(0, 40)}`); return src.replace(from, to); };
+  fails('hintAfterReason', () => checkCutLast(withSrc('adapters/codex.ts', tail('', 'Codex said: ${r}`', 'Codex said: ${r}${linuxSandboxHint(r)}`'))), /noticeReasonFirst/);
+  fails('noticeReasonFirst copilot', () => checkCutLast(withSrc('adapters/copilot.ts', tail('', 'Copilot said: ${reason}`', 'Copilot said: ${reason}. Nothing was sent.`'))), /noticeReasonFirst/);
+  fails('noticeReasonFirst claude', () => checkCutLast(withSrc('adapters/claude.ts', tail('', 'Claude Code said: ${reason}`', 'Claude Code said: ${reason}. Nothing was sent.`'))), /noticeReasonFirst/);
+  fails('remoteReasonFirst', () => checkCutLast(withSrc('adapters/claude.ts', tail('', 'Claude said: ${cleanRemoteError(e)}`', 'Claude said: (${cleanRemoteError(e)})`'))), /noticeReasonFirst/);
   const reasonOf150 = (s: string): string => { const t = s.replace(/\.slice\(0, 300\);(\r?\n)\1interface Live/, '.slice(0, 150);$1$1interface Live'); assert.notStrictEqual(t, s, 'mutant reasonOf150 found no anchor'); return t; };
   for (const crlf of [false, true]) fails(`reasonOf150${crlf ? ' (CRLF)' : ''}`, () => checkCutSites(held, withSrc('adapters/codex.ts', reasonOf150, crlf)), /below CUT_MIN_TEXT/);
   fails('newShortCut', () => checkCutSites(held, withSrc('adapters/claudeSdk.ts', (s) => s.replace('e.message.slice(0, 500)', 'e.message.slice(0, 150)'))), /cut sites/);
