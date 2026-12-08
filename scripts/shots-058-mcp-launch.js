@@ -123,9 +123,12 @@ module.exports = async (ctx) => {
           ran1100.add(name || 'none');
           if (process.env.STRIPS_MUTANT === 'hall760') await js(`document.getElementById('stage').style.minHeight='760px';0`);
           if (process.env.STRIPS_MUTANT === 'hall760') await settle();
-          const Fh = process.env.STRIPS_MUTANT === 'hall760' ? { ...F, sh: await js(`document.getElementById('floor').scrollHeight`) } : F;
+          const Fh = process.env.STRIPS_MUTANT === 'hall760' ? { ...F, sh: await js(`document.getElementById('floor').scrollHeight`) } : { ...F };
+          const M = process.env.STRIPS_MUTANT, FIX = !name && ['winfloor', 'norel', 'wide40'].includes(M); /* fixtures on the bare scene (T716, test only): winfloor = a Windows-shaped floor (scrollHeight 752, clientHeight 752: must pass), norel = the same without the scrollHeight <= clientHeight + 1 branch, wide40 = the branch widened to + 40 with a real 30 px overflow */
+          if (FIX) Object.assign(Fh, M === 'wide40' ? { sh: F.ch + 30 } : { sh: 752, ch: 752 });
+          const REL = M === 'norel' ? -1e9 : M === 'wide40' ? 40 : 1;
           const stack = process.env.STRIPS_MUTANT === 'nostack' ? 0 : Object.values(strips).reduce((a, b) => a + b, 0);
-          assert.ok((Fh.sh <= 725 || Fh.sh <= Fh.ch + 1) && Fh.sh - Fh.ch <= 3 + stack + 1, `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px (scrollHeight cannot read below the floor's clientHeight: a floor taller than the hall, Windows 752, does not overflow) and overflows by the strips' height plus the bare 3 px (scrollHeight ${Fh.sh} against ${Fh.ch}, strips ${stack} px): ${tell}`);
+          assert.ok((Fh.sh <= 725 || Fh.sh <= Fh.ch + REL) && Fh.sh - Fh.ch <= 3 + stack + 1, `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px (scrollHeight cannot read below the floor's clientHeight: a floor taller than the hall, Windows 752, does not overflow) and overflows by the strips' height plus the bare 3 px (scrollHeight ${Fh.sh} against ${Fh.ch}, strips ${stack} px): ${tell}`);
           if (process.env.SHOTS && (name === 'restore+away' || name === 'crash' || !name)) await H.shot(require('path').join(process.env.OUT || '/tmp', `102-1625-${name || 'none'}-${w}x${h}.png`), { prep: 'mouse', tag: '102' });
           continue;
         }
