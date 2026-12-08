@@ -22,7 +22,7 @@
  */
 const assert = require('assert');
 const path = require('path');
-const { helpers, jsLiteral } = require('./driver-helpers');
+const { helpers, jsLiteral, dprGuard } = require('./driver-helpers');
 const OUT = process.env.OUT || '/tmp';
 const PHOTO = process.env.DRIVER_CASE === 'photo';
 
@@ -58,9 +58,8 @@ module.exports = async (ctx) => {
     }
     for (const s of c.strips) assert.ok(await until(SHOW(s + 'Strip'), 6000), `${c.id} ${w}: the ${s} strip shows`);
     await settle();
-    { /* T718 (issue #1625): the scene ran at the device ratio the suite forced (UI_SUITE_DPR, default 1); STRIPS_DPR_MUTANT=1 expects one more */
-      const want = Number(process.env.UI_SUITE_DPR || 1) + (process.env.STRIPS_DPR_MUTANT ? 1 : 0), got = await js(`window.devicePixelRatio`);
-      assert.strictEqual(got, want, `${c.id} ${w}x${h}: devicePixelRatio ${got}, the suite forced ${want}`);
+    { /* T718 (issue #1625): the ratio is asserted when ui-suite forced one (dprGuard, driver-helpers.js); STRIPS_DPR_MUTANT=1 expects one more */
+      dprGuard(await js(`window.devicePixelRatio`), `${c.id} ${w}x${h}`, process.env.STRIPS_DPR_MUTANT ? { ...process.env, DPR_WANT_PLUS: '1' } : process.env);
     }
   };
   const STATE = `(()=>{const f=document.getElementById('floor'),r=document.querySelector('#stage .ro'),bar=document.getElementById('stripBar'),b=document.getElementById('sbBtn'),L=window.__durbarSimUi.realLayout();

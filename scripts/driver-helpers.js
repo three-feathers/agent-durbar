@@ -546,4 +546,19 @@ const STILL_STAGE = `!(document.getElementById('stage')||document.body).getAnima
 /* Spec 102 T650 (issues 2218, 2220): what each running animation of the room is, as a page expression for a failure's text. Every field is a string, a number, a boolean or null: the result is
    structured-cloned out of the page, and an SVG target's `className` is an SVGAnimatedString, which would reject the whole read ("could not be cloned") at the moment the text is wanted. */
 const runningDetail = (room) => room + '.map(a=>{const t=a.effect.target,r=document.querySelector(\'#stage .ro\');return {n:String(a.animationName||\'waapi\'),t:String(t.getAttribute&&t.getAttribute(\'class\')||\'\'),pe:a.effect.pseudoElement?String(a.effect.pseudoElement):null,ms:Math.round(Number(a.currentTime))||0,fc:matchMedia(\'(forced-colors: active)\').matches===true,go:r&&r.dataset.go?String(r.dataset.go):null,ready:!!(r&&r._ready)};})';
-module.exports = { runningDetail, STILL_STAGE, waits, helpers, pointerLog, crewDiagLines, crewTimeout, CREW_PROBE_READ, ERR_ARM, CREW_LINE_MAX, POINTER_LOG_MAX, DOM_LOG_MAX, guardWindow, jsLiteral, shotWithView, LIMIT, INDEX, CHECK_DARK, CHECK_DARK_QUERY, darkFixtureProblem, darkProblem };
+/** Issue #1625 (T718): the device ratio a strip driver ran at. Asserted only when ui-suite really forced one (UI_SUITE_DPR passes `dprOk`, the check ui-suite.js:529 uses for
+ *  --force-device-scale-factor); with it unset a Retina Mac or a Windows laptop at 125 % reports its own ratio and nobody forced anything, so the driver only logs it.
+ *  Test-only knobs: DPR_GUARD_MUTANT=unset asserts also when unset (expects 1), DPR_FEED=<n> replaces the measured ratio, DPR_WANT_PLUS=1 expects one more than forced.
+ *  Returns the ratio to print; throws an AssertionError naming `tag` when a forced ratio was not the one measured. */
+function dprGuard(got, tag, env = process.env) {
+  const { dprOk } = require('./ui-suite');
+  const g = env.DPR_FEED ? Number(env.DPR_FEED) : got;
+  const forced = dprOk(env.UI_SUITE_DPR);
+  if (forced || env.DPR_GUARD_MUTANT === 'unset' || env.DPR_WANT_PLUS) {
+    const want = (forced ? Number(env.UI_SUITE_DPR) : 1) + (env.DPR_WANT_PLUS ? 1 : 0);
+    assert.strictEqual(g, want, `${tag}: devicePixelRatio ${g}, the suite forced ${want}`);
+  }
+  return g;
+}
+
+module.exports = { dprGuard, runningDetail, STILL_STAGE, waits, helpers, pointerLog, crewDiagLines, crewTimeout, CREW_PROBE_READ, ERR_ARM, CREW_LINE_MAX, POINTER_LOG_MAX, DOM_LOG_MAX, guardWindow, jsLiteral, shotWithView, LIMIT, INDEX, CHECK_DARK, CHECK_DARK_QUERY, darkFixtureProblem, darkProblem };

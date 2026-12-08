@@ -32,7 +32,7 @@
  */
 const assert = require('assert');
 const path = require('path');
-const { helpers, jsLiteral } = require('./driver-helpers');
+const { helpers, jsLiteral, dprGuard } = require('./driver-helpers');
 const OUT = process.env.OUT || '/tmp';
 
 module.exports = async (ctx) => {
@@ -103,9 +103,8 @@ module.exports = async (ctx) => {
         if (want.includes('follow')) await js(`window.__durbarSimUi.afNotice.on(true);0`);
         for (const k of want) assert.ok(await until(`(()=>{const e=document.getElementById(${jsLiteral(IDS[k])});return !!e&&!e.hidden&&e.getClientRects().length>0})()`, 9000), `${name} ${w}: the ${k} strip shows`);
         await settle();
-        { /* T718 (issue #1625): the device ratio the suite forced (UI_SUITE_DPR) is the one this scene ran at, so a "measured at ratio 2" line is true; STRIPS_MUTANT=dprwrong expects one more */
-          const want = Number(process.env.UI_SUITE_DPR || 1) + (process.env.STRIPS_MUTANT === 'dprwrong' ? 1 : 0), got = await js(`window.devicePixelRatio`);
-          assert.strictEqual(got, want, `arcade ${name || 'no strip'} ${w}x${h}: devicePixelRatio ${got}, the suite forced ${want}`);
+        { /* T718 (issue #1625): the ratio is asserted when ui-suite forced one (dprGuard, driver-helpers.js); STRIPS_MUTANT=dprwrong expects one more */
+          dprGuard(await js(`window.devicePixelRatio`), `arcade ${name || 'no strip'} ${w}x${h}`, process.env.STRIPS_MUTANT === 'dprwrong' ? { ...process.env, DPR_WANT_PLUS: '1' } : process.env);
         }
         if (process.env.STRIPS_MUTANT === 'taller') { /* test only: every strip a pixel taller, to prove the height assert below fails; the app is not changed */
           await js(`(()=>{const s=document.createElement('style');s.textContent='#restoreStrip,#awayStrip,#crashStrip,#followStrip{padding-bottom:2px!important}';document.head.appendChild(s);return 0})()`);
