@@ -131,7 +131,7 @@ export function registerMcpIpc(deps: {
     checkFreshMs?: number;
     checkTimeoutMs?: number;
   };
-}): { optionsFor(agentId: string, resume?: { agent: AgentInfo; sessionId: string }): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]> }; secretValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void } {
+}): { optionsFor(agentId: string, resume?: { agent: AgentInfo; sessionId: string }): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]> }; secretValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; globalValuesFor(agentId: string): string[]; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void } {
   const { agents, router, dev } = deps;
   const store = deps.store;
   /** Per agent id: servers the user switched off for that agent (names; saved per session through `savedOff`, spec 058 2026-11-14 delta). */
@@ -195,6 +195,14 @@ export function registerMcpIpc(deps: {
       rest = []; // store not ready or unreadable: the shape-based masking still runs, and the event is not lost
     }
     return [...new Set([...rest, ...copilot])].sort((x, y) => y.length - x.length);
+  };
+  /** Spec 120 FR-449: the agent app's own user list's values (Claude Code's, from its settings file, never the vault: `globalFor` does not unlock); used by the hide paths while the vault is locked. */
+  const globalValuesFor = (agentId: string): string[] => {
+    try {
+      return mcpSecretValues(deps.globalFor?.(agentId));
+    } catch {
+      return [];
+    }
   };
   /**
    * FR-070 (second review of #1650): a Copilot agent's Copilot CLI list values on their own (the same read and per-agent keep as
@@ -672,6 +680,7 @@ export function registerMcpIpc(deps: {
     },
     secretValuesFor,
     copilotValuesFor,
+    globalValuesFor,
     signInRefresh: refresher,
     /** Spec 058 FR-215: an elicitation main declined during an automatic reconnect is not passed to the window. */
     hidesEvent(e) {

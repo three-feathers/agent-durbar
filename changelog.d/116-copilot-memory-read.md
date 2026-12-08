@@ -1,1 +1,2 @@
 - **Copilot's own sandbox now lists the office memory folder as read-only** (spec 116, T621): in Read-only and Ask first Durbar's sandbox settings for Copilot include the memory folder (never as writable), after the first real run on a Mac showed Copilot's sandbox refusing the read. This code was not run on a real Copilot: only the 5-line patch it grew from was, once, on macOS. Linux and Windows are not checked.
+  Security: yes

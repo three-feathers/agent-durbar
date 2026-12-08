@@ -5,6 +5,8 @@ import { classifyMcpCall } from '../shared/mcpcall';
 import type { EditInfo } from '../shared/edits';
 import { MASK_INPUT_MAX, ShownRef, cut, hiddenSpans, keepShownWithinRef, shownRef, maskHomePaths, maskNoteText, maskSecretArgs, maskSecretCommand, maskSecretUrl, redact, secretFlag } from '../shared/redact';
 
+import { NEVER_SECRET, hideHeld } from './heldvalues';
+
 export const MCP_ERROR_MAX_CHARS = 300;
 
 /**
@@ -19,7 +21,6 @@ export function mcpSecretValues(...lists: (Readonly<Record<string, McpServerSpec
 }
 
 /** Spec 069 FR-070: words that cannot be a secret, left out under any name (`AUTH_ENABLED: true` stays readable). */
-const NEVER_SECRET = /^(?:true|false|none|null)$/i;
 /** FR-070 (second review of #1650): a media type with a registered top-level type only (`admin/s3cr3t-passw0rd` is not one). */
 const MEDIA_TYPE = /^(?:application|audio|font|haptics|image|message|model|multipart|text|video)\/[a-z0-9][a-z0-9.+-]{0,60}$/;
 /** FR-070 (third review of #1650): a cloud region on its real prefixes and directions (`us-east-1`, `ap-southeast-2`, `us-gov-west-1`), not a passphrase shape. */
@@ -120,7 +121,7 @@ export const MCP_CARD_MAX_CHARS = 50_000;
 export function maskMcpText(text: unknown, values: readonly string[] = [], max?: number): string | undefined {
   if (text === undefined || text === null) return undefined;
   let s = typeof text === 'string' ? text : String(text);
-  for (const v of values) if (v.length >= 4 && s.includes(v)) s = s.split(v).join('[redacted]');
+  s = hideHeld(s, values); // FR-449: one loop, `••••••`
   s = redact(s); // env values and token shapes on the whole text: linear, about 7 ms per MB
   s = maskHomePaths(s); // spec 058 FR-093 (review on PR #630): `/home/<user>`, `C:\\Users\\<user>` -> `~`, so no user name leaves main
   if (max !== undefined) s = cut(s, max);
@@ -146,10 +147,7 @@ export function maskMcpStatuses(servers: readonly McpServerStatus[], values: rea
 export function maskEditInfo(edit: EditInfo, values: readonly string[] = []): EditInfo {
   const vs = values.filter((v) => typeof v === 'string' && v.length >= 4);
   if (!vs.length || !edit || !Array.isArray(edit.files)) return edit;
-  const m = (s: string): string => {
-    for (const v of vs) if (s.includes(v)) s = s.split(v).join('[redacted]');
-    return redact(s);
-  };
+  const m = (s: string): string => redact(hideHeld(s, vs)); // spec 120 FR-449: the one loop, held values first
   return {
     ...edit,
     files: edit.files.map((f) => ({ ...f, path: m(String(f.path)), ...(typeof f.diff === 'string' ? { diff: m(f.diff) } : {}), ...(typeof f.movedTo === 'string' ? { movedTo: m(f.movedTo) } : {}) })),

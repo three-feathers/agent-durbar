@@ -158,7 +158,7 @@ async function main(): Promise<void> {
     assert.ok(!fs.readFileSync(costsFile, 'utf8').includes(sessionSecret), 'not in the file');
     const leakCosts = (leakReply.costs as Record<string, Record<string, { list?: string }>>).copilot;
     assert.strictEqual(leakCosts['plain-listed'].list, 'plain-listed', 'a plain name is still marked');
-    assert.ok(Object.entries(leakCosts).some(([n, e]) => n.includes('[redacted]') && e.list === undefined), 'the masked one is kept, not marked');
+    assert.ok(Object.entries(leakCosts).some(([n, e]) => n.includes('••••••') && e.list === undefined), 'the masked one is kept, not marked');
 
     // ---- finding 4: names through the dialog's figures: a row finds its figure, whatever the shown name became ----
     emit({ type: 'status', status: 'stopped' });

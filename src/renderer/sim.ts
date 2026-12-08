@@ -4274,7 +4274,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
           const reason = sbxKind === 'claude' ? SIM_SBX_WIN : SIM_SBX_COPILOT;
           s.info.sandbox = { state: 'off', covers: simCovers(sbxKind), writes: s.info.permMode === 'ask' ? 'folders' : 'none', verified: false, reason };
           window.setTimeout(() => {
-            emit({ type: 'sandbox', sessionId: id, timestamp: now(), sandbox: s.info.sandbox ?? null, notice: { text: `${sbxKind === 'claude' ? 'Claude Code' : 'Copilot'} could not start its OS sandbox: ${reason.replace(/[.\s]+$/, '')}. Nothing was sent.`, actions: sbxKind === 'claude' && !simSbxAlways.has('claude') ? ['continue', 'always'] : ['continue'] } });
+            emit({ type: 'sandbox', sessionId: id, timestamp: now(), sandbox: s.info.sandbox ?? null, notice: { text: `${sbxKind === 'claude' ? 'Claude Code' : 'Copilot'} could not start its OS sandbox. Nothing was sent. ${sbxKind === 'claude' ? 'Claude Code' : 'Copilot'} said: ${reason}`, actions: sbxKind === 'claude' && !simSbxAlways.has('claude') ? ['continue', 'always'] : ['continue'] } });
             emit({ type: 'status', sessionId: id, timestamp: now(), status: 'idle', intent: 'Not sent: the OS sandbox could not start' });
           }, 200);
           return { ok: true };
@@ -4282,10 +4282,10 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
         // spec 087 FR-019 + spec 012 FR-087: `simsendfail=sandbox` fakes a refused Read-only / Ask first: Codex's sandbox (the real Linux
         // message), and for Claude Code and Copilot their sandbox under an organization policy that requires it (the existing refusal path)
         if (failParam === 'sandbox' && s.info.permMode !== 'allow' && (sbxKind === 'claude' || sbxKind === 'copilot'))
-          return { ok: false, error: `${sbxKind === 'claude' ? 'Claude Code' : 'Copilot'} could not start its OS sandbox: ${(sbxKind === 'claude' ? SIM_SBX_WIN : SIM_SBX_COPILOT).replace(/[.\s]+$/, '')}. Read-only and Ask first need it on this computer (your organization's policy), so nothing was sent.` };
+          return { ok: false, error: `${sbxKind === 'claude' ? 'Claude Code' : 'Copilot'} could not start its OS sandbox. Read-only and Ask first need it on this computer (your organization's policy), so nothing was sent. ${sbxKind === 'claude' ? 'Claude Code' : 'Copilot'} said: ${sbxKind === 'claude' ? SIM_SBX_WIN : SIM_SBX_COPILOT}` };
         // spec 012 FR-087: `simsendfail=sandbox` fakes Codex refusing Read-only / Ask first (the real Linux message), for the driver
         if (typeof location !== 'undefined' && new URLSearchParams(location.search).get('simsendfail') === 'sandbox' && s.info.permMode !== 'allow')
-          return { ok: false, error: "Codex refused the session settings: fs sandbox helper failed: bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted Codex could not start its Linux sandbox: this system blocks unprivileged user namespaces (Ubuntu AppArmor). Read-only and Ask first need that sandbox, so nothing ran. To allow it for bubblewrap, see the README (Codex)." };
+          return { ok: false, error: "Codex refused the session settings. Codex could not start its Linux sandbox: this system blocks unprivileged user namespaces (Ubuntu AppArmor). Read-only and Ask first need that sandbox, so nothing ran. To allow it for bubblewrap, see the README (Codex). Codex said: fs sandbox helper failed: bwrap: loopback: Failed RTM_NEWADDR: Operation not permitted" };
         const kind = s.info.adapterId ?? 'copilot';
         if (simExpired.has(kind) || simSignedOut.has(kind)) {
           // FR-157: the app refuses the turn because of the sign-in, as Claude Code did on a real account

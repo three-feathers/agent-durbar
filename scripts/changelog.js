@@ -15,7 +15,7 @@
  * Fragment format: one or more top-level bullets ("- text"), each optionally followed by indented lines ("  more" or "  - sub");
  * blank lines between bullets are fine; nothing else (no headings, no unindented prose). Spec 008 FR-173: a fragment may end with
  * the indented field lines "  Highlight: <one line>" and "  Scene: <scene id>" (the release clip, scripts/release-video.js) and, spec 008 FR-486, "  Security: yes" (the
- * fragment is a security fix: its bullets lead the release notes and the CHANGELOG section); they are
+ * fragment is a security fix, or a change to a protection users relied on: its bullets lead the release notes and the CHANGELOG section); they are
  * metadata, dropped from the folded text, and a fragment without them is fine. File names are lower case
  * (`[a-z0-9][a-z0-9._-]*.md`) so two names never clash on a case-insensitive disk (Windows, macOS); changelog.d/README.md
  * explains the folder and is not a fragment.
