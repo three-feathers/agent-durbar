@@ -9,6 +9,7 @@
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteSync, nodeAtomicIo } from './atomicwrite';
 import { readCapped } from '../shared/cappedread';
 import { memoryGitFlags } from './memorygit';
 
@@ -47,19 +48,14 @@ export class NoteSentStore {
     if (this.list.length > MAX_SENT) this.list = this.list.slice(-MAX_SENT);
     this.write();
   }
+  /** Spec 060 FR-515 (#1620): the shared atomic helper (FR-482): a temp file beside the store (created new, mode 0600, flushed), renamed over it, removed on any failure; the temp name keeps the injected `rand` (16 hex). A failure keeps the key in memory only. */
   private write(): void {
-    const c = this.fs.constants;
     const tmp = `${this.file}.${this.rand()}.tmp`;
-    let fd: number | undefined;
     try {
       this.fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fd = this.fs.openSync(tmp, c.O_WRONLY | c.O_CREAT | c.O_EXCL | (c.O_NOFOLLOW ?? 0), 0o600); // exclusive: a planted file or link at this name is never opened
-      this.fs.writeSync(fd, JSON.stringify({ sent: this.list }));
-      this.fs.closeSync(fd); fd = undefined;
-      this.fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ sent: this.list }), nodeAtomicIo(this.fs), { mode: 0o600, tmp });
     } catch {
       /* kept in memory for this run; the note may go once more after a restart */
-      if (fd !== undefined) { try { this.fs.closeSync(fd); } catch { /* gone */ } try { this.fs.unlinkSync(tmp); } catch { /* not ours to remove */ } }
     }
   }
 }
