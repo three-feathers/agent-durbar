@@ -3,7 +3,7 @@
  * changes. Pure: no Electron, no Node-only imports, so the main store and the tests share it.
  *
  * A row holds names and short summaries only: never a prompt, a reply, file contents or tool output. The folder's full path is kept as written (spec 052 FR-071, owner decision 2026-11-23: a path is not a secret), masked like the action. Every text
- * field is cut to a fixed length; the action goes through `redact()` first (the main process masks it with the permission-card mask before that, `src/main/activitymask.ts`).
+ * field is cut to a fixed length; the action goes through `redact()` first (the main process shows it as sent, hidden characters marked and held values hidden, before that, `src/main/activityaction.ts`).
  *
  * Spec 120 FR-443 (D1, structure, not text checks): a permission row's action is built from fields that cannot hold agent text: the kind
  * of request as a fixed word, an MCP or custom tool's name (name characters only) and the request's length (`permissionActivity`); a loop

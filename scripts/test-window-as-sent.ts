@@ -929,7 +929,7 @@ function sourceChecks(nl: string, tag: string): void {
     const i = app.indexOf(nl + head), b = app.slice(i, app.indexOf(nl + '}', i)), k = b.indexOf('liveMarks(n);');
     ok(k > 0 && k < b.indexOf('tChips(t.T).appendChild(n)'), `${tag}: CARD-SRC ${head} marks the card before it is added to the chat`);
   }
-  ok(!/\bAS_SENT\b/.test(src('../main/activitymask.ts')) && !/\bAS_SENT\b/.test(src('../adapters/copilotAssisted.ts')), `${tag}: CARD-SRC main's card readers (activity mask, the app reviewer) do not read AS_SENT (stage 3 keeps their masks)`);
+  ok(!/\bAS_SENT\b/.test(src('../adapters/copilotAssisted.ts')), `${tag}: CARD-SRC main's card reader (the app reviewer) does not read AS_SENT (stage 3 keeps its mask)`);
   /* review of #2351 (R3): the other mask modules are pinned the same way, so a desk-family definition that reads one again fails here */
   const lines = app.split(nl === '\r\n' ? '\r\n' : '\n');
   for (const [re, want, what] of [[/\bSAFE\./, PIN.SAFE, 'SAFE.'], [/\bSTX\b/, PIN.STX, 'STX'], [/\bRED\b/, PIN.RED, 'RED'], [/\bLIVE_MASK\b/, PIN.LIVE_MASK, 'LIVE_MASK'], [/\bhomeMask\(/, PIN.homeMask, 'homeMask(']] as Array<[RegExp, number, string]>)

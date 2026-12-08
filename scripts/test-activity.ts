@@ -1,11 +1,12 @@
 /** Activity log (spec 052 FR-071): store cap, redaction, CSV escaping and formula-injection guard, only the listed fields. `npm run test:activity`. No credits spent. */
 import * as assert from 'assert';
-import './safetext-shared'; // hands the compiled shared mask to the window scripts (liveact.js) before they load
+import './safetext-shared'; // hands the compiled shared hidden-character list to the window scripts (mdplain.js) before they load
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { ActivityStore } from '../src/main/activitystore';
-import { activityKind, maskActivityAction } from '../src/main/activitymask';
+import { activityAction } from '../src/main/activityaction';
+import { setHeldSource } from '../src/main/heldvalues';
 import { ACTIVITY_DECISIONS, ACTIVITY_FIELDS, ACTIVITY_MAX_ROWS, activityCsv, activityJson, csvCell, decisionOf, sanitizeActivityRow } from '../src/shared/activity';
 import type { ActivityRow } from '../src/shared/activity';
 import { setCapOp, setModeOp } from '../src/main/agentops';
@@ -165,51 +166,57 @@ try {
     assert.strictEqual(decisionOf({ state: 'denied' }), undefined, 'a Read-only denial is not logged');
   }
 
-  // spec 012 FR-175 (issue #1295): the activity log masks an action the way the chat masks a permission request. Every value is made up at run time.
+  // spec 120 T560 slice 1: the activity log shows a row's words as sent (FR-441), marks hidden characters and hides held values (FR-449). Every value is made up at run time.
   {
     const body = (n: number): string => 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7aB3dE6gH9jK2'.slice(0, n);
-    const baseDir = path.join(__dirname, '..', '..', 'src', 'main'); // rendererScript reads <baseDir>/../renderer/liveact.js (the source tree, as the other window-script tests do)
-    const mask = (action: string, kind?: string): string => maskActivityAction(action, kind, baseDir);
+    const baseDir = path.join(__dirname, '..', '..', 'src', 'main'); // rendererScript reads <baseDir>/../renderer/mdplain.js (the source tree, as the other window-script tests do)
     const tok = 'gh' + 'p_' + body(36);
-    // a token-shaped tool name is not stored (the chat shows `tool`)
+    const HELD = 'Bea' + 'rer ' + body(14);
+    const MARK = '••••••';
+    const ODD = 'sec' + 'ret\u200B-' + body(10); // a held value with a zero-width character inside
+    const NEUTRAL = 'Details were hidden because they could not be checked.';
+    const act = (a: unknown, held: () => readonly string[] = () => [HELD]): string => activityAction(a, held, baseDir);
+    // a planted held value is hidden, stored and shown as the mark; the rest is as sent
     {
-      const out = mask('mcp srv › ' + tok, 'mcp');
-      assert.ok(!out.includes(body(12)), `#1295: a token-shaped tool name is hidden: ${out}`);
-      assert.strictEqual(out, 'mcp srv › tool', '#1295: the name is shown as the generic word `tool`');
-      assert.strictEqual(mask('custom-tool ' + tok, 'custom-tool'), 'custom-tool tool', '#1295: a custom tool name too');
-      assert.strictEqual(mask('mcp github › search', 'mcp'), 'mcp github › search', 'a plain tool name stays');
+      const out = act(`MCP server srv restarted with ${HELD} and plain words`);
+      assert.ok(!out.includes(HELD) && !out.includes(body(14)), `heldShown: a held value is shown in the activity text: ${out}`);
+      assert.strictEqual(out, `MCP server srv restarted with ${MARK} and plain words`, 'heldRest: the rest of the text is as sent');
+      const row = sanitizeActivityRow({ ...base, t: new Date().toISOString(), action: out }, {})!;
+      assert.ok(row.action.includes(MARK) && !row.action.includes(body(14)), `heldStored: the stored row shows the mark: ${row.action}`);
+      assert.strictEqual(act('x ' + HELD.slice(0, 3)), 'x ' + HELD.slice(0, 3), 'a 3-character piece is not hidden');
     }
-    // a token split by an escape sequence (ANSI CSI, OSC) is hidden whole: the old redact-only path left its body readable
+    // a bidi override and a control character are marked, not stripped and not raw; a line break and a tab are spaces
     {
-      const csi = mask('run echo gh\x1b[0m' + 'p_' + body(36), 'shell');
-      assert.ok(!csi.includes(body(12)) && !csi.includes('p_'), `#1295: a token split by an ANSI escape is hidden: ${csi}`);
-      const osc = mask('run echo gh\x1b]0;title\x07' + 'p_' + body(36), 'shell');
-      assert.ok(!osc.includes(body(12)), `#1295: a token split by an OSC is hidden: ${osc}`);
-      const zw = mask('run echo gh​' + 'p_' + body(36), 'shell');
-      assert.ok(!zw.includes(body(12)), `#1295: a token split by a zero-width space is hidden: ${zw}`);
+      const out = act('Loop note \u202Eevil\u200B end\x1b[0m');
+      assert.ok(out.includes('⟦U+202E⟧') && out.includes('⟦U+200B⟧'), `marksMissing: a bidi or zero-width character is not marked: ${JSON.stringify(out)}`);
+      assert.ok(!/[\u202E\u200B\x1b]/.test(out), `marksRaw: a hidden character is left raw: ${JSON.stringify(out)}`);
+      assert.strictEqual(act('line one\r\nline two\tend'), 'line one line two end', 'breakKept: line breaks and tabs are spaces');
     }
-    // the command mask, not redact alone: a secret flag's value goes
+    // an ordinary command and a token-shaped word are stored as sent (the shared redact of the row stays until stage 4)
     {
-      const out = mask('run mytool --pass' + 'word ' + body(12) + ' db', 'shell');
-      assert.strictEqual(out, 'run mytool --pass' + 'word [redacted] db', '#1295: the command mask hides a secret flag value');
-      assert.ok(!mask('run echo \'pass\'"word"=' + body(12), 'shell').includes(body(12)), '#1295: a quote-split name in a command (FR-174) is hidden in the log too');
-      assert.strictEqual(mask('run npm test', 'shell'), 'run npm test', 'a plain command stays');
-      assert.strictEqual(mask('Read-only to Ask first'), 'Read-only to Ask first', 'a fixed phrase stays');
+      assert.strictEqual(act('run npm test'), 'run npm test', 'plainChanged: an ordinary command is stored as sent');
+      assert.strictEqual(act('Read-only to Ask first'), 'Read-only to Ask first', 'a fixed phrase stays');
+      assert.strictEqual(act('mcp github › search'), 'mcp github › search', 'a tool name stays');
+      assert.strictEqual(act(undefined), '', 'no text is no text');
     }
-    // kinds as the page maps them, and a mask that cannot load stores the neutral word
-    assert.deepStrictEqual(['shell', 'shell-exact:ls', 'shell:git', 'mcp', 'custom-tool', 'mcp:a/b', 'write', undefined].map(activityKind), ['shell', 'shell', 'shell', 'tool', 'tool', 'tool', 'other', 'other'], '#1295: the kind words are the page\'s');
-    assert.strictEqual(maskActivityAction('run ' + tok, 'shell', path.join(dir, 'no-such-tree', 'main')), 'a command', '#1295: no script, no text');
+    // hidden before marked: a held value is found as it was sent
+    {
+      assert.strictEqual(act(`a ${ODD} b`, () => [ODD]), `a ${MARK} b`, 'orderKept: the held value is found before marks are made');
+    }
+    // fail closed: values that cannot be read, a marker that cannot load
+    {
+      assert.strictEqual(act(`x ${HELD}`, () => { throw new Error('unreadable'); }), NEUTRAL, 'getterOpen: a throwing getter shows raw text');
+      assert.strictEqual(activityAction(`x ${HELD}`, () => [HELD], path.join(dir, 'no-such-tree', 'main')), NEUTRAL, 'markerMissing: no marker script shows text');
+    }
+    // the process-wide source (`setHeldSource`) is the default
+    {
+      setHeldSource(() => [HELD]);
+      try { assert.ok(!activityAction(`y ${HELD}`, undefined, baseDir).includes(body(14)), 'defaultSource: the default getter is the process-wide held source'); } finally { setHeldSource(undefined); }
+    }
     // mask, then cut: a token that straddles the old 2,000-character cut is masked whole (a long token before it shrinks the text so the rest is within the 160 characters shown)
     {
       const row = sanitizeActivityRow({ ...base, t: new Date().toISOString(), action: 'sk-' + 'aB3dE6gH9jK2mN5pQ8sT1vW4yZ7'.repeat(80).slice(0, 1975) + ' ' + tok }, {})!;
       assert.strictEqual(row.action, '[redacted] [redacted]', `#1295: mask before cut: ${row.action}`);
-    }
-    // pre-review of PR 1317: a row that is not a permission request (no kind: a loop note, a mode change) shows a line break or a tab as a space, as before; a permission summary shows the marker, as the chat does
-    {
-      assert.strictEqual(mask('Loop pass 1 of 3: line one\nline two\tend'), 'Loop pass 1 of 3: line one line two end', '#1295: a row without a kind shows line breaks and tabs as spaces');
-      assert.strictEqual(mask('run echo a\nb', 'shell'), 'run echo a⟦LF⟧b', '#1295: a permission summary keeps the visible marker');
-      assert.ok(!mask('Loop pass: ' + tok + '\nnext').includes(body(12)), '#1295: a token in a row without a kind is still hidden');
-      assert.ok(!mask('Loop pass: gh\x1b[0m' + 'p_' + body(36)).includes(body(12)), '#1295: an escape-split token in a row without a kind is still hidden');
     }
     // pre-review of PR 1317: the row's input is read to a bound before the mask (a stored row of 50 million characters cost seconds); the text is still masked
     {
@@ -221,28 +228,65 @@ try {
       assert.ok(row.action.startsWith('run echo hello world'), `#1295: a very long action is still cleaned: ${row.action.slice(0, 40)}`);
       assert.ok(cpu < 1500, `#1295: the input of sanitizeActivityRow is bounded: ${cpu.toFixed(0)} ms CPU for 50 million characters`);
     }
-    // pre-review of PR 1317: the BUILT tree (what the app runs: `<dist>/main/../renderer/liveact.js`, which finds `dist/shared/redact.js` itself; the tests above get the shared mask from the shim)
+    // a held value is not a cost of speed: 200k characters, no value, stays quick (loose bound)
+    {
+      const t0 = Date.now();
+      const out = act('run echo hello  world '.repeat(10_000));
+      assert.ok(out.startsWith('run echo hello') && Date.now() - t0 < 5000, `a 220k-character action is read in a bounded time: ${Date.now() - t0} ms`);
+    }
+    // the build copies the marker script next to main; the built tree runs it
     {
       const root = path.join(__dirname, '..', '..');
       const copy = fs.readFileSync(path.join(root, 'scripts', 'copy-assets.js'), 'utf8');
-      assert.ok(copy.includes("'liveact.js'") && copy.includes("'safetext.js'"), '#1295: the build copies liveact.js and safetext.js next to main');
+      assert.ok(copy.includes("'mdplain.js'"), 'the build copies mdplain.js next to main');
       const distMain = path.join(root, 'dist', 'main');
-      if (fs.existsSync(path.join(root, 'dist', 'renderer', 'liveact.js')) && fs.existsSync(path.join(root, 'dist', 'shared', 'redact.js'))) {
-        assert.strictEqual(maskActivityAction('run npm test', 'shell', distMain), 'run npm test', '#1295: the built tree runs the mask (a plain command is shown, not the neutral word)');
-        assert.ok(!maskActivityAction('run echo ' + tok, 'shell', distMain).includes(body(12)), '#1295: the built tree hides a token');
-        assert.strictEqual(maskActivityAction('mcp srv › ' + tok, 'mcp', distMain), 'mcp srv › tool', '#1295: the built tree shows a token-shaped tool name as `tool`');
-      } else console.log('activity: no dist build here, the built-tree mask not checked');
+      if (fs.existsSync(path.join(root, 'dist', 'renderer', 'mdplain.js')) && fs.existsSync(path.join(root, 'dist', 'shared', 'redact.js'))) {
+        assert.strictEqual(activityAction('run npm test', () => [], distMain), 'run npm test', 'the built tree shows a plain command, not the neutral sentence');
+        assert.ok(activityAction('a\u202Eb', () => [], distMain).includes('⟦U+202E⟧'), 'the built tree marks a bidi character');
+      } else console.log('activity: no dist build here, the built-tree marker not checked');
     }
-    // main's wiring: the permission handler logs `permissionActivity` (spec 120 FR-443: kind, tool name, length); the other rows' words still go through maskActivityAction until stage 3
-    // review of #2332 (R1, then Ruben 3): a Windows checkout has CRLF. Each variant is matched as it is (no normalising back), so the
-    // patterns themselves must accept both line ends; the CRLF variant is checked to really hold CRLF
+    // main's wiring: a permission row is logged as built from fields (FR-443); the other rows go through activityAction. CRLF checkouts read the same.
     const mainSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
     for (const eol of ['\n', '\r\n']) {
       const main = mainSrc.replace(/\r?\n/g, eol);
       assert.strictEqual(main.includes('\r\n'), eol === '\r\n', `the ${eol === '\n' ? 'LF' : 'CRLF'} variant has that line end`);
-      assert.match(main, /const logActivity = [^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}?[^\r\n]*action: isPermissionDecision\(decision\) \? action : maskActivityAction\(action\)/, `#1295: logActivity masks the words of a row that is not a permission answer (${eol === '\n' ? 'LF' : 'CRLF'})`);
+      assert.match(main, /const logActivity = [^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}?[^\r\n]*action: isPermissionDecision\(decision\) \? action : activityAction\(action\)/, `wiring: logActivity shows the words of a row that is not a permission answer (${eol === '\n' ? 'LF' : 'CRLF'})`);
+      assert.ok(!/maskActivityAction|activitymask/.test(main), 'the activity mask is gone from main');
       assert.match(main, /const row = permissionActivity\(e\.permission\);\r?\n\s*if \(a && row\) logActivity\(a, row\.decision, row\.action\)/, `spec 120 FR-443: the permission handler logs the structured row (${eol === '\n' ? 'LF' : 'CRLF'})`);
       assert.ok(!/e\.permission\.summary/.test(main.slice(main.indexOf('const logActivity'), main.indexOf('const logActivity') + 2000)), 'spec 120 FR-443: no summary text reaches logActivity');
+    }
+    // mutants: a compiled copy of activityaction.js with one site changed; each must die at its own assert
+    {
+      const real = path.join(__dirname, '..', 'src', 'main', 'activityaction.js');
+      const src = fs.readFileSync(real, 'utf8');
+      const scenario = (o: (a: unknown, h?: () => readonly string[]) => string): void => {
+        assert.ok(!o(`MCP server srv restarted with ${HELD} and plain words`).includes(HELD), 'heldShown: a held value is shown');
+        const bidi = o('Loop note \u202Eevil\u200B end');
+        assert.ok(bidi.includes('⟦U+202E⟧'), 'marksMissing: a bidi character is not marked');
+        assert.ok(!/[\u202E\u200B]/.test(bidi), 'marksRaw: a hidden character is left raw');
+        assert.strictEqual(o('line one\r\nline two\tend'), 'line one line two end', 'breakKept: a line break or tab is kept');
+        assert.strictEqual(o(`a ${ODD} b`, () => [ODD]), `a ${MARK} b`, 'orderKept: marks were made before the held values were hidden');
+        assert.strictEqual(o(`x ${HELD}`, () => { throw new Error('unreadable'); }), NEUTRAL, 'getterOpen: a throwing getter shows raw text');
+      };
+      scenario((a, h) => act(a, h)); // the real module passes every assert of the scenario
+      const COLLAPSE = "text.replace(/[\\t\\r\\n]+/g, ' ')";
+      const mutants: Array<[string, string, string, RegExp]> = [
+        ['activityHeldSkipped', `(0, heldvalues_1.hideHeld)(${COLLAPSE}, held())`, COLLAPSE, /heldShown/],
+        ['activityMarkSkipped', 'return md.markHidden(hidden);', 'return hidden;', /marksMissing/],
+        ['activityMarkRaw', 'return md.markHidden(hidden);', "return md.markHidden(hidden) + hidden.replace(/[^\\u202e\\u200b]/g, '');", /marksRaw/],
+        ['activityBreakKept', COLLAPSE, "text.replace(/[\\t]+/g, ' ')", /breakKept/],
+        ['activityMarkOrder', 'return md.markHidden(hidden);', `return (0, heldvalues_1.hideHeld)(md.markHidden(${COLLAPSE}), held());`, /orderKept/],
+        ['activityGetterOpen', 'return heldvalues_1.HELD_UNCHECKED_NEUTRAL;\n    }\n}', 'return String(action);\n    }\n}', /getterOpen/],
+      ];
+      for (const [name, from, to, says] of mutants) {
+        assert.strictEqual(src.split(from).length, 2, `mutant ${name} applies once`);
+        const copy = path.join(path.dirname(real), `activityaction.${name}.js`);
+        fs.writeFileSync(copy, src.replace(from, to));
+        try {
+          const m = require(copy) as { activityAction(a: unknown, h?: () => readonly string[], b?: string): string };
+          assert.throws(() => scenario((a, h) => m.activityAction(a, h ?? (() => [HELD]), baseDir)), (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} died at the wrong assert: ${e.message}`), true), `mutant ${name} survived`);
+        } finally { fs.rmSync(copy, { force: true }); }
+      }
     }
   }
 
