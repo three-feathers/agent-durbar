@@ -377,9 +377,10 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
       assert.strictEqual(PICK(['hello', S.anchorKey(MD.markHidden(raw))], { n: 1, head }), 1, 'headWholeMark: the jump finds the message');
     }
     assert.strictEqual([...ex('\u{1F600}'.repeat(70) + ' invoice', 'invoice', [])!.excerpts[0].anchor.head].length, BUDGET.headChars, 'headAstral: the head holds 60 characters of a key in astral characters');
-    {
-      const head = ex('a' + '\u{1F600}'.repeat(70) + ' invoice', 'invoice', [])!.excerpts[0].anchor.head; // `need` (120 units) splits a pair: past the head's end
-      assert.ok([...head].length === BUDGET.headChars && !/[\uD800-\uDFFF]/.test(head.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')), `headAstral: a pair split at the key read's end is past the head (no lone surrogate): ${head.length}`);
+    // headAstralSplit: no lone surrogate in the head, with the pairs at even units (a read one unit short splits the 60th) and odd ones (the read splits the 61st)
+    for (const lead of ['', 'a']) {
+      const head = ex(lead + '\u{1F600}'.repeat(70) + ' invoice', 'invoice', [])!.excerpts[0].anchor.head;
+      assert.ok([...head].length === BUDGET.headChars && !/[\uD800-\uDFFF]/.test(head.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')), `headAstralSplit: a lone surrogate in the head (lead ${JSON.stringify(lead)}, ${head.length} units)`);
     }
     {
       const big = ('invoice export csv total ' + 'filler words of a long chat '.repeat(2)).repeat(250).slice(0, 19_990); // 20,000 characters, every word many times
@@ -412,6 +413,7 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     ['searchCutOnShown', [['(0, heldvalues_1.looksCut)(raw);', '(0, heldvalues_1.looksCut)(o.shown.text(raw, o.values));']], /cutOnShown/],
     ['searchHeadWindowShort', [['2 * exports.BUDGET.headChars + FORM_FACTOR * values.reduce', '2 * exports.BUDGET.headChars + 0 * values.reduce']], /headWindow|headGrow/],
     ['searchHeadUnitsShort', [['2 * exports.BUDGET.headChars + FORM_FACTOR', 'exports.BUDGET.headChars + FORM_FACTOR']], /headAstral/],
+    ['searchHeadUnitsOdd', [['2 * exports.BUDGET.headChars + FORM_FACTOR', '2 * exports.BUDGET.headChars - 1 + FORM_FACTOR']], /headAstralSplit/],
     ['searchHeadPartialMark', [['cps[end] === HELD_DOT', 'false']], /headWholeMark/],
     ['searchHeadGrowDropped', [['while (key.length < need && len < shown.length) {', 'while (false) {']], /headGrow/],
     ['searchHeadWholeKey', [['let len = Math.max(1024, need);', 'let len = shown.length;']], /headBounded/],
