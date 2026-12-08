@@ -165,24 +165,31 @@ assert.ok(C.announceDue(undefined, 0) && !C.announceDue(1000, 2500) && C.announc
   assert.ok(head.includes('u+200b'), `the head holds the mark: ${head}`);
   assert.strictEqual(C.pickAnchor([SS.anchorKey(bubble)], { n: 0, head }), -1, 'the bubble as sent does not begin with a head that holds a mark');
   assert.strictEqual(C.pickAnchor([SS.anchorKey(MDP.markHidden(bubble))], { n: 0, head }), 0, 'markedKey: the bubble with its hidden characters marked does');
-  const held = 'fix the \u2022\u2022\u2022\u2022\u2022\u2022 then the invoice export';
+  const M6 = '\u2022\u2022\u2022\u2022\u2022\u2022';
+  const held = `fix the ${M6} then the invoice export`;
   const keys = ['hello', 'fix the secret value then the invoice export'];
-  assert.strictEqual(C.pickAnchor(keys, { n: 1, head: held }), 1, 'heldCut: a head with a hidden value is compared up to it');
-  assert.strictEqual(C.pickAnchor(keys, { n: 1, head: '\u2022\u2022\u2022\u2022\u2022\u2022 then the invoice' }), -1, 'heldCut: a head that starts with it has nothing to compare');
+  assert.strictEqual(C.pickAnchor(keys, { n: 1, head: held }), 1, 'heldSegments: a mark stands for a non-empty run and the segments follow in order');
+  assert.strictEqual(C.pickAnchor(keys, { n: 1, head: `fix the ${M6} then the inv` }), 1, 'heldSegments: the last segment may be cut');
+  assert.strictEqual(C.pickAnchor(['ok thanks', 'something'], { n: 7, head: `ok ${M6} then deploy` }), -1, 'heldSegments: a head whose later segment is nowhere is older, not the first message that shares its start');
+  assert.strictEqual(C.pickAnchor(['i will use the new key', 'x'], { n: 0, head: `i ${M6} the build` }), -1, 'heldSegments: the same, a later segment that is not there');
+  assert.strictEqual(C.pickAnchor(['i the build'], { n: 0, head: `i ${M6} the build` }), -1, 'heldSegments: a mark stands for at least one character');
+  assert.strictEqual(C.pickAnchor(['i x the build', 'a'], { n: 0, head: `i ${M6} the build` }), 0, 'heldSegments: one character is enough');
+  assert.strictEqual(C.pickAnchor(['hello', 'fix the secret then the invoice'], { n: 0, head: `${M6} then the invoice` }), 1, 'a head that starts with a mark is compared by the rest');
+  assert.strictEqual(C.pickAnchor(keys, { n: 0, head: `${M6}${M6}` }), -1, 'a head of marks only has nothing to compare');
+  assert.strictEqual(C.pickAnchor([`a${'b '.repeat(50_000)}`], { n: 0, head: `a ${M6} ${M6} ${M6} zz` }), -1, 'linear: a long key with many marks is not a backtracking case');
   const app = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
   assert.ok(app.includes('CSU.pickAnchor(bs.map(b=>SS.anchorKey(MDP.markHidden(bubbleText(b)))),anchor)'), 'markedKey: csJump\'s second pass reads the bubble with its hidden characters marked');
-  // mutant: a compiled copy of convsearch.js without the cut at the first mark must die at heldCut
+  // mutant: the first segment only (the earlier rule) must die at heldSegments
   const real = path.join(ROOT, 'src', 'renderer', 'convsearch.js');
   const src = fs.readFileSync(real, 'utf8');
-  const from = ".split('\u2022\u2022\u2022\u2022\u2022\u2022')[0]";
-  const alt = src.includes(from) ? from : ".split('••••••')[0]";
-  assert.strictEqual(src.split(alt).length, 2, 'the mutant applies once');
-  const copy = path.join(path.dirname(real), 'convsearch.heldCutDropped.js');
-  fs.writeFileSync(copy, src.replace(alt, ''));
+  const from = 'const segs=head.split(HELD_MARK);';
+  assert.strictEqual(src.split(from).length, 2, 'the mutant applies once');
+  const copy = path.join(path.dirname(real), 'convsearch.firstSegmentOnly.js');
+  fs.writeFileSync(copy, src.replace(from, 'const segs=[head.split(HELD_MARK)[0]];'));
   try {
     // eslint-disable-next-line @typescript-eslint/no-require-imports
     const m = require(copy) as typeof C;
-    assert.throws(() => assert.strictEqual(m.pickAnchor(keys, { n: 1, head: held }), 1, 'heldCut: a head with a hidden value is compared up to it'), /heldCut/, 'mutant heldCutDropped survived');
+    assert.throws(() => assert.strictEqual(m.pickAnchor(['ok thanks', 'something'], { n: 7, head: `ok ${M6} then deploy` }), -1, 'heldSegments: a head whose later segment is nowhere is older'), /heldSegments/, 'mutant firstSegmentOnly survived');
   } finally { fs.rmSync(copy, { force: true }); }
 }
 

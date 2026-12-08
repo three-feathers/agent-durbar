@@ -322,6 +322,7 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     assert.ok(ex('w '.repeat(60) + 'invoice ' + 'q '.repeat(30) + A.slice(0, 5) + ' ' + 'w '.repeat(60), 'invoice', [A])!.excerpts[0].text.endsWith(A.slice(0, 5) + '…'), 'cutMid: the middle of a message is hidden as if it were a cut end');
     assert.strictEqual(ex(`${HELD} then the invoice`, 'invoice')!.excerpts[0].anchor.head, `${MARK} then the invoice`, 'headHidden: a held value at the start of the head shows');
     assert.strictEqual(ex('exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, `${MARK} then the invoice`, 'headKey: the head shows a value its key assembled');
+    assert.strictEqual(ex('w '.repeat(25) + ' '.repeat(969) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headGrow: a prefix whose key is short (blanks collapse) grows until the value is whole');
     assert.ok(!ex(`${(HELD + ' ').repeat(9)}w w … invoice ${A}\u0001  exa`, 'invoice', [HELD, A + '\u0001 ' + B])!.excerpts[0].text.includes(A), 'cutOnShown: the cut is decided on the shown text');
     assert.strictEqual(ex('w '.repeat(25) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headWindow: the head reads only its own 60 characters of key');
     {
@@ -349,7 +350,8 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     ['searchCutAlways', [['cut && atEnd', 'cut']], /cutMid/],
     ['searchHeadLastDropped', [['o.shown.last(key, o.values, (x) => search.anchorKey(x), false)', 'key']], /headKey/],
     ['searchCutOnShown', [['const cut = (0, heldvalues_1.looksCut)(raw);', 'const cut = (0, heldvalues_1.looksCut)(text);']], /cutOnShown/],
-    ['searchHeadWindowShort', [['exports.BUDGET.headChars + FORM_FACTOR * values.reduce', 'exports.BUDGET.headChars + 0 * values.reduce']], /headWindow/],
+    ['searchHeadWindowShort', [['exports.BUDGET.headChars + FORM_FACTOR * values.reduce', 'exports.BUDGET.headChars + 0 * values.reduce']], /headWindow|headGrow/],
+    ['searchHeadGrowDropped', [['while (key.length < need && len < shown.length) {', 'while (false) {']], /headGrow/],
     ['searchHeadWholeKey', [['let len = Math.max(1024, need);', 'let len = shown.length;']], /headBounded/],
     ['searchHeadKeyDropped', [['(x) => search.anchorKey(x), false)', '(x) => x, false)']], /headKey/],
     ['searchBudgetDropped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork)', 'o.shown.text(raw, o.values, Infinity)']], /budgetMissing/],
