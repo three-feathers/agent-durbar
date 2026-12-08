@@ -17,6 +17,16 @@ import { pathToFileURL } from 'url';
 import type { AddResult, PermMode, SessionOptions } from '../src/shared/api';
 import { EventEmitter } from 'events';
 
+// state wait: poll until the condition holds; a loaded CI runner may be slow, so the bound is generous (10 s; DURBAR_TEST_WAIT_MS lowers it for a mutant run). On a timeout the assertion that follows fails, naming what never happened
+const WAIT_MS = Number(process.env.DURBAR_TEST_WAIT_MS) || 10000;
+async function waitFor(what: string, cond: () => boolean): Promise<void> {
+  const end = Date.now() + WAIT_MS;
+  while (!cond()) {
+    if (Date.now() > end) { console.error('newfolderipc: timed out waiting for ' + what); return; }
+    await new Promise((r) => setTimeout(r, 10));
+  }
+}
+
 async function main(): Promise<void> {
   const electronPath = require.resolve('electron');
   const handlers = new Map<string, (e: unknown, ...a: unknown[]) => unknown>();
@@ -130,7 +140,7 @@ async function main(): Promise<void> {
       // the clone the handler starts: https and ssh only (the window cannot pass protocols), in the new folder, no shell
       tok = await pickNow();
       const run = call('folders:create', { kind: 'clone', token: tok, name: 'shop', url: 'https://github.com/lena/shop.git', protocols: ['file'] }, 'ask', {});
-      for (let i = 0; i < 50 && !spawns.length; i++) await new Promise((r) => setTimeout(r, 10));
+      await waitFor('git to be started', () => spawns.length > 0);
       assert.strictEqual(spawns.length, 1, 'git started once');
       const sp = spawns[0];
       assert.deepStrictEqual([sp.file, sp.opts.cwd, sp.opts.shell], ['git', path.join(parent, 'shop'), false], 'git in the new folder, no shell');
@@ -141,7 +151,7 @@ async function main(): Promise<void> {
       assert.deepStrictEqual(reads, [['--no-pager', '-c', 'core.fsmonitor=false', '-c', 'remote.origin.url=https://github.com/lena/shop.git', 'config', '--get', 'core.sshCommand']], 'the one config read, with the clone URL (hasconfig includes)');
       // FR-040: progress reaches the window masked, on folders:createProgress
       child!.stderr.emit('data', 'Receiving objects:  45% (9/20) https://u:secret@h/x\r');
-      for (let i = 0; i < 50 && !sent.length; i++) await new Promise((r) => setTimeout(r, 10));
+      await waitFor('the masked progress to be sent', () => sent.length > 0);
       assert.strictEqual(sent[0][0], 'folders:createProgress');
       assert.ok(!JSON.stringify(sent).includes('secret') && (sent[0][1] as { percent?: number }).percent === 45, 'masked progress: ' + JSON.stringify(sent[0][1]));
       // FR-041: Cancel from the window (and only from it); the folder goes after git's close
