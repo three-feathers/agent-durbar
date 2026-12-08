@@ -160,6 +160,7 @@ test:marker-logs
 test:marker-adapters
 test:marker-stores
 test:marker-mcp
+test:held-errors
 test:planmode
 test:probe
 test:logo-assets

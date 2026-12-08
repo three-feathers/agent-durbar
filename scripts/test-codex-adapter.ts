@@ -4,6 +4,7 @@
  * The contract suite (test-adapter-contract.ts) covers the shared behaviour; this file covers what it does not:
  * wire params, the FR-087 refusals, crash, stop, fixtures, and the approval/interrupt wiring.
  */
+import { hideHeld } from '../src/main/heldvalues';
 import * as assert from 'assert';
 import { McpContextTracker } from '../src/main/mcpcontextop';
 import { estimateTools } from '../src/shared/mcpcost';
@@ -1302,6 +1303,17 @@ async function main(): Promise<void> {
     {
       const s = make({ server: { refusePermissions: true, threadStartError: evil } });
       await assert.rejects(() => s.ad.start({ workspace: ws, permissionMode: 'read-only' }), (e: Error) => /refused the session settings/.test(e.message) && e.message.length < 360 && !/[\u0000-\u001f\u007f-\u009f]/.test(e.message), 'a refusal is capped and has no control characters');
+    }
+    { // spec 120 FR-449: a held value cut by the 300-character cut of a refusal that also gets Durbar's sandbox hint: the cut reason ends the message, so `hideHeld` finds the piece
+      const held = 'Bea' + 'rer ' + 'Zq7' + 'Lm2Kx9Pw4';
+      const reason = 'bwrap: loopback failed ' + 'x'.repeat(300 - 'bwrap: loopback failed '.length - ' auth='.length - 9) + ' auth=' + held; // the value crosses character 300
+      const s = make({ server: { refusePermissions: true, threadStartError: reason } });
+      await assert.rejects(() => s.ad.start({ workspace: ws, permissionMode: 'read-only' }), (e: Error) => {
+        assert.ok(/Linux sandbox/.test(e.message) && e.message.endsWith(reason.slice(0, 300)), `the hint comes before the cut reason: ${e.message.slice(-40)}`);
+        const hidden = hideHeld(e.message, [held]);
+        assert.ok(!hidden.includes('Bearer') && !hidden.includes('Zq7'), `a held value cut at the end is hidden: ${hidden.slice(-30)}`);
+        return true;
+      });
     }
     const hs = make({ server: { initializeErrorText: evil, initialize: 'error' } });
     await assert.rejects(() => hs.ad.start({ workspace: ws, permissionMode: 'allow' }), (e: Error) => /could not be started/.test(e.message) && e.message.length < 360 && !/[\u0000-\u001f\u007f-\u009f]/.test(e.message));

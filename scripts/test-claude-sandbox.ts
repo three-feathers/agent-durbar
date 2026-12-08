@@ -144,7 +144,7 @@ async function main(): Promise<void> {
     await m.ad.send(sid, { text: 'please run the tests' });
     const note = await until('notice', () => sbx(m.events, sid).find((e) => e.notice));
     assert.match(note.notice!.text, /could not start its OS sandbox/);
-    assert.match(note.notice!.text, /Nothing was sent\.$/);
+    assert.match(note.notice!.text, /Nothing was sent\. Claude Code said: /);
     assert.deepStrictEqual(note.notice!.actions, ['continue'], 'Linux: Continue only (a fixable cause), never Always');
     assert.strictEqual(note.sandbox?.state, 'off');
     assert.ok(!m.events.some((e) => e.type === 'status' && e.sessionId === sid && (e as { status: string }).status === 'error'), `${when}: not shown as a crash`);

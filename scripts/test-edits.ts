@@ -396,7 +396,7 @@ const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
     edit: { files: [{ path: `/w/${HDR}.env`, kind: 'move' as const, movedTo: `/w/${HDR}.bak`, diff: `@@\n+X_API_KEY=${HDR}\n+t=${TOKEN}`, added: 2, removed: 0 }], partial: true } };
   const out = maskMcpEvent(ev, [HDR]);
   const f = out.edit!.files[0];
-  for (const x of [f.path, f.movedTo!, f.diff!]) assert.ok(!x.includes(HDR) && x.includes('[redacted]'), x);
+  for (const x of [f.path, f.movedTo!, f.diff!]) assert.ok(!x.includes(HDR) && x.includes('••••••'), x);
   assert.ok(!f.diff!.includes(TOKEN), 'redact() runs again');
   assert.deepStrictEqual([f.added, f.removed, f.kind, out.edit!.partial], [2, 0, 'move', true], 'the rest is kept');
   assert.ok(ev.edit.files[0].path.includes(HDR), 'the event itself is not changed');

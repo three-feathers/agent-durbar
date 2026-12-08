@@ -735,8 +735,8 @@ const homeDirOf = (): string => {
 };
 
 /** Spec 087 FR-007: the note when the sandbox cannot start (nothing was sent), and the refusal when the organization requires it (FR-019). */
-export const claudeSandboxNotice = (reason: string): string => `Claude Code could not start its OS sandbox: ${reason.replace(/[.\s]+$/, '')}. Nothing was sent.`;
-export const claudeSandboxRefusal = (reason: string): string => `Claude Code could not start its OS sandbox: ${reason.replace(/[.\s]+$/, '')}. Read-only and Ask first need it on this computer (your organization's policy), so nothing was sent.`;
+export const claudeSandboxNotice = (reason: string): string => `Claude Code could not start its OS sandbox. Nothing was sent. Claude Code said: ${reason}`;
+export const claudeSandboxRefusal = (reason: string): string => `Claude Code could not start its OS sandbox. Read-only and Ask first need it on this computer (your organization's policy), so nothing was sent. Claude Code said: ${reason}`;
 /** Spec 087 (K5): the SDK transport (a dev opt-in) does not pass Durbar's sandbox block. */
 const SDK_NO_SANDBOX: ClaudeSandboxPre = { try: false, reason: "The Agent SDK transport does not pass Durbar's sandbox settings yet.", permanent: false };
 
@@ -1683,7 +1683,7 @@ export class ClaudeAdapter implements AgentAdapter {
         }
       } catch (e) {
         s.remoteOn = false;
-        this.emit(s.id, { type: 'remote', on: false, reason: `Claude could not turn remote control back on after a restart (${cleanRemoteError(e)})` });
+        this.emit(s.id, { type: 'remote', on: false, reason: `Claude could not turn remote control back on after a restart. Claude said: ${cleanRemoteError(e)}` });
       }
     }
     return t;

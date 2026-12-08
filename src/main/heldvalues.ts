@@ -1,0 +1,143 @@
+/**
+ * Spec 120 FR-449 (2026-12-07 "held values in start errors"): the exact held values (env and header values of MCP servers) never reach the
+ * window, the log or saved state; in error text they become `••••••` and the rest stays as sent. Pure: no Electron.
+ */
+import type { McpServerSpec } from '../shared/mcp';
+import { sessionMaskValues } from './convmask';
+
+export const HELD_MARK = '••••••';
+/** Shown instead of an error text when the held values could not be read: fail closed, never the raw text. */
+/** Shown instead of text that could not be checked at a site that is not a start (`failText`, events). */
+export const HELD_UNCHECKED_NEUTRAL = 'Details were hidden because they could not be checked.';
+export const HELD_UNCHECKED = 'The agent app refused to start. Details were hidden because they could not be checked.';
+
+/** Spec 069 FR-070: words that cannot be a secret (`AUTH_ENABLED: true`); also never hidden as a held value (so a held `true` is not hidden in error text: stated in spec 120). */
+export const NEVER_SECRET = /^(?:true|false|none|null)$/i;
+
+/** The forms an echo of a text can take: as it is, JSON-escaped once or twice, URL-encoded, and whitespace-normalized, and as Codex's `reasonOf` writes it (each run of control characters becomes one space, no collapsing of a space beside it). Base64 is not found: `[KNOWN GAP]`. */
+export const echoForms = (d: string): string[] => {
+  const once = JSON.stringify(d).slice(1, -1);
+  return [d, once, JSON.stringify(once).slice(1, -1), encodeURIComponent(d), d.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim(), d.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')];
+};
+
+/** The shortest text a cut can have produced: every adapter cut (`.slice(0, N)`, listed in spec 120 *Changes* 2026-12-07) is 200 characters or more (the lowest real N is 200, `copilotSandbox.ts` list; text cuts are 300 or more). */
+export const CUT_MIN_TEXT = 200;
+
+/**
+ * The one exact-replace loop: values of 4+ characters (not a never-secret word), every form of `echoForms`; the UNION of all matched spans
+ * is replaced by `••••••` (one value inside another, or two overlapping, leave no part). A cut text (an adapter's `.slice`) can keep only part
+ * of a value: a 4+ character prefix of a form at the END of a text of `CUT_MIN_TEXT` characters or more, or of any text that ends with `…` (before it), is hidden too (every adapter cut keeps the
+ * HEAD of the text, so no suffix rule). Limit: such a text that ends with the first 4+ characters of a held value loses them even when they were an ordinary word (a short "Waiting for localhost…" with a held `localhost:8080` becomes "Waiting for ••••••…").
+ * Limit: base64 and other encodings are not found by an exact match.
+ */
+export function hideHeld(text: string, values: readonly string[]): string {
+  const forms = [...new Set(values.filter((v) => typeof v === 'string' && v.length >= 4 && !NEVER_SECRET.test(v)).flatMap(echoForms))].filter((f) => f.length >= 4);
+  if (!forms.length || !text) return text;
+  const spans: [number, number][] = [];
+  // A text that may have been cut: 200+ characters (an adapter's `.slice(0, N)`), or one that ends with `…` whatever its length (`sandboxReason` steps back to a word boundary and adds it); the cut part is what is before the `…`.
+  const trimmed = text.trimEnd();
+  let cutEnd: number | undefined;
+  if (trimmed.endsWith('…')) cutEnd = trimmed.slice(0, -1).trimEnd().length;
+  else if (text.length >= CUT_MIN_TEXT) cutEnd = text.length;
+  for (const f of forms) {
+    for (let at = text.indexOf(f); at !== -1; at = text.indexOf(f, at + 1)) spans.push([at, at + f.length]);
+    const head = f.slice(0, 4); // the end of a CUT text is the start of the form
+    if (cutEnd !== undefined) for (let at = text.indexOf(head, Math.max(0, cutEnd - f.length + 1)); at !== -1 && at < cutEnd; at = text.indexOf(head, at + 1)) {
+      if (f.startsWith(text.slice(at, cutEnd))) { spans.push([at, cutEnd]); break; }
+    }
+  }
+  if (!spans.length) return text;
+  spans.sort((a, b) => a[0] - b[0] || b[1] - a[1]);
+  let out = '';
+  let pos = 0;
+  let [from, to] = spans[0];
+  for (const [a, b] of spans.slice(1).concat([[text.length + 1, text.length + 1]])) {
+    if (a <= to) { to = Math.max(to, b); continue; }
+    out += text.slice(pos, from) + HELD_MARK;
+    pos = to;
+    [from, to] = [a, b];
+  }
+  return out + text.slice(pos);
+}
+
+/** The env and header values a start sends (`opts.mcpServers`). */
+export function heldOfServers(servers: Readonly<Record<string, Pick<McpServerSpec, 'env' | 'headers'>>> | undefined): string[] {
+  const out: string[] = [];
+  for (const s of Object.values(servers ?? {})) for (const v of [...Object.values(s?.env ?? {}), ...Object.values(s?.headers ?? {})]) if (typeof v === 'string') out.push(v);
+  return out;
+}
+
+/** Every held value of every session, set once by main; used by `failText` for any caught error's text. */
+let source: (() => readonly string[]) | undefined;
+export function setHeldSource(fn: (() => readonly string[]) | undefined): void { source = fn; }
+/** Throws when the source cannot be read (callers fail closed). */
+export function heldNow(): readonly string[] { return source ? source() : []; }
+
+/**
+ * The window's copy of a `status` event (`intent`) or a failed `subagent` (`error`) with the session's held values hidden; fail closed:
+ * values that cannot be read replace the text with `HELD_UNCHECKED_NEUTRAL`. Other events are returned as they are.
+ */
+export function hideHeldInEvent<E extends { type: string; sessionId: string }>(e: E, valuesFor: (sessionId: string) => readonly string[]): E {
+  const x = e as unknown as { type: string; intent?: unknown; error?: unknown; reason?: unknown; sandbox?: { reason?: unknown } | null; notice?: { text?: unknown } };
+  const hide = (t: string): string => {
+    try { return hideHeld(t, valuesFor(e.sessionId)); } catch { return HELD_UNCHECKED_NEUTRAL; }
+  };
+  if (x.type === 'sandbox') { // Copilot's sandbox state and notice carry the runtime's own warning text (the same reason in `sandbox.reason` and `notice.text`)
+    let out: Record<string, unknown> = e as unknown as Record<string, unknown>;
+    if (x.sandbox && typeof x.sandbox.reason === 'string') out = { ...out, sandbox: { ...x.sandbox, reason: hide(x.sandbox.reason) } };
+    if (x.notice && typeof x.notice.text === 'string') out = { ...out, notice: { ...x.notice, text: hide(x.notice.text) } };
+    return out as unknown as E;
+  }
+  const field = x.type === 'status' ? 'intent' : x.type === 'subagent' ? 'error' : x.type === 'remote' ? 'reason' : undefined;
+  if (!field || typeof x[field] !== 'string') return e;
+  const t = hide(x[field] as string);
+  return t === x[field] ? e : ({ ...e, [field]: t } as E);
+}
+
+/** What `createHeldReader` needs from main (all lazy: nothing is read until a hide path asks). */
+export interface HeldReaderDeps {
+  agentIds(): Iterable<string>;
+  /** The agent's folder key, or undefined for an unknown agent. */
+  folderKeyOf(id: string): string | undefined;
+  /** `McpStore.knownSecretValues`: never decrypts. */
+  knownSecretValues(folderKey: string): readonly string[];
+  /** `!McpStore.noPrompt()` is "locked": then no value is read from the vault and nothing unlocks it (spec 083 FR-005). */
+  noPrompt(): boolean;
+  /** Can unlock the vault: asked only when `noPrompt()`. */
+  secretValuesFor(id: string): readonly string[];
+  /** The Copilot CLI list's values only: never reads the vault. */
+  copilotValuesFor?(id: string): readonly string[];
+  /** The agent app's user list's values (Claude Code's `~/.claude.json`): never the vault, so they count while it is locked. */
+  globalValuesFor?(id: string): readonly string[];
+  now?(): number;
+}
+
+/**
+ * Spec 120 FR-449: the held values the hide paths use. A value still locked in the vault was never sent in this run, so it cannot be in any
+ * text: while locked only the values main already holds count (`sessionMaskValues`, the folder's `knownSecretValues`); a hide path never
+ * unlocks (no keychain prompt). `of` is kept 2 s per agent (reading the Copilot CLI file is synchronous; there is no change signal to hook,
+ * so the cache is by time); a throw is not cached. `all` is never cached (a start must see the current values).
+ */
+export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[]; all(): string[] } {
+  const cache = new Map<string, { at: number; v: string[] }>();
+  const read = (id: string): string[] => {
+    const key = d.folderKeyOf(id);
+    const locked = !d.noPrompt();
+    return [...sessionMaskValues({ noPrompt: d.noPrompt, secretValuesFor: d.secretValuesFor, copilotValuesFor: d.copilotValuesFor }, id), ...(locked ? d.globalValuesFor?.(id) ?? [] : []), ...(key ? d.knownSecretValues(key) : [])];
+  };
+  const of = (id: string): string[] => {
+    const t = (d.now ?? Date.now)();
+    const hit = cache.get(id);
+    if (hit && t - hit.at < 2000) return hit.v;
+    const v = read(id);
+    cache.set(id, { at: t, v });
+    if (cache.size > 200) cache.delete(cache.keys().next().value as string);
+    return v;
+  };
+  return { of, all: () => [...d.agentIds()].flatMap(read) };
+}
+
+/** One call for a text that goes to the window from a handler that has no session at hand: every session's held values, or the neutral sentence when they cannot be read. */
+export function hideHeldNow(text: string): string {
+  try { return hideHeld(text, heldNow()); } catch { return HELD_UNCHECKED_NEUTRAL; }
+}
