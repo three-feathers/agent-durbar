@@ -1,6 +1,6 @@
 {
   "name": "agent-durbar",
-  "version": "0.1.40",
+  "version": "0.1.41",
   "description": "Office-style command center to see, chat with and coordinate AI agents across harnesses (GitHub Copilot, Claude Code, OpenAI Codex), for anyone who works with agents.",
   "private": true,
   "desktopName": "agent-durbar.desktop",
@@ -146,6 +146,7 @@
     "test:grantlabel": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-grant-label.js",
     "test:handoff": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-handoff.js",
     "test:harnesssetup": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-harnesssetup.js",
+    "test:held-errors": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-held-errors.js",
     "test:heldmig": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-heldmig-wiring.js",
     "test:helpercard": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-helpercard.js",
     "test:history": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-history.js",

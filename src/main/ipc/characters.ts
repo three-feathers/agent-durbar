@@ -27,6 +27,7 @@ import { CharacterStore } from '../charstore';
 import { readSameFile } from '../samefileread';
 import type { DevEnv } from '../devhooks';
 import { pickFolder } from '../pickfolder';
+import { heldNow, hideHeld } from '../heldvalues';
 import type { SettingsStore } from '../settings';
 
 export const GENERATE_TIMEOUT_MS = 300_000;
@@ -102,6 +103,7 @@ const echoForms = (d: string): string[] => { const once = JSON.stringify(d).slic
 /** FR-032: what a failed try says. The description is removed first (any case, escaped forms too), then secrets and home folders are masked, and the cut comes last, so nothing is left half-masked. */
 export function safeGenerateError(err: unknown, description: readonly string[]): string {
   let s = err instanceof Error && typeof err.message === 'string' ? err.message : ''; // FR-066: shown masked (description removed, redactMarkdown, maskHomePaths below)
+  try { s = hideHeld(s, heldNow()); } catch { return COULD_NOT; } // spec 120 FR-449: the held values first, whole (an image-generation error can quote the session's MCP config)
   const forms = [...new Set(description.filter(Boolean).flatMap(echoForms))].sort((a, b) => b.length - a.length);
   for (const d of forms) s = s.replace(new RegExp(d.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi'), '[your description]');
   s = maskHomePaths(redactMarkdown(s, s)).replace(/\s+/g, ' ').trim();

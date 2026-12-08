@@ -13,7 +13,7 @@ import type { AgentInfo, PermMode, SessionOptions } from '../shared/api';
 import { adapterOf, modeForSession } from './folders';
 import type { FolderStore, SavedFolder } from './folders';
 import { ShownError } from '../shared/shownerror';
-import { failText } from './ipcerror';
+import { failText, hideStartError } from './ipcerror';
 import type { FirstRefused, FirstTake, FirstTaken } from './firstmessage';
 
 export interface OpsDeps {
@@ -339,6 +339,8 @@ export interface StartGuardDeps {
   advice?(adapterId: string | undefined, ask: { mode?: string; model?: string }): Promise<string | undefined>;
   /** Shows the advice once the session has started (main: a toast in the window, `agents:orgNote`). */
   onNote?(note: string, sessionId: string): void;
+  /** Spec 120 FR-449: every held value of the user's lists and sessions (main: `allHeldValues`); a throw hides the whole start error. */
+  held?(): readonly string[];
 }
 
 /** The permission mode a set of start options really asks for: `permissionMode` wins; an unknown value is read-only (as the adapters read it). */
@@ -358,7 +360,12 @@ export async function startGuardOp(d: StartGuardDeps, ad: Pick<AgentAdapter, 'id
   const no = await d.refusal(ad.id, ask);
   if (no) throw new ShownError(no);
   const note = await d.advice?.(ad.id, ask);
-  const result = await ad.start(opts);
+  let result: string;
+  try {
+    result = await ad.start(opts);
+  } catch (err) {
+    throw hideStartError(err, opts, d.held);
+  }
   if (note) d.onNote?.(note, result);
   return note ? { result, note } : { result };
 }

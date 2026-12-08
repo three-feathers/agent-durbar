@@ -198,8 +198,8 @@ interface Live {
 /** Spec 087 FR-022c (review on PR #833): why sends are held while a lowering that passed the time limit has not answered; the way back is a new session. */
 export const COPILOT_LOWER_WAIT = 'it has not answered the earlier request to turn its sandbox off yet. End the session (or restart it) to start again with the sandbox';
 /** Spec 087 FR-007: the note when Copilot's sandbox is not in force (nothing was sent), and the refusal under the policy (FR-019). */
-export const copilotSandboxNotice = (reason: string): string => `Copilot could not start its OS sandbox: ${reason.replace(/[.\s]+$/, '')}. Nothing was sent.`;
-export const copilotSandboxRefusal = (reason: string): string => `Copilot could not start its OS sandbox: ${reason.replace(/[.\s]+$/, '')}. Read-only and Ask first need it on this computer (your organization's policy), so nothing was sent.`;
+export const copilotSandboxNotice = (reason: string): string => `Copilot could not start its OS sandbox. Nothing was sent. Copilot said: ${reason}`;
+export const copilotSandboxRefusal = (reason: string): string => `Copilot could not start its OS sandbox. Read-only and Ask first need it on this computer (your organization's policy), so nothing was sent. Copilot said: ${reason}`;
 
 /** Spec 052 FR-229: the row after an interrupt given up on; the runtime's own `session.idle` brings "Aborted" back when the abort lands. */
 export const COPILOT_STOP_SENT = 'Stop sent: Copilot has not answered yet';
