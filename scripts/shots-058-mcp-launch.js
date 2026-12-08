@@ -109,7 +109,7 @@ module.exports = async (ctx) => {
           await settle();
         }
         const SM = process.env.STRIPS_MUTANT, TALL = { crash45: ['crashStrip', 45, w === 1100], restore35: ['restoreStrip', 35, w === 1100], crash35wide: ['crashStrip', 35, w !== 1100] }[SM];
-        if (TALL && TALL[2]) { await js(`(()=>{const s=document.createElement('style');s.textContent='#'+${jsLiteral(TALL[0])}+'{box-sizing:border-box!important;min-height:${TALL[1]}px!important}';document.head.appendChild(s);return 0})()`); await settle(); } /* test only (T715): crash45 = the 1100x800 allowance widened to 45 px, restore35 = a restore strip at the crash strip's allowance, crash35wide = the allowance applied at the two sizes of the rule */
+        if (TALL && TALL[2]) { await js(`(()=>{const s=document.createElement('style');s.textContent='#'+${jsLiteral(TALL[0])}+'{box-sizing:border-box!important;min-height:'+${jsLiteral(TALL[1])}+'px!important}';document.head.appendChild(s);return 0})()`); await settle(); } /* test only (T715): crash45 = the 1100x800 allowance widened to 45 px, restore35 = a restore strip at the crash strip's allowance, crash35wide = the allowance applied at the two sizes of the rule */
         const strips = await js(shownNow);
         if (process.env.STRIPS_MUTANT === 'clip') { await js(`(()=>{const s=document.createElement('style');s.textContent='#restoreStrip,#awayStrip,#crashStrip,#followStrip{max-height:20px!important;overflow:hidden!important}';document.head.appendChild(s);return 0})()`); await settle(); } /* test only */
         const clipped = await js(`[...document.querySelectorAll('#restoreStrip,#awayStrip,#crashStrip,#followStrip')].filter(e=>!e.hidden&&e.getClientRects().length&&e.scrollHeight>e.clientHeight+1).map(e=>e.id)`);
