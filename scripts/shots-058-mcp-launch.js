@@ -81,13 +81,15 @@ module.exports = async (ctx) => {
      The scenes of issue #1589 (three strips at 1280x800, MCP list open, crash list plus restore) are asserted in shots-102-strips (the yield of #1685 fixed them). */
   if (CASE === 'strips') {
     assert.strictEqual(REAL, 'arcade', 'DRIVER_CASE=strips runs in the arcade (DRIVER_WORLD=retro)');
+    const STRIP_MAX_1100 = { restore: 31, away: 36, crash: 35, follow: 31 }; /* px at 1100x800: the crash text wraps to a second line in DejaVu Sans (another Linux machine, 2026-12-08), 35 px; Noto Sans keeps one line, 31 px; spec 102 Changes 2026-12-08 */
     const IDS = { restore: 'restoreStrip', away: 'awayStrip', crash: 'crashStrip', follow: 'followStrip' };
     const STRIP_MAX = { restore: 31, away: 36, crash: 31, follow: 31 }; /* px: measured in CI on Linux (DejaVu Sans) and Windows (Segoe UI), spec 102 Changes 2026-11-29 */
     const SCENES = [['restore', {}], ['away', { simaway: '1' }], ['crash', { simcrash: '3' }], ['follow', {}], ['away+follow', { simaway: '1' }], ['restore+away', { simaway: '1' }]];
     const shownNow = `(()=>{const o={};for(const [k,i] of Object.entries(${jsLiteral(IDS)})){const e=document.getElementById(i);if(e&&!e.hidden&&e.getClientRects().length)o[k]=Math.round(e.getBoundingClientRect().height)}return o})()`;
-    for (const [w, h] of [[1440, 900], [1280, 800]]) {
-      for (const [name, q] of SCENES) {
-        const want = name.split('+');
+    const ran1100 = new Set(); /* mutants (T715, test only): STRIPS_MUTANT=no1100 drops the 1100x800 scene, =nobare drops its no-strip scene, =hall760 makes the hall 760 px, =nostack counts no strips in the overflow, =clip cuts every strip to 20 px (the no-clip assert), =crash45, =restore35, =crash35wide (the height bounds, STRIP_MAX_1100 and STRIP_MAX); each dies at its own assert */
+    for (const [w, h] of [[1440, 900], [1280, 800], ...(process.env.STRIPS_MUTANT === 'no1100' ? [] : [[1100, 800]])]) { /* 1100x800 is below the two sizes of the rule: measured, not held to no-scroll (spec 102 Changes 2026-12-08, issue #1625) */
+      for (const [name, q] of SCENES.concat(w === 1100 && process.env.STRIPS_MUTANT !== 'nobare' ? [['', {}]] : [])) {
+        const want = name ? name.split('+') : [];
         await H.load({ w, h, ready: 'fit', focus: true, query: { simkinds: 'mixed', officeview: 'real', ...q } });
         assert.strictEqual(await js(`document.documentElement.dataset.world`), 'retro', `${name} ${w}: the arcade is drawn`);
         assert.ok(await until(`!!document.getElementById('restoreStrip')&&!document.getElementById('restoreStrip').hidden`, 8000), `${name} ${w}: the simulator's restore strip shows first`);
@@ -102,15 +104,35 @@ module.exports = async (ctx) => {
           await js(`(()=>{const s=document.createElement('style');s.textContent='#restoreStrip,#awayStrip,#crashStrip,#followStrip{padding-bottom:2px!important}';document.head.appendChild(s);return 0})()`);
           await settle();
         }
+        if (process.env.STRIPS_FONT) { /* test only: another font than system-ui's (Linux: Noto Sans here, DejaVu Sans on other machines), e.g. STRIPS_FONT="DejaVu Sans"; the app is not changed */
+          await js(`(()=>{const s=document.createElement('style');s.textContent='body,button{font-family:'+${jsLiteral(JSON.stringify(process.env.STRIPS_FONT))}+'!important}';document.head.appendChild(s);return 0})()`);
+          await settle();
+        }
+        const SM = process.env.STRIPS_MUTANT, TALL = { crash45: ['crashStrip', 45, w === 1100], restore35: ['restoreStrip', 35, w === 1100], crash35wide: ['crashStrip', 35, w !== 1100] }[SM];
+        if (TALL && TALL[2]) { await js(`(()=>{const s=document.createElement('style');s.textContent='#'+${jsLiteral(TALL[0])}+'{box-sizing:border-box!important;min-height:'+${jsLiteral(TALL[1])}+'px!important}';document.head.appendChild(s);return 0})()`); await settle(); } /* test only (T715): crash45 = the 1100x800 allowance widened to 45 px, restore35 = a restore strip at the crash strip's allowance, crash35wide = the allowance applied at the two sizes of the rule */
         const strips = await js(shownNow);
-        assert.deepStrictEqual(Object.keys(strips).sort(), [...want].sort(), `${name} ${w}: exactly the named strips are on show: ${JSON.stringify(strips)}`);
-        for (const [k, px] of Object.entries(strips)) assert.ok(px <= STRIP_MAX[k], `arcade ${name} strip ${w}x${h}: the ${k} strip is ${px} px, taller than the ${STRIP_MAX[k]} px measured on Linux and Windows CI (Segoe UI and DejaVu Sans alike): a taller strip leaves the hall less room (the two-strip floor at 1280x800 has 3 px to spare)`);
+        if (process.env.STRIPS_MUTANT === 'clip') { await js(`(()=>{const s=document.createElement('style');s.textContent='#restoreStrip,#awayStrip,#crashStrip,#followStrip{max-height:20px!important;overflow:hidden!important}';document.head.appendChild(s);return 0})()`); await settle(); } /* test only */
+        const clipped = await js(`[...document.querySelectorAll('#restoreStrip,#awayStrip,#crashStrip,#followStrip')].filter(e=>!e.hidden&&e.getClientRects().length&&e.scrollHeight>e.clientHeight+1).map(e=>e.id)`);
+        assert.deepStrictEqual(clipped, [], `arcade ${name || 'no strip'} strip ${w}x${h}: a strip clips its own text (${clipped})`);
+        assert.deepStrictEqual(Object.keys(strips).sort(), [...want].sort(), `${name || 'no strip'} ${w}: exactly the named strips are on show: ${JSON.stringify(strips)}`);
+        for (const [k, px] of Object.entries(strips)) assert.ok(px <= (w === 1100 ? STRIP_MAX_1100 : STRIP_MAX)[k], `arcade ${name} strip ${w}x${h}: the ${k} strip is ${px} px, taller than the ${(w === 1100 ? STRIP_MAX_1100 : STRIP_MAX)[k]} px measured on Linux and Windows CI (Segoe UI and DejaVu Sans alike): a taller strip leaves the hall less room (the two-strip floor at 1280x800 has 3 px to spare)`);
         const F = JSON.parse(JSON.stringify(await js(`(()=>{const f=document.getElementById('floor'),r=document.querySelector('#stage .ro'),L=window.__durbarSimUi.realLayout();return {sh:f.scrollHeight,ch:f.clientHeight,roBottom:r?Math.round(r.getBoundingClientRect().bottom):0,fb:Math.round(f.getBoundingClientRect().bottom),fit:document.getElementById('stage').dataset.fit,tight:f.classList.contains('ro-tight'),scroll:!!(L&&L.scroll),lent:!!(L&&L.lent),H:L?Math.round(L.height):0}})()`)));
         const tell = JSON.stringify({ strips, ...F, font: await js(`getComputedStyle(document.body).fontFamily.split(',')[0]`) });
-        console.log(`[058] strips ${w}x${h} ${name} ${tell}`);
+        console.log(`[058] strips ${w}x${h} ${name || 'none'} ${tell}`);
+        if (w === 1100) { /* the hall needs 724 px here (narrow plates, 15 agents): the bare floor (721) is 3 px short, and each strip costs exactly its own height; nothing else grows */
+          ran1100.add(name || 'none');
+          if (process.env.STRIPS_MUTANT === 'hall760') await js(`document.getElementById('stage').style.minHeight='760px';0`);
+          if (process.env.STRIPS_MUTANT === 'hall760') await settle();
+          const Fh = process.env.STRIPS_MUTANT === 'hall760' ? { ...F, sh: await js(`document.getElementById('floor').scrollHeight`) } : F;
+          const stack = process.env.STRIPS_MUTANT === 'nostack' ? 0 : Object.values(strips).reduce((a, b) => a + b, 0);
+          assert.ok(Fh.sh <= 725 && Fh.sh - Fh.ch <= 3 + stack + 1, `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px and overflows by the strips' height plus the bare 3 px (scrollHeight ${Fh.sh} against ${Fh.ch}, strips ${stack} px): ${tell}`);
+          if (process.env.SHOTS && (name === 'restore+away' || name === 'crash' || !name)) await H.shot(require('path').join(process.env.OUT || '/tmp', `102-1625-${name || 'none'}-${w}x${h}.png`), { prep: 'mouse', tag: '102' });
+          continue;
+        }
         assert.ok(F.sh <= F.ch + 1 && F.fit === 'ok' && F.roBottom <= F.fb + 1 && !F.scroll, `arcade ${name} strip ${w}x${h}: the office does not scroll (scrollHeight ${F.sh} against clientHeight ${F.ch}, room ends ${F.roBottom} of ${F.fb}, layout scroll ${F.scroll}): ${tell}`);
       }
     }
+    assert.ok(ran1100.has('none') && ran1100.has('restore+away') && ran1100.size === SCENES.length + 1, `1100x800 was measured with no strip and with every strip scene (ran: ${[...ran1100]})`);
     console.log('[058] launch arcade strips PASS');
     return;
   }
