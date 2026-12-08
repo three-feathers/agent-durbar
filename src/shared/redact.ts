@@ -775,12 +775,12 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 const hasLoneSurrogate = (d: string): boolean => /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/.test(d);
 const wellFormed = (d: string): string => d.replace(LONE_SURROGATE, '\uFFFD'); // `toWellFormed`, which the TypeScript lib here does not have
 
-/**
- * Spec 120 FR-449 (2026-12-08): the copies a value with a lone surrogate takes after a child's env or a UTF-8 pipe, which cannot hold it: the well-formed copy (one U+FFFD per lone surrogate, also what `Buffer.from(v).toString()` gives), the copy with three U+FFFD per lone surrogate (a tool that writes one per WTF-8 byte), and the WTF-8 percent form (`%ED%A0%80`, as a tool on Windows may print). Their JSON and URL forms are the caller's. Empty for a well-formed value. The URL form of the value itself does not exist (`encodeURIComponent` throws).
- */
 /** The same percent-encoded text with lowercase hex (`%ed%a0%80`): `encodeURIComponent` writes uppercase, a tool may not. Empty when it would not differ. */
 export const lowerPercent = (u: string): string[] => { const l = u.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()); return l === u ? [] : [l]; };
 
+/**
+ * Spec 120 FR-449 (2026-12-08): the copies a value with a lone surrogate takes after a child's env or a UTF-8 pipe, which cannot hold it: the well-formed copy (one U+FFFD per lone surrogate, also what `Buffer.from(v).toString()` gives), the copy with three U+FFFD per lone surrogate (a tool that writes one per WTF-8 byte), and the WTF-8 percent form (`%ED%A0%80`, as a tool on Windows may print). Their JSON and URL forms are the caller's. Empty for a well-formed value. The URL form of the value itself does not exist (`encodeURIComponent` throws).
+ */
 export function loneSurrogateCopies(d: string): string[] {
   if (!hasLoneSurrogate(d)) return [];
   const hex = (n: number): string => '%' + n.toString(16).toUpperCase().padStart(2, '0');
