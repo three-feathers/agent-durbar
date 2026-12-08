@@ -10,6 +10,7 @@ import { randomInt } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ShownError } from '../src/shared/shownerror';
+import { sandboxReason } from '../src/shared/sandbox';
 
 const rnd = (n: number): string => Array.from({ length: n }, () => 'abcdefghjkmnpqrstuvwxyz23456789'[randomInt(31)]).join('');
 const ENV_VAL = 'k' + 'ey-' + rnd(12); // sent in this start's env
@@ -83,6 +84,14 @@ function checkCuts(held: Mods['held'], who: string): void {
   const startsLike = `${v.slice(-4)} is already in use`;
   assert.strictEqual(held.hideHeld(startsLike, [v]), startsLike, `${who}: suffixBack: a text starting like a value's end was changed`);
   assert.strictEqual(held.hideHeld(long.slice(0, -6) + v.slice(0, 3), [v]), long.slice(0, -6) + v.slice(0, 3), `${who}: a 3-character piece is not replaced`);
+  { // the sandbox reason: cut at 200 on a word boundary, ends with an ellipsis, under 200 characters (shared/sandbox.ts `sandboxReason`)
+    const phrase = 'correct horse battery staple qzx9';
+    const reason = sandboxReason('z '.repeat(85) + phrase + ' and more words after it')!;
+    assert.ok(reason.endsWith('…') && reason.length < 200 && reason.includes('staple') && !reason.includes('qzx9'), `probe: the reason is cut inside the value: ${reason.slice(-30)}`);
+    const out = held.hideHeld(reason, [phrase]);
+    assert.ok(!out.includes('correct') && out.endsWith(`${MARK}…`), `${who}: ellipsisNotCut: the start of a value before a final ellipsis is shown: ${out.slice(-30)}`);
+    assert.strictEqual(held.hideHeld('only words and … more', [phrase]), 'only words and … more', `${who}: an ellipsis inside a text is not a cut`);
+  }
   held.setHeldSource(() => { throw new Error('unreadable'); });
   assert.strictEqual(held.hideHeldNow(`x ${v}`), NEUTRAL, `${who}: nowCatchRaw: hideHeldNow shows raw text when the values cannot be read`);
   held.setHeldSource(() => [v]);
@@ -140,9 +149,11 @@ const CUT_SITES: Array<{ file: string; total: number; named: string[] }> = [
   { file: 'adapters/map.ts', total: 7, named: ['str(s.error)?.slice(0, 300)'] }, // :494; the others are ids and cron text
   { file: 'adapters/autopilotHost.ts', total: 1, named: ['.slice(0, 300)'] }, // lineNotCleared :32
   { file: 'adapters/copilotmodel.ts', total: 3, named: ['.slice(0, 300)'] }, // :193 :194 :210
-  { file: 'adapters/copilotSandbox.ts', total: 3, named: ['out.slice(0, 200)'] }, // paths list; the reason is cut by `sandboxReason` (200, on a word boundary, ends with an ellipsis)
+  { file: 'adapters/copilotSandbox.ts', total: 3, named: ['out.slice(0, 200)'] }, // paths list; the reason is cut by `sandboxReason` (shared/sandbox.ts)
   { file: 'adapters/copilot.ts', total: 10, named: [] }, // ids, names and tools lists; no error text
   { file: 'adapters/claude.ts', total: 10, named: [] }, // model names, lists; the status intent goes through lineNotCleared
+  { file: 'adapters/codexMcp.ts', total: 5, named: ['toolsError.slice(0, 300)'] }, // :55 the tools error 300; :17 :34 :50 :52 lists and names
+  { file: 'shared/sandbox.ts', total: 3, named: ['SANDBOX_REASON_MAX - 1'] }, // sandboxReason :29 (cut at 200 on a word boundary, ends with `…`) and :44 a 600 cut
 ];
 /** Head cuts below `CUT_MIN_TEXT` that are NOT error or status text (ids, names, model flags, lists): per file, the N and how many. Anything else below 200 fails. */
 const SHORT_CUTS: Record<string, Record<number, number>> = {
@@ -151,23 +162,49 @@ const SHORT_CUTS: Record<string, Record<number, number>> = {
   'adapters/map.ts': { 100: 2, 64: 4 }, // :382 :399 schedule text, :396 :400 :409 :412 ids and time zone
   'adapters/copilotSandbox.ts': { 50: 1, 60: 1 }, // :37 capability list and names
   'adapters/copilot.ts': { 100: 3, 50: 1, 8: 3, 60: 1 }, // ids, tool lists, debug ids; :2237 the error TYPE code in "Copilot could not answer (type)"
+  'adapters/codexMcp.ts': { 100: 1, 64: 1 }, // :50 a server list, :52 a server name
   'adapters/claude.ts': { 50: 2, 60: 1, 40: 1, 20: 1, 8: 1 }, // model lists and names, a rejected model flag, a debug id
 };
-function checkCutSites(held: Mods['held'], srcOf: (file: string) => string = (f) => fs.readFileSync(path.join(__dirname, '..', '..', 'src', f), 'utf8')): void {
+/** Every `.slice(0, X)`, `.substring(0, X)` and `.substr(0, X)` of a source: X as written (whatever the length expression), balanced to its closing parenthesis. */
+function cutExprs(src: string): string[] {
+  const out: string[] = [];
+  for (const m of src.matchAll(/\.(?:slice|substring|substr)\(\s*0\s*,/g)) {
+    let i = (m.index ?? 0) + m[0].length;
+    const start = i;
+    for (let d = 0; i < src.length; i++) {
+      if (src[i] === '(') d++;
+      else if (src[i] === ')') { if (d === 0) break; d--; }
+    }
+    out.push(src.slice(start, i).trim());
+  }
+  return out;
+}
+/** Non-numeric cut lengths and why each is allowed: named constants (checked below to be 200 or more), or text that is not an error or status text. */
+const NAMED_EXPRS: Record<string, string[]> = {
+  'adapters/codexMap.ts': ['CODEX_OUTPUT_CAP', 'CODEX_TEXT_CAP', 'CODEX_INTENT_CAP'],
+  'adapters/claudeMap.ts': ['TOOL_OUTPUT_CAP'],
+  'adapters/copilot.ts': ['MAX_ANSWER'], // a typed answer to a question (the person's own text)
+  'adapters/claude.ts': ['budget'], // a rules file's text read for the folder, not error text
+  'shared/sandbox.ts': ['end', 'SANDBOX_REASON_MAX - 1'], // `sandboxReason`: the word-boundary cut; the result ends with `…`, which `hideHeld` reads as a cut
+};
+/** Source text with CRLF made LF, so the pins read a Windows checkout the same way. */
+const readSrc = (f: string): string => fs.readFileSync(path.join(__dirname, '..', '..', 'src', f), 'utf8').replace(/\r\n/g, '\n');
+function checkCutSites(held: Mods['held'], srcOf: (file: string) => string = readSrc): void {
   for (const c of CUT_SITES) {
-    const src = srcOf(c.file);
-    const n = (src.match(/\.(?:slice|substring)\(0, *[A-Za-z0-9_]*\)/g) ?? []).length;
-    assert.strictEqual(n, c.total, `cut sites: ${c.file} has ${n} head cuts, the list names ${c.total}: name the new one in spec 120 and in CUT_SITES`);
+    const src = srcOf(c.file).replace(/\r\n/g, '\n');
+    const exprs = cutExprs(src);
+    assert.strictEqual(exprs.length, c.total, `cut sites: ${c.file} has ${exprs.length} head cuts, the list names ${c.total}: name the new one in spec 120 and in CUT_SITES`);
     for (const x of c.named) assert.ok(src.includes(x), `cut sites: ${c.file} no longer has ${x}`);
     const shortCuts: Record<number, number> = {};
-    for (const m of src.matchAll(/\.(?:slice|substring)\(0, *(\d[\d_]*)\)/g)) {
-      const k = Number(m[1].replace(/_/g, ''));
-      if (k < held.CUT_MIN_TEXT) shortCuts[k] = (shortCuts[k] ?? 0) + 1;
+    const names: string[] = [];
+    for (const e of exprs) {
+      if (/^\d[\d_]*$/.test(e)) { const k = Number(e.replace(/_/g, '')); if (k < held.CUT_MIN_TEXT) shortCuts[k] = (shortCuts[k] ?? 0) + 1; } else names.push(e);
     }
     assert.deepStrictEqual(shortCuts, SHORT_CUTS[c.file] ?? {}, `cut sites: ${c.file} has a head cut below CUT_MIN_TEXT ${held.CUT_MIN_TEXT} that is not on the non-error list`);
+    assert.deepStrictEqual(names.sort(), [...(NAMED_EXPRS[c.file] ?? [])].sort(), `cut sites: ${c.file} has a cut length that is not a number or a listed constant (below CUT_MIN_TEXT is not allowed)`);
   }
-  for (const [file, cst] of [['adapters/codexMap.ts', 'CODEX_INTENT_CAP'], ['adapters/claudeMap.ts', 'TOOL_OUTPUT_CAP']] as const) {
-    const m = new RegExp(`${cst} = (\\d+)`).exec(srcOf(file));
+  for (const [file, cst] of [['adapters/codexMap.ts', 'CODEX_INTENT_CAP'], ['adapters/codexMap.ts', 'CODEX_OUTPUT_CAP'], ['adapters/codexMap.ts', 'CODEX_TEXT_CAP'], ['adapters/claudeMap.ts', 'TOOL_OUTPUT_CAP'], ['shared/sandbox.ts', 'SANDBOX_REASON_MAX']] as const) {
+    const m = new RegExp(`${cst} = (\\d+)`).exec(srcOf(file).replace(/\r\n/g, '\n'));
     assert.ok(m && Number(m[1]) >= held.CUT_MIN_TEXT, `cut sites: ${cst} is below CUT_MIN_TEXT`);
   }
 }
@@ -182,14 +219,20 @@ function checkCutLast(src: string): void {
 (async () => {
   await check(await real(), 'real');
   checkCutSites((await real()).held);
-  const codexSrc = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'adapters', 'codex.ts'), 'utf8');
+  const codexSrc = readSrc('adapters/codex.ts');
   checkCutLast(codexSrc);
   const fails = (name: string, f: () => void, says: RegExp): void => assert.throws(f, (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} failed at the wrong assert: ${e.message}`), true), `mutant ${name} survived`);
-  const withSrc = (file: string, edit: (s: string) => string) => (f: string): string => { const s = fs.readFileSync(path.join(__dirname, '..', '..', 'src', f), 'utf8'); return f === file ? edit(s) : s; };
+  const withSrc = (file: string, edit: (s: string) => string, crlf = false) => (f: string): string => { const s = crlf ? readSrc(f).replace(/\n/g, '\r\n') : readSrc(f); return f === file ? edit(s) : s; };
+  // a Windows checkout (CRLF) reads the same: the real source passes, and the mutant still dies
+  checkCutSites((await real()).held, (f) => readSrc(f).replace(/\n/g, '\r\n'));
+  checkCutLast(codexSrc.replace(/\n/g, '\r\n'));
   const held = (await real()).held;
   fails('hintAfterReason', () => checkCutLast(codexSrc.replace('Codex refused the session settings.${linuxSandboxHint(r)}${macSandboxHint(r)} Codex said: ${r}`', 'Codex refused the session settings. Codex said: ${r}${linuxSandboxHint(r)}${macSandboxHint(r)}`')), /hintAfterReason/);
-  fails('reasonOf150', () => checkCutSites(held, withSrc('adapters/codex.ts', (s) => s.replace(".slice(0, 300);\n\ninterface Live", ".slice(0, 150);\n\ninterface Live"))), /below CUT_MIN_TEXT/);
+  const reasonOf150 = (s: string): string => { const t = s.replace(/\.slice\(0, 300\);(\r?\n)\1interface Live/, '.slice(0, 150);$1$1interface Live'); assert.notStrictEqual(t, s, 'mutant reasonOf150 found no anchor'); return t; };
+  for (const crlf of [false, true]) fails(`reasonOf150${crlf ? ' (CRLF)' : ''}`, () => checkCutSites(held, withSrc('adapters/codex.ts', reasonOf150, crlf)), /below CUT_MIN_TEXT/);
   fails('newShortCut', () => checkCutSites(held, withSrc('adapters/claudeSdk.ts', (s) => s.replace('e.message.slice(0, 500)', 'e.message.slice(0, 150)'))), /cut sites/);
+  fails('exprCut', () => checkCutSites(held, withSrc('adapters/claudeMap.ts', (s) => `${s}\nconst x = (y: string) => y.slice(0, TOOL_OUTPUT_CAP - 100);\n`)), /cut length|head cuts/);
+  fails('substrCut', () => checkCutSites(held, withSrc('adapters/claudeMap.ts', (s) => `${s}\nconst x = (y: string) => y.substr(0, 150);\n`)), /head cuts/);
   fails('addedShortCut', () => checkCutSites(held, withSrc('adapters/map.ts', (s) => `${s}\nconst x = (y: string) => y.slice(0, 150);\n`)), /head cuts/);
   // main wires the choke points (main.ts cannot run here: no Electron)
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
@@ -208,7 +251,8 @@ function checkCutLast(src: string): void {
   await mutant('outwardGetterEmpty', 'heldvalues.js', 'return { of,', 'return { of: () => [],', /outwardGetterEmpty/);
   await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
   await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
-  await mutant('cutPrefixShown', 'heldvalues.js', 'if (f.startsWith(text.slice(at)))', 'if (false)', /cutPrefixShown/);
+  await mutant('cutPrefixShown', 'heldvalues.js', 'if (f.startsWith(text.slice(at, cutEnd)))', 'if (false)', /cutPrefixShown/);
+  await mutant('ellipsisNotCut', 'heldvalues.js', "if (trimmed.endsWith('…'))", 'if (false)', /ellipsisNotCut/);
   await mutant('suffixBack', 'heldvalues.js', 'if (!spans.length)\n        return text;', 'if (text.startsWith(forms[0].slice(-4))) spans.push([0, 4]);\n    if (!spans.length)\n        return text;', /suffixBack/);
   await mutant('prefixOnShort', 'heldvalues.js', 'if (text.length >= exports.CUT_MIN_TEXT)', 'if (true)', /prefixOnShort/);
   await mutant('nowCatchRaw', 'heldvalues.js', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return exports.HELD_UNCHECKED_NEUTRAL;', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return text;', /nowCatchRaw/);

@@ -26,7 +26,7 @@ export const CUT_MIN_TEXT = 200;
 /**
  * The one exact-replace loop: values of 4+ characters (not a never-secret word), every form of `echoForms`; the UNION of all matched spans
  * is replaced by `••••••` (one value inside another, or two overlapping, leave no part). A cut text (an adapter's `.slice`) can keep only part
- * of a value: a 4+ character prefix of a form at the END of a text of `CUT_MIN_TEXT` characters or more is hidden too (every adapter cut keeps the
+ * of a value: a 4+ character prefix of a form at the END of a text of `CUT_MIN_TEXT` characters or more, or before a final `…`, is hidden too (every adapter cut keeps the
  * HEAD of the text, so no suffix rule). Limit: such a text that ends with the first 4+ characters of a held value loses them even when they were an ordinary word.
  * Limit: base64 and other encodings are not found by an exact match.
  */
@@ -34,11 +34,16 @@ export function hideHeld(text: string, values: readonly string[]): string {
   const forms = [...new Set(values.filter((v) => typeof v === 'string' && v.length >= 4 && !NEVER_SECRET.test(v)).flatMap(echoForms))].filter((f) => f.length >= 4);
   if (!forms.length || !text) return text;
   const spans: [number, number][] = [];
+  // A text that may have been cut: 200+ characters (an adapter's `.slice(0, N)`), or one that ends with `…` whatever its length (`sandboxReason` steps back to a word boundary and adds it); the cut part is what is before the `…`.
+  const trimmed = text.trimEnd();
+  let cutEnd: number | undefined;
+  if (trimmed.endsWith('…')) cutEnd = trimmed.slice(0, -1).trimEnd().length;
+  else if (text.length >= CUT_MIN_TEXT) cutEnd = text.length;
   for (const f of forms) {
     for (let at = text.indexOf(f); at !== -1; at = text.indexOf(f, at + 1)) spans.push([at, at + f.length]);
     const head = f.slice(0, 4); // the end of a CUT text is the start of the form
-    if (text.length >= CUT_MIN_TEXT) for (let at = text.indexOf(head, Math.max(0, text.length - f.length + 1)); at !== -1; at = text.indexOf(head, at + 1)) {
-      if (f.startsWith(text.slice(at))) { spans.push([at, text.length]); break; }
+    if (cutEnd !== undefined) for (let at = text.indexOf(head, Math.max(0, cutEnd - f.length + 1)); at !== -1 && at < cutEnd; at = text.indexOf(head, at + 1)) {
+      if (f.startsWith(text.slice(at, cutEnd))) { spans.push([at, cutEnd]); break; }
     }
   }
   if (!spans.length) return text;
