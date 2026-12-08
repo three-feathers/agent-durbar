@@ -1311,6 +1311,37 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
   try { assert.doesNotThrow(() => redact('x')); } finally { g.process = saved; }
 }
 
+// 13b. spec 120 FR-449 (2026-12-08): an env value with a lone surrogate must not throw; its U+FFFD echo and URL form are masked
+{
+  const lone = 'exampleAB' + '12xyz' + String.fromCharCode(0xd800);
+  const env = { API_TOKEN: lone };
+  const echo = lone.slice(0, -1) + '\uFFFD';
+  for (const [what, e] of [['as sent', lone], ['U+FFFD copy', echo], ['its URL form', encodeURIComponent(echo)], ['WTF-8 percent form', encodeURIComponent(lone.slice(0, -1)) + '%ED%A0%80']] as const) {
+    assert.doesNotThrow(() => redact(`x ${e} y`, env), `surrogateEnv: redact does not throw (${what})`);
+    assert.ok(!redact(`x ${e} y`, env).includes(e) && !redact(`x ${e} y`, env).includes('redaction failed'), `surrogateEnv: ${what} is masked by redact`);
+    assert.ok(!maskSecretUrl(`https://h.test/?q=${e}`, env).includes(e), `surrogateEnv: ${what} is masked by maskSecretUrl`);
+  }
+}
+{ // mutants of that site: a copy of the compiled redact.js with the guard or the copies removed must fail the same asserts
+  const dir = path.join(__dirname, '..', 'src', 'shared');
+  const src = fs.readFileSync(path.join(dir, 'redact.js'), 'utf8');
+  const lone = 'exampleAB' + '12xyz' + String.fromCharCode(0xd800);
+  const echo = lone.slice(0, -1) + '\uFFFD';
+  for (const [name, from, to] of [['surrogateEnvGuard', 'if (!hasLoneSurrogate(x))\n                forms.add(', 'if (true)\n                forms.add('], ['surrogateEnvCopies', '[value, ...loneSurrogateCopies(value)]', '[value]']] as const) {
+    assert.strictEqual(src.split(from).length, 2, `mutant ${name} applies once`);
+    const copy = path.join(dir, `redact.${name}.js`);
+    fs.writeFileSync(copy, src.replace(from, to));
+    try {
+      const m = require(copy) as { redact(t: string, e: Record<string, string>): string };
+      let ok = true;
+      try { const r = m.redact(`x ${echo} y`, { API_TOKEN: lone }); ok = !r.includes(echo) && !r.includes('redaction failed'); } catch { ok = false; }
+      assert.ok(!ok, `mutant ${name} survived`);
+    } finally {
+      fs.rmSync(copy, { force: true });
+    }
+  }
+}
+
 // 14. maskSecretArgs / maskSecretUrl (spec 041 FR-053)
 {
   const SEC = 'sEcReT-value-1234567';
