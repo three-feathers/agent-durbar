@@ -13,12 +13,9 @@
  * is marked or kept by the action's text beside it, so the shown form of the value without its edge joiners (4+ characters) is looked for too. Fails closed: when the held values or the
  * marker cannot be read, the neutral sentence is stored, never the text. It runs no text: the action is data for a fixed script of the built tree.
  */
-import { HELD_UNCHECKED_NEUTRAL, heldNow, hideHeld, looksCut } from './heldvalues';
+import { HELD_UNCHECKED_NEUTRAL, heldNow, hideHeld, looksCut, shownForms } from './heldvalues';
 import { rendererScript } from './convsearch';
 import { oneLine } from '../shared/activity';
-
-/** The joiners `markHidden` marks or keeps by their neighbours (U+200C, U+200D, U+FE0F), at the start or end of a value. */
-const EDGE_JOINERS = /^[\u200c\u200d\ufe0f]+|[\u200c\u200d\ufe0f]+$/g;
 
 interface MdPlainApi {
   markHidden(t: unknown): string;
@@ -33,8 +30,7 @@ export function activityAction(action: unknown, held: () => readonly string[] = 
     const md = rendererScript<MdPlainApi>('mdplain.js', baseDir);
     if (typeof md.hasShared === 'function' && !md.hasShared()) return HELD_UNCHECKED_NEUTRAL; // the list of hidden characters is missing: a mark could not be made
     const shown = (t: string): string => oneLine(md.markHidden(t), Infinity); // one line the way the row cleaner makes it (breaks and tabs to spaces, blank runs to one)
-    const core = (v: string): string[] => { const c = v.replace(EDGE_JOINERS, ''); return c !== v && c.length >= 4 ? [shown(c)] : []; }; // an edge joiner is marked or kept by the action's neighbours, not the value's
-    const last = values.flatMap((v) => (typeof v === 'string' ? [v, shown(v), ...core(v)] : [])); // each value as sent and as it is shown: text that is spaced or broken differently can show the same as the value
+    const last = shownForms(values, shown); // each value as sent and as it is shown: text that is spaced or broken differently can show the same as the value (and without its edge joiners, `heldvalues.ts`)
     return hideHeld(shown(hidden), last, { cut: looksCut(text) }); // the last change here is a hide; whether the text was cut is decided as sent (marks and one line can make it look whole)
   } catch {
     return HELD_UNCHECKED_NEUTRAL;

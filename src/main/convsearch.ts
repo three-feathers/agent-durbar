@@ -60,12 +60,12 @@ export function rendererScript<T>(name: 'sessionsearch.js' | 'safetext.js' | 'md
 
 export type Speaker = 'you' | 'agent' | 'title';
 export interface Excerpt {
-  /** Masked, at most `excerptChars` characters, with `…` where it was cut. */
+  /** As shown (held values hidden), at most `excerptChars` characters, with `…` where it was cut. */
   text: string;
   /** [start, end) of every query word found in `text`. */
   marks: Array<[number, number]>;
   speaker: Speaker;
-  /** FR-013: `n` = ordinal among the text messages; `head` = the first 60 characters of `anchorKey` of the MASKED message. */
+  /** FR-013: `n` = ordinal among the text messages; `head` = the first 60 characters of `anchorKey` of the shown message. */
   anchor: { n: number; head: string };
 }
 
@@ -109,7 +109,7 @@ export interface ScanHit {
   group: 'office' | 'earlier';
   app: string;
   folderName: string;
-  /** Masked. */
+  /** As shown (held values hidden). */
   title: string;
   titleMarks: Array<[number, number]>;
   time: number;
@@ -235,28 +235,34 @@ function excerptOf(search: SessionSearchApi, m: string, s: number, e: number, qu
   return marksOf(search, text, query);
 }
 
-/** An excerpt of the shown text `m` for word `term`; undefined when that word is no longer there (A2). */
-function cutIn(search: SessionSearchApi, m: string, term: number, query: string, last: Last): Cut | undefined {
-  for (const r of search.locateRanked(m, query)) { // issue 1904: the word's best place first (whole word, word start, inside)
-    if (r.term !== term) continue;
-    const [s, e] = bounds(m, r.start, r.end);
-    if (r.end - r.start >= BUDGET.excerptChars - 2) {
-      // a match longer than an excerpt (review of PR 1098): its start, cut on a code point, then `…`
-      const lead = s > 0 ? '…' : '';
-      const body = m.slice(s, e); // at most excerptChars - 2, on a code point (`bounds`): with both marks, within excerptChars
-      return { text: lead + body + '…', marks: [[lead.length, lead.length + body.length]], terms: new Set([term]), tiers: new Map([[term, r.tier]]) }; // no blank in it (a word), cut from text whose held values are hidden already
-    }
-    return excerptOf(search, m, s, e, query, last);
+/** An excerpt of the shown text `m` around the match `r` of its word (found once for the whole message: no scan of `m` per word). */
+function cutIn(search: SessionSearchApi, m: string, r: { start: number; end: number; term: number; tier: number }, query: string, last: Last): Cut {
+  const [s, e] = bounds(m, r.start, r.end);
+  if (r.end - r.start >= BUDGET.excerptChars - 2) {
+    // a match longer than an excerpt (review of PR 1098): its start, cut on a code point, then `…`
+    const lead = s > 0 ? '…' : '';
+    const body = m.slice(s, e); // at most excerptChars - 2, on a code point (`bounds`): with both marks, within excerptChars
+    return { text: lead + body + '…', marks: [[lead.length, lead.length + body.length]], terms: new Set([r.term]), tiers: new Map([[r.term, r.tier]]) }; // no blank in it (a word), cut from text whose held values are hidden already
   }
-  return undefined;
+  return excerptOf(search, m, s, e, query, last);
 }
 
 /** What the scan keeps beside an excerpt (never sent): the words it holds, the best place of each in its word, and the word it was built for. */
 type Ranked = { terms: Set<number>; tiers: Map<number, number>; tier: number; forTerm: number };
 
-/** How much of the jump key the last hide reads (a value is far shorter; the key is cut to `headChars` after). */
-const HEAD_SCAN = 1024;
-const headOf = (search: SessionSearchApi, shown: string, last: (key: string) => string): string => [...last(search.anchorKey(shown).slice(0, HEAD_SCAN))].slice(0, BUDGET.headChars).join('');
+/**
+ * The jump head: the first `headChars` characters of the key of the shown message, hidden once more (a held value the key assembles). The key is built from a
+ * prefix of the text (never the whole 20,000 characters), long enough for `headChars` plus the longest form a held value takes there (`FORM_FACTOR` times its
+ * length: marks, the URL and JSON copies), so a value that starts inside the head is read whole; a prefix whose key is shorter (fences, blanks) grows 4 times.
+ */
+const FORM_FACTOR = 30;
+function headOf(search: SessionSearchApi, shown: string, values: readonly string[], last: (key: string) => string): string {
+  const need = BUDGET.headChars + FORM_FACTOR * values.reduce((n, v) => Math.max(n, typeof v === 'string' ? v.length : 0), 0);
+  let len = Math.max(1024, need);
+  let key = search.anchorKey(shown.slice(0, len));
+  while (key.length < need && len < shown.length) { len *= 4; key = search.anchorKey(shown.slice(0, len)); }
+  return [...last(key.slice(0, need))].slice(0, BUDGET.headChars).join('');
+}
 
 /**
  * T014: the excerpts of one message for `query`, from the text as shown only (`convshown.ts`). The raw text only decides whether a word may be there
@@ -281,16 +287,16 @@ export function messageExcerpts(
   const cut = looksCut(raw); // decided on the text as sent, once
   const last: Last = { hide: (t, atEnd) => o.shown.last(t, o.values, (x) => x.replace(/\s+/g, ' '), cut && atEnd) };
   let head: string | undefined;
-  for (const r of search.locateRanked(text, query, 64)) { // issue 1904: each word's best occurrence first, so the excerpt is the whole word before the in-word hit
+  for (const r of search.locateRanked(text, query, 64)) { // once for the whole message; issue 1904: each word's best occurrence first, so the excerpt is the whole word before the in-word hit
     if (confirmed.has(r.term)) continue;
     const t = tries.get(r.term) ?? 0;
     if (t >= BUDGET.triesPerWord) continue;
     tries.set(r.term, t + 1);
-    const ex = cutIn(search, text, r.term, query, last);
+    const ex = cutIn(search, text, r, query, last);
     // cutIn picked an occurrence of this word in the shown text, so `terms` holds it; the check stays as the A2 rule in one line (the excerpt's own marks must show the word)
-    if (!ex || !ex.terms.has(r.term)) continue; // the last hide removed this occurrence (A2)
+    if (!ex.terms.has(r.term)) continue; // the last hide removed this occurrence (A2)
     // the head: the first 60 characters of the shown message's key, hidden once more through the key's own transform
-    head ??= headOf(search, text, (key) => o.shown.last(key, o.values, (x) => search.anchorKey(x), false));
+    head ??= headOf(search, text, o.values, (key) => o.shown.last(key, o.values, (x) => search.anchorKey(x), false));
     for (const x of ex.terms) confirmed.add(x);
     out.push({ text: ex.text, marks: ex.marks, speaker: o.speaker, anchor: { n: o.n, head }, terms: ex.terms, tiers: ex.tiers, tier: ex.tiers.get(r.term) ?? r.tier, forTerm: r.term });
   }

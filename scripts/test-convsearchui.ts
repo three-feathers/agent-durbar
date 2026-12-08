@@ -6,6 +6,7 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
+import * as sharedRedact from '../src/shared/redact';
 
 process.exitCode = 1;
 const ROOT = ((): string => {
@@ -150,6 +151,39 @@ assert.ok(C.announceDue(undefined, 0) && !C.announceDue(1000, 2500) && C.announc
   assert.strictEqual(C.pickAnchor(keys, { n: 0, head: 'not in this chat' }), -1, 'older than the chat shows');
   assert.strictEqual(C.pickAnchor(keys, { n: 0, head: '' }), -1, 'no head, no jump');
   assert.strictEqual(C.pickAnchor([], { n: 0, head: 'x' }), -1);
+}
+
+// ---- spec 120 T560 slice 2: main's head is built from the text as shown; the jump compares the bubble as sent, then with its hidden characters marked
+{
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const SS = require(path.join(ROOT, 'src', 'renderer', 'sessionsearch.js')) as { anchorKey(t: string): string };
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  const MDP = require(path.join(ROOT, 'src', 'renderer', 'mdplain.js')) as { markHidden(t: string): string; useShared(m: unknown): boolean };
+  MDP.useShared(sharedRedact);
+  const bubble = 'Done\u200B: the invoice is ready';
+  const head = SS.anchorKey(MDP.markHidden(bubble)); // what main sends
+  assert.ok(head.includes('u+200b'), `the head holds the mark: ${head}`);
+  assert.strictEqual(C.pickAnchor([SS.anchorKey(bubble)], { n: 0, head }), -1, 'the bubble as sent does not begin with a head that holds a mark');
+  assert.strictEqual(C.pickAnchor([SS.anchorKey(MDP.markHidden(bubble))], { n: 0, head }), 0, 'markedKey: the bubble with its hidden characters marked does');
+  const held = 'fix the \u2022\u2022\u2022\u2022\u2022\u2022 then the invoice export';
+  const keys = ['hello', 'fix the secret value then the invoice export'];
+  assert.strictEqual(C.pickAnchor(keys, { n: 1, head: held }), 1, 'heldCut: a head with a hidden value is compared up to it');
+  assert.strictEqual(C.pickAnchor(keys, { n: 1, head: '\u2022\u2022\u2022\u2022\u2022\u2022 then the invoice' }), -1, 'heldCut: a head that starts with it has nothing to compare');
+  const app = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8');
+  assert.ok(app.includes('CSU.pickAnchor(bs.map(b=>SS.anchorKey(MDP.markHidden(bubbleText(b)))),anchor)'), 'markedKey: csJump\'s second pass reads the bubble with its hidden characters marked');
+  // mutant: a compiled copy of convsearch.js without the cut at the first mark must die at heldCut
+  const real = path.join(ROOT, 'src', 'renderer', 'convsearch.js');
+  const src = fs.readFileSync(real, 'utf8');
+  const from = ".split('\u2022\u2022\u2022\u2022\u2022\u2022')[0]";
+  const alt = src.includes(from) ? from : ".split('••••••')[0]";
+  assert.strictEqual(src.split(alt).length, 2, 'the mutant applies once');
+  const copy = path.join(path.dirname(real), 'convsearch.heldCutDropped.js');
+  fs.writeFileSync(copy, src.replace(alt, ''));
+  try {
+    // eslint-disable-next-line @typescript-eslint/no-require-imports
+    const m = require(copy) as typeof C;
+    assert.throws(() => assert.strictEqual(m.pickAnchor(keys, { n: 1, head: held }), 1, 'heldCut: a head with a hidden value is compared up to it'), /heldCut/, 'mutant heldCutDropped survived');
+  } finally { fs.rmSync(copy, { force: true }); }
 }
 
 // ---- issue 1904, FR-015: while main lists sessions the state says so; "Searching, 0 of 0 sessions" is never shown

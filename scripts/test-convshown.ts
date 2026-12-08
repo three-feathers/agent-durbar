@@ -225,6 +225,15 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
   assert.strictEqual(ex(`${HELD} then the invoice`, 'invoice')!.excerpts[0].anchor.head, `${MARK} then the invoice`, 'headHidden: a held value at the start');
   assert.strictEqual(ex('exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, `${MARK} then the invoice`, 'headKey: the key of the text (Markdown marks out, folded) holds the value: hidden');
   assert.strictEqual(ex('plain start then the invoice', 'invoice')!.excerpts[0].anchor.head, 'plain start then the invoice', 'the head of a message with nothing held is its key');
+  // the cut is decided on the text as sent: 200+ characters as sent, under 200 once shown (the held values shrink), ends with the start of a held value
+  {
+    const v = A + '\u0001 ' + B;
+    const raw = (HELD + ' ').repeat(9) + 'w w … invoice ' + A + '\u0001  exa';
+    assert.ok(raw.length >= 200, 'as sent: a cut text');
+    assert.ok(!ex(raw, 'invoice', [HELD, v])!.excerpts[0].text.includes(A), 'cutOnShown: a text that is cut as sent hides the start of a held value in its excerpt');
+  }
+  // the head's key window covers a value that starts inside the head and ends after it
+  assert.strictEqual(ex('w '.repeat(25) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headWindow: a value across the end of the head is hidden whole');
   // over the work budget: nothing, as a counted error
   const dense = 'invoice '.repeat(2_490);
   const vals = Array.from({ length: 600 }, (_, i) => `held-value-${String(i).padStart(4, '0')}-abc`);
@@ -313,6 +322,22 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     assert.ok(ex('w '.repeat(60) + 'invoice ' + 'q '.repeat(30) + A.slice(0, 5) + ' ' + 'w '.repeat(60), 'invoice', [A])!.excerpts[0].text.endsWith(A.slice(0, 5) + '…'), 'cutMid: the middle of a message is hidden as if it were a cut end');
     assert.strictEqual(ex(`${HELD} then the invoice`, 'invoice')!.excerpts[0].anchor.head, `${MARK} then the invoice`, 'headHidden: a held value at the start of the head shows');
     assert.strictEqual(ex('exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, `${MARK} then the invoice`, 'headKey: the head shows a value its key assembled');
+    assert.ok(!ex(`${(HELD + ' ').repeat(9)}w w … invoice ${A}\u0001  exa`, 'invoice', [HELD, A + '\u0001 ' + B])!.excerpts[0].text.includes(A), 'cutOnShown: the cut is decided on the shown text');
+    assert.strictEqual(ex('w '.repeat(25) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headWindow: the head reads only its own 60 characters of key');
+    {
+      const big = ('invoice export csv total ' + 'filler words of a long chat '.repeat(2)).repeat(250).slice(0, 19_990); // 20,000 characters, every word many times
+      let ranked = 0;
+      let keyChars = 0;
+      const counted = { ...S, locateRanked: (...a: Parameters<SessionSearchApi['locateRanked']>) => { ranked++; return S.locateRanked(...a); }, anchorKey: (t: unknown) => { keyChars += String(t).length; return S.anchorKey(t); } } as SessionSearchApi;
+      const t0 = Date.now();
+      const got = messageEx(big, 'invoice export csv total', { n: 0, speaker: 'agent', values: [HELD], shown: SHOWN, search: counted })!;
+      assert.ok(got.excerpts.length >= 1);
+      assert.strictEqual(ranked, 1, `matchOnce: the whole message is searched once, not once per word (${ranked})`);
+      assert.ok(keyChars <= 4_000, `headBounded: the jump key is built from a bounded prefix, not the whole message (${keyChars} characters)`);
+      for (let i = 0; i < 40; i++) messageEx(big, 'invoice export csv total', { n: 0, speaker: 'agent', values: [HELD], shown: SHOWN, search: S });
+      const ms = Date.now() - t0;
+      assert.ok(ms < 5_000, `41 messages of 20,000 characters in ${ms} ms, under 5000`);
+    }
     assert.throws(() => ex('invoice '.repeat(2_490), 'invoice', Array.from({ length: 600 }, (_, i) => `held-value-${String(i).padStart(4, '0')}-abc`)), budgetError, 'budgetMissing: an over-budget message is searched');
   };
   searchScenario(messageExcerpts, ShownBudgetError);
@@ -323,9 +348,12 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     ['searchCutIgnored', [['cut && atEnd', 'false']], /cutAsSent/],
     ['searchCutAlways', [['cut && atEnd', 'cut']], /cutMid/],
     ['searchHeadLastDropped', [['o.shown.last(key, o.values, (x) => search.anchorKey(x), false)', 'key']], /headKey/],
+    ['searchCutOnShown', [['const cut = (0, heldvalues_1.looksCut)(raw);', 'const cut = (0, heldvalues_1.looksCut)(text);']], /cutOnShown/],
+    ['searchHeadWindowShort', [['exports.BUDGET.headChars + FORM_FACTOR * values.reduce', 'exports.BUDGET.headChars + 0 * values.reduce']], /headWindow/],
+    ['searchHeadWholeKey', [['let len = Math.max(1024, need);', 'let len = shown.length;']], /headBounded/],
     ['searchHeadKeyDropped', [['(x) => search.anchorKey(x), false)', '(x) => x, false)']], /headKey/],
     ['searchBudgetDropped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork)', 'o.shown.text(raw, o.values, Infinity)']], /budgetMissing/],
-    ['searchRawMatched', [['search.locateRanked(text, query, 64)', 'search.locateRanked(raw, query, 64)'], ['cutIn(search, text, r.term, query, last)', 'cutIn(search, raw, r.term, query, last)']], /windowEdge|matchInside/],
+    ['searchRawMatched', [['search.locateRanked(text, query, 64)', 'search.locateRanked(raw, query, 64)'], ['cutIn(search, text, r, query, last)', 'cutIn(search, raw, r, query, last)']], /windowEdge|matchInside/],
   ];
   for (const [name, edits, says] of searchMutants) kill('convsearch.js', name, edits, says, (mod) => searchScenario(mod.messageExcerpts as Excerpts, ShownBudgetError));
 }

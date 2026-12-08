@@ -2521,14 +2521,15 @@ async function csOpen(h,x,btn){
   if(x&&x.anchor)await csJump(t,x.anchor,vs);
 }
 /* FR-013 (T040, T042): the messages of the chat in order (user and agent bubbles, as the replay builds them), compared with anchorKey; a
-   head that matches nowhere shows the note instead of a wrong message. Main builds the head from the text as shown (spec 120 T560 slice 2: marks and
-   `••••••`), so the bubble's own text is compared. Not shown anywhere: only compared. */
+   head that matches nowhere shows the note instead of a wrong message. Main builds the head from the text as shown (spec 120 T560 slice 2: hidden
+   characters as marks, a held value as `••••••`), so the bubble's text is compared as sent, then with its hidden characters marked. Not shown anywhere: only compared. */
 async function csJump(t,anchor,vs){
   await chatSettled();
   if(ui.selected!==t.id)return;
   const chatEl=$('chat'), root=vs?chatEl.querySelector('.vsbody'):(chatEl.querySelector('.chat-inner')||chatEl); if(!root)return;
   const bs=[...root.querySelectorAll('.msg.user .bubble, .msg.agent .bubble')], SS=window.DurbarSessionSearch;
   let i=CSU.pickAnchor(bs.map(b=>SS.anchorKey(bubbleText(b))),anchor);
+  if(i<0)i=CSU.pickAnchor(bs.map(b=>SS.anchorKey(MDP.markHidden(bubbleText(b)))),anchor); /* main builds the head from the text as shown (hidden characters marked), the bubble keeps what was sent */
   if(i<0){toast(CS_OLDER,5000);announce(CS_OLDER);return;}
   revealMessage(bs[i],chatEl,2000);
   focusIn(chatEl,{reveal:false});

@@ -421,7 +421,7 @@ try {
       scenario((a, h, b) => activityAction(a, h ?? (() => [HELD]), b ?? baseDir)); // the real module passes every assert of the scenario
       const H1 = 'const hidden = (0, heldvalues_1.hideHeld)(text, values);';
       const R1 = 'return (0, heldvalues_1.hideHeld)(shown(hidden), last, { cut: (0, heldvalues_1.looksCut)(text) });';
-      const L1 = "const last = values.flatMap((v) => (typeof v === 'string' ? [v, shown(v), ...core(v)] : []));";
+      const L1 = 'const last = (0, heldvalues_1.shownForms)(values, shown);';
       const SH = "if (typeof md.hasShared === 'function' && !md.hasShared())\n            return heldvalues_1.HELD_UNCHECKED_NEUTRAL; // the list of hidden characters is missing: a mark could not be made\n        ";
       const BRK = "text.replace(/[\\t\\r\\n]+/g, ' ')";
       const mutants: Array<[string, Array<[string, string]>, RegExp]> = [
@@ -434,9 +434,9 @@ try {
         ['activityConvertFirst', [[H1, `const hidden = (0, heldvalues_1.hideHeld)(${BRK}, values);`], [R1, 'return md.markHidden(hidden);']], /convertFirst/],
         ['activityFinalHideDropped', [[R1, 'return shown(hidden);']], /finalHide/],
         ['activityDisplayedFormSkipped', [[L1, 'const last = values;']], /shownSame/],
-        ['activityJoinerCoreSkipped', [[L1, L1.replace(', ...core(v)]', ']')]], /shownJoiner/],
+        ['activityJoinerCoreSkipped', [[L1, "const last = values.flatMap((v) => (typeof v === 'string' ? [v, shown(v)] : []));"]], /shownJoiner/],
         ['activityCutOnShown', [['{ cut: (0, heldvalues_1.looksCut)(text) }', '{ cut: (0, heldvalues_1.looksCut)((0, activity_1.oneLine)(md.markHidden(hidden), Infinity)) }']], /cutAsSent/],
-        ['activityShownFirstOnly', [[L1, L1.replace('values.flatMap', 'values.slice(0, 1).flatMap')]], /shownMany/],
+        ['activityShownFirstOnly', [[L1, L1.replace('(values,', '(values.slice(0, 1),')]], /shownMany/],
         ['activityFirstHeldOnly', [['const values = held();', 'const values = held().slice(0, 1);']], /manyHeld/],
         ['activityNonStringDropped', [['String(action)', "''"]], /nonString/],
         ['activitySharedUnchecked', [[SH, '']], /sharedUnchecked/],

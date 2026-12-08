@@ -141,9 +141,11 @@
   const announceDue=(last,now)=>!(typeof last==='number'&&now-last<2000);
 
   /* FR-013 (T042): which message of the chat to jump to. keys = anchorKey of each text message, in order; the nth one if it begins with
-     `head`, else the nearest one that does (a different replay cap or a message added since), else -1 ("older than the chat shows") */
+     `head` (up to its first `••••••`), else the nearest one that does (a different replay cap or a message added since), else -1 ("older than the chat shows") */
   function pickAnchor(keys,anchor){
-    const a=anchor||{}, head=String(a.head||''), n=+a.n;
+    const a=anchor||{}, n=+a.n;
+    /* main hides a held value in the head as `••••••` (spec 120 T560 slice 2): only the part before the first one can be compared; a head that starts with it has nothing to compare */
+    const head=String(a.head||'').split('••••••')[0];
     if(!head)return -1;
     const ok=i=>typeof keys[i]==='string'&&keys[i].startsWith(head);
     if(Number.isInteger(n)&&ok(n))return n;
