@@ -3,7 +3,10 @@
  * a mode or limit change, an MCP restart: mostly Durbar's own words), made one line, hidden and control characters made
  * visible by the window's own `markHidden` (`mdplain.js`, loaded through `rendererScript`: one marker, no copy; `⟦U+202E⟧`), and the exact held values (FR-449) replaced by
  * `••••••`. The order: hide the text as sent, mark, make it one line the way `sanitizeActivityRow` does (`oneLine`, one copy: breaks and tabs to spaces, blank runs to one), and hide
- * LAST. Invariant: nothing runs after the last hide that could join text into a held value (the row cleaner is then a no-op). Fails closed: when the held values or the
+ * LAST, by each value as sent AND by its shown form (marked, then one line): `a\u0001  b` in the action shows as `a⟦U+0001⟧ b`, the same as a held `a\u0001 b`.
+ * Invariant: no text that shows the same as a held value is left, and nothing runs after the last hide (the row cleaner is then a no-op). The shown form goes through
+ * `hideHeld`'s own filter (4+ characters, not a never-secret word: a value shown as `ab` or `true` hides nothing more). A shown form without marks is the value's
+ * whitespace form, already hidden; one with marks matches only text with the same marks, so no ordinary text is hidden more broadly. Fails closed: when the held values or the
  * marker cannot be read, the neutral sentence is stored, never the text. It runs no text: the action is data for a fixed script of the built tree.
  */
 import { HELD_UNCHECKED_NEUTRAL, heldNow, hideHeld } from './heldvalues';
@@ -22,7 +25,9 @@ export function activityAction(action: unknown, held: () => readonly string[] = 
     const hidden = hideHeld(text, values); // as sent: a value may hold a break, a tab or a control character
     const md = rendererScript<MdPlainApi>('mdplain.js', baseDir);
     if (typeof md.hasShared === 'function' && !md.hasShared()) return HELD_UNCHECKED_NEUTRAL; // the list of hidden characters is missing: a mark could not be made
-    return hideHeld(oneLine(md.markHidden(hidden), Infinity), values); // one line the way the row cleaner makes it (breaks and tabs to spaces, blank runs to one), then the last change is a hide
+    const shown = (t: string): string => oneLine(md.markHidden(t), Infinity); // one line the way the row cleaner makes it (breaks and tabs to spaces, blank runs to one)
+    const last = values.flatMap((v) => (typeof v === 'string' ? [v, shown(v)] : [])); // each value as sent and as it is shown: text that is spaced or broken differently can show the same as the value
+    return hideHeld(shown(hidden), last); // the last change is a hide
   } catch {
     return HELD_UNCHECKED_NEUTRAL;
   }

@@ -243,6 +243,36 @@ try {
         assert.strictEqual(act(`x ${A}${gap}${B} y`, () => [A + gap + B]), `x ${MARK} y`, `gap${n}: a value with ${n} spaces is found`);
         for (const out of through(`x ${A}${gap}${B} y`, [joined])) assert.ok(!out.includes(joined) && !leaks(out), `gap${n}: a value is rebuilt in a write or export: ${JSON.stringify(out)}`);
       }
+      // review of #2385 (round 3): text that SHOWS the same as a held value (equal after the marks and the one-line step) is hidden, whatever spacing is around a
+      // control or invisible character, in the value or in the action, both ways round
+      {
+        const shownMemo = new Map<string, string>();
+        const shownOf = (t: string): string => shownMemo.get(t) ?? (shownMemo.set(t, act(t, () => [])), shownMemo.get(t)!); // marks and one line, nothing held
+        const CHARS: Array<[string, string]> = [['SOH', '\u0001'], ['VT', '\v'], ['ESC', '\u001b'], ['RLO', '\u202E'], ['ZWSP', '\u200B'], ['NEL', '\u0085'], ['LS', '\u2028'], ['NBSP', '\u00A0'], ['IDSP', '\u3000']];
+        const SP = ['', ' ', '  ', '\n', '\t', '\r\n'];
+        let same = 0, valueMore = 0, actionMore = 0;
+        for (const [name, c] of CHARS) {
+          for (const v1 of SP) for (const v2 of SP) for (const a1 of SP) for (const a2 of SP) {
+            const v = A + v1 + c + v2 + B, action = `x ${A}${a1}${c}${a2}${B} y`;
+            if (!shownOf(action).includes(shownOf(v))) continue;
+            same++;
+            if ((v1 + v2).length > (a1 + a2).length) valueMore++;
+            if ((v1 + v2).length < (a1 + a2).length) actionMore++;
+            const out = sanitizeActivityRow({ ...base, t: new Date().toISOString(), action: act(action, () => [v]) }, {})!.action;
+            assert.ok(!out.includes(A) && !out.includes(B), `shownSame ${name}: text that shows as the held value is stored: ${JSON.stringify(v)} in ${JSON.stringify(action)} -> ${JSON.stringify(out)}`);
+          }
+          // the same through the file write, a fresh load, the CSV and the JSON export: the value has more spacing, then the action has more
+          for (const [vs, as] of [[' ', '  '], ['  ', ' '], [' ', '\n'], ['\n', ' '], [' ', '\t'], ['\t', '\r\n'], [' ', '\r\n'], ['\r\n', ' ']]) {
+            const v = A + c + vs + B;
+            for (const out of through(`x ${A}${c}${as}${B} y`, [v])) assert.ok(!out.includes(A) && !out.includes(B), `shownSame ${name}: a write or export shows the value (${JSON.stringify(vs)} held, ${JSON.stringify(as)} sent): ${JSON.stringify(out)}`);
+            for (const out of through(`x ${A}${as}${c}${B} y`, [A + vs + c + B])) assert.ok(!out.includes(A) && !out.includes(B), `shownSame ${name}: a write or export shows the value (spacing before): ${JSON.stringify(out)}`);
+          }
+        }
+        assert.ok(same > 1000 && valueMore > 100 && actionMore > 100, `shownSame: the matrix covers both ways round (${same} same, ${valueMore} value has more, ${actionMore} action has more)`);
+        // a value whose shown form is too short or a never-secret word: hidden as sent only; ordinary text with those words stays
+        assert.strictEqual(act('a \tab\n b', () => ['\tab\n']), `a ${MARK} b`, 'shownShort: a value is hidden as sent even when its shown form is under 4 characters');
+        assert.strictEqual(act('ab cd', () => ['\tab\n']), 'ab cd', 'shownShort: a shown form under 4 characters does not hide ordinary text');
+      }
       // a run of spaces right next to the 160-character cut
       for (const pad of [140, 150, 155, 158, 159, 160]) {
         const out = through('w'.repeat(pad) + '   ' + A + '  ' + B + ' end', [joined]);
@@ -324,27 +354,32 @@ try {
         assert.ok(!/[\u202E\u200B]/.test(bidi), 'marksRaw: a hidden character is left raw');
         assert.strictEqual(o('line one\r\nline two\tend'), 'line one line two end', 'breakKept: a line break or tab is kept');
         assert.strictEqual(o(`a ${ODD} b`, () => [ODD]), `a ${MARK} b`, 'orderKept: marks were made before the held values were hidden');
+        assert.strictEqual(o('a \tab\n b', () => ['\tab\n']), `a ${MARK} b`, 'orderKept: a value whose shown form is too short to hide was not hidden as sent');
         assert.strictEqual(o(`x ${HELD}`, () => { throw new Error('unreadable'); }), NEUTRAL, 'getterOpen: a throwing getter shows raw text');
         for (const sep of ['\v\n', '\u0001\t', '\f\r']) { const v = 'example' + 'AAA' + sep + 'example' + 'BBB'; assert.strictEqual(o(`restart ${v} done`, () => [v]), `restart ${MARK} done`, `convertFirst: a value with a break or control character inside is converted before it is hidden (${JSON.stringify(sep)})`); }
         for (const gap of ['  ', ' \t ', '   ']) assert.strictEqual(o(`x exampleAAA${gap}exampleBBB y`, () => ['exampleAAA exampleBBB']), `x ${MARK} y`, `finalHide: blanks collapsed after the hide rebuilt the value (${JSON.stringify(gap)})`);
+        assert.strictEqual(o(`x exampleAAA\u0001  exampleBBB y`, () => ['exampleAAA\u0001 exampleBBB']), `x ${MARK} y`, 'shownSame: text that shows as the held value is left');
+        assert.strictEqual(o(`x exampleAAA\u202E exampleBBB y`, () => ['exampleAAA\u202E\n\texampleBBB']), `x ${MARK} y`, 'shownSame: text that shows as the held value is left (value has more spacing)');
         assert.strictEqual(o('a one' + 'Held1 b two' + 'Held22\tc', () => ['one' + 'Held1', 'two' + 'Held22']), `a ${MARK} b ${MARK} c`, 'manyHeld: only the first held value is hidden');
         assert.strictEqual(o(12345678, () => ['12345678']), MARK, 'nonString: a number as the action is dropped');
         assert.strictEqual(o(`x ${HELD}`, () => [HELD], halfBase), NEUTRAL, 'sharedUnchecked: no shared module shows the text');
       };
       scenario((a, h, b) => activityAction(a, h ?? (() => [HELD]), b ?? baseDir)); // the real module passes every assert of the scenario
       const H1 = 'const hidden = (0, heldvalues_1.hideHeld)(text, values);';
-      const R1 = 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(hidden), Infinity), values);';
+      const R1 = 'return (0, heldvalues_1.hideHeld)(shown(hidden), last);';
+      const L1 = "const last = values.flatMap((v) => (typeof v === 'string' ? [v, shown(v)] : []));";
       const SH = "if (typeof md.hasShared === 'function' && !md.hasShared())\n            return heldvalues_1.HELD_UNCHECKED_NEUTRAL; // the list of hidden characters is missing: a mark could not be made\n        ";
       const BRK = "text.replace(/[\\t\\r\\n]+/g, ' ')";
       const mutants: Array<[string, Array<[string, string]>, RegExp]> = [
-        ['activityHeldSkipped', [[H1, `const hidden = ${BRK};`], [R1, 'return (0, activity_1.oneLine)(md.markHidden(hidden), Infinity);']], /heldShown/],
-        ['activityMarkSkipped', [[R1, 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(hidden, Infinity), values);']], /marksMissing/],
-        ['activityMarkRaw', [[R1, "return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(hidden) + hidden.replace(/[^\\u202e\\u200b]/g, ''), Infinity), values);"]], /marksRaw/],
-        ['activityBreakKept', [[R1, 'return (0, heldvalues_1.hideHeld)(md.markHidden(hidden), values);']], /breakKept/],
-        ['activityMarkOrder', [[R1, 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(text), Infinity), values);']], /orderKept/],
+        ['activityHeldSkipped', [[H1, `const hidden = ${BRK};`], [R1, 'return shown(hidden);']], /heldShown/],
+        ['activityMarkSkipped', [[R1, 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(hidden, Infinity), last);']], /marksMissing/],
+        ['activityMarkRaw', [[R1, "return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(hidden) + hidden.replace(/[^\\u202e\\u200b]/g, ''), Infinity), last);"]], /marksRaw/],
+        ['activityBreakKept', [[R1, 'return (0, heldvalues_1.hideHeld)(md.markHidden(hidden), last);']], /breakKept/],
+        ['activityMarkOrder', [[R1, 'return (0, heldvalues_1.hideHeld)(shown(text), last);']], /orderKept/],
         ['activityGetterOpen', [['return heldvalues_1.HELD_UNCHECKED_NEUTRAL;\n    }\n}', 'return String(action);\n    }\n}']], /getterOpen/],
         ['activityConvertFirst', [[H1, `const hidden = (0, heldvalues_1.hideHeld)(${BRK}, values);`], [R1, 'return md.markHidden(hidden);']], /convertFirst/],
-        ['activityFinalHideDropped', [[R1, 'return (0, activity_1.oneLine)(md.markHidden(hidden), Infinity);']], /finalHide/],
+        ['activityFinalHideDropped', [[R1, 'return shown(hidden);']], /finalHide/],
+        ['activityDisplayedFormSkipped', [[L1, 'const last = values;']], /shownSame/],
         ['activityFirstHeldOnly', [['const values = held();', 'const values = held().slice(0, 1);']], /manyHeld/],
         ['activityNonStringDropped', [['String(action)', "''"]], /nonString/],
         ['activitySharedUnchecked', [[SH, '']], /sharedUnchecked/],
