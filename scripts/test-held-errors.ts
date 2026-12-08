@@ -94,9 +94,12 @@ function checkCuts(held: Mods['held'], who: string): void {
     const out = held.hideHeld(reason, [phrase]);
     assert.ok(!out.includes('correct') && out.endsWith(`${MARK}…`), `${who}: ellipsisNotCut: the start of a value before a final ellipsis is shown: ${out.slice(-30)}`);
     assert.strictEqual(held.hideHeld('only words and … more', [phrase]), 'only words and … more', `${who}: an ellipsis inside a text is not a cut`);
-    for (const tail of ['\u0001', '\u200B', '\u0085', '\u001b', '\u202E', '\u0001\u200B\t', '\u{E0001}']) {
-      assert.strictEqual(held.hideHeld(`ok ${phrase.slice(0, 12)}…${tail}`, [phrase]), `ok ${MARK}…${tail}`, `${who}: invisibleAfterCut: a control or format character after the … hides the cut (${JSON.stringify(tail)})`);
+    const hiddenTails = [0xFE0F, 0xFE0E, 0xFE00, 0x034F, 0x180B, 0xE0100, 0x115F, 0x3164, 0x17B4, 0xFFF0, 0x2800].flatMap((cp) => { const c = String.fromCodePoint(cp); return [c, c + '\t' + c, c + '⟦U+0001⟧']; });
+    for (const tail of ['\u0001', '\u200B', '\u0085', '\u001b', '\u202E', '\u0001\u200B\t', '\u{E0001}', ...hiddenTails, '…', ' …', '\u3164…\u200B']) {
+      const cps = [...tail].map((c) => 'U+' + c.codePointAt(0)!.toString(16).toUpperCase().padStart(4, '0')).join(' ');
+      assert.strictEqual(held.hideHeld(`ok ${phrase.slice(0, 12)}…${tail}`, [phrase]), `ok ${MARK}…${tail}`, `${who}: invisibleAfterCut: a hidden character or another … after the … hides the cut (${cps})`);
     }
+    assert.strictEqual(held.hideHeld(`ok ${phrase.slice(0, 12)}…\uE000`, [phrase]), `ok ${phrase.slice(0, 12)}…\uE000`, `${who}: a private-use character after the … is visible text: not a cut`);
   }
   held.setHeldSource(() => { throw new Error('unreadable'); });
   assert.strictEqual(held.hideHeldNow(`x ${v}`), NEUTRAL, `${who}: nowCatchRaw: hideHeldNow shows raw text when the values cannot be read`);
@@ -320,7 +323,9 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
   await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
   await mutant('cutPrefixShown', 'heldvalues.js', 'if (f.startsWith(text.slice(at, cutEnd)))', 'if (false)', /cutPrefixShown/);
-  await mutant('invisibleNotSkipped', 'heldvalues.js', 'const INVISIBLE = /^[\\s\\p{Cc}\\p{Cf}]$/u;', 'const INVISIBLE = /^[\\s]$/u;', /invisibleAfterCut/);
+  const INVISIBLE_JS = 'const INVISIBLE = new RegExp(`^(?:\\\\s|${redact_1.HIDDEN_CHARS.source})$`, \'u\');';
+  await mutant('invisibleNotSkipped', 'heldvalues.js', INVISIBLE_JS, 'const INVISIBLE = /^[\\s]$/u;', /invisibleAfterCut/);
+  await mutant('invisibleNarrowClass', 'heldvalues.js', INVISIBLE_JS, 'const INVISIBLE = /^[\\s\\p{Cc}\\p{Cf}]$/u;', /invisibleAfterCut.*U\+FE0F\)/);
   await mutant('ellipsisNotCut', 'heldvalues.js', '|| cutEndOf(text).ellipsis;', '|| false;', /ellipsisNotCut/);
   await mutant('remoteEventSkip', 'heldvalues.js', "x.type === 'remote' ? 'reason'", "x.type === 'remote' ? undefined", /remoteEventSkip/);
   { // remoteOpsSkip: a copy of remoteops.js that does not hide the reply

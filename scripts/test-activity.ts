@@ -303,18 +303,26 @@ try {
       // review of #2385 (round 4): whether the text was cut is decided as sent; marks and the one-line step can make a cut text look whole
       {
         const V = A + '\u0001 ' + B;
+        // round 6: every character Durbar marks as hidden (`HIDDEN_CHARS`), alone, doubled with a tab, and before a mark; and more than one `…`
+        const HIDDEN_TAILS: Array<[string, string]> = [0xFE0F, 0xFE0E, 0xFE00, 0x034F, 0x180B, 0xE0100, 0x115F, 0x3164, 0x17B4, 0xFFF0, 0x2800].flatMap((cp) => {
+          const c = String.fromCodePoint(cp), n = 'U+' + cp.toString(16).toUpperCase();
+          return [[n, c], [`${n}+TAB+${n}`, c + '\t' + c], [`${n}+SOH`, c + '\u0001']] as Array<[string, string]>;
+        }).concat([['……', '…'], ['… …', ' …'], ['…ㅤ…', '\u3164…\u200B']]);
         const pad = (t: string, n = 202): string => 'w'.repeat(n - 1 - t.length) + ' ' + t;
         for (const [name, start] of [['shown', A + '\u0001  ' + B.slice(0, 3)], ['raw', V.slice(0, 13)]] as Array<[string, string]>) {
           const long = pad(start + '\t'.repeat(12));
           assert.ok(long.length === 202 && act(long, () => []).length < 200, `cutAsSent: the 202-character text shows shorter than 200 (${act(long, () => []).length})`);
           for (const out of through(long, [V])) assert.ok(!out.includes(A), `cutAsSent ${name} tabs: the start of a held value shows at the end of a cut text: ${JSON.stringify(out.slice(-60))}`);
-          for (const [tn, tail] of [['BOM', '\uFEFF'], ['VT', '\v'], ['LS', '\u2028'], ['BOM+VT', '\uFEFF\v'], ['SOH', '\u0001'], ['ZWSP', '\u200B'], ['NEL', '\u0085'], ['ESC', '\u001b'], ['RLO', '\u202E'], ['SOH+ZWSP+TAB', '\u0001\u200B\t'], ['tag', '\u{E0001}']]) {
+          for (const [tn, tail] of [['BOM', '\uFEFF'], ['VT', '\v'], ['LS', '\u2028'], ['BOM+VT', '\uFEFF\v'], ['SOH', '\u0001'], ['ZWSP', '\u200B'], ['NEL', '\u0085'], ['ESC', '\u001b'], ['RLO', '\u202E'], ['SOH+ZWSP+TAB', '\u0001\u200B\t'], ['tag', '\u{E0001}'], ...HIDDEN_TAILS]) {
             for (const out of through(`x ${start}  …${tail}`, [V])) assert.ok(!out.includes(A), `cutAsSent ${name} …${tn}: the start of a held value shows before a cut mark: ${JSON.stringify(out.slice(-60))}`);
           }
         }
         assert.strictEqual(act(`x ${A}\u0001  exa  …\uFEFF`, () => [V]), `x ${MARK} …⟦U+FEFF⟧`, 'cutAsSent: the start is hidden, the cut mark and the mark after it stay');
         assert.strictEqual(act('x exam  …', () => []), 'x exam …', 'cutAsSent: nothing held, nothing hidden');
         assert.strictEqual(act('wwwww example' + 'SEC…\u0001', () => ['example' + 'SECRET99']), `wwwww ${MARK}…⟦U+0001⟧`, 'cutAsSent: a control character after the … does not hide the cut');
+        assert.strictEqual(act('wwwww example' + 'SEC…\u3164', () => ['example' + 'SECRET99']), `wwwww ${MARK}…⟦U+3164⟧`, 'cutAsSent: a Hangul filler after the … does not hide the cut');
+        assert.strictEqual(act('wwwww example' + 'SEC… …', () => ['example' + 'SECRET99']), `wwwww ${MARK}… …`, 'cutAsSent: two ellipses are a cut');
+        assert.strictEqual(act('x example' + 'SEC…\uE000', () => ['example' + 'SECRET99']), 'x example' + 'SEC…\uE000', 'cutAsSent: a private-use character is not marked, so it is visible text after the …: not a cut');
         // linear: a long run of marks at the end of a long text (loose bound)
         const t0 = Date.now();
         act('w'.repeat(100_000) + '\u0001'.repeat(100_000), () => [V]);

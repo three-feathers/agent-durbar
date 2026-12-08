@@ -4,6 +4,7 @@
  */
 import type { McpServerSpec } from '../shared/mcp';
 import { sessionMaskValues } from './convmask';
+import { HIDDEN_CHARS } from '../shared/redact';
 
 export const HELD_MARK = '••••••';
 /** Shown instead of an error text when the held values could not be read: fail closed, never the raw text. */
@@ -33,12 +34,12 @@ export function looksCut(text: string): boolean {
 }
 
 const MARK_AT_END = /⟦[^⟦⟧\s]{1,12}⟧$/;
-/** A character that shows nothing, so it cannot hide a cut: whitespace, a control character (Cc) or a format character (Cf: ZWSP, BOM, bidi controls). */
-const INVISIBLE = /^[\s\p{Cc}\p{Cf}]$/u;
+/** A character that shows nothing, so it cannot hide a cut: whitespace or a character Durbar marks as hidden (the shared `HIDDEN_CHARS`: every default-ignorable and format character, the controls, U+2800 and the other blank glyphs). One definition (FR-031). */
+const INVISIBLE = new RegExp(`^(?:\\s|${HIDDEN_CHARS.source})$`, 'u');
 
 /**
- * Where the cut part of a text ends: before trailing blanks, invisible and control characters, marks (`⟦U+FEFF⟧`, `⟦ESC⟧`: a mark made after the cut) and one `…`
- * among them; `ellipsis` says whether that `…` was there. Walked from the end, one step per character: linear.
+ * Where the cut part of a text ends: before trailing blanks, hidden characters (`HIDDEN_CHARS`), marks (`⟦U+FEFF⟧`, `⟦ESC⟧`: a mark made after the cut) and any
+ * `…` among them; `ellipsis` says whether that `…` was there. Walked from the end, one step per character: linear.
  */
 function cutEndOf(text: string): { end: number; ellipsis: boolean } {
   let end = text.length;
@@ -50,7 +51,7 @@ function cutEndOf(text: string): { end: number; ellipsis: boolean } {
       const open = text.lastIndexOf('⟦', end - 2);
       if (open !== -1 && end - open <= 14 && MARK_AT_END.test(text.slice(open, end))) { end = open; continue; }
     }
-    if (!ellipsis && text[end - 1] === '…') { end--; ellipsis = true; continue; }
+    if (text[end - 1] === '…') { end--; ellipsis = true; continue; } // `……` or `… …`: every ellipsis among the invisible characters is part of the cut
     return { end, ellipsis };
   }
 }
