@@ -13,7 +13,7 @@ const mcp = (server: string, t: string, ph = 'start') => ({ type: 'toolCall', ph
 const REDACT = require(path.join(__dirname, '..', 'src', 'shared', 'redact')) as { maskNoteText: (t: string) => { changed: boolean } };
 
 // the key rule matches the renderer's per-session module
-for (const e of [start('bash'), mcp('github', 'search_issues'), { tool: undefined }, { tool: 'x', mcpServer: 'srv' }]) assert.deepStrictEqual(toolKey(e as never), S.toolKey(e));
+for (const e of [start('bash'), mcp('github', 'search_issues'), { tool: 'x', mcpServer: 'srv' }]) assert.deepStrictEqual(toolKey(e as never), S.toolKey(e));
 
 const d = emptyDoc(new Date('2026-10-16T10:00:00Z'));
 assert.strictEqual(d.since, '2026-10-16T10:00:00.000Z');
@@ -49,10 +49,11 @@ const s = sanitizeDoc(JSON.parse(`{"version":9,"since":"nope","tools":{"builtin:
   "servers":{"a":{"calls":2},"__proto__":{"calls":9},"b":{"calls":0}},
   "agents":{"Ada · app":{"calls":5,"tools":{"builtin:bash":{"calls":5},"mcp:ghost/t":{"calls":1}}},"constructor":{"calls":1},"empty":{}}}`), new Date('2026-01-01T00:00:00Z'));
 assert.strictEqual(s.since, '2026-01-01T00:00:00.000Z', 'bad since -> now');
-assert.deepStrictEqual(Object.keys(s.tools).sort(), ['builtin:bash', 'mcp:a/b'], 'M12: a stored tool under a prototype key is dropped on load');
+assert.deepStrictEqual(Object.keys(s.tools).sort(), ['builtin:bash', 'builtin:other', 'mcp:a/b', 'mcp:other/y'], 'M12: a stored tool under a prototype key is dropped on load; an empty name or a missing server is other (spec 120 T550)');
 assert.strictEqual(s.tools['builtin:bash'].failed, 0);
 assert.strictEqual(s.tools['mcp:a/b'].calls, 2);
-assert.deepStrictEqual(Object.keys(s.servers), ['a'], 'M12: a stored server under a prototype key is dropped on load');
+assert.deepStrictEqual(Object.keys(s.servers).sort(), ['a', 'other'], 'M12: a stored server named like a prototype key is counted under other on load (spec 120 T550)');
+assert.strictEqual(s.servers.other.calls, 9);
 assert.deepStrictEqual(Object.keys(s.agents), ['Ada · app']);
 assert.deepStrictEqual(Object.keys(s.agents['Ada · app'].tools), ['builtin:bash'], 'a per-agent tool without a total is dropped');
 assert.strictEqual(sanitizeDoc({ tools: { 'builtin:x': { name: 'x', calls: 1e30 } } }).tools['builtin:x'].calls, 1e12, 'counts are clamped');
@@ -106,8 +107,38 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
   assert.strictEqual(doc.agents['Ada · app'].tools['builtin:' + HIDDEN_TOOL].calls, n, 'the agent counts too');
   assert.deepStrictEqual(Object.keys(doc.tools).sort(), ['builtin:' + HIDDEN_TOOL, 'mcp:' + HIDDEN_SERVER + '/list', 'mcp:srv/' + HIDDEN_TOOL].sort(), 'a bounded set of keys, however many secret-shaped names');
   // clean names are kept as before
-  for (const ok of ['bash', 'read_file', 'mcp__github__create_issue', 'search-issues', 'Ünïcode tool', 'git commit']) assert.strictEqual(toolKey(start(ok)).name, ok, 'a clean name stays: ' + ok);
-  assert.strictEqual(toolKey(start('bash\u001b[0m')).name, 'bash [0m', 'control codes are still spaces (as before)');
+  for (const ok of ['bash', 'read_file', 'mcp__github__create_issue', 'search-issues', 'a.b-c_9', 'x'.repeat(64)]) assert.strictEqual(toolKey(start(ok)).name, ok, 'a clean name stays: ' + ok);
+  // spec 120 T550 (2026-12-07): a name outside the activity log's shape (name characters, at most 64) is counted under the one word `other`
+  assert.strictEqual(HIDDEN_TOOL, 'other');
+  assert.strictEqual(HIDDEN_SERVER, HIDDEN_TOOL, 'one word for tools and servers');
+  assert.strictEqual(toolKey(start('x'.repeat(65))).name, HIDDEN_TOOL, 'usageNameLong: 65 characters is over the limit');
+  assert.strictEqual(toolKey(start('x'.repeat(100))).name, HIDDEN_TOOL, 'usageNameLong: 100 characters (the old limit was 120)');
+  for (const bad of ['Ünïcode tool', 'git commit', 'bash\u001b[0m', 'a\u202eb', 'a\u200bb', 'a\u0000b', 'a/b', 'a:b', 'café', '名前', 'ｂａｓｈ', '\u0007bash', 'bash\u0000', ' bash', 'bash ', 'bash\n', '\ud83d\ude00']) assert.strictEqual(toolKey(start(bad)).name, HIDDEN_TOOL, 'usageNameShapeOff: ' + JSON.stringify(bad));
+  assert.strictEqual(toolKey({ tool: 'x', mcpServer: 'a b', mcpTool: 't' }).server, HIDDEN_SERVER, 'a server name outside the shape');
+  for (const bad of ['__proto__', 'constructor', 'prototype']) {
+    assert.strictEqual(toolKey(start(bad)).key, 'builtin:other', bad + ': a tool of that name is counted under other');
+    assert.strictEqual(toolKey({ tool: 'x', mcpServer: bad, mcpTool: 't' }).key, 'mcp:other/t', bad + ': so is a server');
+    const ld = sanitizeDoc({ tools: { 'builtin:q': { name: bad, calls: 2 } }, servers: { [bad]: { calls: 1 } } });
+    assert.strictEqual(ld.tools['builtin:other'].calls, 2, bad + ': on load');
+    assert.strictEqual(ld.servers.other.calls, 1, bad + ': a server key on load');
+  }
+  for (const [what, line] of [['\u0007bash', '\u0007bash'], ['bash\u0000', 'bash\u0000'], ['café', 'café']] as const) {
+    const ld = sanitizeDoc({ tools: { 'builtin:q': { name: line, calls: 1 } } });
+    assert.deepStrictEqual(Object.keys(ld.tools), ['builtin:other'], 'on load, as sent: ' + JSON.stringify(what));
+  }
+  {
+    const rep = { masked: 0 };
+    const ld = sanitizeDoc({ tools: { a: { name: '', calls: 1 }, b: { source: 'mcp', server: '', name: 't', calls: 2 }, c: { calls: 3 } } }, new Date(), rep);
+    assert.ok(rep.masked > 0, 'and the file is rewritten (report.masked)');
+    assert.deepStrictEqual(Object.keys(ld.tools).sort(), ['builtin:other', 'mcp:other/t'], 'empty stored names move to other on load');
+    assert.strictEqual(ld.tools['builtin:other'].calls, 4);
+  }
+  {
+    const old = sanitizeDoc({ tools: { 'builtin:a': { name: 'x'.repeat(100), calls: 2 }, 'builtin:b': { name: 'my tool', calls: 3 }, 'mcp:c': { source: 'mcp', server: 'srv one', name: 't', calls: 1 } }, servers: { ['s'.repeat(70)]: { calls: 4 } } });
+    assert.deepStrictEqual(Object.keys(old.tools).sort(), ['builtin:' + HIDDEN_TOOL, 'mcp:' + HIDDEN_SERVER + '/t'].sort(), 'usageLoadKeeps: an older file with long or odd names is re-bucketed on load');
+    assert.strictEqual(old.tools['builtin:' + HIDDEN_TOOL].calls, 5, 'usageLoadKeeps: counts added up');
+    assert.deepStrictEqual(Object.keys(old.servers), [HIDDEN_SERVER], 'usageLoadKeeps: the long server name too');
+  }
   assert.strictEqual(toolKey(start(HIDDEN_TOOL)).name, HIDDEN_TOOL, 'the placeholder is itself clean: stored once, not changed again');
 
   // an existing file: stored names that look like secrets are replaced on load; counts and the agents' counts move to the placeholder, none is lost
@@ -167,12 +198,12 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
     assert.ok(!Object.prototype.hasOwnProperty.call(Object.prototype, 'calls'), 'proto: Object.prototype has no calls (' + bad + ')');
     assert.strictEqual(({} as Record<string, unknown>).calls, undefined, 'proto: a new object has no calls (' + bad + ')');
     assert.strictEqual(typeof (Object as unknown as Record<string, unknown>).calls, 'undefined', 'proto: Object has no calls (' + bad + ')');
-    assert.deepStrictEqual(Object.keys(dd.servers), [], 'proto: a server named ' + bad + ' is not counted');
-    assert.ok(!recordEvent(dd, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: bad, mcpTool: 't' }), 'proto: refused as a server (' + bad + ')');
-    assert.strictEqual(dd.tools['builtin:' + bad].calls, 1, 'proto: a tool with that name is an ordinary tool');
+    assert.deepStrictEqual(Object.keys(dd.servers), ['other'], 'proto: a server named ' + bad + ' is counted under other (spec 120 T550)');
+    assert.ok(recordEvent(dd, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: bad, mcpTool: 't' }), 'proto: a server named so is counted under other (' + bad + ')');
+    assert.strictEqual(dd.tools['builtin:other'].calls, 1, 'proto: a tool with that name is counted under other');
     const stored = JSON.parse(`{"tools":{"${bad}":{"name":"x","calls":3},"builtin:ok":{"name":"ok","calls":1}},"servers":{"${bad}":{"calls":4}},"agents":{"${bad}":{"calls":1,"tools":{}},"Ada":{"calls":1,"tools":{"${bad}":{"calls":1}}}}}`);
     const m = sanitizeDoc(stored);
-    assert.deepStrictEqual(Object.keys(m.servers), [], 'proto load: a stored server ' + bad + ' is dropped');
+    assert.deepStrictEqual(Object.keys(m.servers), ['other'], 'proto load: a stored server ' + bad + ' moves to other');
     assert.deepStrictEqual(Object.keys(m.tools), ['builtin:ok'], 'proto load: a stored tool key ' + bad + ' is dropped');
     assert.deepStrictEqual(Object.keys(m.agents), ['Ada'], 'proto load: an agent named ' + bad + ' is dropped, a per-agent tool key too');
     assert.deepStrictEqual(Object.keys(m.agents.Ada.tools), [], 'proto load: per-agent tool key dropped (' + bad + ')');
@@ -191,9 +222,9 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
     let k!: ReturnType<typeof toolKey>;
     const cpu = cpuMs(() => { k = toolKey(start(long)); }, 5000);
     assert.ok(cpu < 5000, `M9: a 1M-character name is judged quickly (${cpu.toFixed(0)} ms of CPU time)`);
-    assert.strictEqual(k.name, 'x'.repeat(120), 'M9: past the 4096 cap nothing is judged, and only 120 x are stored');
+    assert.strictEqual(k.name, HIDDEN_TOOL, 'M9: a 1M-character name is over the 64 of the activity log: counted under the one word');
     assert.strictEqual(toolKey(start('y'.repeat(4000) + ' ' + TK)).name, HIDDEN_TOOL, 'M9: a token inside the first 4096 characters hides the name');
-    assert.strictEqual(toolKey(start('z'.repeat(4096) + ' ' + TK)).name, 'z'.repeat(120), 'M9: the cap is exactly 4096');
+    assert.strictEqual(toolKey(start('z'.repeat(4096) + ' ' + TK)).name, HIDDEN_TOOL, 'M9: past the 4096 cap the name is long: the one word, never its first characters');
   }
 
   // 1: the verdict cache is keyed by the judged slice, is bounded, and holds no raw name or secret
@@ -202,13 +233,11 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
     const orig = REDACT.maskNoteText;
     REDACT.maskNoteText = (t: string) => { calls.n++; return orig(t); };
     try {
-      const base = 'c'.repeat(4096);
-      toolKey(start(base + 'A'));
+      toolKey(start('cache-base-name'));
       const n1 = calls.n;
       assert.ok(n1 > 0, 'cache: the mask ran');
-      toolKey(start(base + 'B'.repeat(200000)));
-      toolKey(start(base + 'A'));
-      assert.strictEqual(calls.n, n1, 'cache: names equal in the judged slice share one verdict (key is the slice)');
+      toolKey(start('cache-base-name'));
+      assert.strictEqual(calls.n, n1, 'cache: equal names share one verdict');
       toolKey(start('plain-cache-name-1'));
       const n2 = calls.n;
       toolKey(start('plain-cache-name-1'));
@@ -221,7 +250,7 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
       assert.ok(st0.maxKeyLength === 64, 'cache: keys are SHA-256 hex, not name text, got length ' + st0.maxKeyLength);
       assert.ok(st0.allHashes, 'cache: no key holds name text (every key is 64 hex characters)');
       assert.strictEqual(toolKey(start(TK + '1')).name, HIDDEN_TOOL, 'cache: the cached secret verdict still hides the name');
-      for (let i = 0; i < 700; i++) toolKey(start(`n${i}-` + 'q'.repeat(20000)));
+      for (let i = 0; i < 700; i++) toolKey(start(`n${i}-` + 'q'.repeat(40)));
       const st = nameCacheStats();
       assert.ok(st.size <= 500, 'cache: bounded at 500 entries, got ' + st.size);
       assert.ok(st.allHashes && st.maxKeyLength <= 64, 'cache: every key is a 64-character hash, got ' + st.maxKeyLength);
@@ -267,7 +296,7 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
     assert.ok(!PARTS.test(JSON.stringify(dd)), 'padding then ' + what + ' (live): the document holds no part of the token');
     assert.ok(!PARTS.test(JSON.stringify(sanitizeDoc({ tools: { 'builtin:a': { name: p2, calls: 1 } }, servers: { [p2]: { calls: 1 } } }))), 'padding then ' + what + ' (load): no part of the token');
   }
-  assert.strictEqual(toolKey(start(' '.repeat(5000) + 'bash')).name, 'bash', 'padding: a clean padded name is kept, trimmed as before');
+  assert.strictEqual(toolKey(start(' '.repeat(5000) + 'bash')).name, HIDDEN_TOOL, 'padding: a padded name is not the name as sent: other (spec 120 T550)');
 }
 
 console.log('toolusage: all checks passed');
