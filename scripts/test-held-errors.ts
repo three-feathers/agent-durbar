@@ -249,6 +249,9 @@ async function checkRemoteOps(held: Mods['held'], create: typeof createRemoteOps
     assert.ok(!String(r1.error).includes(v) && String(r1.error).includes(MARK), `${who}: remoteOpsSkip: the remote reply shows a held value: ${r1.error}`);
     const r2 = await opsFor(`remote failed: ${home}`).setRemote('a', true);
     assert.ok(!String(r2.error).includes(home.slice(-12)), `${who}: remoteOpsSkip: a held home path is shown (cleaned before it was hidden): ${r2.error}`);
+    const objOps = create({ known: () => true, open: async () => undefined, adapterOf: () => ({ capabilities: { remote: true }, isLive: () => true, setRemote: async () => ({ ok: false, error: new Error(`boom ${v}`) }) }) as never });
+    const r4 = await objOps.setRemote('a', true);
+    assert.strictEqual(r4.error, NEUTRAL, `${who}: remoteNonStringRaw: a non-string remote error is not the fixed sentence: ${r4.error}`);
     held.setHeldSource(() => { throw new Error('unreadable'); });
     const r3 = await opsFor(`remote failed: ${v}`).setRemote('a', true);
     assert.ok(!String(r3.error).includes(v), `${who}: remoteOpsSkip: a throwing getter shows the raw remote reply`);
@@ -324,6 +327,19 @@ function checkSandboxBuilders(m: Mods, who: string): void {
     fs.writeFileSync(copy, src.replace('(0, heldvalues_1.hideHeldNow)(r.error)', 'r.error'));
     try {
       await assert.rejects(checkRemoteOps((await real()).held, require(copy).createRemoteOps, 'remoteOpsSkip'), (e: Error) => /remoteOpsSkip/.test(e.message), 'mutant remoteOpsSkip survived');
+    } finally {
+      fs.rmSync(copy, { force: true });
+    }
+  }
+  { // remoteNonStringRaw: the old expression, a non-string error goes to cleanRemoteError
+    const f = path.join(__dirname, '..', 'src', 'main', 'remoteops.js');
+    const src = fs.readFileSync(f, 'utf8');
+    const from = ': r?.error === undefined ? undefined : heldvalues_1.HELD_UNCHECKED_NEUTRAL';
+    assert.strictEqual(src.split(from).length, 2, 'mutant remoteNonStringRaw applies once');
+    const copy = path.join(path.dirname(f), 'remoteops.remoteNonStringRaw.js');
+    fs.writeFileSync(copy, src.replace(from, ': r?.error'));
+    try {
+      await assert.rejects(checkRemoteOps((await real()).held, require(copy).createRemoteOps, 'remoteNonStringRaw'), (e: Error) => /remoteNonStringRaw/.test(e.message), 'mutant remoteNonStringRaw survived');
     } finally {
       fs.rmSync(copy, { force: true });
     }

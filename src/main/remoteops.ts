@@ -4,7 +4,7 @@
  */
 import type { AgentAdapter } from '../adapters/types';
 import { allowedRemoteUrl, cleanRemoteError } from '../shared/remote';
-import { hideHeldNow } from './heldvalues';
+import { HELD_UNCHECKED_NEUTRAL, hideHeldNow } from './heldvalues';
 import type { RemoteState } from '../shared/remote';
 import { failText } from './ipcerror';
 import { ASSISTED_REMOTE } from '../adapters/assistedLines';
@@ -74,7 +74,7 @@ export function createRemoteOps(deps: RemoteOpsDeps) {
         }
       }
       // only plain, checked fields cross back to the window; spec 120 FR-449: the held values are hidden FIRST, then `cleanRemoteError` (`redact`, `maskHomePaths`) so a held home path is matched whole
-      const out: RemoteState = r && r.ok ? { ok: true, on: r.on === true } : { ok: false, error: cleanRemoteError(typeof r?.error === 'string' ? hideHeldNow(r.error) : r?.error) };
+      const out: RemoteState = r && r.ok ? { ok: true, on: r.on === true } : { ok: false, error: cleanRemoteError(typeof r?.error === 'string' ? hideHeldNow(r.error) : r?.error === undefined ? undefined : HELD_UNCHECKED_NEUTRAL) };
       if (out.ok && out.on) {
         if (allowedRemoteUrl(r.url, ad.capabilities.remoteService?.host)) out.url = r.url; // FR-060: that service's host only
         if (typeof r.steerable === 'boolean') out.steerable = r.steerable;
