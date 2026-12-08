@@ -42,7 +42,7 @@ Every feature, with its limits: [docs/features.md](docs/features.md).
 Download the build for your system from the [Releases page](https://github.com/three-feathers/agent-durbar/releases) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage`) and check it against `SHA256SUMS.txt`. There is no auto-update. You also need at least one agent app (Copilot, Claude Code or Codex); **Settings > Agent apps** can install it for you.
 
 **The builds are not code-signed** (certificates cost money), so your OS warns you the first time. Only open files from this repository's Releases page.
-- **macOS:** right-click the app and choose **Open**, or allow it in System Settings > Privacy & Security.
+- **macOS:** on macOS 15 and later, double-click the app, click **Done** (the dialog has no Open button), then open System Settings > Privacy & Security, scroll to **Security**, click **Open Anyway** next to Agent Durbar and confirm with your password or Touch ID. On macOS 14 and earlier, right-click the app and choose **Open**.
 - **Windows:** on "Windows protected your PC", click **More info**, then **Run anyway**.
 - **Linux:** run `chmod +x Agent-Durbar-*.AppImage && ./Agent-Durbar-*.AppImage` (it needs FUSE 2, see the details).
 

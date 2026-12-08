@@ -175,6 +175,10 @@ Retired spec numbers, never to be reused for a new spec (`specs:check` and `--ad
 
 ## Changes
 
+### 2026-12-08: FR-008, the macOS first-run steps differ by version (Mac session check, macOS 26.0 build 25A354, v0.1.41 arm64 dmg, quarantined)
+
+The Mac session found that the ad-hoc signed, unnotarized app opens a dialog "Agent Durbar Not Opened" with only **Move to Trash** and **Done**: no Open button, so the right-click > Open step cannot work on macOS 15 (Sequoia) and later. README and `docs/install.md` now say: macOS 15 and later, double-click, click Done, then System Settings > Privacy & Security > Security > **Open Anyway** and confirm with password or Touch ID; macOS 14 and earlier keep right-click > Open. `scripts/release-notes.js` only points to the README and is unchanged. `[KNOWN GAP]` The Mac session did not click Open Anyway: its exact location and the first launch after it are not verified on macOS 26. Windows SmartScreen was not checked here.
+
 ### 2026-12-07: FR-486, `Security: yes` also marks a change to a protection users relied on (owner decision, Vikram, by DM 2026-12-07 22:06 UTC, his answer 1; Ruben's side agreed in the team chat the same day)
 
 The marker's definition widens from "a security fix" to "a security fix, or a change to a protection users relied on" (for example the masking removal of spec 120, whose fragments keep `Security: yes`, so the release notes list them first). Nothing else changes: same field, same only value `yes`, same ordering (`securityFirst`). Replaces the old definition sentence in `changelog.d/README.md` and the matching comment in `scripts/changelog.js`; why: a user who relied on a protection must see its change first, though it is not a fix.
