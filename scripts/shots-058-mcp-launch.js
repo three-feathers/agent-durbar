@@ -87,6 +87,9 @@ module.exports = async (ctx) => {
     const SCENES = [['restore', {}], ['away', { simaway: '1' }], ['crash', { simcrash: '3' }], ['follow', {}], ['away+follow', { simaway: '1' }], ['restore+away', { simaway: '1' }]];
     const shownNow = `(()=>{const o={};for(const [k,i] of Object.entries(${jsLiteral(IDS)})){const e=document.getElementById(i);if(e&&!e.hidden&&e.getClientRects().length)o[k]=Math.round(e.getBoundingClientRect().height)}return o})()`;
     const ran1100 = new Set(); /* mutants (T715, test only): STRIPS_MUTANT=no1100 drops the 1100x800 scene, =nobare drops its no-strip scene, =hall760 makes the hall 760 px, =nostack counts no strips in the overflow, =clip cuts every strip to 20 px (the no-clip assert), =crash45, =restore35, =crash35wide (the height bounds, STRIP_MAX_1100 and STRIP_MAX); each dies at its own assert */
+    const M = process.env.STRIPS_MUTANT, REL = M === 'norel' ? -1e9 : M === 'wide40' ? 40 : 1; /* REL: the hall clause's allowance over clientHeight (mutants norel and wide40 change it, T716) */
+    const hallOk = (f, stack) => (f.sh <= 725 || f.sh <= f.ch + REL) && f.sh - f.ch <= 3 + stack + 1;
+    for (const [sh, ch, stack, ok, why] of [[752, 752, 0, true, 'Windows bare floor: no overflow'], [755, 752, 0, false, 'above 725 and above clientHeight + 1, only 3 px over: only the clientHeight branch could let it through'], [751, 721, 0, false, 'a real 30 px overflow'], [724, 721, 0, true, 'Linux bare floor: 3 px over'], [760, 721, 31, false, 'a taller hall']]) assert.strictEqual(hallOk({ sh, ch }, stack), ok, `hall clause self-test (T716): scrollHeight ${sh} against clientHeight ${ch}, strips ${stack} px (${why}) must be ${ok ? 'accepted' : 'rejected'}`);
     for (const [w, h] of [[1440, 900], [1280, 800], ...(process.env.STRIPS_MUTANT === 'no1100' ? [] : [[1100, 800]])]) { /* 1100x800 is below the two sizes of the rule: measured, not held to no-scroll (spec 102 Changes 2026-12-08, issue #1625) */
       for (const [name, q] of SCENES.concat(w === 1100 && process.env.STRIPS_MUTANT !== 'nobare' ? [['', {}]] : [])) {
         const want = name ? name.split('+') : [];
@@ -124,11 +127,10 @@ module.exports = async (ctx) => {
           if (process.env.STRIPS_MUTANT === 'hall760') await js(`document.getElementById('stage').style.minHeight='760px';0`);
           if (process.env.STRIPS_MUTANT === 'hall760') await settle();
           const Fh = process.env.STRIPS_MUTANT === 'hall760' ? { ...F, sh: await js(`document.getElementById('floor').scrollHeight`) } : { ...F };
-          const M = process.env.STRIPS_MUTANT, FIX = !name && ['winfloor', 'norel', 'wide40'].includes(M); /* fixtures on the bare scene (T716, test only): winfloor = a Windows-shaped floor (scrollHeight 752, clientHeight 752: must pass), norel = the same without the scrollHeight <= clientHeight + 1 branch, wide40 = the branch widened to + 40 with a real 30 px overflow */
-          if (FIX) Object.assign(Fh, M === 'wide40' ? { sh: F.ch + 30 } : { sh: 752, ch: 752 });
-          const REL = M === 'norel' ? -1e9 : M === 'wide40' ? 40 : 1;
+          const FIX = !name && ['winfloor', 'norel'].includes(M); /* fixtures on the bare scene (T716, test only): winfloor = a Windows-shaped floor (scrollHeight 752, clientHeight 752: must pass), norel = the same with the clientHeight branch removed (REL) */
+          if (FIX) Object.assign(Fh, { sh: 752, ch: 752 });
           const stack = process.env.STRIPS_MUTANT === 'nostack' ? 0 : Object.values(strips).reduce((a, b) => a + b, 0);
-          assert.ok((Fh.sh <= 725 || Fh.sh <= Fh.ch + REL) && Fh.sh - Fh.ch <= 3 + stack + 1, `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px (scrollHeight cannot read below the floor's clientHeight: a floor taller than the hall, Windows 752, does not overflow) and overflows by the strips' height plus the bare 3 px (scrollHeight ${Fh.sh} against ${Fh.ch}, strips ${stack} px): ${tell}`);
+          assert.ok(hallOk(Fh, stack), `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px (scrollHeight cannot read below the floor's clientHeight: a floor taller than the hall, Windows 752, does not overflow) and overflows by the strips' height plus the bare 3 px (scrollHeight ${Fh.sh} against ${Fh.ch}, strips ${stack} px): ${tell}`);
           if (process.env.SHOTS && (name === 'restore+away' || name === 'crash' || !name)) await H.shot(require('path').join(process.env.OUT || '/tmp', `102-1625-${name || 'none'}-${w}x${h}.png`), { prep: 'mouse', tag: '102' });
           continue;
         }
