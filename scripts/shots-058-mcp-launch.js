@@ -86,7 +86,7 @@ module.exports = async (ctx) => {
     const STRIP_MAX = { restore: 31, away: 36, crash: 31, follow: 31 }; /* px: measured in CI on Linux (DejaVu Sans) and Windows (Segoe UI), spec 102 Changes 2026-11-29 */
     const SCENES = [['restore', {}], ['away', { simaway: '1' }], ['crash', { simcrash: '3' }], ['follow', {}], ['away+follow', { simaway: '1' }], ['restore+away', { simaway: '1' }]];
     const shownNow = `(()=>{const o={};for(const [k,i] of Object.entries(${jsLiteral(IDS)})){const e=document.getElementById(i);if(e&&!e.hidden&&e.getClientRects().length)o[k]=Math.round(e.getBoundingClientRect().height)}return o})()`;
-    const ran1100 = new Set(); /* mutants (T715, test only): STRIPS_MUTANT=no1100 drops the 1100x800 scene, =nobare drops its no-strip scene, =hall760 makes the hall 760 px, =nostack counts no strips in the overflow, =clip cuts every strip to 20 px (the no-clip assert); each dies at its own assert */
+    const ran1100 = new Set(); /* mutants (T715, test only): STRIPS_MUTANT=no1100 drops the 1100x800 scene, =nobare drops its no-strip scene, =hall760 makes the hall 760 px, =nostack counts no strips in the overflow, =clip cuts every strip to 20 px (the no-clip assert), =crash45, =restore35, =crash35wide (the height bounds, STRIP_MAX_1100 and STRIP_MAX); each dies at its own assert */
     for (const [w, h] of [[1440, 900], [1280, 800], ...(process.env.STRIPS_MUTANT === 'no1100' ? [] : [[1100, 800]])]) { /* 1100x800 is below the two sizes of the rule: measured, not held to no-scroll (spec 102 Changes 2026-12-08, issue #1625) */
       for (const [name, q] of SCENES.concat(w === 1100 && process.env.STRIPS_MUTANT !== 'nobare' ? [['', {}]] : [])) {
         const want = name ? name.split('+') : [];
@@ -108,6 +108,8 @@ module.exports = async (ctx) => {
           await js(`(()=>{const s=document.createElement('style');s.textContent='body,button{font-family:'+${jsLiteral(JSON.stringify(process.env.STRIPS_FONT))}+'!important}';document.head.appendChild(s);return 0})()`);
           await settle();
         }
+        const SM = process.env.STRIPS_MUTANT, TALL = { crash45: ['crashStrip', 45, w === 1100], restore35: ['restoreStrip', 35, w === 1100], crash35wide: ['crashStrip', 35, w !== 1100] }[SM];
+        if (TALL && TALL[2]) { await js(`(()=>{const s=document.createElement('style');s.textContent='#'+${jsLiteral(TALL[0])}+'{box-sizing:border-box!important;min-height:${TALL[1]}px!important}';document.head.appendChild(s);return 0})()`); await settle(); } /* test only (T715): crash45 = the 1100x800 allowance widened to 45 px, restore35 = a restore strip at the crash strip's allowance, crash35wide = the allowance applied at the two sizes of the rule */
         const strips = await js(shownNow);
         if (process.env.STRIPS_MUTANT === 'clip') { await js(`(()=>{const s=document.createElement('style');s.textContent='#restoreStrip,#awayStrip,#crashStrip,#followStrip{max-height:20px!important;overflow:hidden!important}';document.head.appendChild(s);return 0})()`); await settle(); } /* test only */
         const clipped = await js(`[...document.querySelectorAll('#restoreStrip,#awayStrip,#crashStrip,#followStrip')].filter(e=>!e.hidden&&e.getClientRects().length&&e.scrollHeight>e.clientHeight+1).map(e=>e.id)`);
