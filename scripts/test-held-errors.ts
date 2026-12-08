@@ -308,6 +308,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('heldGetterOpen', 'ipcerror.js', 'return new shownerror_1.ShownError(heldvalues_1.HELD_UNCHECKED);', 'return err;', /throwing getter shows raw start text/, true);
   await mutant('surrogateThrows', 'heldvalues.js', 'catch {\n    return [];', 'catch (e) {\n    throw e;', /surrogateThrows/);
   await mutant('surrogateCopies', 'heldvalues.js', '...(0, redact_1.loneSurrogateCopies)(d).flatMap(formsOf)', '', /surrogateCopies/);
+  await mutant('lowerPercent', 'heldvalues.js', 'return [u, ...(0, redact_1.lowerPercent)(u)]', 'return [u]', /lowerPercent/);
   await mutant('thresholdFive', 'heldvalues.js', 'v.length >= 4 && !', 'v.length >= 5 && !', /thresholdFive/);
   await mutant('overlapRemainder', 'heldvalues.js', 'to = Math.max(to, b);', 'to = to;', /overlapRemainder/);
   await mutant('overlapEndsEarlier', 'heldvalues.js', 'to = Math.max(to, b);', 'to = b;', /overlapRemainder/);
@@ -394,6 +395,9 @@ function checkForms(held: Mods['held'], who: string): void {
       ['the U+FFFD copy', fffd], ['its URL form', encodeURIComponent(fffd)], ['the Buffer round trip', Buffer.from(lone).toString()],
       ['one U+FFFD per WTF-8 byte', lone.slice(0, -1) + '\uFFFD\uFFFD\uFFFD'], ['the WTF-8 percent form', encodeURIComponent(lone.slice(0, -1)) + '%ED%A0%80'],
     ];
+    const low = 'p@ss' + 'wo/rd&' + rnd(6);
+    assert.strictEqual(h(`ok ${encodeURIComponent(low).toLowerCase()} end`, [low]), `ok ${MARK} end`, `${who}: lowerPercent: a lowercase-escaped value is hidden`);
+    echoes.push(['the lowercase WTF-8 percent form', encodeURIComponent(lone.slice(0, -1)) + '%ed%a0%80']);
     for (const [what, e] of echoes) assert.strictEqual(h(`ok ${e} end`, [lone]), `ok ${MARK} end`, `${who}: surrogateCopies: ${what} is hidden`);
     assert.strictEqual(h('plain text here', [lone, other]), 'plain text here', `${who}: surrogateThrows: ordinary text is shown`);
   }

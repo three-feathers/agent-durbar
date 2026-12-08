@@ -778,6 +778,9 @@ const wellFormed = (d: string): string => d.replace(LONE_SURROGATE, '\uFFFD'); /
 /**
  * Spec 120 FR-449 (2026-12-08): the copies a value with a lone surrogate takes after a child's env or a UTF-8 pipe, which cannot hold it: the well-formed copy (one U+FFFD per lone surrogate, also what `Buffer.from(v).toString()` gives), the copy with three U+FFFD per lone surrogate (a tool that writes one per WTF-8 byte), and the WTF-8 percent form (`%ED%A0%80`, as a tool on Windows may print). Their JSON and URL forms are the caller's. Empty for a well-formed value. The URL form of the value itself does not exist (`encodeURIComponent` throws).
  */
+/** The same percent-encoded text with lowercase hex (`%ed%a0%80`): `encodeURIComponent` writes uppercase, a tool may not. Empty when it would not differ. */
+export const lowerPercent = (u: string): string[] => { const l = u.replace(/%[0-9A-F]{2}/g, (m) => m.toLowerCase()); return l === u ? [] : [l]; };
+
 export function loneSurrogateCopies(d: string): string[] {
   if (!hasLoneSurrogate(d)) return [];
   const hex = (n: number): string => '%' + n.toString(16).toUpperCase().padStart(2, '0');
@@ -789,7 +792,7 @@ export function loneSurrogateCopies(d: string): string[] {
     last = m.index + 1;
   }
   wtf8 += encodeURIComponent(d.slice(last));
-  return [wellFormed(d), d.replace(LONE_SURROGATE, '\uFFFD\uFFFD\uFFFD'), wtf8];
+  return [wellFormed(d), d.replace(LONE_SURROGATE, '\uFFFD\uFFFD\uFFFD'), wtf8, ...lowerPercent(wtf8)];
 }
 
 function envSecrets(env: Env): Array<[string, string]> {
@@ -805,7 +808,7 @@ function envSecrets(env: Env): Array<[string, string]> {
     for (const x of [value, ...loneSurrogateCopies(value)]) {
       const j1 = JSON.stringify(x).slice(1, -1);
       forms.add(x).add(j1).add(JSON.stringify(j1).slice(1, -1));
-      if (!hasLoneSurrogate(x)) forms.add(encodeURIComponent(x));
+      if (!hasLoneSurrogate(x)) { const u = encodeURIComponent(x); forms.add(u); for (const l of lowerPercent(u)) forms.add(l); }
     }
     for (const v of forms) out.push([name, v]);
   }

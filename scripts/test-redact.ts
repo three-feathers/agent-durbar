@@ -1327,19 +1327,24 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
   const src = fs.readFileSync(path.join(dir, 'redact.js'), 'utf8');
   const lone = 'exampleAB' + '12xyz' + String.fromCharCode(0xd800);
   const echo = lone.slice(0, -1) + '\uFFFD';
-  for (const [name, from, to] of [['surrogateEnvGuard', 'if (!hasLoneSurrogate(x))\n                forms.add(', 'if (true)\n                forms.add('], ['surrogateEnvCopies', '[value, ...loneSurrogateCopies(value)]', '[value]']] as const) {
+  const low = 'p@ss' + 'wo/rd&' + 'x1y2z3';
+  const lowEsc = encodeURIComponent(low).toLowerCase(); // `%40`, `%2f`, `%26` in lowercase
+  for (const [name, from, to, env, probe, says] of [
+    ['surrogateEnvGuard', 'if (!hasLoneSurrogate(x)) {\n                const u', 'if (true) {\n                const u', { API_TOKEN: lone }, echo, (r: string) => r.includes('redaction failed')],
+    ['surrogateEnvCopies', '[value, ...loneSurrogateCopies(value)]', '[value]', { API_TOKEN: lone }, echo, (r: string) => r.includes(echo)],
+    ['envLowerPercent', 'for (const l of (0, exports.lowerPercent)(u))', 'for (const l of [])', { API_TOKEN: low }, lowEsc, (r: string) => r.includes(lowEsc)],
+  ] as const) {
     assert.strictEqual(src.split(from).length, 2, `mutant ${name} applies once`);
     const copy = path.join(dir, `redact.${name}.js`);
     fs.writeFileSync(copy, src.replace(from, to));
     try {
       const m = require(copy) as { redact(t: string, e: Record<string, string>): string };
-      let ok = true;
-      try { const r = m.redact(`x ${echo} y`, { API_TOKEN: lone }); ok = !r.includes(echo) && !r.includes('redaction failed'); } catch { ok = false; }
-      assert.ok(!ok, `mutant ${name} survived`);
+      assert.ok(says(m.redact(`x ${probe} y`, env)), `mutant ${name} survived (it must die at its own assert)`); // an exception is not a kill: it fails the test
     } finally {
       fs.rmSync(copy, { force: true });
     }
   }
+  assert.ok(!redact(`x ${lowEsc} y`, { API_TOKEN: low }).includes(lowEsc), 'envLowerPercent: a lowercase-escaped env value is masked');
 }
 
 // 14. maskSecretArgs / maskSecretUrl (spec 041 FR-053)
