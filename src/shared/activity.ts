@@ -118,7 +118,8 @@ function loopRowAction(decision: 'loop-pass' | 'loop-end', v: unknown): string {
 export const ACTIVITY_FIELDS = ['t', 'agent', 'folder', 'path', 'app', 'mode', 'action', 'decision'] as const;
 
 /** One line, no control characters, cut to `n`. */
-function oneLine(v: unknown, n: number): string {
+/** The row cleaner's own normalisation (controls to spaces, blank runs to one, trimmed, cut to `n`); `activityAction` runs the same function, so the cleaner finds nothing left to change. */
+export function oneLine(v: unknown, n: number): string {
   const s = typeof v === 'string' ? v : v == null ? '' : String(v);
   // eslint-disable-next-line no-control-regex
   return s.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, n);

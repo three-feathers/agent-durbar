@@ -175,6 +175,11 @@ try {
     const MARK = '••••••';
     const ODD = 'sec' + 'ret\u200B-' + body(10); // a held value with a zero-width character inside
     const NEUTRAL = 'Details were hidden because they could not be checked.';
+    const halfTree = path.join(dir, 'half-tree'); // a tree with mdplain.js but no shared/redact.js
+    fs.mkdirSync(path.join(halfTree, 'renderer'), { recursive: true });
+    fs.mkdirSync(path.join(halfTree, 'main'), { recursive: true });
+    fs.copyFileSync(path.join(baseDir, '..', 'renderer', 'mdplain.js'), path.join(halfTree, 'renderer', 'mdplain.js'));
+    const halfBase = path.join(halfTree, 'main');
     const act = (a: unknown, held: () => readonly string[] = () => [HELD]): string => activityAction(a, held, baseDir);
     // a planted held value is hidden, stored and shown as the mark; the rest is as sent
     {
@@ -202,6 +207,59 @@ try {
     // hidden before marked: a held value is found as it was sent
     {
       assert.strictEqual(act(`a ${ODD} b`, () => [ODD]), `a ${MARK} b`, 'orderKept: the held value is found before marks are made');
+    }
+    // review of #2385: a held value is hidden as it was sent, and nothing after the last hide joins text back into one (breaks, tabs, blank runs, line and paragraph separators)
+    {
+      const A = 'example' + 'AAA', B = 'example' + 'BBB';
+      const SEPS: Array<[string, string]> = [['VT+LF', '\v\n'], ['SOH+TAB', '\u0001\t'], ['FF+CR', '\f\r'], ['CR', '\r'], ['FF', '\f'], ['NEL', '\u0085'], ['LS', '\u2028'], ['PS', '\u2029'], ['LF', '\n'], ['tab+space', ' \t '], ['space+tab', '\t ']];
+      const through = (action: string, values: string[]): string[] => { // the same text through the file write (read back from disk), a fresh load, the CSV and the JSON export
+        const f = path.join(dir, `leak-${Math.random().toString(36).slice(2)}.json`);
+        const st = new ActivityStore(f, { ...noTimer, env: {} });
+        const row = st.record({ ...base, action: act(action, () => values) })!;
+        st.flush();
+        const disk = fs.readFileSync(f, 'utf8');
+        const back = new ActivityStore(f, { ...noTimer, env: {} });
+        back.load();
+        return [row.action, (JSON.parse(disk) as { rows: Array<{ action: string }> }).rows[0].action, back.list()[0].action, disk, activityCsv(back.all()), activityJson(back.all())];
+      };
+      const leaks = (s: string): boolean => s.includes(A) && s.includes(B) && /example(?:AAA)[\s\S]{0,40}example(?:BBB)/.test(s);
+      for (const [name, sep] of SEPS) {
+        // the separator is inside the held value and in the action around it
+        const v = A + sep + B;
+        for (const out of through(`restart ${v} done`, [v])) {
+          assert.ok(!out.includes(A) && !out.includes(B), `sepInValue ${name}: a held value shows through the write or export: ${JSON.stringify(out)}`);
+        }
+        assert.strictEqual(act(`restart ${v} done`, () => [v]), `restart ${MARK} done`, `sepInValue ${name}: the stored action shows the mark`);
+        // the value has a plain space; the action has the separator (a break or tab becomes the space, the rest is marked, never the value rebuilt)
+        const joined = A + ' ' + B;
+        for (const out of through(`x ${A}${sep}${B} y`, [joined])) assert.ok(!out.includes(joined), `sepInAction ${name}: a held value is rebuilt: ${JSON.stringify(out)}`);
+        if (!/[\u0001\f\u0085\u2028\u2029\v]/.test(sep)) assert.strictEqual(act(`x ${A}${sep}${B} y`, () => [joined]), `x ${MARK} y`, `sepInAction ${name}: a break or tab between the words is hidden as the value`);
+      }
+      // blank runs: two, three and more spaces, inside the held value and in the action
+      const joined = A + ' ' + B;
+      for (const n of [2, 3, 7]) {
+        const gap = ' '.repeat(n);
+        assert.strictEqual(act(`x ${A}${gap}${B} y`, () => [joined]), `x ${MARK} y`, `gap${n}: a run of ${n} spaces in the action rebuilt the value`);
+        assert.strictEqual(act(`x ${A}${gap}${B} y`, () => [A + gap + B]), `x ${MARK} y`, `gap${n}: a value with ${n} spaces is found`);
+        for (const out of through(`x ${A}${gap}${B} y`, [joined])) assert.ok(!out.includes(joined) && !leaks(out), `gap${n}: a value is rebuilt in a write or export: ${JSON.stringify(out)}`);
+      }
+      // a run of spaces right next to the 160-character cut
+      for (const pad of [140, 150, 155, 158, 159, 160]) {
+        const out = through('w'.repeat(pad) + '   ' + A + '  ' + B + ' end', [joined]);
+        for (const o of out) assert.ok(!o.includes(joined) && !o.includes(A + ' ' + B), `cut${pad}: a value shows next to the cut: ${JSON.stringify(o.slice(120))}`);
+        assert.ok(!out[0].includes(A), `cut${pad}: a piece of the value shows`);
+      }
+      // several held values in one action: each is hidden, the first alone is not enough
+      const [H1, H2, H3] = ['one' + 'Held1', 'two' + 'Held22', 'three' + 'Held333'];
+      assert.strictEqual(act(`a ${H1} b ${H2}\tc ${H3} d ${H2}`, () => [H1, H2, H3]), `a ${MARK} b ${MARK} c ${MARK} d ${MARK}`, 'manyHeld: every held value is hidden, each time');
+      assert.strictEqual(act(`${H3} ${H2}`, () => [H1, H2, H3]), MARK + ' ' + MARK, 'manyHeld: two values side by side');
+      // an action that is not a string: a number is its digits (hidden when held), nothing is nothing, an object is its default text
+      assert.strictEqual(act(12345678, () => ['12345678']), MARK, 'nonString: a held number is hidden');
+      assert.strictEqual(act(12345678, () => []), '12345678', 'nonString: a number is its digits');
+      assert.strictEqual(act(null), '', 'nonString: null is empty');
+      assert.strictEqual(act({}, () => []), '[object Object]', 'nonString: an object is its default text');
+      // the shared hidden-character module is missing in a tree: the neutral sentence, never the text
+      assert.strictEqual(activityAction(`x ${HELD}`, () => [HELD], halfBase), NEUTRAL, 'sharedUnchecked: no shared hidden-character module shows the neutral sentence');
     }
     // fail closed: values that cannot be read, a marker that cannot load
     {
@@ -259,7 +317,7 @@ try {
     {
       const real = path.join(__dirname, '..', 'src', 'main', 'activityaction.js');
       const src = fs.readFileSync(real, 'utf8');
-      const scenario = (o: (a: unknown, h?: () => readonly string[]) => string): void => {
+      const scenario = (o: (a: unknown, h?: () => readonly string[], b?: string) => string): void => {
         assert.ok(!o(`MCP server srv restarted with ${HELD} and plain words`).includes(HELD), 'heldShown: a held value is shown');
         const bidi = o('Loop note \u202Eevil\u200B end');
         assert.ok(bidi.includes('⟦U+202E⟧'), 'marksMissing: a bidi character is not marked');
@@ -267,24 +325,41 @@ try {
         assert.strictEqual(o('line one\r\nline two\tend'), 'line one line two end', 'breakKept: a line break or tab is kept');
         assert.strictEqual(o(`a ${ODD} b`, () => [ODD]), `a ${MARK} b`, 'orderKept: marks were made before the held values were hidden');
         assert.strictEqual(o(`x ${HELD}`, () => { throw new Error('unreadable'); }), NEUTRAL, 'getterOpen: a throwing getter shows raw text');
+        for (const sep of ['\v\n', '\u0001\t', '\f\r']) { const v = 'example' + 'AAA' + sep + 'example' + 'BBB'; assert.strictEqual(o(`restart ${v} done`, () => [v]), `restart ${MARK} done`, `convertFirst: a value with a break or control character inside is converted before it is hidden (${JSON.stringify(sep)})`); }
+        for (const gap of ['  ', ' \t ', '   ']) assert.strictEqual(o(`x exampleAAA${gap}exampleBBB y`, () => ['exampleAAA exampleBBB']), `x ${MARK} y`, `finalHide: blanks collapsed after the hide rebuilt the value (${JSON.stringify(gap)})`);
+        assert.strictEqual(o('a one' + 'Held1 b two' + 'Held22\tc', () => ['one' + 'Held1', 'two' + 'Held22']), `a ${MARK} b ${MARK} c`, 'manyHeld: only the first held value is hidden');
+        assert.strictEqual(o(12345678, () => ['12345678']), MARK, 'nonString: a number as the action is dropped');
+        assert.strictEqual(o(`x ${HELD}`, () => [HELD], halfBase), NEUTRAL, 'sharedUnchecked: no shared module shows the text');
       };
-      scenario((a, h) => act(a, h)); // the real module passes every assert of the scenario
-      const COLLAPSE = "text.replace(/[\\t\\r\\n]+/g, ' ')";
-      const mutants: Array<[string, string, string, RegExp]> = [
-        ['activityHeldSkipped', `(0, heldvalues_1.hideHeld)(${COLLAPSE}, held())`, COLLAPSE, /heldShown/],
-        ['activityMarkSkipped', 'return md.markHidden(hidden);', 'return hidden;', /marksMissing/],
-        ['activityMarkRaw', 'return md.markHidden(hidden);', "return md.markHidden(hidden) + hidden.replace(/[^\\u202e\\u200b]/g, '');", /marksRaw/],
-        ['activityBreakKept', COLLAPSE, "text.replace(/[\\t]+/g, ' ')", /breakKept/],
-        ['activityMarkOrder', 'return md.markHidden(hidden);', `return (0, heldvalues_1.hideHeld)(md.markHidden(${COLLAPSE}), held());`, /orderKept/],
-        ['activityGetterOpen', 'return heldvalues_1.HELD_UNCHECKED_NEUTRAL;\n    }\n}', 'return String(action);\n    }\n}', /getterOpen/],
+      scenario((a, h, b) => activityAction(a, h ?? (() => [HELD]), b ?? baseDir)); // the real module passes every assert of the scenario
+      const H1 = 'const hidden = (0, heldvalues_1.hideHeld)(text, values);';
+      const R1 = 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(hidden), Infinity), values);';
+      const SH = "if (typeof md.hasShared === 'function' && !md.hasShared())\n            return heldvalues_1.HELD_UNCHECKED_NEUTRAL; // the list of hidden characters is missing: a mark could not be made\n        ";
+      const BRK = "text.replace(/[\\t\\r\\n]+/g, ' ')";
+      const mutants: Array<[string, Array<[string, string]>, RegExp]> = [
+        ['activityHeldSkipped', [[H1, `const hidden = ${BRK};`], [R1, 'return (0, activity_1.oneLine)(md.markHidden(hidden), Infinity);']], /heldShown/],
+        ['activityMarkSkipped', [[R1, 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(hidden, Infinity), values);']], /marksMissing/],
+        ['activityMarkRaw', [[R1, "return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(hidden) + hidden.replace(/[^\\u202e\\u200b]/g, ''), Infinity), values);"]], /marksRaw/],
+        ['activityBreakKept', [[R1, 'return (0, heldvalues_1.hideHeld)(md.markHidden(hidden), values);']], /breakKept/],
+        ['activityMarkOrder', [[R1, 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(text), Infinity), values);']], /orderKept/],
+        ['activityGetterOpen', [['return heldvalues_1.HELD_UNCHECKED_NEUTRAL;\n    }\n}', 'return String(action);\n    }\n}']], /getterOpen/],
+        ['activityConvertFirst', [[H1, `const hidden = (0, heldvalues_1.hideHeld)(${BRK}, values);`], [R1, 'return md.markHidden(hidden);']], /convertFirst/],
+        ['activityFinalHideDropped', [[R1, 'return (0, activity_1.oneLine)(md.markHidden(hidden), Infinity);']], /finalHide/],
+        ['activityFirstHeldOnly', [['const values = held();', 'const values = held().slice(0, 1);']], /manyHeld/],
+        ['activityNonStringDropped', [['String(action)', "''"]], /nonString/],
+        ['activitySharedUnchecked', [[SH, '']], /sharedUnchecked/],
       ];
-      for (const [name, from, to, says] of mutants) {
-        assert.strictEqual(src.split(from).length, 2, `mutant ${name} applies once`);
+      for (const [name, edits, says] of mutants) {
+        let mutated = src;
+        for (const [from, to] of edits) {
+          assert.strictEqual(mutated.split(from).length, 2, `mutant ${name} applies once`);
+          mutated = mutated.replace(from, () => to);
+        }
         const copy = path.join(path.dirname(real), `activityaction.${name}.js`);
-        fs.writeFileSync(copy, src.replace(from, to));
+        fs.writeFileSync(copy, mutated);
         try {
           const m = require(copy) as { activityAction(a: unknown, h?: () => readonly string[], b?: string): string };
-          assert.throws(() => scenario((a, h) => m.activityAction(a, h ?? (() => [HELD]), baseDir)), (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} died at the wrong assert: ${e.message}`), true), `mutant ${name} survived`);
+          assert.throws(() => scenario((a, h, b) => m.activityAction(a, h ?? (() => [HELD]), b ?? baseDir)), (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} died at the wrong assert: ${e.message}`), true), `mutant ${name} survived`);
         } finally { fs.rmSync(copy, { force: true }); }
       }
     }
@@ -473,7 +548,7 @@ try {
     // Review of PR 2067 (finding 3): matched case-insensitively, by MODULE (an import, a re-export, a require or a dynamic import of `activitystore` or `shared/activity`, resolved from the importing file, whatever
     // the identifier is called), and closed: any such file not on the list fails. `[KNOWN GAP]`: a file that reaches rows by a path built at run time (a computed module name) is not seen.
     {
-      const ALLOWED = new Set(['src/main/ipc/activity.ts', 'src/main/main.ts', 'src/main/activitystore.ts', 'src/shared/activity.ts', 'src/shared/api.ts', 'src/preload/preload.ts', 'src/renderer/sim.ts', 'src/renderer/screens.js', 'src/renderer/activitytable.js',
+      const ALLOWED = new Set(['src/main/ipc/activity.ts', 'src/main/main.ts', 'src/main/activitystore.ts', 'src/main/activityaction.ts', /* oneLine only, no rows */ 'src/shared/activity.ts', 'src/shared/api.ts', 'src/preload/preload.ts', 'src/renderer/sim.ts', 'src/renderer/screens.js', 'src/renderer/activitytable.js',
         // writers: these import only the `ActivityDecision` type or build a row to record; none reads stored rows
         'src/main/ipc/previous.ts', 'src/main/ipc/remote.ts', 'src/main/loopwiring.ts']);
       const MODULES = ['src/main/activitystore', 'src/shared/activity'];
