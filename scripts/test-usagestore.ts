@@ -88,7 +88,7 @@ assert.strictEqual(blocked.view().tools['builtin:bash'].calls, 1);
   live.record('Ada · app', start('t', { mcpServer: 'srv', mcpTool: AW }));
   live.flush();
   assert.ok(!PARTS.test(fs.readFileSync(f, 'utf8')), 'a recorded secret-shaped name never reaches the disk');
-  assert.strictEqual(live.view().tools['builtin:[hidden tool]'].calls, 2, 'counted under the placeholder');
+  assert.strictEqual(live.view().tools['builtin:other'].calls, 2, 'counted under the placeholder');
   // a file from before the mask
   const oldDoc = { version: 1, since: '2026-10-01T00:00:00.000Z', tools: { ['builtin:' + TK]: { source: 'builtin', server: '', name: TK, calls: 7, failed: 0 } }, servers: {}, agents: { 'Ada · app': { calls: 7, failed: 0, tools: { ['builtin:' + TK]: { calls: 7, failed: 0 } } } } };
   fs.writeFileSync(f, JSON.stringify(oldDoc));
@@ -97,8 +97,8 @@ assert.strictEqual(blocked.view().tools['builtin:bash'].calls, 1);
   mig.load();
   assert.ok(!PARTS.test(fs.readFileSync(f, 'utf8')), 'load rewrote the file without the name');
   assert.ok(!fs.existsSync(f + '.tmp'), 'no tmp file left');
-  assert.strictEqual(mig.view().tools['builtin:[hidden tool]'].calls, 7, 'the count survives');
-  assert.strictEqual(mig.view().agents['Ada · app'].tools['builtin:[hidden tool]'].calls, 7, 'and the agent count');
+  assert.strictEqual(mig.view().tools['builtin:other'].calls, 7, 'the count survives');
+  assert.strictEqual(mig.view().agents['Ada · app'].tools['builtin:other'].calls, 7, 'and the agent count');
   assert.ok(!PARTS.test(JSON.stringify(mig.view())), 'and the view');
   // a clean file is not rewritten by load
   const before = fs.statSync(f).mtimeMs, text0 = fs.readFileSync(f, 'utf8');

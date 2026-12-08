@@ -129,7 +129,9 @@ const pending: Array<Promise<void>> = [];
     const root = `${BS}${BS}bob:${PW}@files.example.invalid`;
     const peSrc = require('fs').readFileSync(nodePath.join(__dirname, '..', '..', 'src', 'renderer', 'profileeditor.js'), 'utf8') as string;
     const load = (win: Record<string, unknown>): Record<string, (...a: unknown[]) => unknown> => { win.document = {}; const ctx: Record<string, unknown> = { self: win }; require('vm').runInNewContext(peSrc, ctx); return (win.DurbarProfileEditor as Record<string, (...a: unknown[]) => unknown>); };
-    const page = load({ DurbarRedact: { redact } });
+    const page = load({ DurbarRedact: { redact }, DurbarMdPlain: require(nodePath.join(__dirname, '..', '..', 'src', 'renderer', 'mdplain.js')) });
+    // spec 120 slice 2a-2 part 3: without mdplain.js the hidden characters could not be marked, so the page shows no path (fail closed)
+    assert.strictEqual(String(load({ DurbarRedact: { redact } }).headTitle({ path: root })), '', 'page without mdplain.js: no path shown (fail closed)');
     const f = { scope: 'folder', folder: root, path: root, id: 'f1' };
     assert.strictEqual(String(page.headTitle(f)), root, 'page: the header tooltip shows the path as written');
     assert.strictEqual((page.folderOption(f) as { title: string }).title, root, 'page: the folder option tooltip shows the path as written');

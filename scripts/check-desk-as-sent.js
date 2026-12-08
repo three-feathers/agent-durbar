@@ -11,7 +11,7 @@
  * before), the expanded helper cards, the live readout of a tool start and a lobby place's words, the stored task of a working intent, and the Needs
  * you inbox's row of an agent's error line. The answer bar repeats the question card's own words (as sent since slice 2a-2 part 2a).
  * Kept from the old driver: the navigator opens with Ctrl+F (⌘F) and closes with Escape (spec 074 T043).
- * Without the redact module (`noredact=1`) and without safetext.js the desk family still shows the text (it no longer reads a mask).
+ * Without the redact module (`noredact=1`) the desk family still shows the text (it reads no mask); since slice 2a-2 part 3 the page loads no safetext.js at all.
  * Slice 2a-2 part 2b: a permission line's command is shown as sent (it was pinned as masked until then). Slice 2a-2 part 1:
  * a previous session's title, the chat's "Send failed" note (simsendfail=secret) and a runtime title show the text as sent, hidden characters as marks.
  * At 1440x900 and 1280x800. A miss prints DRIVER FAILED (Electron still exits 0), so the npm script exits non-zero unless "all checks passed" is printed.
@@ -100,17 +100,15 @@ module.exports = async (ctx) => {
     const cards = await js(`[...document.querySelectorAll('#stage .helper.hx')].map(x=>x.innerText+' '+x.title).join(' | ')`);
     assert.ok(cards.includes(GHP_PLAIN), `${tag}: CARDS the expanded helper cards show the planted text as sent (plain): ${cards.slice(0, 300)}`);
   }
-  // 7. no redact module, and no safetext.js: the desk family reads no mask, so the done desks still show the reply
+  // 7. no redact module: the desk family reads no mask, so the done desks still show the reply
   await H.load({ w: 1440, h: 900, query: { simreply: 'secrets', noredact: '1' }, ready: 'fit' });
   const nr = await doneDesks();
   assert.ok(nr.length > 0 && nr.some((d) => (d.t + ' ' + d.a).includes('Token check: ' + GHP_PLAIN)), `NOREDACT: done desks show the reply without the redact module: ${JSON.stringify(nr.slice(0, 2))}`);
-  ctx.win.webContents.session.webRequest.onBeforeRequest({ urls: ['*://*/*safetext.js', 'file:///*safetext.js'] }, (d, cb) => cb({ cancel: true }));
-  try {
-    await H.load({ w: 1440, h: 900, query: { simreply: 'secrets' }, ready: 'fit' });
-    const ns = await js(`(()=>({st:typeof window.DurbarSafeText,desks:document.querySelectorAll('#stage .desk[data-id]').length,done:[...document.querySelectorAll('#stage .desk.is-done')].map(d=>d.title+' '+(d.getAttribute('aria-label')||''))}))()`);
-    assert.strictEqual(ns.st, 'undefined', 'safetext.js was blocked');
-    assert.ok(ns.desks >= 15 && ns.done.some((t) => t.includes('Token check: ' + GHP_PLAIN)), `NOSAFETEXT: the office draws and done desks show the reply: ${JSON.stringify({ d: ns.desks, done: ns.done.slice(0, 2) })}`);
-  } finally { ctx.win.webContents.session.webRequest.onBeforeRequest(null); } // always removed (a later driver must answer every request)
+  // 7b. slice 2a-2 part 3: the page loads no safetext.js (only main reads it, until stage 3); the office draws and the done desks show the reply
+  await H.load({ w: 1440, h: 900, query: { simreply: 'secrets' }, ready: 'fit' });
+  const ns = await js(`(()=>({st:typeof window.DurbarSafeText,tags:document.querySelectorAll('script[src*="safetext"]').length,desks:document.querySelectorAll('#stage .desk[data-id]').length,done:[...document.querySelectorAll('#stage .desk.is-done')].map(d=>d.title+' '+(d.getAttribute('aria-label')||''))}))()`);
+  assert.ok(ns.st === 'undefined' && ns.tags === 0, `NOSAFETEXT: the page loads no safetext.js: ${JSON.stringify({ st: ns.st, tags: ns.tags })}`);
+  assert.ok(ns.desks >= 15 && ns.done.some((t) => t.includes('Token check: ' + GHP_PLAIN)), `NOSAFETEXT: the office draws and done desks show the reply: ${JSON.stringify({ d: ns.desks, done: ns.done.slice(0, 2) })}`);
   // 8. slice 2a-2 part 1's surfaces this driver checked before spec 120 (as check-done-desk-mask): now as sent
   //    a. the previous-sessions list: a session title is agent text, shown as sent (deskText)
   await H.load({ w: 1440, h: 900, query: { simreply: 'secrets' }, ready: 'fit' });

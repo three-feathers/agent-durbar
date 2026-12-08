@@ -14,7 +14,6 @@ const { JSDOM } = require('jsdom') as { JSDOM: new (html: string) => { window: a
 const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
 const { cutText } = require(path.join(R, 'cuttext.js')) as { cutText: (t: unknown, max: number) => string };
-const _ST = require(path.join(R, 'safetext.js')) as { create(o: { redact?: ((s: string) => string) | null; cut?: ((s: string, n: number) => string) | null }): { mask(t: unknown): string; excerpt(t: unknown, n: number, fb?: string): string } };
 type Rec = { task?: string; prompt?: string; status?: string; result?: string; lastFinal?: string; error?: string; model?: string; durationMs?: number; tools?: number; tokens?: number; now?: { kind: string; tool?: string; label?: string; text?: string } | null };
 type H = { holder?: object; name: string; parent: string; status: string; word: string; sub: Rec | null; task?: string };
 type Line = { key: string; label: string; text: string; reported: boolean; tip: string };
@@ -287,7 +286,7 @@ console.log(`test-helpercard: repaint ratio ${ratio.toFixed(2)} (big ${big.toFix
 // ---- the page is wired to the module (source checks) ----
 {
   const app = fs.readFileSync(path.join(R, 'app.js'), 'utf8'), html = fs.readFileSync(path.join(R, 'index.html'), 'utf8'), copy = fs.readFileSync(path.join(ROOT, 'scripts', 'copy-assets.js'), 'utf8');
-  ok(/<script src="helpercard\.js"><\/script>/.test(html) && html.indexOf('helpercard.js') < html.indexOf('src="app.js"'), 'index.html loads helpercard.js before app.js (the script order of safetext, liveact and app stays adjacent)');
+  ok(/<script src="helpercard\.js"><\/script>/.test(html) && html.indexOf('helpercard.js') < html.indexOf('src="app.js"'), 'index.html loads helpercard.js before app.js (the script order of liveact and app stays adjacent)');
   ok(/'helpercard\.js'/.test(copy), 'copy-assets.js copies helpercard.js');
   ok(/window\.DurbarHelperCard/.test(app), 'app.js uses DurbarHelperCard');
 }

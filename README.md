@@ -6,7 +6,7 @@
 
 <p align="center"><em>A calm command center for your AI agents</em></p>
 
-<p align="center"><a href="#build-cost-so-far"><img src="docs/build-cost-badge.svg" alt="Build cost, about US$10,940 at API list prices (estimate, not billing)"></a></p>
+<p align="center"><a href="#build-cost-so-far"><img src="docs/build-cost-badge.svg" alt="Build cost, about US$11,269 at API list prices (estimate, not billing)"></a></p>
 
 When you run many agent sessions across several windows, you end up watching your digital agents instead of working. Agent Durbar puts them in one office and shows you only the ones that need you. It is for anyone who works with agents, not only developers: a room is any folder an agent works in.
 
@@ -16,7 +16,7 @@ When you run many agent sessions across several windows, you end up watching you
 
 **Works with:** GitHub Copilot, Claude Code and OpenAI Codex ([agent apps](docs/harnesses.md)). **Not yet:** signed builds (your OS warns the first time), auto-update, and Windows tried by hand only once; the spending limit is soft ([known limits](docs/limits.md)).
 
-> **Status:** first stable release, latest [`v0.1.40`](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.40), unsigned. What changed: [CHANGELOG](CHANGELOG.md).
+> **Status:** first stable release, latest [`v0.1.41`](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.41), unsigned. What changed: [CHANGELOG](CHANGELOG.md).
 
 ## What it does
 
@@ -42,7 +42,7 @@ Every feature, with its limits: [docs/features.md](docs/features.md).
 Download the build for your system from the [Releases page](https://github.com/three-feathers/agent-durbar/releases) (macOS `.dmg`, Windows `.exe`, Linux `.AppImage`) and check it against `SHA256SUMS.txt`. There is no auto-update. You also need at least one agent app (Copilot, Claude Code or Codex); **Settings > Agent apps** can install it for you.
 
 **The builds are not code-signed** (certificates cost money), so your OS warns you the first time. Only open files from this repository's Releases page.
-- **macOS:** right-click the app and choose **Open**, or allow it in System Settings > Privacy & Security.
+- **macOS:** on macOS 15 and later, double-click the app, click **Done** (the dialog has no Open button), then open System Settings > Privacy & Security, scroll to **Security**, click **Open Anyway** next to Agent Durbar and confirm with your password or Touch ID. On macOS 14 and earlier, right-click the app and choose **Open**.
 - **Windows:** on "Windows protected your PC", click **More info**, then **Run anyway**.
 - **Linux:** run `chmod +x Agent-Durbar-*.AppImage && ./Agent-Durbar-*.AppImage` (it needs FUSE 2, see the details).
 
@@ -93,7 +93,7 @@ How we work (spec-driven, with [GitHub Spec Kit](https://github.com/github/spec-
 <!-- build-cost:begin (written by `npm run usage:readme`; method in docs/build-cost.md) -->
 ## Build cost so far
 
-**About US$10,940** at API list prices to build this app with AI agents, as of 2026-12-07 (release [`v0.1.40`](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.40)): an **API list-price estimate, not billing** of work on 3 machines: one since 2026-10-25, one from 2026-11-07 and one from 2026-11-09, 34% spread over earlier days rather than measured. The rest is not counted yet; the split, the spread of the earlier days and the method: [docs/build-cost.md](docs/build-cost.md).
+**About US$11,269** at API list prices to build this app with AI agents, as of 2026-12-08 (release [`v0.1.41`](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.41)): an **API list-price estimate, not billing** of work on 3 machines: one since 2026-10-25, one from 2026-11-07 and one from 2026-11-09, 33% spread over earlier days rather than measured. The rest is not counted yet; the split, the spread of the earlier days and the method: [docs/build-cost.md](docs/build-cost.md).
 
 ![Daily build cost by model: measured days solid, estimated (spread) days faded and dashed](docs/build-cost-days.svg)
 <!-- build-cost:end -->

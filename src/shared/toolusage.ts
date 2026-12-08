@@ -2,6 +2,7 @@ import { createHash } from 'crypto';
 import { isObj } from './guards';
 import { stripAnsi } from './harnesssetup';
 import { maskNoteText } from './redact';
+import { isActivityName } from './toolname';
 /**
  * "All time" tool usage (spec 020): cumulative counts that are kept on disk across restarts.
  * Pure (no Electron; `crypto` only for the verdict cache key) so the main process, the simulator and the tests share it.
@@ -41,7 +42,7 @@ export const MAX_TOOLS = 1000;
 export const MAX_AGENTS = 200;
 export const MAX_TOOLS_PER_AGENT = 400;
 export const MAX_SERVERS = 100;
-const MAX_NAME = 120;
+const MAX_NAME = 120; // agent labels (`name()`); tool and server names are held to the activity log's 64 (`isActivityName`)
 const MAX_COUNT = 1e12;
 
 /** A map with no prototype: a key such as `__proto__` or `constructor` is just a key (review of #1294). */
@@ -53,15 +54,16 @@ const name = (v: unknown): string => (typeof v === 'string' ? v.replace(/[\u0000
 
 /**
  * Spec 020 FR-033 (issue #1291): a tool or MCP server name that looks like a secret (an MCP server chooses the names) is never stored.
- * It is kept under one fixed placeholder per kind, so the counts stay right and the number of keys stays bounded, and the file holds no
+ * It is kept under the one fixed word `other` (spec 120 T550, 2026-12-07; before, one placeholder per kind), so the counts stay right and the number of keys stays bounded, and the file holds no
  * token and nothing derived from one (no hash). The mask is the shared one the notes and outgoing messages use (`maskNoteText`: values
  * that hidden characters, an escape or Markdown marks split, then `redact`); the text with its ANSI and OSC sequences cut out is tried too (a
  * sequence with a terminator, cut out of the middle of a token, leaves it whole). Either finding a secret hides the name. A name the mask
- * cannot judge (it throws) is hidden too.
+ * cannot judge (it throws) is hidden too. Before this mask, `hideable` applies the shape rule (`isActivityName`, at most 64 name characters): a name outside it is `other`
+ * too, and so is an empty name (no tool name at all). A real tool literally named `other` shares that row.
  */
-export const HIDDEN_TOOL = '[hidden tool]';
-export const HIDDEN_SERVER = '[hidden server]';
-const NAME_LOOK = 4096; // longer names are judged on their first 4096 characters, then cut to MAX_NAME as before
+export const HIDDEN_TOOL = 'other';
+export const HIDDEN_SERVER = 'other';
+const NAME_LOOK = 4096; // longer names are judged on their first 4096 characters, a name over 64 characters never reaches the mask: it is `other` first
 /* Verdict cache (review of #1294): keyed by the SHA-256 (hex) of the judged slice, so no name text, secret or not, stays in memory; at most 500
    entries, each a boolean; a throw is never cached. A repeated hostile name is judged once, not once per event. */
 const hiddenCache = new Map<string, boolean>();
@@ -85,11 +87,19 @@ function looksSecret(raw: string): boolean {
   hiddenCache.set(key, r);
   return r;
 }
-/** A tool or server name for the file: the plain `name`, or `placeholder` when it looks like a secret. `report.masked` counts the replaced ones. */
+/** A tool or server name for the file: the plain `name` when it has the activity log's shape (`isActivityName`: name characters, at most 64) and does not look like a secret; otherwise `placeholder` (`other`), also for an empty name. `report.masked` counts the replaced ones. */
 function hideable(v: unknown, placeholder: string, report?: { masked: number }): string {
   if (typeof v !== 'string') return '';
-  const n = name(v);
-  if (!n) return '';
+  if (!name(v)) return ''; // empty, or only blanks and control codes: no name (the callers count it under `placeholder`)
+  // Spec 120 T550 (owner decision 2026-12-06, option 2): only a name in the activity log's shape (`isActivityName`: A-Z a-z 0-9 _ . -, at most 64)
+  // is kept; any other name, in a fresh event or in a file read back, is counted under the one word `placeholder` ('other'). Judged on the text
+  // exactly as sent (not trimmed, not cleaned), so a control, bidi or zero-width character anywhere, even at an end (`\u0007bash`, `bash\u0000`),
+  // is never cleaned away into a name that passes. The keys `__proto__`, `constructor` and `prototype` are valid names but not usable keys: `other` too.
+  if (!isActivityName(v) || FORBIDDEN.has(v)) {
+    if (report) report.masked++;
+    return placeholder;
+  }
+  const n = v;
   // judge the name as it comes, AND with its leading padding (spaces, control codes, NBSP) cut off before the look-ahead, which is what the
   // stored name is cut from (a token behind thousands of spaces is not out of view), AND the stored name itself as a backstop (review of #1294, round 2)
   const lead = v.replace(/^[\s\u0000-\u001f\u007f]+/, '');
@@ -101,16 +111,23 @@ const toolName = (v: unknown, report?: { masked: number }): string => hideable(v
 const serverName = (v: unknown, report?: { masked: number }): string => hideable(v, HIDDEN_SERVER, report);
 const count = (v: unknown): number => (typeof v === 'number' && Number.isFinite(v) && v > 0 ? Math.min(MAX_COUNT, Math.floor(v)) : 0);
 const FORBIDDEN = new Set(['__proto__', 'constructor', 'prototype']);
+/** A name read back from a file: an empty or missing one is `other` too (as an empty live name is), and the file is rewritten (`report.masked`). */
+const stored = (fn: (v: unknown, r?: { masked: number }) => string, v: unknown, word: string, report?: { masked: number }): string => {
+  const r = fn(v, report);
+  if (r) return r;
+  if (report) report.masked++;
+  return word;
+};
 const okKey = (k: string): boolean => !!k && !FORBIDDEN.has(k);
 
-/** Where a normalized toolCall event is counted (same rule as `toolKey` in renderer/toolstats.js). */
+/** Where a normalized toolCall event is counted: the key rule of `toolKey` in renderer/toolstats.js, except that a name outside the activity log's shape, or none, is `other` here (the window's per-session view still shows the name as sent, and `?` for none). */
 export function toolKey(ev: { tool?: unknown; mcpServer?: unknown; mcpTool?: unknown }): { key: string; source: 'builtin' | 'mcp'; server: string; name: string } {
   const server = serverName(ev.mcpServer);
   if (server) {
-    const n = toolName(ev.mcpTool) || toolName(ev.tool) || '?';
+    const n = toolName(ev.mcpTool) || toolName(ev.tool) || HIDDEN_TOOL;
     return { key: `mcp:${server}/${n}`, source: 'mcp', server, name: n };
   }
-  const n = toolName(ev.tool) || '?';
+  const n = toolName(ev.tool) || HIDDEN_TOOL;
   return { key: `builtin:${n}`, source: 'builtin', server: '', name: n };
 }
 
@@ -125,10 +142,8 @@ export function sanitizeDoc(raw: unknown, now: Date = new Date(), report?: { mas
       if (Object.keys(doc.tools).length >= MAX_TOOLS) break;
       if (!isObj(v) || !okKey(k) || k.length > MAX_NAME * 2 + 8) continue;
       const source = v.source === 'mcp' ? 'mcp' : 'builtin';
-      const n = toolName(v.name, report);
-      if (!n) continue;
-      const server = source === 'mcp' ? serverName(v.server, report) : '';
-      if (source === 'mcp' && !server) continue;
+      const n = stored(toolName, v.name, HIDDEN_TOOL, report);
+      const server = source === 'mcp' ? stored(serverName, v.server, HIDDEN_SERVER, report) : '';
       const key = source === 'mcp' ? `mcp:${server}/${n}` : `builtin:${n}`;
       const calls = count(v.calls), failed = count(v.failed);
       if (!calls && !failed) continue;
@@ -140,7 +155,7 @@ export function sanitizeDoc(raw: unknown, now: Date = new Date(), report?: { mas
   if (isObj(raw.servers)) {
     for (const [k, v] of Object.entries(raw.servers)) {
       if (Object.keys(doc.servers).length >= MAX_SERVERS) break;
-      const n = serverName(k, report);
+      const n = stored(serverName, k, HIDDEN_SERVER, report);
       if (!isObj(v) || !okKey(n)) continue;
       const calls = count(v.calls), failed = count(v.failed);
       if (calls || failed) {

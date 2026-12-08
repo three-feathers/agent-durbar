@@ -8,8 +8,8 @@
   else{root.DurbarLiveAct=api; if(root.exports&&typeof root.exports.redact==='function')root.DurbarRedact=root.exports;} /* the global `exports` stays: the compiled module reads its own constants from it */
 })(typeof self!=='undefined'?self:this, (function(){
   'use strict';
-  const ST=(typeof module==='object'&&module.exports?require('./safetext.js'):self.DurbarSafeText)||{maskLabel:()=>'',maskRaw:()=>''}; /* the masks the card functions are given masks for (safetext.js loads first); no safetext.js: a masked card is neutral words (fail closed) */
-  const MP=(typeof module==='object'&&module.exports?require('./mdplain.js'):self.DurbarMdPlain)||{plain:t=>String(t==null?'':t),unesc:t=>String(t==null?'':t),shown:t=>String(t==null?'':t),markHidden:t=>String(t==null?'':t)}; /* spec 120 stage 2: Markdown made plain for display, no masking (mdplain.js loads first) */
+  const ST=(typeof module==='object'&&module.exports?require('./safetext.js'):null)||{maskLabel:()=>'',maskRaw:()=>''}; /* the masks main's card functions are given masks for (spec 120 stage 3); the page loads no safetext.js (part 3) and passes AS_SENT, which never reads it: here a masked card is neutral words (fail closed) */
+  const MP=(typeof module==='object'&&module.exports?require('./mdplain.js'):self.DurbarMdPlain)||{plain:t=>String(t==null?'':t),shown:()=>'',markHidden:()=>''}; /* spec 120 stage 2: Markdown made plain for display, no masking (mdplain.js loads first); without it (part 3) the hidden characters could not be marked, so no agent text is shown: '' (fail closed; a tool name reads `tool`) */
   const KEEP=1200;          /* characters of the current thinking block or reply kept (the newest) */
   const PAINT_MS=250;       /* FR-030: at most 4 paints a second per desk */
   const LINE_MAX=160;       /* one-line readout (desk text line) */
