@@ -85,9 +85,9 @@ module.exports = async (ctx) => {
     const STRIP_MAX = { restore: 31, away: 36, crash: 31, follow: 31 }; /* px: measured in CI on Linux (DejaVu Sans) and Windows (Segoe UI), spec 102 Changes 2026-11-29 */
     const SCENES = [['restore', {}], ['away', { simaway: '1' }], ['crash', { simcrash: '3' }], ['follow', {}], ['away+follow', { simaway: '1' }], ['restore+away', { simaway: '1' }]];
     const shownNow = `(()=>{const o={};for(const [k,i] of Object.entries(${jsLiteral(IDS)})){const e=document.getElementById(i);if(e&&!e.hidden&&e.getClientRects().length)o[k]=Math.round(e.getBoundingClientRect().height)}return o})()`;
-    for (const [w, h] of [[1440, 900], [1280, 800]]) {
-      for (const [name, q] of SCENES) {
-        const want = name.split('+');
+    for (const [w, h] of [[1440, 900], [1280, 800], [1100, 800]]) { /* 1100x800 is below the two sizes of the rule: measured, not held to no-scroll (spec 102 Changes 2026-12-08, issue #1625) */
+      for (const [name, q] of SCENES.concat(w === 1100 ? [['', {}]] : [])) {
+        const want = name ? name.split('+') : [];
         await H.load({ w, h, ready: 'fit', focus: true, query: { simkinds: 'mixed', officeview: 'real', ...q } });
         assert.strictEqual(await js(`document.documentElement.dataset.world`), 'retro', `${name} ${w}: the arcade is drawn`);
         assert.ok(await until(`!!document.getElementById('restoreStrip')&&!document.getElementById('restoreStrip').hidden`, 8000), `${name} ${w}: the simulator's restore strip shows first`);
@@ -103,11 +103,17 @@ module.exports = async (ctx) => {
           await settle();
         }
         const strips = await js(shownNow);
-        assert.deepStrictEqual(Object.keys(strips).sort(), [...want].sort(), `${name} ${w}: exactly the named strips are on show: ${JSON.stringify(strips)}`);
+        assert.deepStrictEqual(Object.keys(strips).sort(), [...want].sort(), `${name || 'no strip'} ${w}: exactly the named strips are on show: ${JSON.stringify(strips)}`);
         for (const [k, px] of Object.entries(strips)) assert.ok(px <= STRIP_MAX[k], `arcade ${name} strip ${w}x${h}: the ${k} strip is ${px} px, taller than the ${STRIP_MAX[k]} px measured on Linux and Windows CI (Segoe UI and DejaVu Sans alike): a taller strip leaves the hall less room (the two-strip floor at 1280x800 has 3 px to spare)`);
         const F = JSON.parse(JSON.stringify(await js(`(()=>{const f=document.getElementById('floor'),r=document.querySelector('#stage .ro'),L=window.__durbarSimUi.realLayout();return {sh:f.scrollHeight,ch:f.clientHeight,roBottom:r?Math.round(r.getBoundingClientRect().bottom):0,fb:Math.round(f.getBoundingClientRect().bottom),fit:document.getElementById('stage').dataset.fit,tight:f.classList.contains('ro-tight'),scroll:!!(L&&L.scroll),lent:!!(L&&L.lent),H:L?Math.round(L.height):0}})()`)));
         const tell = JSON.stringify({ strips, ...F, font: await js(`getComputedStyle(document.body).fontFamily.split(',')[0]`) });
-        console.log(`[058] strips ${w}x${h} ${name} ${tell}`);
+        console.log(`[058] strips ${w}x${h} ${name || 'none'} ${tell}`);
+        if (w === 1100) { /* the hall needs 724 px here (narrow plates, 15 agents): the bare floor (721) is 3 px short, and each strip costs exactly its own height; nothing else grows */
+          const stack = Object.values(strips).reduce((a, b) => a + b, 0);
+          assert.ok(F.sh <= 725 && F.sh - F.ch <= 3 + stack + 1, `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px and overflows by the strips' height plus the bare 3 px (scrollHeight ${F.sh} against ${F.ch}, strips ${stack} px): ${tell}`);
+          if (process.env.SHOTS && (name === 'restore+away' || !name)) await H.shot(require('path').join(process.env.OUT || '/tmp', `102-1625-${name || 'none'}-${w}x${h}.png`), { prep: 'mouse', tag: '102' });
+          continue;
+        }
         assert.ok(F.sh <= F.ch + 1 && F.fit === 'ok' && F.roBottom <= F.fb + 1 && !F.scroll, `arcade ${name} strip ${w}x${h}: the office does not scroll (scrollHeight ${F.sh} against clientHeight ${F.ch}, room ends ${F.roBottom} of ${F.fb}, layout scroll ${F.scroll}): ${tell}`);
       }
     }
