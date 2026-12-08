@@ -107,6 +107,9 @@ function usageNames(api: Usage, dir: string): void {
   s.record(label, { type: 'toolCall', phase: 'start', tool: '\u0001\u0002' });
   s.flush();
   const text = read(file);
+  // the whole folder, with an exact listing: no leftover temp file, and no file in it holds the marker or a piece of it
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['durbar-tool-usage.json'], `${SAYS_USAGE_NAMES}: the folder holds the usage file and nothing else`);
+  for (const f of fs.readdirSync(dir)) assert.ok(!leak(read(path.join(dir, f))), `${SAYS_USAGE_NAMES}: ${f} holds the marker`);
   assert.ok(!leak(text), `${SAYS_USAGE_NAMES} (${leak(text)} in ${text.slice(0, 300)})`);
   const doc = JSON.parse(text) as { tools: Record<string, { calls: number }>; servers: Record<string, { calls: number }> };
   const n = planted.length;
@@ -133,6 +136,8 @@ function usageNames(api: Usage, dir: string): void {
   const v2 = s2.view();
   assert.strictEqual(v2.tools['builtin:other'].calls, 2, `${SAYS_USAGE_NAMES}: usageLoadKeeps: counts kept`);
   assert.deepStrictEqual(v2.agents[label], { calls: 3, failed: 0, tools: { 'builtin:other': { calls: 2, failed: 0 }, 'mcp:other/t': { calls: 1, failed: 0 } } }, `${SAYS_USAGE_NAMES}: usageLoadKeeps: the per-agent map follows its tools to the new keys`);
+  assert.deepStrictEqual(fs.readdirSync(dir).sort(), ['durbar-tool-usage.json', 'old-tool-usage.json'], `${SAYS_USAGE_NAMES}: usageLoadKeeps: the folder holds the two files and no temp file`);
+  for (const f of fs.readdirSync(dir)) assert.ok(!leak(read(path.join(dir, f))), `${SAYS_USAGE_NAMES}: usageLoadKeeps: ${f} holds the marker`);
   const written = read(old);
   const s3 = new api.UsageStore(old, { now: () => NOW, setTimer: () => 0, clearTimer: () => undefined });
   s3.load();
@@ -369,9 +374,9 @@ function main(): void {
     assert.ok(msg.includes(`${SAYS_WIRED}: ${w.says}`), `wiring mutant NOT killed at its own check: ${w.what} (want: ${w.says}; got: ${msg || 'no failure'})`);
   }
   const mutants: Mutant[] = [
-    { name: 'usageNameLong: the limit back to 120 characters', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\.trim\(\)\)/, '!/^[A-Za-z0-9_.-]{1,120}$/.test(v.trim())']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
-    { name: 'usageNameShapeOff: the shape check removed (only a length cut)', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\.trim\(\)\)/, 'v.trim().length > 120']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
-    { name: 'usageLoadKeeps: a file read back is not re-bucketed', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\.trim\(\)\)/, '(!report && !(0, toolname_1.isActivityName)(v.trim()))']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
+    { name: 'usageNameLong: the limit back to 120 characters', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\)/, '!/^[A-Za-z0-9_.-]{1,120}$/.test(v)']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
+    { name: 'usageNameShapeOff: the shape check removed (only a length cut)', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\)/, 'v.length > 120']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
+    { name: 'usageLoadKeeps: a file read back is not re-bucketed', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/!\(0, toolname_1\.isActivityName\)\(v\)/, '(!report && !(0, toolname_1.isActivityName)(v))']], run: (x) => usageNames(x as Usage, sub('m-usage-names')), says: SAYS_USAGE_NAMES },
     { name: 'usage: a call is counted under its title too', file: 'main/usagestore.js', edits: [[/recordEvent\)\(this\.doc, label, ev\)/, 'recordEvent)(this.doc, ev && ev.title ? label + " " + ev.title : label, ev)']], run: (x) => usageSink(x as Usage, sub('m-usage')), says: SAYS_USAGE },
     { name: 'usage: a call with no tool name is named by its title', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/const n = toolName\(ev\.tool\) \|\| exports\.HIDDEN_TOOL;/, "const n = toolName(ev.tool) || toolName(ev.title) || 'other';"]], run: (x) => usageSink(x as Usage, sub('m-usage')), says: SAYS_USAGE },
     { name: 'usage: 10 characters of the command join the tool name', file: 'shared/toolusage.js', via: { file: 'main/usagestore.js', req: '../shared/toolusage' }, edits: [[/const n = toolName\(ev\.tool\) \|\| exports\.HIDDEN_TOOL;/, "const n = (toolName(ev.tool) || 'other') + String((ev.args && ev.args.command) || '').slice(0, 10);"]], run: (x) => usageSink(x as Usage, sub('m-usage')), says: SAYS_USAGE },

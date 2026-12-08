@@ -49,10 +49,11 @@ const s = sanitizeDoc(JSON.parse(`{"version":9,"since":"nope","tools":{"builtin:
   "servers":{"a":{"calls":2},"__proto__":{"calls":9},"b":{"calls":0}},
   "agents":{"Ada · app":{"calls":5,"tools":{"builtin:bash":{"calls":5},"mcp:ghost/t":{"calls":1}}},"constructor":{"calls":1},"empty":{}}}`), new Date('2026-01-01T00:00:00Z'));
 assert.strictEqual(s.since, '2026-01-01T00:00:00.000Z', 'bad since -> now');
-assert.deepStrictEqual(Object.keys(s.tools).sort(), ['builtin:bash', 'mcp:a/b'], 'M12: a stored tool under a prototype key is dropped on load');
+assert.deepStrictEqual(Object.keys(s.tools).sort(), ['builtin:bash', 'builtin:other', 'mcp:a/b', 'mcp:other/y'], 'M12: a stored tool under a prototype key is dropped on load; an empty name or a missing server is other (spec 120 T550)');
 assert.strictEqual(s.tools['builtin:bash'].failed, 0);
 assert.strictEqual(s.tools['mcp:a/b'].calls, 2);
-assert.deepStrictEqual(Object.keys(s.servers), ['a'], 'M12: a stored server under a prototype key is dropped on load');
+assert.deepStrictEqual(Object.keys(s.servers).sort(), ['a', 'other'], 'M12: a stored server named like a prototype key is counted under other on load (spec 120 T550)');
+assert.strictEqual(s.servers.other.calls, 9);
 assert.deepStrictEqual(Object.keys(s.agents), ['Ada · app']);
 assert.deepStrictEqual(Object.keys(s.agents['Ada · app'].tools), ['builtin:bash'], 'a per-agent tool without a total is dropped');
 assert.strictEqual(sanitizeDoc({ tools: { 'builtin:x': { name: 'x', calls: 1e30 } } }).tools['builtin:x'].calls, 1e12, 'counts are clamped');
@@ -112,8 +113,26 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
   assert.strictEqual(HIDDEN_SERVER, HIDDEN_TOOL, 'one word for tools and servers');
   assert.strictEqual(toolKey(start('x'.repeat(65))).name, HIDDEN_TOOL, 'usageNameLong: 65 characters is over the limit');
   assert.strictEqual(toolKey(start('x'.repeat(100))).name, HIDDEN_TOOL, 'usageNameLong: 100 characters (the old limit was 120)');
-  for (const bad of ['Ünïcode tool', 'git commit', 'bash\u001b[0m', 'a\u202eb', 'a\u200bb', 'a\u0000b', 'a/b', 'a:b', '\ud83d\ude00']) assert.strictEqual(toolKey(start(bad)).name, HIDDEN_TOOL, 'usageNameShapeOff: ' + JSON.stringify(bad));
+  for (const bad of ['Ünïcode tool', 'git commit', 'bash\u001b[0m', 'a\u202eb', 'a\u200bb', 'a\u0000b', 'a/b', 'a:b', 'café', '名前', 'ｂａｓｈ', '\u0007bash', 'bash\u0000', ' bash', 'bash ', 'bash\n', '\ud83d\ude00']) assert.strictEqual(toolKey(start(bad)).name, HIDDEN_TOOL, 'usageNameShapeOff: ' + JSON.stringify(bad));
   assert.strictEqual(toolKey({ tool: 'x', mcpServer: 'a b', mcpTool: 't' }).server, HIDDEN_SERVER, 'a server name outside the shape');
+  for (const bad of ['__proto__', 'constructor', 'prototype']) {
+    assert.strictEqual(toolKey(start(bad)).key, 'builtin:other', bad + ': a tool of that name is counted under other');
+    assert.strictEqual(toolKey({ tool: 'x', mcpServer: bad, mcpTool: 't' }).key, 'mcp:other/t', bad + ': so is a server');
+    const ld = sanitizeDoc({ tools: { 'builtin:q': { name: bad, calls: 2 } }, servers: { [bad]: { calls: 1 } } });
+    assert.strictEqual(ld.tools['builtin:other'].calls, 2, bad + ': on load');
+    assert.strictEqual(ld.servers.other.calls, 1, bad + ': a server key on load');
+  }
+  for (const [what, line] of [['\u0007bash', '\u0007bash'], ['bash\u0000', 'bash\u0000'], ['café', 'café']] as const) {
+    const ld = sanitizeDoc({ tools: { 'builtin:q': { name: line, calls: 1 } } });
+    assert.deepStrictEqual(Object.keys(ld.tools), ['builtin:other'], 'on load, as sent: ' + JSON.stringify(what));
+  }
+  {
+    const rep = { masked: 0 };
+    const ld = sanitizeDoc({ tools: { a: { name: '', calls: 1 }, b: { source: 'mcp', server: '', name: 't', calls: 2 }, c: { calls: 3 } } }, new Date(), rep);
+    assert.ok(rep.masked > 0, 'and the file is rewritten (report.masked)');
+    assert.deepStrictEqual(Object.keys(ld.tools).sort(), ['builtin:other', 'mcp:other/t'], 'empty stored names move to other on load');
+    assert.strictEqual(ld.tools['builtin:other'].calls, 4);
+  }
   {
     const old = sanitizeDoc({ tools: { 'builtin:a': { name: 'x'.repeat(100), calls: 2 }, 'builtin:b': { name: 'my tool', calls: 3 }, 'mcp:c': { source: 'mcp', server: 'srv one', name: 't', calls: 1 } }, servers: { ['s'.repeat(70)]: { calls: 4 } } });
     assert.deepStrictEqual(Object.keys(old.tools).sort(), ['builtin:' + HIDDEN_TOOL, 'mcp:' + HIDDEN_SERVER + '/t'].sort(), 'usageLoadKeeps: an older file with long or odd names is re-bucketed on load');
@@ -179,12 +198,12 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
     assert.ok(!Object.prototype.hasOwnProperty.call(Object.prototype, 'calls'), 'proto: Object.prototype has no calls (' + bad + ')');
     assert.strictEqual(({} as Record<string, unknown>).calls, undefined, 'proto: a new object has no calls (' + bad + ')');
     assert.strictEqual(typeof (Object as unknown as Record<string, unknown>).calls, 'undefined', 'proto: Object has no calls (' + bad + ')');
-    assert.deepStrictEqual(Object.keys(dd.servers), [], 'proto: a server named ' + bad + ' is not counted');
-    assert.ok(!recordEvent(dd, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: bad, mcpTool: 't' }), 'proto: refused as a server (' + bad + ')');
-    assert.strictEqual(dd.tools['builtin:' + bad].calls, 1, 'proto: a tool with that name is an ordinary tool');
+    assert.deepStrictEqual(Object.keys(dd.servers), ['other'], 'proto: a server named ' + bad + ' is counted under other (spec 120 T550)');
+    assert.ok(recordEvent(dd, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: bad, mcpTool: 't' }), 'proto: a server named so is counted under other (' + bad + ')');
+    assert.strictEqual(dd.tools['builtin:other'].calls, 1, 'proto: a tool with that name is counted under other');
     const stored = JSON.parse(`{"tools":{"${bad}":{"name":"x","calls":3},"builtin:ok":{"name":"ok","calls":1}},"servers":{"${bad}":{"calls":4}},"agents":{"${bad}":{"calls":1,"tools":{}},"Ada":{"calls":1,"tools":{"${bad}":{"calls":1}}}}}`);
     const m = sanitizeDoc(stored);
-    assert.deepStrictEqual(Object.keys(m.servers), [], 'proto load: a stored server ' + bad + ' is dropped');
+    assert.deepStrictEqual(Object.keys(m.servers), ['other'], 'proto load: a stored server ' + bad + ' moves to other');
     assert.deepStrictEqual(Object.keys(m.tools), ['builtin:ok'], 'proto load: a stored tool key ' + bad + ' is dropped');
     assert.deepStrictEqual(Object.keys(m.agents), ['Ada'], 'proto load: an agent named ' + bad + ' is dropped, a per-agent tool key too');
     assert.deepStrictEqual(Object.keys(m.agents.Ada.tools), [], 'proto load: per-agent tool key dropped (' + bad + ')');
@@ -277,7 +296,7 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
     assert.ok(!PARTS.test(JSON.stringify(dd)), 'padding then ' + what + ' (live): the document holds no part of the token');
     assert.ok(!PARTS.test(JSON.stringify(sanitizeDoc({ tools: { 'builtin:a': { name: p2, calls: 1 } }, servers: { [p2]: { calls: 1 } } }))), 'padding then ' + what + ' (load): no part of the token');
   }
-  assert.strictEqual(toolKey(start(' '.repeat(5000) + 'bash')).name, 'bash', 'padding: a clean padded name is kept, trimmed as before');
+  assert.strictEqual(toolKey(start(' '.repeat(5000) + 'bash')).name, HIDDEN_TOOL, 'padding: a padded name is not the name as sent: other (spec 120 T550)');
 }
 
 console.log('toolusage: all checks passed');
