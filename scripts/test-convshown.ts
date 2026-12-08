@@ -347,6 +347,13 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
       assert.strictEqual(PICK(['hello', S.anchorKey(MD.markHidden(raw))], { n: 0, head }), 1, `headCutEnd: the jump still finds the message (${JSON.stringify(raw)}): ${head}`);
     }
     {
+      // headAtEnd: a cut message (200+ characters) whose key read stops in a run of marks: the read's end is not the text's end, so `exam` in the head stays
+      const raw = 'a the invoice exam' + '\u200B'.repeat(200) + ' and more words after it';
+      const head = messageEx(raw, 'invoice', { n: 0, speaker: 'agent', values: ['ExampleAAA1'], shown: SHOWN, search: S })!.excerpts[0].anchor.head;
+      assert.ok(head.startsWith('a the invoice exam\u27E6'), `headAtEnd: a key read that stops before the end is hidden as a cut end: ${head}`);
+      assert.strictEqual(PICK(['hello', S.anchorKey(MD.markHidden(raw))], { n: 0, head }), 1, 'headAtEnd: the jump finds the message');
+    }
+    {
       const raw = 'Waiting for localhost…';
       const head = messageEx(raw, 'waiting', { n: 0, speaker: 'agent', values: ['localhost:8080'], shown: SHOWN, search: S })!.excerpts[0].anchor.head;
       assert.strictEqual(head, `waiting for ${MARK}…`, 'headCutEnd: a short message that ends with the start of a held value and `…` loses its last word in the head');
@@ -370,6 +377,10 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
       assert.strictEqual(PICK(['hello', S.anchorKey(MD.markHidden(raw))], { n: 1, head }), 1, 'headWholeMark: the jump finds the message');
     }
     assert.strictEqual([...ex('\u{1F600}'.repeat(70) + ' invoice', 'invoice', [])!.excerpts[0].anchor.head].length, BUDGET.headChars, 'headAstral: the head holds 60 characters of a key in astral characters');
+    {
+      const head = ex('a' + '\u{1F600}'.repeat(70) + ' invoice', 'invoice', [])!.excerpts[0].anchor.head; // `need` (120 units) splits a pair: past the head's end
+      assert.ok([...head].length === BUDGET.headChars && !/[\uD800-\uDFFF]/.test(head.replace(/[\uD800-\uDBFF][\uDC00-\uDFFF]/g, '')), `headAstral: a pair split at the key read's end is past the head (no lone surrogate): ${head.length}`);
+    }
     {
       const big = ('invoice export csv total ' + 'filler words of a long chat '.repeat(2)).repeat(250).slice(0, 19_990); // 20,000 characters, every word many times
       let ranked = 0;
@@ -395,6 +406,7 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     ['searchCutByScanDropped', [['o.cutEnd === true || ', '']], /cutByScan/],
     ['searchCutAlways', [['cut && atEnd) }', 'cut) }']], /cutMid/],
     ['searchCutNotIntoText', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut)', 'o.shown.text(raw, o.values, exports.BUDGET.messageWork)']], /cutTextOnly/],
+    ['searchHeadAtEndAlways', [['len >= shown.length && key.length <= need', 'true']], /headAtEnd/],
     ['searchHeadCutDropped', [['(x) => search.anchorKey(x), cut && atEnd))', '(x) => search.anchorKey(x), false))']], /headCutEnd/],
     ['searchHeadLastDropped', [['o.shown.last(key, o.values, (x) => search.anchorKey(x), cut && atEnd)', 'key']], /headKey/],
     ['searchCutOnShown', [['(0, heldvalues_1.looksCut)(raw);', '(0, heldvalues_1.looksCut)(o.shown.text(raw, o.values));']], /cutOnShown/],

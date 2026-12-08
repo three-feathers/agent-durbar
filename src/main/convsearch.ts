@@ -264,7 +264,8 @@ function headOf(search: SessionSearchApi, shown: string, values: readonly string
   let key = search.anchorKey(shown.slice(0, len));
   while (key.length < need && len < shown.length) { len *= 4; key = search.anchorKey(shown.slice(0, len)); }
   // `atEnd`: the key read reaches the end of the text, so the end of a cut text is in it (its last hide treats a value's start there as cut, as an excerpt's does);
-  // a read that stops earlier ends past the head (`need` is 60 units plus 30 times the longest value), so hiding there could not change the head either way
+  // a read that stops earlier is not the text's end, and must not be hidden as one: the cut end walks back over trailing marks (`⟦U+200B⟧`), so it can reach
+  // into the head and hide an ordinary word there (`headAtEnd` in test-convshown)
   const cps = [...last(key.slice(0, need), len >= shown.length && key.length <= need)];
   let end = Math.min(cps.length, BUDGET.headChars);
   // never part of a `••••••`: when the cut falls inside a run of `•`, the head stops before the run (the jump would read the dots as text and find nothing)
