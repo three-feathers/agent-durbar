@@ -272,6 +272,10 @@ A clone of a large repository runs for minutes. Lena presses **Cancel**. The git
 
 ## Changes
 
+### 2026-12-08: newfolderipc test waits on state, not a fixed 500 ms (test-only, no behaviour change)
+
+`scripts/test-newfolderipc.ts` waited for the mocked `git` spawn and the first progress message with a fixed 50 x 10 ms loop; a loaded Windows runner exceeded it once (`git started once 0 !== 1`, main CI run 48012148527). Both waits now poll the state with a 10 s bound; assertions unchanged.
+
 ### 2026-10-29: index status text kept from before the fixed status words (spec 021 FR-063)
 
 The `status:` of the specs-index block used to read (moved here unchanged; the block now has one status word and a short note):
