@@ -308,12 +308,13 @@ try {
           const long = pad(start + '\t'.repeat(12));
           assert.ok(long.length === 202 && act(long, () => []).length < 200, `cutAsSent: the 202-character text shows shorter than 200 (${act(long, () => []).length})`);
           for (const out of through(long, [V])) assert.ok(!out.includes(A), `cutAsSent ${name} tabs: the start of a held value shows at the end of a cut text: ${JSON.stringify(out.slice(-60))}`);
-          for (const [tn, tail] of [['BOM', '\uFEFF'], ['VT', '\v'], ['LS', '\u2028'], ['BOM+VT', '\uFEFF\v']]) {
+          for (const [tn, tail] of [['BOM', '\uFEFF'], ['VT', '\v'], ['LS', '\u2028'], ['BOM+VT', '\uFEFF\v'], ['SOH', '\u0001'], ['ZWSP', '\u200B'], ['NEL', '\u0085'], ['ESC', '\u001b'], ['RLO', '\u202E'], ['SOH+ZWSP+TAB', '\u0001\u200B\t'], ['tag', '\u{E0001}']]) {
             for (const out of through(`x ${start}  …${tail}`, [V])) assert.ok(!out.includes(A), `cutAsSent ${name} …${tn}: the start of a held value shows before a cut mark: ${JSON.stringify(out.slice(-60))}`);
           }
         }
         assert.strictEqual(act(`x ${A}\u0001  exa  …\uFEFF`, () => [V]), `x ${MARK} …⟦U+FEFF⟧`, 'cutAsSent: the start is hidden, the cut mark and the mark after it stay');
         assert.strictEqual(act('x exam  …', () => []), 'x exam …', 'cutAsSent: nothing held, nothing hidden');
+        assert.strictEqual(act('wwwww example' + 'SEC…\u0001', () => ['example' + 'SECRET99']), `wwwww ${MARK}…⟦U+0001⟧`, 'cutAsSent: a control character after the … does not hide the cut');
         // linear: a long run of marks at the end of a long text (loose bound)
         const t0 = Date.now();
         act('w'.repeat(100_000) + '\u0001'.repeat(100_000), () => [V]);

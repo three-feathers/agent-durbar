@@ -24,27 +24,34 @@ export const echoForms = (d: string): string[] => {
 export const CUT_MIN_TEXT = 200;
 
 /**
- * Whether a text may have been cut: 200+ characters (an adapter's `.slice(0, N)`), or one that ends with `…` before trailing whitespace, whatever its length
- * (`sandboxReason` steps back to a word boundary and adds it). Decide it on the text as sent: a text that is changed after (marked, made one line) can stop looking cut.
+ * Whether a text may have been cut: 200+ characters (an adapter's `.slice(0, N)`), or one that ends with `…` before trailing blanks, invisible or control characters
+ * and marks, whatever its length (`sandboxReason` steps back to a word boundary and adds it). Decide it on the text as sent: a text that is changed after (marked,
+ * made one line) can stop looking cut.
  */
 export function looksCut(text: string): boolean {
-  return text.length >= CUT_MIN_TEXT || text.trimEnd().endsWith('…');
+  return text.length >= CUT_MIN_TEXT || cutEndOf(text).ellipsis;
 }
 
 const MARK_AT_END = /⟦[^⟦⟧\s]{1,12}⟧$/;
+/** A character that shows nothing, so it cannot hide a cut: whitespace, a control character (Cc) or a format character (Cf: ZWSP, BOM, bidi controls). */
+const INVISIBLE = /^[\s\p{Cc}\p{Cf}]$/u;
 
-/** Where the cut part of a text ends: before trailing whitespace, trailing marks (`⟦U+FEFF⟧`, `⟦ESC⟧`: a mark made after the cut) and one `…` among them. Walked from the end, linear. */
-function cutEndOf(text: string): number {
+/**
+ * Where the cut part of a text ends: before trailing blanks, invisible and control characters, marks (`⟦U+FEFF⟧`, `⟦ESC⟧`: a mark made after the cut) and one `…`
+ * among them; `ellipsis` says whether that `…` was there. Walked from the end, one step per character: linear.
+ */
+function cutEndOf(text: string): { end: number; ellipsis: boolean } {
   let end = text.length;
   let ellipsis = false;
   for (;;) {
-    while (end > 0 && /\s/.test(text[end - 1])) end--;
+    if (end > 0 && INVISIBLE.test(text[end - 1])) { end--; continue; }
+    if (end > 1 && INVISIBLE.test(text.slice(end - 2, end))) { end -= 2; continue; } // a format character outside the BMP (a surrogate pair)
     if (text[end - 1] === '⟧') {
       const open = text.lastIndexOf('⟦', end - 2);
       if (open !== -1 && end - open <= 14 && MARK_AT_END.test(text.slice(open, end))) { end = open; continue; }
     }
     if (!ellipsis && text[end - 1] === '…') { end--; ellipsis = true; continue; }
-    return end;
+    return { end, ellipsis };
   }
 }
 
@@ -59,7 +66,7 @@ export function hideHeld(text: string, values: readonly string[], opts: { cut?: 
   const forms = [...new Set(values.filter((v) => typeof v === 'string' && v.length >= 4 && !NEVER_SECRET.test(v)).flatMap(echoForms))].filter((f) => f.length >= 4);
   if (!forms.length || !text) return text;
   const spans: [number, number][] = [];
-  const cutEnd = (opts.cut ?? looksCut(text)) ? cutEndOf(text) : undefined;
+  const cutEnd = (opts.cut ?? looksCut(text)) ? cutEndOf(text).end : undefined;
   for (const f of forms) {
     for (let at = text.indexOf(f); at !== -1; at = text.indexOf(f, at + 1)) spans.push([at, at + f.length]);
     const head = f.slice(0, 4); // the end of a CUT text is the start of the form

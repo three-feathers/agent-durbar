@@ -94,6 +94,9 @@ function checkCuts(held: Mods['held'], who: string): void {
     const out = held.hideHeld(reason, [phrase]);
     assert.ok(!out.includes('correct') && out.endsWith(`${MARK}…`), `${who}: ellipsisNotCut: the start of a value before a final ellipsis is shown: ${out.slice(-30)}`);
     assert.strictEqual(held.hideHeld('only words and … more', [phrase]), 'only words and … more', `${who}: an ellipsis inside a text is not a cut`);
+    for (const tail of ['\u0001', '\u200B', '\u0085', '\u001b', '\u202E', '\u0001\u200B\t', '\u{E0001}']) {
+      assert.strictEqual(held.hideHeld(`ok ${phrase.slice(0, 12)}…${tail}`, [phrase]), `ok ${MARK}…${tail}`, `${who}: invisibleAfterCut: a control or format character after the … hides the cut (${JSON.stringify(tail)})`);
+    }
   }
   held.setHeldSource(() => { throw new Error('unreadable'); });
   assert.strictEqual(held.hideHeldNow(`x ${v}`), NEUTRAL, `${who}: nowCatchRaw: hideHeldNow shows raw text when the values cannot be read`);
@@ -317,7 +320,8 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
   await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
   await mutant('cutPrefixShown', 'heldvalues.js', 'if (f.startsWith(text.slice(at, cutEnd)))', 'if (false)', /cutPrefixShown/);
-  await mutant('ellipsisNotCut', 'heldvalues.js', "|| text.trimEnd().endsWith('…')", '|| false', /ellipsisNotCut/);
+  await mutant('invisibleNotSkipped', 'heldvalues.js', 'const INVISIBLE = /^[\\s\\p{Cc}\\p{Cf}]$/u;', 'const INVISIBLE = /^[\\s]$/u;', /invisibleAfterCut/);
+  await mutant('ellipsisNotCut', 'heldvalues.js', '|| cutEndOf(text).ellipsis;', '|| false;', /ellipsisNotCut/);
   await mutant('remoteEventSkip', 'heldvalues.js', "x.type === 'remote' ? 'reason'", "x.type === 'remote' ? undefined", /remoteEventSkip/);
   { // remoteOpsSkip: a copy of remoteops.js that does not hide the reply
     const f = path.join(__dirname, '..', 'src', 'main', 'remoteops.js');
