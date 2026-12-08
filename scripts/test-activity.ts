@@ -300,6 +300,25 @@ try {
         for (const o of out) assert.ok(!o.includes(joined) && !o.includes(A + ' ' + B), `cut${pad}: a value shows next to the cut: ${JSON.stringify(o.slice(120))}`);
         assert.ok(!out[0].includes(A), `cut${pad}: a piece of the value shows`);
       }
+      // review of #2385 (round 4): whether the text was cut is decided as sent; marks and the one-line step can make a cut text look whole
+      {
+        const V = A + '\u0001 ' + B;
+        const pad = (t: string, n = 202): string => 'w'.repeat(n - 1 - t.length) + ' ' + t;
+        for (const [name, start] of [['shown', A + '\u0001  ' + B.slice(0, 3)], ['raw', V.slice(0, 13)]] as Array<[string, string]>) {
+          const long = pad(start + '\t'.repeat(12));
+          assert.ok(long.length === 202 && act(long, () => []).length < 200, `cutAsSent: the 202-character text shows shorter than 200 (${act(long, () => []).length})`);
+          for (const out of through(long, [V])) assert.ok(!out.includes(A), `cutAsSent ${name} tabs: the start of a held value shows at the end of a cut text: ${JSON.stringify(out.slice(-60))}`);
+          for (const [tn, tail] of [['BOM', '\uFEFF'], ['VT', '\v'], ['LS', '\u2028'], ['BOM+VT', '\uFEFF\v']]) {
+            for (const out of through(`x ${start}  …${tail}`, [V])) assert.ok(!out.includes(A), `cutAsSent ${name} …${tn}: the start of a held value shows before a cut mark: ${JSON.stringify(out.slice(-60))}`);
+          }
+        }
+        assert.strictEqual(act(`x ${A}\u0001  exa  …\uFEFF`, () => [V]), `x ${MARK} …⟦U+FEFF⟧`, 'cutAsSent: the start is hidden, the cut mark and the mark after it stay');
+        assert.strictEqual(act('x exam  …', () => []), 'x exam …', 'cutAsSent: nothing held, nothing hidden');
+        // linear: a long run of marks at the end of a long text (loose bound)
+        const t0 = Date.now();
+        act('w'.repeat(100_000) + '\u0001'.repeat(100_000), () => [V]);
+        assert.ok(Date.now() - t0 < 5000, `cutAsSent: 200k characters with a long tail of marks in ${Date.now() - t0} ms`);
+      }
       // several held values in one action: each is hidden, the first alone is not enough
       const [H1, H2, H3] = ['one' + 'Held1', 'two' + 'Held22', 'three' + 'Held333'];
       assert.strictEqual(act(`a ${H1} b ${H2}\tc ${H3} d ${H2}`, () => [H1, H2, H3]), `a ${MARK} b ${MARK} c ${MARK} d ${MARK}`, 'manyHeld: every held value is hidden, each time');
@@ -385,26 +404,29 @@ try {
         assert.strictEqual(o('a one' + 'Held1 b two' + 'Held22\tc', () => ['one' + 'Held1', 'two' + 'Held22']), `a ${MARK} b ${MARK} c`, 'manyHeld: only the first held value is hidden');
         assert.strictEqual(o(`x exampleAAA\u0001  exampleBBB y`, () => ['other' + 'Held1', 'exampleAAA\u0001 exampleBBB']), `x ${MARK} y`, 'shownMany: the shown form of a second held value is left');
         assert.strictEqual(o(`x exampleAAA\u202E\n exampleBBB y`, () => ['other' + 'Held1', 'other' + 'Held22', 'exampleAAA\u202E exampleBBB']), `x ${MARK} y`, 'shownMany: the shown form of a third held value is left');
+        assert.ok(!o('w'.repeat(173) + ' exampleAAA\u0001  exa' + '\t'.repeat(12), () => ['exampleAAA\u0001 exampleBBB']).includes('exampleAAA'), 'cutAsSent: a cut text that shows shorter than 200 shows the start of a held value');
+        assert.ok(!o('x exampleAAA\u0001  exa  …\u2028', () => ['exampleAAA\u0001 exampleBBB']).includes('exampleAAA'), 'cutAsSent: a mark after the … shows the start of a held value');
         assert.strictEqual(o(12345678, () => ['12345678']), MARK, 'nonString: a number as the action is dropped');
         assert.strictEqual(o(`x ${HELD}`, () => [HELD], halfBase), NEUTRAL, 'sharedUnchecked: no shared module shows the text');
       };
       scenario((a, h, b) => activityAction(a, h ?? (() => [HELD]), b ?? baseDir)); // the real module passes every assert of the scenario
       const H1 = 'const hidden = (0, heldvalues_1.hideHeld)(text, values);';
-      const R1 = 'return (0, heldvalues_1.hideHeld)(shown(hidden), last);';
+      const R1 = 'return (0, heldvalues_1.hideHeld)(shown(hidden), last, { cut: (0, heldvalues_1.looksCut)(text) });';
       const L1 = "const last = values.flatMap((v) => (typeof v === 'string' ? [v, shown(v), ...core(v)] : []));";
       const SH = "if (typeof md.hasShared === 'function' && !md.hasShared())\n            return heldvalues_1.HELD_UNCHECKED_NEUTRAL; // the list of hidden characters is missing: a mark could not be made\n        ";
       const BRK = "text.replace(/[\\t\\r\\n]+/g, ' ')";
       const mutants: Array<[string, Array<[string, string]>, RegExp]> = [
         ['activityHeldSkipped', [[H1, `const hidden = ${BRK};`], [R1, 'return shown(hidden);']], /heldShown/],
-        ['activityMarkSkipped', [[R1, 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(hidden, Infinity), last);']], /marksMissing/],
-        ['activityMarkRaw', [[R1, "return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(hidden) + hidden.replace(/[^\\u202e\\u200b]/g, ''), Infinity), last);"]], /marksRaw/],
-        ['activityBreakKept', [[R1, 'return (0, heldvalues_1.hideHeld)(md.markHidden(hidden), last);']], /breakKept/],
-        ['activityMarkOrder', [[R1, 'return (0, heldvalues_1.hideHeld)(shown(text), last);']], /orderKept/],
+        ['activityMarkSkipped', [[R1, 'return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(hidden, Infinity), last, { cut: (0, heldvalues_1.looksCut)(text) });']], /marksMissing/],
+        ['activityMarkRaw', [[R1, "return (0, heldvalues_1.hideHeld)((0, activity_1.oneLine)(md.markHidden(hidden) + hidden.replace(/[^\\u202e\\u200b]/g, ''), Infinity), last, { cut: (0, heldvalues_1.looksCut)(text) });"]], /marksRaw/],
+        ['activityBreakKept', [[R1, 'return (0, heldvalues_1.hideHeld)(md.markHidden(hidden), last, { cut: (0, heldvalues_1.looksCut)(text) });']], /breakKept/],
+        ['activityMarkOrder', [[R1, 'return (0, heldvalues_1.hideHeld)(shown(text), last, { cut: (0, heldvalues_1.looksCut)(text) });']], /orderKept/],
         ['activityGetterOpen', [['return heldvalues_1.HELD_UNCHECKED_NEUTRAL;\n    }\n}', 'return String(action);\n    }\n}']], /getterOpen/],
         ['activityConvertFirst', [[H1, `const hidden = (0, heldvalues_1.hideHeld)(${BRK}, values);`], [R1, 'return md.markHidden(hidden);']], /convertFirst/],
         ['activityFinalHideDropped', [[R1, 'return shown(hidden);']], /finalHide/],
         ['activityDisplayedFormSkipped', [[L1, 'const last = values;']], /shownSame/],
         ['activityJoinerCoreSkipped', [[L1, L1.replace(', ...core(v)]', ']')]], /shownJoiner/],
+        ['activityCutOnShown', [['{ cut: (0, heldvalues_1.looksCut)(text) }', '{ cut: (0, heldvalues_1.looksCut)((0, activity_1.oneLine)(md.markHidden(hidden), Infinity)) }']], /cutAsSent/],
         ['activityShownFirstOnly', [[L1, L1.replace('values.flatMap', 'values.slice(0, 1).flatMap')]], /shownMany/],
         ['activityFirstHeldOnly', [['const values = held();', 'const values = held().slice(0, 1);']], /manyHeld/],
         ['activityNonStringDropped', [['String(action)', "''"]], /nonString/],

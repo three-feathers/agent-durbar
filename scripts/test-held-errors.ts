@@ -317,7 +317,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
   await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
   await mutant('cutPrefixShown', 'heldvalues.js', 'if (f.startsWith(text.slice(at, cutEnd)))', 'if (false)', /cutPrefixShown/);
-  await mutant('ellipsisNotCut', 'heldvalues.js', "if (trimmed.endsWith('…'))", 'if (false)', /ellipsisNotCut/);
+  await mutant('ellipsisNotCut', 'heldvalues.js', "|| text.trimEnd().endsWith('…')", '|| false', /ellipsisNotCut/);
   await mutant('remoteEventSkip', 'heldvalues.js', "x.type === 'remote' ? 'reason'", "x.type === 'remote' ? undefined", /remoteEventSkip/);
   { // remoteOpsSkip: a copy of remoteops.js that does not hide the reply
     const f = path.join(__dirname, '..', 'src', 'main', 'remoteops.js');
@@ -345,7 +345,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
     }
   }
   await mutant('suffixBack', 'heldvalues.js', 'if (!spans.length)\n        return text;', 'if (text.startsWith(forms[0].slice(-4))) spans.push([0, 4]);\n    if (!spans.length)\n        return text;', /suffixBack/);
-  await mutant('prefixOnShort', 'heldvalues.js', 'if (text.length >= exports.CUT_MIN_TEXT)', 'if (true)', /prefixOnShort/);
+  await mutant('prefixOnShort', 'heldvalues.js', 'return text.length >= exports.CUT_MIN_TEXT ||', 'return true ||', /prefixOnShort/);
   await mutant('nowCatchRaw', 'heldvalues.js', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return exports.HELD_UNCHECKED_NEUTRAL;', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return text;', /nowCatchRaw/);
   console.log('held-errors: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
