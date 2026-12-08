@@ -73,8 +73,8 @@ export function createRemoteOps(deps: RemoteOpsDeps) {
           else turningOn.delete(id);
         }
       }
-      // only plain, checked fields cross back to the window
-      const out: RemoteState = r && r.ok ? { ok: true, on: r.on === true } : { ok: false, error: hideHeldNow(cleanRemoteError(r?.error)) };
+      // only plain, checked fields cross back to the window; spec 120 FR-449: the held values are hidden FIRST, then `cleanRemoteError` (`redact`, `maskHomePaths`) so a held home path is matched whole
+      const out: RemoteState = r && r.ok ? { ok: true, on: r.on === true } : { ok: false, error: cleanRemoteError(typeof r?.error === 'string' ? hideHeldNow(r.error) : r?.error) };
       if (out.ok && out.on) {
         if (allowedRemoteUrl(r.url, ad.capabilities.remoteService?.host)) out.url = r.url; // FR-060: that service's host only
         if (typeof r.steerable === 'boolean') out.steerable = r.steerable;

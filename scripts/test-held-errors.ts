@@ -10,6 +10,7 @@ import { randomInt } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
 import { ShownError } from '../src/shared/shownerror';
+import { createRemoteOps } from '../src/main/remoteops';
 import { sandboxReason } from '../src/shared/sandbox';
 import { copilotSandboxNotice, copilotSandboxRefusal } from '../src/adapters/copilot';
 import { claudeSandboxNotice, claudeSandboxRefusal } from '../src/adapters/claude';
@@ -115,6 +116,7 @@ function checkEvents(held: Mods['held'], who: string): void {
   checkCuts(held, who);
   checkForms(held, who);
   checkReader(held, who);
+  checkRemoteEvent(held, who);
 }
 
 /** A mutant: a copy of a compiled module (next to the original, so its requires work) with one site changed; it must fail at `says`. */
@@ -226,6 +228,35 @@ function checkCutLast(srcOf: (file: string) => string = readSrc): void {
   }
 }
 
+/** The remote-control paths: the `remote` event's reason (`hideHeldInEvent`) and the window's reply from `remoteops` (a held home path is matched before `cleanRemoteError` rewrites it). */
+function checkRemoteEvent(held: Mods['held'], who: string): void {
+  const v = 'rem' + '-' + rnd(12);
+  const ev = held.hideHeldInEvent({ type: 'remote', sessionId: 's', on: false, reason: `Claude said: ${v}` } as never, () => [v]) as unknown as { reason: string };
+  assert.ok(!ev.reason.includes(v) && ev.reason.includes(MARK), `${who}: remoteEventSkip: the remote event reason shows a held value`);
+  const bad = held.hideHeldInEvent({ type: 'remote', sessionId: 's', on: false, reason: `x ${v}` } as never, () => { throw new Error('x'); }) as unknown as { reason: string };
+  assert.strictEqual(bad.reason, NEUTRAL, `${who}: remoteEventSkip: a throwing getter shows the raw remote reason`);
+}
+async function checkRemoteOps(held: Mods['held'], create: typeof createRemoteOps, who: string): Promise<void> {
+  const v = 'rem' + '-' + rnd(12);
+  const home = `/home/${rnd(5)}/.keys/svc-${rnd(12)}`;
+  const opsFor = (error: string) => create({
+    known: () => true, open: async () => undefined,
+    adapterOf: () => ({ capabilities: { remote: true }, isLive: () => true, setRemote: async () => ({ ok: false, error }) }) as never,
+  });
+  held.setHeldSource(() => [v, home]);
+  try {
+    const r1 = await opsFor(`remote failed: ${v}`).setRemote('a', true);
+    assert.ok(!String(r1.error).includes(v) && String(r1.error).includes(MARK), `${who}: remoteOpsSkip: the remote reply shows a held value: ${r1.error}`);
+    const r2 = await opsFor(`remote failed: ${home}`).setRemote('a', true);
+    assert.ok(!String(r2.error).includes(home.slice(-12)), `${who}: remoteOpsSkip: a held home path is shown (cleaned before it was hidden): ${r2.error}`);
+    held.setHeldSource(() => { throw new Error('unreadable'); });
+    const r3 = await opsFor(`remote failed: ${v}`).setRemote('a', true);
+    assert.ok(!String(r3.error).includes(v), `${who}: remoteOpsSkip: a throwing getter shows the raw remote reply`);
+  } finally {
+    held.setHeldSource(undefined);
+  }
+}
+
 /** The real `sandboxReason` cut (200, a word boundary, ends with `…`) through the four builders, the notice text and the refusal through `failText`: no part of the held phrase is left. */
 function checkSandboxBuilders(m: Mods, who: string): void {
   const phrase = 'correct horse battery staple qzx9';
@@ -247,6 +278,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   checkCutSites((await real()).held);
   checkCutLast();
   checkSandboxBuilders(await real(), 'real');
+  await checkRemoteOps((await real()).held, createRemoteOps, 'real');
   const fails = (name: string, f: () => void, says: RegExp): void => assert.throws(f, (e: Error) => says.test(e.message) || (assert.fail(`mutant ${name} failed at the wrong assert: ${e.message}`), true), `mutant ${name} survived`);
   const withSrc = (file: string, edit: (s: string) => string, crlf = false) => (f: string): string => { const s = crlf ? readSrc(f).replace(/\n/g, '\r\n') : readSrc(f); return f === file ? edit(s) : s; };
   // a Windows checkout (CRLF) reads the same: the real source passes, and the mutant still dies
@@ -283,6 +315,19 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
   await mutant('cutPrefixShown', 'heldvalues.js', 'if (f.startsWith(text.slice(at, cutEnd)))', 'if (false)', /cutPrefixShown/);
   await mutant('ellipsisNotCut', 'heldvalues.js', "if (trimmed.endsWith('…'))", 'if (false)', /ellipsisNotCut/);
+  await mutant('remoteEventSkip', 'heldvalues.js', "x.type === 'remote' ? 'reason'", "x.type === 'remote' ? undefined", /remoteEventSkip/);
+  { // remoteOpsSkip: a copy of remoteops.js that does not hide the reply
+    const f = path.join(__dirname, '..', 'src', 'main', 'remoteops.js');
+    const src = fs.readFileSync(f, 'utf8');
+    assert.strictEqual(src.split('(0, heldvalues_1.hideHeldNow)(r.error)').length, 2, 'mutant remoteOpsSkip applies once');
+    const copy = path.join(path.dirname(f), 'remoteops.remoteOpsSkip.js');
+    fs.writeFileSync(copy, src.replace('(0, heldvalues_1.hideHeldNow)(r.error)', 'r.error'));
+    try {
+      await assert.rejects(checkRemoteOps((await real()).held, require(copy).createRemoteOps, 'remoteOpsSkip'), (e: Error) => /remoteOpsSkip/.test(e.message), 'mutant remoteOpsSkip survived');
+    } finally {
+      fs.rmSync(copy, { force: true });
+    }
+  }
   await mutant('suffixBack', 'heldvalues.js', 'if (!spans.length)\n        return text;', 'if (text.startsWith(forms[0].slice(-4))) spans.push([0, 4]);\n    if (!spans.length)\n        return text;', /suffixBack/);
   await mutant('prefixOnShort', 'heldvalues.js', 'if (text.length >= exports.CUT_MIN_TEXT)', 'if (true)', /prefixOnShort/);
   await mutant('nowCatchRaw', 'heldvalues.js', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return exports.HELD_UNCHECKED_NEUTRAL;', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return text;', /nowCatchRaw/);
