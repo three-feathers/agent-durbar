@@ -272,6 +272,27 @@ try {
         // a value whose shown form is too short or a never-secret word: hidden as sent only; ordinary text with those words stays
         assert.strictEqual(act('a \tab\n b', () => ['\tab\n']), `a ${MARK} b`, 'shownShort: a value is hidden as sent even when its shown form is under 4 characters');
         assert.strictEqual(act('ab cd', () => ['\tab\n']), 'ab cd', 'shownShort: a shown form under 4 characters does not hide ordinary text');
+        // a joiner at the edge of a value is marked alone but kept beside an emoji (or a keycap) in the action: the value's shown form without its edge joiners is hidden
+        const E = String.fromCodePoint(0x1F468);
+        const JOINED: Array<[string, string, string]> = [
+          ['ZWJ start', '\u200D' + E + A + '\u0001 ' + B, `${E}\u200D${E}${A}\u0001  ${B} y`],
+          ['ZWJ end', A + '\u0001 ' + B + E + '\u200D', `x ${A}\u0001\n${B}${E}\u200D${E}`],
+          ['FE0F end', A + '\u0001 ' + B + '1\uFE0F', `x ${A}\u0001\t${B}1\uFE0F\u20E3 y`],
+          ['ZWJ both', '\u200D' + E + A + '  \u202E' + B + E + '\u200D', `${E}\u200D${E}${A} \u202E${B}${E}\u200D${E}`],
+        ];
+        for (const [name, v, action] of JOINED) {
+          for (const out of through(action, [v])) assert.ok(!out.includes(A) && !out.includes(B), `shownJoiner ${name}: a write or export shows the value: ${JSON.stringify(out)}`);
+        }
+        assert.strictEqual(act(JOINED[0][2], () => [JOINED[0][1]]), `${E}\u200D${MARK} y`, 'shownJoiner: the value without its edge joiner is hidden, the emoji before it stays');
+        assert.strictEqual(act('\u200Dab\u200D cd', () => ['\u200Dab\u200D']), `${MARK} cd`, 'shownJoiner: a value of joiners and fewer than 4 other characters is hidden as sent');
+        assert.strictEqual(act('ab cd', () => ['\u200Dab\u200D']), 'ab cd', 'shownJoiner: its 2-character core does not hide ordinary text');
+        // several held values: the shown form of the second and third is hidden as well as the first
+        for (const [name, c] of CHARS) {
+          const v = A + c + ' ' + B;
+          for (const values of [['other' + 'Held1', v], ['other' + 'Held1', 'other' + 'Held22', v], ['other' + 'Held1', v, 'other' + 'Held22']]) {
+            for (const out of through(`x ${A}${c}\n\t${B} y`, values)) assert.ok(!out.includes(A) && !out.includes(B), `shownMany ${name}: held value ${values.indexOf(v) + 1} of ${values.length} shows: ${JSON.stringify(out)}`);
+          }
+        }
       }
       // a run of spaces right next to the 160-character cut
       for (const pad of [140, 150, 155, 158, 159, 160]) {
@@ -360,14 +381,17 @@ try {
         for (const gap of ['  ', ' \t ', '   ']) assert.strictEqual(o(`x exampleAAA${gap}exampleBBB y`, () => ['exampleAAA exampleBBB']), `x ${MARK} y`, `finalHide: blanks collapsed after the hide rebuilt the value (${JSON.stringify(gap)})`);
         assert.strictEqual(o(`x exampleAAA\u0001  exampleBBB y`, () => ['exampleAAA\u0001 exampleBBB']), `x ${MARK} y`, 'shownSame: text that shows as the held value is left');
         assert.strictEqual(o(`x exampleAAA\u202E exampleBBB y`, () => ['exampleAAA\u202E\n\texampleBBB']), `x ${MARK} y`, 'shownSame: text that shows as the held value is left (value has more spacing)');
+        assert.strictEqual(o(`\u{1F468}\u200D\u{1F468}exampleAAA\u0001  exampleBBB y`, () => ['\u200D\u{1F468}exampleAAA\u0001 exampleBBB']), `\u{1F468}\u200D${MARK} y`, 'shownJoiner: a value with an edge joiner shows beside an emoji');
         assert.strictEqual(o('a one' + 'Held1 b two' + 'Held22\tc', () => ['one' + 'Held1', 'two' + 'Held22']), `a ${MARK} b ${MARK} c`, 'manyHeld: only the first held value is hidden');
+        assert.strictEqual(o(`x exampleAAA\u0001  exampleBBB y`, () => ['other' + 'Held1', 'exampleAAA\u0001 exampleBBB']), `x ${MARK} y`, 'shownMany: the shown form of a second held value is left');
+        assert.strictEqual(o(`x exampleAAA\u202E\n exampleBBB y`, () => ['other' + 'Held1', 'other' + 'Held22', 'exampleAAA\u202E exampleBBB']), `x ${MARK} y`, 'shownMany: the shown form of a third held value is left');
         assert.strictEqual(o(12345678, () => ['12345678']), MARK, 'nonString: a number as the action is dropped');
         assert.strictEqual(o(`x ${HELD}`, () => [HELD], halfBase), NEUTRAL, 'sharedUnchecked: no shared module shows the text');
       };
       scenario((a, h, b) => activityAction(a, h ?? (() => [HELD]), b ?? baseDir)); // the real module passes every assert of the scenario
       const H1 = 'const hidden = (0, heldvalues_1.hideHeld)(text, values);';
       const R1 = 'return (0, heldvalues_1.hideHeld)(shown(hidden), last);';
-      const L1 = "const last = values.flatMap((v) => (typeof v === 'string' ? [v, shown(v)] : []));";
+      const L1 = "const last = values.flatMap((v) => (typeof v === 'string' ? [v, shown(v), ...core(v)] : []));";
       const SH = "if (typeof md.hasShared === 'function' && !md.hasShared())\n            return heldvalues_1.HELD_UNCHECKED_NEUTRAL; // the list of hidden characters is missing: a mark could not be made\n        ";
       const BRK = "text.replace(/[\\t\\r\\n]+/g, ' ')";
       const mutants: Array<[string, Array<[string, string]>, RegExp]> = [
@@ -380,6 +404,8 @@ try {
         ['activityConvertFirst', [[H1, `const hidden = (0, heldvalues_1.hideHeld)(${BRK}, values);`], [R1, 'return md.markHidden(hidden);']], /convertFirst/],
         ['activityFinalHideDropped', [[R1, 'return shown(hidden);']], /finalHide/],
         ['activityDisplayedFormSkipped', [[L1, 'const last = values;']], /shownSame/],
+        ['activityJoinerCoreSkipped', [[L1, L1.replace(', ...core(v)]', ']')]], /shownJoiner/],
+        ['activityShownFirstOnly', [[L1, L1.replace('values.flatMap', 'values.slice(0, 1).flatMap')]], /shownMany/],
         ['activityFirstHeldOnly', [['const values = held();', 'const values = held().slice(0, 1);']], /manyHeld/],
         ['activityNonStringDropped', [['String(action)', "''"]], /nonString/],
         ['activitySharedUnchecked', [[SH, '']], /sharedUnchecked/],
