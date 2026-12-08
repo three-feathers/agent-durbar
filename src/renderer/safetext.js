@@ -3,9 +3,9 @@
    Spec 120 stage 2 slice 2a-1: the window's desk family (desks, cards, the live readout, tool chips, notes, the "/" list) no longer calls these; the desk excerpt
    (`excerpt`, `create().excerpt`) is gone, and the Markdown helpers (`plain`, `plainKeep`, `plainMarks`) live in mdplain.js (re-exported here, one copy).
    Still read until their callers go: by main through liveact.js (the activity row mask and the app reviewer's card check: `maskRaw`, `maskLabel`, `maskLabelPair`,
-   `splitHides`, `unhide`; stage 3) and by the window's chat, spoken and permission surfaces through `create().mask` (slice 2a-2).
+   `splitHides`, `unhide`; stage 3). Slice 2a-2 part 3: the page no longer loads this file and the window's wrapper (`create`) is gone.
    Fails closed: no redact function, a throwing one, a result that is not a string, or no shared hidden-character module (`unhide`, from
-   src/shared/redact.ts) gives '' (the wrapper from `create` says `ready: false`). Pure: no DOM. In the page: window.DurbarSafeText; in Node (tests): module.exports. */
+   src/shared/redact.ts) gives ''. Pure: no DOM. In Node (main, tests): module.exports; as a plain script (no page loads it): window.DurbarSafeText. */
 (function(root, factory){
   const node=typeof module==='object'&&module.exports;
   /* the shared hidden-character definition (src/shared/redact.ts, compiled): the page's `exports` (redact.js loads first), or redact.js
@@ -45,9 +45,8 @@
   /* spec 097 FR-030 (review of P2): what can sit invisibly inside a token and hide it from every shape. The masks read a copy without it;
      when they find nothing the text is shown as it was, so the joiners real scripts need stay. One definition, `HIDDEN_CHARS` and
      `unhide` in src/shared/redact.ts (spec 084 FR-033, review of PR 1236). Without it every mask here fails closed: `unhide` throws,
-     the masks give null or '' (the wrapper shows its fallback word) and `create().ready` is false. */
+     the masks give null or ''. */
   let SH=SHARED&&typeof SHARED.unhide==='function'?SHARED:null;
-  const hasShared=()=>!!SH;
   /* the compiled shared module, once, only when none was found at load (tests of the source tree; in the page and the built tree it is
      always found, so nothing can replace it). True when it is used. */
   /* spec 012 FR-185 (issue #1329): the shared GitHub last pass (`maskLoose`) runs once, over a finished desk output, never inside its readings (`withoutLoose`):
@@ -183,18 +182,10 @@
      both on a failure). The permission card checks both: a command the reading as before cannot match back to what runs stays lost (as on main) */
   /* review of PR 1949 (F1): the pair's text goes through linkBoth too; its ref is the last reading's (with the link step off when it was read again) */
   const maskLabelPair=(raw,kind,mask)=>{try{let r0='';const v=noLoose(()=>contBoth(raw,()=>linkBoth(raw,()=>{const q=shellPair(raw,()=>maskLabel1(raw,kind,mask));r0=q.r;return q.v;})));const p={v,r:r0};const t=p.v||'';return t?{text:looseText(t),ref:looseText(p.r||'')}:{text:'',ref:''};}catch(e){return {text:'',ref:''};}};
-  /* the wrapper the page uses: fallback words and the "is masking possible" flag */
-  function create(o){
-    const red=o&&typeof o.redact==='function'?o.redact:null;
-    /* the masked text, not made plain or cut ('' for null, and when masking is not possible). Markdown is not stripped (the text is shown as
-       it is), but a token that only shows once it is stripped is masked too. */
-    const mask=t=>t==null?'':maskRaw(String(t),red);
-    return {mask,plain,get ready(){return !!red&&hasShared();}};
-  }
   /* spec 012 FR-182 (review of PR 1721): whether the shared step finds a token split by a line break, a mark, a tag, a comment or a hidden character; throws without
      the shared module (callers fail closed). The permission card reads a command with its blanks collapsed, so it asks this on the text as written. */
   const splitHides=t=>{if(!SH||typeof SH.maskSplitTokens!=='function')throw new Error('no maskSplitTokens');const s=String(t==null?'':t),r=SH.maskSplitTokens(s);if(typeof r!=='string')throw new Error('mask');return r!==s;};
   /* test only (review of PR 1824, F3): the run the desk label step reads with the shell readings on */
   const _deskEscRunForTest=()=>erun().source;
-  return {create,plain,plainKeep,plainMarks,unesc,unhide,maskRaw,maskLabel,maskLabelPair,noLoose,looseText,useShared,splitHides,_deskEscRunForTest,DESK_SPLIT_MAX,BOTH_WORK};
+  return {plain,plainKeep,plainMarks,unesc,unhide,maskRaw,maskLabel,maskLabelPair,noLoose,looseText,useShared,splitHides,_deskEscRunForTest,DESK_SPLIT_MAX,BOTH_WORK};
 });

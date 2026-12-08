@@ -1,4 +1,4 @@
-/** The desk masks that stay until spec 120 stage 3 (main reads them through liveact.js; the window's chat, spoken and permission surfaces through `create().mask` until slice 2a-2): mask first; fails closed. The desk excerpt went in stage 2 slice 2a-1 (the window shows agent text as sent). `npm run test:safetext`. No credits spent. */
+/** The desk masks that stay until spec 120 stage 3 (main reads them through liveact.js; the window's wrapper `create().mask` went in slice 2a-2 part 3, its asserts are maskRaw's: `create().mask(t)` was `maskRaw(String(t), redact)`): mask first; fails closed. The desk excerpt went in stage 2 slice 2a-1 (the window shows agent text as sent). `npm run test:safetext`. No credits spent. */
 import './safetext-shared'; // the compiled hidden-character module for safetext.js (spec 084 FR-033)
 import { cases1593 } from './safetext-1593-corpus';
 import assert from 'assert';
@@ -12,7 +12,6 @@ const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
 const { cutText } = require(path.join(R, 'cuttext.js')) as { cutText: (t: unknown, max: number) => string };
 const S = require(path.join(R, 'safetext.js')) as {
-  create(o: { redact?: ((s: string) => string) | null; cut?: ((s: string, n: number) => string) | null }): { mask(t: unknown): string; plain(t: unknown): string; ready: boolean };
   plain(t: unknown, codeWord?: boolean): string;
   plainKeep(t: unknown, codeWord?: boolean): string;
   unesc(t: unknown): string;
@@ -21,25 +20,22 @@ const S = require(path.join(R, 'safetext.js')) as {
 };
 let n = 0;
 const ok = (c: unknown, m: string) => { assert.ok(c, m); n++; };
-const DurbarCutText_ = (t: string, n: number): string => cutText(t, n);
 const eq = (a: unknown, b: unknown, m: string) => { assert.strictEqual(a, b, m); n++; };
 
 // token shapes built at run time (push protection)
 const ghp = 'gh' + 'p_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
 const pat = 'github' + '_pat_' + '11ABCDEFG0aBcDeFgHiJkL_mNoPqRsTuVwXyZ0123456789abcdefghij';
 const sk = 's' + 'k-' + 'proj-AbCdEfGhIjKlMnOpQrStUvWxYz0123456789';
-const T = S.create({ redact: (s) => redact(s, {}), cut: cutText });
+const red0 = (s: string): string => redact(s, {});
+const T = { mask: (t: string): string => S.maskRaw(t, red0) }; // spec 120 part 3: the window's wrapper is gone; these asserts read maskRaw (main's, stage 3)
 const secrets = [ghp, pat, sk];
 
 for (const s of secrets) ok(!T.mask(`x ${s} y`).includes(s), 'mask hides ' + s.slice(0, 6));
-eq(T.mask(null), '', 'mask null');
 
 // fails closed: no redact function, never the raw text
 const raw = `**Done.** The token is ${ghp} and \`${pat}\` and *${sk}*.`;
-const none = S.create({ redact: null, cut: cutText });
-eq(none.mask(raw), '', 'no redact: mask gives nothing');
-const boom = S.create({ redact: () => { throw new Error('x'); }, cut: cutText });
-eq(boom.mask(raw), '', 'a throwing redact: mask gives nothing');
+eq(S.maskRaw(raw, null), '', 'no redact: maskRaw gives nothing');
+eq(S.maskRaw(raw, () => { throw new Error('x'); }), '', 'a throwing redact: maskRaw gives nothing');
 
 // tokens that Markdown breaks up: an escaped underscore, a backtick or emphasis inside the token (FR-065, review of #567)
 {
@@ -95,13 +91,11 @@ eq(S.plain('[a link](http://x) and ![img](y) **bold** _it_ `code` ~~gone~~'), 'a
   eq(S.maskLabel('x', 'run', { redact: mk.redact }), '', 'a missing command mask fails closed');
   eq(S.maskLabel('', 'run', mk), '', 'empty label');
 }
-// the stored-task backstop: with no redact the wrapper reports it (the page then keeps only its own words)
-eq(none.ready, false, 'no redact: not ready');
-eq(T.ready, true, 'redact: ready');
 // page wiring
 {
   const html = fs.readFileSync(path.join(R, 'index.html'), 'utf8');
-  ok(/<script src="exports-shim\.js"><\/script>\s*<script src="\.\.\/shared\/redact\.js"><\/script>\s*(?:<script src="\.\.\/shared\/answerlimits\.js"><\/script>(?:<!--[^>]*-->)?\s*)?<script src="mdplain\.js"><\/script>(?:<!--[^>]*-->)?\s*<script src="safetext\.js"><\/script>\s*<script src="lookalike\.js"><\/script>\s*<script src="liveact\.js"><\/script>\s*<script src="app\.js">/.test(html), 'script order: exports-shim, redact, mdplain (spec 120 stage 2), safetext, lookalike (spec 003 FR-113), liveact, app');
+  ok(/<script src="exports-shim\.js"><\/script>\s*<script src="\.\.\/shared\/redact\.js"><\/script>\s*(?:<script src="\.\.\/shared\/answerlimits\.js"><\/script>(?:<!--[^>]*-->)?\s*)?<script src="mdplain\.js"><\/script>(?:<!--[^>]*-->)?\s*<script src="lookalike\.js"><\/script>\s*<script src="liveact\.js"><\/script>\s*<script src="app\.js">/.test(html), 'script order: exports-shim, redact, mdplain (spec 120 stage 2), lookalike (spec 003 FR-113), liveact, app');
+  ok(!/<script\b[^>]*\bsrc\s*=\s*["']?[^"'\s>]*safetext\.js/i.test(html), 'the page loads no safetext.js (spec 120 slice 2a-2 part 3: only main reads it, until stage 3; a script tag naming it, even inside an HTML comment, fails here: the safe side)');
   const la = fs.readFileSync(path.join(R, 'liveact.js'), 'utf8');
   ok(/MP\.plain\(t\)/.test(la) && !/replace\(\/\[\*_`~\]\//.test(la), 'liveact.js keeps no plain() of its own (mdplain.js)');
   ok(fs.readFileSync(path.join(ROOT, 'scripts', 'copy-assets.js'), 'utf8').includes("'safetext.js'") && fs.readFileSync(path.join(ROOT, 'scripts', 'copy-assets.js'), 'utf8').includes("'mdplain.js'"), 'copied to dist');
@@ -137,16 +131,12 @@ eq(T.ready, true, 'redact: ready');
   const bare = require(file) as Bare;
   if (kept) require.cache[file] = kept;
   const tok = 'gh' + 'p_' + 'Q'.repeat(36);
-  const w = bare.create({ redact: (s: string) => redact(s, {}), cut: DurbarCutText_ });
-  eq(w.ready, false, 'no shared module: not ready');
-  eq(w.mask(`a ${tok} b`), '', 'no shared module: mask gives nothing (no throw)');
   eq(bare.maskRaw(`a ${tok} b`, (s: string) => redact(s, {})), '', 'no shared module: maskRaw gives nothing');
   eq(bare.maskLabel(`cat ${tok}`, 'read', { redact: (s: string) => redact(s, {}) }), '', 'no shared module: a label gives nothing');
   assert.throws(() => bare.unhide('x'), /no unhide/, 'no shared module: unhide throws (its callers fail closed)');
   eq(bare.useShared({ unhide: 42 }), false, 'a module without unhide is refused');
   const configured = S as Bare;
   eq(configured.useShared({ unhide: (x: string) => x }), false, 'a found module cannot be replaced');
-  eq(S.create({ redact: (s: string) => redact(s, {}) }).ready, true, 'with the shared module: ready');
 }
 // spec 012 FR-183 (issue 1593): the desk masks stay linear on many link openings and on many secrets after a mark; over the second pass's work budget they
 // fail closed; under it they give exactly what main gave (a frozen copy of safetext.js as on main at 7ce319809)
@@ -160,7 +150,6 @@ eq(T.ready, true, 'redact: ready');
   // as written is not: the failure is final, the text as written is not read in its place)
   const over = pwRun(200_000);
   eq(S.maskRaw(over, red), '', '#1593 over the budget: maskRaw gives nothing');
-  eq(T.mask(over), '', '#1593 over the budget: the wrapper mask gives nothing');
   const hid = pwRun(60_000, (i) => 'pass\u200bword=' + String(i).padStart(14, 'K') + ' ');
   eq(S.maskRaw(hid, red), '', '#1593 over the budget with a hidden character in each name: maskRaw gives nothing');
   // the boundary, with an injected mask: 8,192 runs it changes x an output of 8,192 characters is exactly the budget (runs); one more character is over it (nothing)
@@ -184,9 +173,8 @@ eq(T.ready, true, 'redact: ready');
   const refText = fs.readFileSync(refFile, 'utf8').replace(/\r\n/g, '\n');
   eq(crypto.createHash('sha256').update(refText, 'utf8').digest('hex'), '4a1856a6ff14310d9354e7c2e3cae0f1aa6eef742f75c73330c9d46e79191a27', '#1593 differential: the frozen copy is unchanged');
   ok(!refText.includes('BOTH_WORK'), '#1593 differential: the frozen copy is not the head');
-  const R0 = require(refFile) as typeof S & { useShared(m: unknown): boolean; create: typeof S.create };
+  const R0 = require(refFile) as typeof S & { useShared(m: unknown): boolean };
   R0.useShared(require('../src/shared/redact'));
-  const RT = R0.create({ redact: red, cut: cutText });
   // the random texts (one generator, shared with test-safetext-links.ts: spec 012 FR-189)
   const { cases, z } = cases1593(ghp, pat, sk);
   // adversarial shapes under the budget, and the issue's own
@@ -227,7 +215,6 @@ eq(T.ready, true, 'redact: ready');
     // spec 012 FR-190 (issue #1320): the continuation step is off here too, and checked on its own after these: with it on, a surface shows nothing it shows hidden with it off
     const run = <X,>(f: () => X): X => withoutLinkSplit(() => withoutContinuation(f));
     sameOrMore(run(() => S.maskRaw(t, red)), ref(() => R0.maskRaw(t, red)), 'maskRaw', () => run(() => withoutAfterMask(() => S.maskRaw(t, red))));
-    sameOrMore(run(() => T.mask(t)), ref(() => RT.mask(t)), 'the wrapper mask', () => run(() => withoutAfterMask(() => T.mask(t))));
     // spec 012 FR-190: the continuation step on (link step off): nothing shown that the reading with it off hides, or the surface fails closed (as `contBoth` does on
     // a text with an open mask label that the two readings read differently); the excerpts uncut (a cut falls elsewhere when more is hidden)
     for (const [what, f, closed] of [['maskRaw', () => S.maskRaw(t, red), '']] as Array<[string, () => string, string]>) {
