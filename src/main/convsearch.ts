@@ -257,13 +257,15 @@ type Ranked = { terms: Set<number>; tiers: Map<number, number>; tier: number; fo
  */
 const FORM_FACTOR = 30;
 const HELD_DOT = HELD_MARK[0];
-function headOf(search: SessionSearchApi, shown: string, values: readonly string[], last: (key: string) => string): string {
+function headOf(search: SessionSearchApi, shown: string, values: readonly string[], last: (key: string, atEnd: boolean) => string): string {
   // `need` counts UTF-16 units and the head code points: twice `headChars` so 60 astral characters fit, and a pair split at `need` is past the head's end
   const need = 2 * BUDGET.headChars + FORM_FACTOR * values.reduce((n, v) => Math.max(n, typeof v === 'string' ? v.length : 0), 0);
   let len = Math.max(1024, need);
   let key = search.anchorKey(shown.slice(0, len));
   while (key.length < need && len < shown.length) { len *= 4; key = search.anchorKey(shown.slice(0, len)); }
-  const cps = [...last(key.slice(0, need))];
+  // `atEnd`: the key read reaches the end of the text, so the end of a cut text is in it (its last hide treats a value's start there as cut, as an excerpt's does);
+  // a read that stops earlier ends past the head (`need` is 60 units plus 30 times the longest value), so hiding there could not change the head either way
+  const cps = [...last(key.slice(0, need), len >= shown.length && key.length <= need)];
   let end = Math.min(cps.length, BUDGET.headChars);
   // never part of a `••••••`: when the cut falls inside a run of `•`, the head stops before the run (the jump would read the dots as text and find nothing)
   if (cps[end] === HELD_DOT) while (end > 0 && cps[end - 1] === HELD_DOT) end--;
@@ -302,7 +304,7 @@ export function messageExcerpts(
     // cutIn picked an occurrence of this word in the shown text, so `terms` holds it; the check stays as the A2 rule in one line (the excerpt's own marks must show the word)
     if (!ex.terms.has(r.term)) continue; // the last hide removed this occurrence (A2)
     // the head: the first 60 characters of the shown message's key, hidden once more through the key's own transform
-    head ??= headOf(search, text, o.values, (key) => o.shown.last(key, o.values, (x) => search.anchorKey(x), false));
+    head ??= headOf(search, text, o.values, (key, atEnd) => o.shown.last(key, o.values, (x) => search.anchorKey(x), cut && atEnd));
     for (const x of ex.terms) confirmed.add(x);
     out.push({ text: ex.text, marks: ex.marks, speaker: o.speaker, anchor: { n: o.n, head }, terms: ex.terms, tiers: ex.tiers, tier: ex.tiers.get(r.term) ?? r.tier, forTerm: r.term });
   }

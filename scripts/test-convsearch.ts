@@ -444,7 +444,7 @@ async function main(): Promise<void> {
     const h2 = harness({ bare: [u(('invoice ' + V.split(' ')[0] + ' ' + 'x'.repeat(20_000)).slice(0, BUDGET.maxChars))] }, { values: () => [V] });
     await run(h2, [sess({ sessionId: 'bare' })], 'invoice');
     assert.ok(JSON.stringify(h2.batches).includes('invoice'), 'readerCutShort: the message is found');
-    assert.ok(!JSON.stringify(h2.batches).includes('Tr0ub4dor'), 'readerCutShort: a text the scan cut back to a blank hides the start of a value at its end, however short');
+    assert.ok(!JSON.stringify(h2.batches).toLowerCase().includes('tr0ub4dor'), 'readerCutShort: a text the scan cut back to a blank hides the start of a value at its end, however short (the excerpt and the head, whose key is lower case)');
   }
 
   // ---- review of PR 1098, finding 7: the 60 s stop holds during a read (the reader asks `stop` between its lines)

@@ -329,7 +329,31 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     assert.strictEqual(ex('w '.repeat(25) + ' '.repeat(969) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headGrow: a prefix whose key is short (blanks collapse) grows until the value is whole');
     assert.ok(!ex(`${(HELD + ' ').repeat(9)}w w … invoice ${A}\u0001  exa`, 'invoice', [HELD, A + '\u0001 ' + B])!.excerpts[0].text.includes(A), 'cutOnShown: the cut is decided on the shown text');
     assert.strictEqual(ex('w '.repeat(25) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headWindow: the head reads only its own 60 characters of key');
-    assert.ok(!messageEx('invoice open sesame ', 'invoice', { n: 0, speaker: 'agent', values: [SPACED], shown: SHOWN, search: S, cutEnd: true })!.excerpts[0].text.includes('sesame'), 'cutByScan: a short text the scan cut back to a blank shows the start of a held value at its end');
+    {
+      const byScan = messageEx('invoice open sesame ', 'invoice', { n: 0, speaker: 'agent', values: [SPACED], shown: SHOWN, search: S, cutEnd: true })!.excerpts[0];
+      assert.ok(!byScan.text.includes('sesame'), 'cutByScan: a short text the scan cut back to a blank shows the start of a held value at its end');
+      assert.ok(!byScan.anchor.head.includes('sesame'), `cutByScan: the head of a short text the scan cut shows the start of a held value at its end: ${byScan.anchor.head}`);
+    }
+    // cutTextOnly: a 178-character word (an excerpt of its own, not hidden a second time) at the end of a short text the scan cut, the start of a held value
+    {
+      const long = 'q'.repeat(BUDGET.excerptChars - 2);
+      const got = messageEx(long + ' ', long, { n: 0, speaker: 'agent', values: [long + ' and the rest'], shown: SHOWN, search: S, cutEnd: true });
+      assert.ok(!JSON.stringify(got).includes('qqqq'), 'cutTextOnly: the shown text of a short text the scan cut keeps the start of a held value at its end');
+    }
+    // headCutEnd: the head's last hide treats the end of a cut text as cut (a value the key assembles), as an excerpt's does; a short ordinary message still jumps
+    for (const [raw, cutEnd] of [['invoice exa*mple_aa ', true], ['invoice exa*mple_aa…', false]] as Array<[string, boolean]>) {
+      const head = messageEx(raw, 'invoice', { n: 0, speaker: 'agent', values: ['ExampleAAA1'], shown: SHOWN, search: S, cutEnd })!.excerpts[0].anchor.head;
+      assert.ok(!head.includes('exampleaa'), `headCutEnd: the head of a cut text shows the start of a value its key assembles (${JSON.stringify(raw)}): ${head}`);
+      assert.strictEqual(PICK(['hello', S.anchorKey(MD.markHidden(raw))], { n: 0, head }), 1, `headCutEnd: the jump still finds the message (${JSON.stringify(raw)}): ${head}`);
+    }
+    {
+      const raw = 'Waiting for localhost…';
+      const head = messageEx(raw, 'waiting', { n: 0, speaker: 'agent', values: ['localhost:8080'], shown: SHOWN, search: S })!.excerpts[0].anchor.head;
+      assert.strictEqual(head, `waiting for ${MARK}…`, 'headCutEnd: a short message that ends with the start of a held value and `…` loses its last word in the head');
+      assert.strictEqual(PICK(['hello', S.anchorKey(MD.markHidden(raw))], { n: 1, head }), 1, 'headCutEnd: the head is still a prefix the jump finds');
+      const whole = messageEx('the invoice is ready', 'invoice', { n: 0, speaker: 'agent', values: ['unrelated-value'], shown: SHOWN, search: S, cutEnd: true })!.excerpts[0].anchor.head;
+      assert.strictEqual(whole, 'the invoice is ready', 'headCutEnd: a cut text whose end is not the start of a held value keeps its head');
+    }
     assert.strictEqual(ex('w '.repeat(27) + 'exa*mple_' + 'a'.repeat(100) + '1 then the invoice', 'invoice', ['Example' + 'A'.repeat(100) + '1'])!.excerpts[0].anchor.head, 'w '.repeat(27) + MARK, 'headWindow: a long value that starts inside the head is read whole');
     // headWholeMark: a held value that starts at key positions 50 to 62 (55 to 59 put the 60th character inside its mark); the head never ends in part of a
     // `••••••` (the jump would read the dots as text and give the "older" note for the right message), and the jump finds the message
@@ -367,17 +391,19 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
   const searchMutants: Array<[string, Array<[string, string]>, RegExp]> = [
     ['searchShownSkipped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut)', 'raw']], /windowEdge/],
     ['searchExcerptLastDropped', [[CUT, '{ hide: (t) => t }']], /excerptBlanks/],
-    ['searchCutIgnored', [['cut && atEnd', 'false']], /cutAsSent/],
+    ['searchCutIgnored', [['cut && atEnd) }', 'false) }']], /cutAsSent/],
     ['searchCutByScanDropped', [['o.cutEnd === true || ', '']], /cutByScan/],
-    ['searchCutAlways', [['cut && atEnd', 'cut']], /cutMid/],
-    ['searchHeadLastDropped', [['o.shown.last(key, o.values, (x) => search.anchorKey(x), false)', 'key']], /headKey/],
+    ['searchCutAlways', [['cut && atEnd) }', 'cut) }']], /cutMid/],
+    ['searchCutNotIntoText', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut)', 'o.shown.text(raw, o.values, exports.BUDGET.messageWork)']], /cutTextOnly/],
+    ['searchHeadCutDropped', [['(x) => search.anchorKey(x), cut && atEnd))', '(x) => search.anchorKey(x), false))']], /headCutEnd/],
+    ['searchHeadLastDropped', [['o.shown.last(key, o.values, (x) => search.anchorKey(x), cut && atEnd)', 'key']], /headKey/],
     ['searchCutOnShown', [['(0, heldvalues_1.looksCut)(raw);', '(0, heldvalues_1.looksCut)(o.shown.text(raw, o.values));']], /cutOnShown/],
     ['searchHeadWindowShort', [['2 * exports.BUDGET.headChars + FORM_FACTOR * values.reduce', '2 * exports.BUDGET.headChars + 0 * values.reduce']], /headWindow|headGrow/],
     ['searchHeadUnitsShort', [['2 * exports.BUDGET.headChars + FORM_FACTOR', 'exports.BUDGET.headChars + FORM_FACTOR']], /headAstral/],
     ['searchHeadPartialMark', [['cps[end] === HELD_DOT', 'false']], /headWholeMark/],
     ['searchHeadGrowDropped', [['while (key.length < need && len < shown.length) {', 'while (false) {']], /headGrow/],
     ['searchHeadWholeKey', [['let len = Math.max(1024, need);', 'let len = shown.length;']], /headBounded/],
-    ['searchHeadKeyDropped', [['(x) => search.anchorKey(x), false)', '(x) => x, false)']], /headKey/],
+    ['searchHeadKeyDropped', [['(x) => search.anchorKey(x), cut && atEnd)', '(x) => x, cut && atEnd)']], /headKey/],
     ['searchBudgetDropped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut)', 'o.shown.text(raw, o.values, Infinity, cut)']], /budgetMissing/],
     ['searchRawMatched', [['search.locateRanked(text, query, 64)', 'search.locateRanked(raw, query, 64)'], ['cutIn(search, text, r, query, last)', 'cutIn(search, raw, r, query, last)']], /windowEdge|matchInside/],
   ];
