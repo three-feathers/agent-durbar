@@ -17,7 +17,7 @@ The graphs, the split and the total are in **The numbers so far** below (generat
 <!-- build-cost-detail:begin (written by `npm run usage:readme`) -->
 ## The numbers so far
 
-**About US$11,148** (API list-price estimate, not billing), tracked since 2026-10-25, as of 2026-12-08 (release `v0.1.41`).
+**About US$11,269** (API list-price estimate, not billing), tracked since 2026-10-25, as of 2026-12-08 (release `v0.1.41`).
 
 ![Cumulative build cost by model over releases (API list-price estimate, not billing)](build-cost.svg)
 
@@ -25,8 +25,8 @@ The graphs, the split and the total are in **The numbers so far** below (generat
 
 Estimated, not measured: US$3,666 of the total, spent before telemetry could count it per day, is spread over 13 days (2026-10-25 to 2026-11-06) by 50% lines changed and 50% merged PRs of each day (git history); the faded, dashed bars are those estimates, the solid bars are measured. Per-model split of an estimated day: the same mix as the original lump (an assumption).
 
-- By model: Opus 5.5 67% (US$7,430), Sonnet 5.5 29% (US$3,215), Fable 5.2 4% (US$491), Haiku 5.5 0% (US$11).
-- By machine or team: linux 86% (US$9,572), ruben-server 12% (US$1,339), mac 2% (US$236).
+- By model: Opus 5.5 67% (US$7,527), Sonnet 5.5 29% (US$3,240), Fable 5.2 4% (US$491), Haiku 5.5 0% (US$12).
+- By machine or team: linux 85% (US$9,572), ruben-server 13% (US$1,460), mac 2% (US$236).
 - Not counted yet: work before 2026-10-25, Copilot and Codex, and machines that publish no usage file yet (Paco's server has none yet; the Mac's file ends 2026-11-09 for now; Ruben's server file and the Linux file both end on 2026-12-06, a partial day (Linux data up to about 03:30 UTC), so those totals may be a little higher).
 <!-- build-cost-detail:end -->
 
