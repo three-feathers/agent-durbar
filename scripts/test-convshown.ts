@@ -257,6 +257,8 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
   ['doubled spaces', SPACED, SPACED.replace(/ /g, '  ')],
   ['held doubled, single echo', SPACED.replace(/ /g, '  '), SPACED],
   ['a tab', SPACED, SPACED.replace(/ /g, '\t')],
+  ['no-break spaces (U+00A0)', SPACED, SPACED.replace(/ /g, '\u00A0')],
+  ['ideographic spaces (U+3000)', SPACED, SPACED.replace(/ /g, '\u3000')],
 ];
 {
   for (const [name, held, echo] of ECHOES) {
@@ -352,6 +354,24 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
     // lastByThen: the forms of `lastFor` are kept per transform
     assert.strictEqual(sh.last('x exampleaaa1 y', ['ExampleAAA1'], SAME, false), 'x exampleaaa1 y', 'lastByThen: the forms of another transform were used');
     assert.strictEqual(sh.last('x exampleaaa1 y', ['ExampleAAA1'], LOWER, false), `x ${MARK} y`, "lastByThen: the forms of another transform were used");
+    // keyJson: a list of one value with a NUL in it is not the list of its two halves
+    sh.text('warm', ['abcd\u0000efgh']);
+    assert.strictEqual(sh.text('x abcd and efgh y', ['abcd', 'efgh']), `x ${MARK} and ${MARK} y`, 'keyJson: the forms of a list that joins to the same key were used');
+    // hiddenBounded: a message of hidden characters (each a mark of 8 characters, all of them searched) is over the budget before it is marked (review of PR 2392, round 8)
+    for (const c of ['\u200B', '\u0001']) {
+      for (const n of [0, 1, 20]) {
+        const vals = Array.from({ length: n }, (_, i) => `held-value-${String(i).padStart(4, '0')}-abc`);
+        let marks = 0;
+        const counting = mod.createShown({ markHidden: (t) => { marks++; return MD.markHidden(t); } });
+        const t0 = performance.now();
+        let out = 'shown';
+        try { messageExcerpts('invoice ' + c.repeat(19_990), 'invoice', { n: 0, speaker: 'agent', values: vals, shown: counting, search: S }); } catch (e) { out = e instanceof mod.ShownBudgetError ? 'bounded' : String(e); }
+        const ms = performance.now() - t0;
+        assert.strictEqual(out, 'bounded', `hiddenBounded: 19,990 × ${JSON.stringify(c)} with ${n} held values is shown (${ms.toFixed(0)} ms)`);
+        assert.strictEqual(marks, 0, `hiddenBeforeWork: the marks were made before the budget refused it (${JSON.stringify(c)}, ${n} values)`);
+        assert.ok(ms < 1000, `hiddenBounded: refused in ${ms.toFixed(0)} ms, under 1000`);
+      }
+    }
   };
   shownScenario(require(dist('convshown.js'))); // eslint-disable-line @typescript-eslint/no-require-imports
   const H1 = '(0, heldvalues_1.hideForms)(s, k.sent, { cut })';
@@ -370,11 +390,12 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
     ['shownThenDropped', [['then(mark(x))', 'mark(x)']], /thenKept/],
     ['shownNonStringKept', [["if (typeof m !== 'string')\n            throw new Error('shown failed');", '']], /nonString/],
     ['shownSharedUnchecked', [["if (typeof libs.hasShared === 'function' && !libs.hasShared())\n            throw new Error('shown failed'); // the list of hidden characters is missing", '']], /sharedUnchecked/],
-    ['shownBudgetDropped', [['if (shownWork(s.length, vals) > budget || (meter && meter.work + shownWork(s.length, vals) > meter.budget))\n            throw new ShownBudgetError();\n        const cut', 'const cut']], /budgetBeforeWork/],
-    ['shownBudgetMarksFree', [['passWork(k.shownSources, marked.length, cut)', 'passWork(k.shownSources, s.length, cut)']], /budgetMarked/],
+    ['shownBudgetDropped', [['if (pre > budget || (meter && meter.work + pre > meter.budget))\n            throw new ShownBudgetError();\n        const cut', 'const cut']], /budgetMissing|budgetBeforeWork/],
     ['shownValueLengthFree', [['0.06 * vlen', '0 * vlen']], /valueLength/],
     ['shownLastFree', [['spend(meter, Math.ceil(t.length * 0.1 + passWork(sources, t.length, cut)));', '']], /lastSpent/],
-    ['shownKeptOneKey', [["const key = vals.join('\\u0000');", "const key = '';"]], /keptByValues/],
+    ['shownKeptOneKey', [['const key = JSON.stringify(vals);', "const key = '';"]], /keptByValues/],
+    ['shownKeyJoined', [['const key = JSON.stringify(vals);', "const key = vals.join('\\u0000');"]], /keyJson/],
+    ['shownHiddenFree', [['marksWork(hidden, MARK_GROWTH * hidden) + 4 * passWork(vals, length + MARK_GROWTH * hidden, true)', '4 * passWork(vals, length, true)'], ['marksWork(hidden, Math.max(0, marked.length - s.length)) + ', '']], /budgetMarked|hiddenBounded/],
     ['shownLastOneThen', [['let l = k.last.get(then);', 'let l = k.last.values().next().value;']], /lastByThen/],
   ];
   for (const [name, edits, says] of shownMutants) kill('convshown.js', name, edits, says, (mod) => shownScenario(mod as never));
@@ -520,6 +541,7 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
     for (const [name, held, echo] of ECHOES) assert.strictEqual(mod.hideHeld('t ' + echo + ' u', [held]), `t ${MARK} u`, `blanksAny: ${name}`);
     assert.strictEqual(mod.hideHeld('x ' + JSON.stringify(CRLF).slice(1, -1) + ' y', [LF]), `x ${MARK} y`, 'lineEndsJson: the JSON form of a CRLF echo of an LF value');
     assert.strictEqual(mod.hideHeld('x ' + encodeURIComponent(LF) + ' y', [CRLF]), `x ${MARK} y`, 'lineEndsJson: the URL form of an LF echo of a CRLF value');
+    assert.strictEqual(mod.hideHeld('x aabaaabaa y', ['aabaa']), `x ${MARK} y`, 'overlapNear: a match that overlaps the one before it by less than the value is found');
     // cutPrefixLinear: 20 values of 8,000 characters of period 1 and a cut text that ends with 7,999 of them and one other character: no prefix is read once per start
     const vals = Array.from({ length: 20 }, (_, i) => 'a'.repeat(8000) + 'b' + String.fromCharCode(99 + i));
     let t0 = performance.now();
@@ -538,6 +560,9 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
     ['heldBlanksExact', [['if (!/[^\\S ]|\\s\\s/.test(text))', 'if (true)']], /blanksAny/],
     ['heldLineEndsDropped', [["const lineEnds = (d) => [...new Set([d, d.replace(/\\r\\n/g, '\\n'), d.replace(/\\r?\\n/g, '\\r\\n')])];", 'const lineEnds = (d) => [d];']], /lineEndsJson/],
     ['heldCutPrefixQuadratic', [['const q = cutPrefix(n, cutN, f, tableOf(f));', 'let q = 0; for (let s = Math.max(0, cutN - f.length + 1); s < cutN; s++) if (f.startsWith(n.slice(s, cutN))) { q = cutN - s; break; }']], /cutPrefixLinear/],
+    ['heldOverlapFar', [['at = n.indexOf(f, last + 1);', 'at = n.indexOf(f, last + f.length);']], /overlapNear/],
+    ['heldNbspNotBlank', [['c === 0xa0 || ', '']], /blanksAny: no-break/],
+    ['heldIdeographicNotBlank', [['c === 0x3000 || ', '']], /blanksAny: ideographic/],
     ['heldOverlapRestart', [['while (n.startsWith(tail, last + f.length))\n            last += p;', '']], /overlapLinear/],
   ];
   for (const [name, edits, says] of heldMutants) kill('heldvalues.js', name, edits, says, (mod) => heldScenario(mod as never));

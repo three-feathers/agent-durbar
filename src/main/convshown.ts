@@ -9,6 +9,7 @@
  */
 import { heldForms, hideForms, looksCut, shownForms } from './heldvalues';
 import type { HeldForms } from './heldvalues';
+import { unhide } from '../shared/redact';
 
 /** The part of the window's `DurbarMdPlain` (`src/renderer/mdplain.js`) this needs. */
 export interface ShownLibs {
@@ -31,10 +32,21 @@ const passWork = (sources: readonly string[], len: number, cut: boolean): number
  * end, before it is known). `text` makes two passes, the second with up to three forms of each value (as sent,
  * as shown, without edge joiners): the estimate counts four.
  */
-export function shownWork(length: number, values: number | readonly string[] = 0): number {
+export function shownWork(length: number, values: number | readonly string[] = 0, hidden = 0): number {
   const vals = typeof values === 'number' ? Array.from({ length: values }, () => '') : values;
-  return Math.ceil(length * 0.1 + 4 * passWork(vals, length, true));
+  return Math.ceil(length * 0.1 + marksWork(hidden, MARK_GROWTH * hidden) + 4 * passWork(vals, length + MARK_GROWTH * hidden, true));
 }
+
+/** The most characters one hidden UTF-16 unit adds when it is marked (`⟦U+200B⟧` is 8 characters for 1; a character outside the BMP is 2 units for 9). */
+const MARK_GROWTH = 7;
+/**
+ * The cost of the marks of `hidden` hidden units, and of searching the `added` characters they add (review of PR 2392, round 8): measured 2026-12-09 on the VPS,
+ * `markHidden` 0.85 us per hidden unit and `locateRanked` 0.9 us per character of marked text (its marks are not ASCII, so every character is folded); the estimate
+ * is about twice that. A text with no hidden character costs nothing here: its search is the one the raw text always had.
+ */
+const marksWork = (hidden: number, added: number): number => 2 * hidden + 2 * added;
+/** The hidden units of a text (`HIDDEN_CHARS`, one linear pass): what the marks will make it, counted before they are made. */
+export const hiddenUnits = (s: string): number => s.length - unhide(s).length;
 /** The most one text may cost (estimated, about 25 ms): a message's whole budget (`BUDGET.messageWork`). */
 export const SHOWN_CALL_WORK = 25_000;
 
@@ -78,7 +90,7 @@ export function createShown(libs: ShownLibs): Shown {
   type Kept = { sent: HeldForms; shownSources: string[]; shown: HeldForms; last: Map<(m: string) => string, { sources: string[]; forms: HeldForms }> };
   const kept = new Map<string, Kept>();
   const keptFor = (vals: readonly string[]): Kept => {
-    const key = vals.join('\u0000');
+    const key = JSON.stringify(vals); // one key per list: a join would make ['ab\u0000cd'] and ['ab', 'cd'] the same
     let k = kept.get(key);
     if (k) { kept.delete(key); kept.set(key, k); return k; } // most recently used last
     const shownSources = shownForms(vals, mark);
@@ -96,14 +108,15 @@ export function createShown(libs: ShownLibs): Shown {
   const text = (raw: string, values: readonly string[], budget = SHOWN_CALL_WORK, cutBy = false, meter?: Meter): string => {
     const s = String(raw);
     const vals = values.filter((v): v is string => typeof v === 'string');
-    if (shownWork(s.length, vals) > budget || (meter && meter.work + shownWork(s.length, vals) > meter.budget)) throw new ShownBudgetError();
+    const hidden = hiddenUnits(s); // before any mark: 20,000 zero-width spaces become 160,000 characters to mark, hide and search
+    const pre = shownWork(s.length, vals, hidden);
+    if (pre > budget || (meter && meter.work + pre > meter.budget)) throw new ShownBudgetError();
     const cut = cutBy || looksCut(s); // decided on the text as sent: marks make it longer, and a mark after a `…` hides it
     const k = keptFor(vals);
     const marked = mark(hideForms(s, k.sent, { cut }));
-    // the marks can make the text and the values eight times longer, and the last hide reads all of it: the second pass is counted with what it will read
-    const work = Math.ceil(s.length * 0.1 + passWork(vals, s.length, cut) + passWork(k.shownSources, marked.length, cut));
-    if (work > budget) throw new ShownBudgetError();
-    spend(meter, work);
+    // what it cost, spent on the message's budget (the second pass counted with what it read)
+    const work = Math.ceil(s.length * 0.1 + marksWork(hidden, Math.max(0, marked.length - s.length)) + passWork(vals, s.length, cut) + passWork(k.shownSources, marked.length, cut));
+    spend(meter, work); // never over `pre`: the marks add at most `MARK_GROWTH` characters per hidden unit, and the second pass reads at most three forms of each value
     return hideForms(marked, k.shown, { cut });
   };
   const lastFor = (values: readonly string[], then: (marked: string) => string, meter?: Meter): ((t: string, cut: boolean) => string) => {
