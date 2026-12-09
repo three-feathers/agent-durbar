@@ -128,10 +128,11 @@ const pins = (api: Api, dir: string): void => {
   // FR-516: beforeRename runs again after the Windows pause, before the retry; a throw there stops it (temp removed, old file whole)
   {
     const t = f('recheck-retry.json'); fs.writeFileSync(t, 'old');
-    let tries = 0, checks = 0; const stopped = new Error('changed');
-    const io = { ...real, platform: 'win32' as NodeJS.Platform, flushDir: undefined, pause: () => undefined, renameSync: (a: string, b: string) => { if (++tries === 1) throw fail('EBUSY'); fs.renameSync(a, b); } };
-    must('win32: the pre-rename check runs again before the retry', () => api.atomicWriteSync(t, 'new', io, { beforeRename: () => { checks++; } }));
+    let tries = 0, checks = 0; const stopped = new Error('changed'); const events: string[] = [];
+    const io = { ...real, platform: 'win32' as NodeJS.Platform, flushDir: undefined, pause: () => { events.push('pause'); }, renameSync: (a: string, b: string) => { events.push('rename'); if (++tries === 1) throw fail('EBUSY'); fs.renameSync(a, b); } };
+    must('win32: the pre-rename check runs again before the retry', () => api.atomicWriteSync(t, 'new', io, { beforeRename: () => { checks++; events.push('check'); } }));
     assert.strictEqual(checks, 2, 'win32: the pre-rename check runs again before the retry (twice in all)');
+    assert.deepStrictEqual(events, ['check', 'rename', 'pause', 'check', 'rename'], 'win32: the check runs after the pause, right before the retry (order)');
     tries = 0; checks = 0; let threw: unknown;
     try { api.atomicWriteSync(t, 'newer', io, { beforeRename: () => { if (++checks === 2) throw stopped; } }); } catch (e) { threw = e; }
     assert.strictEqual(threw, stopped, 'win32: a failed check before the retry stops the write');
@@ -227,6 +228,7 @@ const pins = (api: Api, dir: string): void => {
     { name: 'fchmod error thrown', from: /catch \{ \/\* best effort: FAT[^\r\n]*?\*\/ \}/, to: 'catch (e) { throw e; }', says: 'a failing fchmod does not fail the write' },
     { name: 'no Windows retry', from: /io\.platform === 'win32' &&/, to: 'false &&', says: 'win32: an EPERM rename is retried once' },
     { name: 'no re-check before the Windows retry (FR-516)', from: /io\.pause\(200\);\r?\n\s*before\?\.\(\);/, to: 'io.pause(200);', says: 'win32: the pre-rename check runs again before the retry' },
+    { name: 'the retry check runs before the pause (FR-516)', from: /io\.pause\(200\);(\r?\n)(\s*)before\?\.\(\);/, to: 'before?.();$1$2io.pause(200);', says: 'win32: the check runs after the pause, right before the retry (order)' },
     { name: 'Windows retry everywhere', from: /io\.platform === 'win32' &&/, to: '', says: 'linux: an EPERM rename is not retried' },
     { name: 'folder flush error thrown', from: /catch \{ \/\* best effort: the file is renamed[^\r\n]*?\*\/ \}/, to: 'catch (e) { throw e; }', says: 'a failing folder flush does not fail the write' },
     { name: 'name pattern loosened (any hex length)', from: /\[0-9a-f\]\{12\}\$\//, to: '[0-9a-f]+$/', says: 'the sweep keeps a near-miss name' },

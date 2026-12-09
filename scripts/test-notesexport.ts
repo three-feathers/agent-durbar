@@ -653,6 +653,7 @@ async function main(): Promise<void> {
   await test('FR-516: the re-check runs before the rename (and before the Windows retry); a failed one leaves the old file whole and no temp; pins and mutants', async () => {
     const pins = await exportPins(writeNotesExport);
     console.log(`  FR-516 pins: ${pins} asserts on the real module`);
+    assert.strictEqual(pins, posix && canLink ? 19 : posix ? 16 : 15, 'FR-516 pins: the exact assert count (a deleted or skipped pin shows here)');
     const compiled = path.join(__dirname, '..', 'src', 'main', 'notesexport.js');
     const js = nodeFs.readFileSync(compiled, 'utf8');
     const CALL = /\(0, atomicwrite_1\.atomicWriteSync\)\(first\.file, bytes, \(0, atomicwrite_1\.nodeAtomicIo\)\(fs, platform, pause\), \{\r?\n\s*mode: 0o600,\r?\n\s*tmp,\r?\n\s*beforeRename: \(\) => \{ late = recheck\(\); if \(late\)\r?\n\s*throw refused; \},\r?\n\s*\}\);/;
