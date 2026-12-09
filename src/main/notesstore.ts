@@ -3,8 +3,10 @@
  * `<dir>/<folderFingerprint(key)>.json` (the folder `notes/` of userData): the folder owner-only (0700), each file 0600, never a folder
  * path inside. Everything is masked BEFORE it is stored (`maskNoteText`, then cut) and the raw text lives only for the call.
  *
- * Writes are atomic (a unique `wx` temp file in the same folder, then rename; on Windows a rename another program blocks is tried once
- * more after 200 ms) and queued per folder. Before each change the file is compared with the last read or write (size, modification
+ * Writes are atomic and queued per folder: the shared helper (`atomicWriteSync`, spec 060 FR-482, FR-517) writes a temp file
+ * `<fingerprint>.json.<pid>.<random>.tmp` in the same folder (a file or link already at that name is unlinked first, never followed; created
+ * new with `wx`, 0600), renames it over the document (on Windows a rename another program blocks is tried once more after a blocking 200 ms
+ * pause) and removes the temp file on any failure; it runs inside the FR-008 lock, after the token check. Before each change the file is compared with the last read or write (size, modification
  * time, inode); another process's change is read again and merged by note id with tombstones (`mergeDocs`). A file Durbar cannot read
  * (unknown version, not JSON, too large, not a regular file, or with notes it cannot parse) is NEVER written over: the folder's notes
  * are read-only until the person starts over (the file is renamed aside, not deleted). The last `notes.md` Durbar wrote (`mirror`) is
@@ -22,6 +24,7 @@ export type { NotesFail, NotesView, NotesWrote } from '../shared/notes';
 import { folderFingerprint } from './usagetotalsstore';
 import { notesMdText, type NotesMdSection } from '../shared/notesmd';
 import { HIDDEN_ALL_RE } from '../shared/names';
+import { atomicWriteSync, nodeAtomicIo, pauseSync } from './atomicwrite';
 
 /** What one import of `.durbar/notes/notes.md` did (FR-054; spec Changes 2026-10-31, T041). Counts only: never a title or a text. */
 export interface NotesImport { added: number; edited: number; older: number; deleted: number; tooLong: number; overCap: number; again: number; keptDurbar: number }
@@ -29,7 +32,7 @@ export interface NotesImport { added: number; edited: number; older: number; del
 const fileTitle = (t: string | undefined): string | undefined => (t === undefined ? undefined : cleanTitle(t.replace(HIDDEN_ALL_RE, '')));
 const yieldNow = (): Promise<void> => new Promise((r) => setImmediate(r));
 
-export type NotesFs = Pick<typeof nodeFs, 'mkdirSync' | 'lstatSync' | 'readFileSync' | 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'unlinkSync' | 'chmodSync' | 'linkSync' | 'readdirSync'>;
+export type NotesFs = Pick<typeof nodeFs, 'mkdirSync' | 'lstatSync' | 'readFileSync' | 'openSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'unlinkSync' | 'chmodSync' | 'linkSync' | 'readdirSync' | 'rmSync'>;
 
 export interface NotesStoreOptions {
   fs?: NotesFs;
@@ -41,6 +44,8 @@ export interface NotesStoreOptions {
   /** Called after every change that reached the disk, with the folder's fingerprint (never a path). */
   onChanged?: (fingerprint: string) => void;
   sleep?: (ms: number) => Promise<void>;
+  /** The 200 ms wait before the Windows rename retry (the atomic helper's, blocking; spec 060 FR-517); injected so a test does not wait. */
+  pause?: (ms: number) => void;
   /** Makes the temp file names unique across processes. */
   pid?: number;
 }
@@ -65,6 +70,7 @@ export class NotesStore {
   private readonly rand: (n: number) => number;
   private readonly platform: string;
   private readonly sleep: (ms: number) => Promise<void>;
+  private readonly pause: (ms: number) => void;
   private readonly pid: number;
   private readonly cache = new Map<string, Entry>();
   private readonly queues = new Map<string, Promise<unknown>>();
@@ -76,6 +82,7 @@ export class NotesStore {
     this.rand = opts.rand ?? ((n) => randomInt(n));
     this.platform = opts.platform ?? process.platform;
     this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.pause = opts.pause ?? pauseSync;
     this.pid = opts.pid ?? process.pid;
     this.onChanged = opts.onChanged;
   }
@@ -134,34 +141,21 @@ export class NotesStore {
     }
   }
 
-  /** FR-002, FR-006: measure, then write a unique temp file and rename it over the document. Nothing is written when it would not read back. */
+  /**
+   * FR-002, FR-006: measure, then write the document through the shared atomic helper (spec 060 FR-517): the store's own unique temp name
+   * (fixed `tmp`: no helper sweep in this folder), 0600, renamed over the document, removed on any failure. Nothing is written when it would
+   * not read back. Called inside the FR-008 lock after the token check; no pre-rename check (FR-517: none was there).
+   */
   private async commit(fp: string, doc: NotesDoc): Promise<{ ok: true } | NotesFail> {
     const json = serializeNotesDoc(doc);
     if (!fitsCap(utf8Len(json), NOTES_LIMITS.storeBytes)) return { ok: false, code: 'cap', error: 'These notes are too large to save. Delete or export some first.' };
     const file = this.fileOf(fp);
     const tmp = path.join(this.dir, `${fp}.json.${this.pid}.${this.rand(36 ** 6).toString(36)}.tmp`);
-    let fd: number | undefined;
     try {
       this.ensureDir();
-      fd = this.fs.openSync(tmp, 'wx', 0o600);
-      const buf = Buffer.from(json, 'utf8');
-      let off = 0;
-      while (off < buf.length) off += this.fs.writeSync(fd, buf, off, buf.length - off);
-      try { this.fs.fsyncSync(fd); } catch { /* best effort */ }
-      this.fs.closeSync(fd);
-      fd = undefined;
-      try {
-        this.fs.renameSync(tmp, file);
-      } catch (e) {
-        if (this.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES'].includes(errCode(e))) {
-          await this.sleep(200);
-          this.fs.renameSync(tmp, file);
-        } else throw e;
-      }
+      atomicWriteSync(file, Buffer.from(json, 'utf8'), nodeAtomicIo(this.fs, this.platform as NodeJS.Platform, this.pause), { mode: 0o600, tmp });
       return { ok: true };
     } catch (e) {
-      if (fd !== undefined) { try { this.fs.closeSync(fd); } catch { /* gone */ } }
-      try { this.fs.unlinkSync(tmp); } catch { /* not there */ }
       return { ok: false, code: 'write', error: `Could not save the notes (${errCode(e)}).` };
     }
   }

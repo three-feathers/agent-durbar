@@ -270,7 +270,7 @@ const pins = (api: Api, dir: string): void => {
 }
 
 // source mutants: each store must write through the helper. `usesHelper` is the check; the mutant stops using it and must be caught with the intended text.
-const STORES: string[] = ['schedules', 'teamstore', 'mcpglobalio', 'mcpstore', 'foldersetupstore', 'activitystore', 'crashmarker', 'notesexport']; // grows with each store moved (T627-T631)
+const STORES: string[] = ['schedules', 'teamstore', 'mcpglobalio', 'mcpstore', 'foldersetupstore', 'activitystore', 'crashmarker', 'notesexport', 'notesstore']; // grows with each store moved (T627-T631)
 const usesHelper = (name: string, src: string): void => {
   assert.ok(/from '\.\/atomicwrite'/.test(src) && /\batomicWriteSync\(/.test(src), `${name} no longer writes through atomicWriteSync`);
   assert.ok(!/\brenameSync\(\s*tmp\b/.test(src), `${name} still renames its own temp file`);
