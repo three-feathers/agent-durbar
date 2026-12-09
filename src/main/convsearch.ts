@@ -1,20 +1,21 @@
 /**
  * Spec 095 (search conversations), phase 1: the pure core of the scan in main. No Electron, no IPC, no fs, no network, no log: the readers,
- * the clock, the yield, the masker and the sink are injected (phase 2 wires them). One session is read at a time; its text is matched,
- * masked, cut into excerpts and released before the next one (A1: no transcript is kept). What leaves here is a `ScanHit`: ids, the masked
- * title, the folder's display name, times and masked excerpts (FR-031); never a path or raw text.
+ * the clock, the yield, the shown-text maker and the sink are injected (phase 2 wires them). One session is read at a time; its text is matched,
+ * shown, cut into excerpts and released before the next one (A1: no transcript is kept). What leaves here is a `ScanHit`: ids, the shown
+ * title, the folder's display name, times and shown excerpts (FR-031); never a path or a held value.
  *
  * Matching (FR-040) reuses the window's own `DurbarSessionSearch` (`fold`, `terms`, `locate`, `anchorKey`), loaded by main from the built
  * tree (T010: `dist/renderer/sessionsearch.js` ships next to `dist/main`, as `profileeditor.js` does for `profiles:generate`).
- * Masking (FR-030) runs BEFORE any cut: on a window around a raw hit (`convmask.ts`), then the words are looked for again in the masked
- * window and a hit the mask removed is dropped (A2). An excerpt is cut only well inside the window (`edgeGuard`), else the whole message is
- * masked; a mask that throws drops the hit (fail closed).
+ * Spec 120 T560 slice 2 (FR-441, FR-449): a message is shown once as sent (`convshown.ts`: invisible characters as marks, the held values as `••••••`)
+ * BEFORE it is matched or cut; the words are looked for in that text, the excerpts and the jump head are cut from it, and a word that is only inside
+ * a held value is not found (A2). Whatever throws drops the message (fail closed, counted).
  */
 import * as path from 'path';
 import type { HistoryItem } from '../adapters/history';
 import { SEARCH_MAX_TEXT_CHARS, normDir } from '../adapters/history';
-import { MASK_CALL_WORK, MaskBudgetError } from './convmask';
-import type { MaskedWindow, Masker } from './convmask';
+import { ShownBudgetError } from './convshown';
+import type { Shown } from './convshown';
+import { HELD_MARK, looksCut } from './heldvalues';
 
 /** FR-022 budgets and FR-011 / FR-013 / FR-031 sizes: the one place for them. */
 export const BUDGET = {
@@ -30,12 +31,9 @@ export const BUDGET = {
   excerptTarget: 140,
   excerptChars: 180,
   maxExcerpts: 3,
-  edgeGuard: 200,
   headChars: 60,
   triesPerWord: 8,
-  /** Window radii tried in turn around a hit (then the whole message), so a window grows only as far as the edge guard needs. */
-  radii: [600, 1_800],
-  /** Review finding 4: the most the masks of one message may cost together (`maskWork`, estimated microseconds). Over it, the message shows nothing and is counted. */
+  /** Review finding 4: the most showing one message may cost (`shownWork`, estimated microseconds). Over it, the message shows nothing and is counted. */
   messageWork: 25_000,
 } as const;
 
@@ -62,12 +60,12 @@ export function rendererScript<T>(name: 'sessionsearch.js' | 'safetext.js' | 'md
 
 export type Speaker = 'you' | 'agent' | 'title';
 export interface Excerpt {
-  /** Masked, at most `excerptChars` characters, with `…` where it was cut. */
+  /** As shown (held values hidden), at most `excerptChars` characters, with `…` where it was cut. */
   text: string;
   /** [start, end) of every query word found in `text`. */
   marks: Array<[number, number]>;
   speaker: Speaker;
-  /** FR-013: `n` = ordinal among the text messages; `head` = the first 60 characters of `anchorKey` of the MASKED message. */
+  /** FR-013: `n` = ordinal among the text messages; `head` = the first 60 characters of `anchorKey` of the shown message. */
   anchor: { n: number; head: string };
 }
 
@@ -111,7 +109,7 @@ export interface ScanHit {
   group: 'office' | 'earlier';
   app: string;
   folderName: string;
-  /** Masked. */
+  /** As shown (held values hidden). */
   title: string;
   titleMarks: Array<[number, number]>;
   time: number;
@@ -149,9 +147,9 @@ export interface ScanNotes {
   timedOut: boolean;
   /** Messages searched only in their first 20 000 characters, in sessions that did not match. */
   cut: number;
-  /** Review finding 4: messages whose masks would cost more than `messageWork`: nothing of them is shown (fail closed). */
+  /** Review finding 4: messages that would cost more than `messageWork` to show: nothing of them is shown (fail closed). */
   bounded: number;
-  /** Review of PR 1098, finding 5: messages (and titles) whose masking failed: nothing of them is shown (fail closed, and said). */
+  /** Review of PR 1098, finding 5: messages (and titles) that could not be shown: nothing of them is shown (fail closed, and said). */
   maskFailed: number;
 }
 
@@ -171,9 +169,9 @@ export interface ScanDeps {
   sleep(ms: number): Promise<void>;
   /** The text history of one session, through the existing readers (text only). `stop` says the scan no longer wants it. */
   read(s: PlanSession, stop: () => boolean): Promise<ReadOutcome>;
-  /** FR-030: the MCP secret values to mask this session with (`scanSecretValues`). */
+  /** FR-449: the held values to hide for this session (`scanSecretValues`). */
   values(s: PlanSession): readonly string[];
-  masker: Masker;
+  shown: Shown;
   search: SessionSearchApi;
   emit(b: ScanBatch): void;
   /** FR-054: the title rows already sent while the plan was built (`createEarlyTitles`). */
@@ -212,9 +210,11 @@ function bounds(m: string, ms: number, me: number): [number, number] {
   return [s, e];
 }
 
-/** The excerpt text with its marks, from masked text only. */
-function excerptOf(search: SessionSearchApi, m: string, s: number, e: number, query: string): { text: string; marks: Array<[number, number]>; terms: Set<number>; tiers: Map<number, number> } {
-  const text = (s > 0 ? '…' : '') + m.slice(s, e).replace(/\s+/g, ' ') + (e < m.length ? '…' : '');
+/** An excerpt text and what the search knows of it: where its words are, which, and the best place of each in its word. */
+type Cut = { text: string; marks: Array<[number, number]>; terms: Set<number>; tiers: Map<number, number> };
+
+/** The words of `query` in an excerpt `text`: marks, terms and the best place of each. */
+function marksOf(search: SessionSearchApi, text: string, query: string): Cut {
   const marks: Array<[number, number]> = [];
   const terms = new Set<number>();
   for (const r of search.locate(text, query)) {
@@ -226,82 +226,95 @@ function excerptOf(search: SessionSearchApi, m: string, s: number, e: number, qu
   return { text, marks, terms, tiers };
 }
 
-/** An excerpt of the masked text `m` for word `term`, cut at least `edgeGuard` characters inside an edge where raw context was left out. */
-function cutIn(search: SessionSearchApi, m: string, atStart: boolean, atEnd: boolean, term: number, query: string): ReturnType<typeof excerptOf> | 'grow' | undefined {
-  let near = false;
-  for (const r of search.locateRanked(m, query)) { // issue 1904: the word's best place first (whole word, word start, inside)
-    if (r.term !== term) continue;
-    if (r.end - r.start >= BUDGET.excerptChars - 2) {
-      // a match longer than an excerpt (review of PR 1098): its start, cut on a code point, marked to the cut, then `…`
-      if ((!atStart && r.start < BUDGET.edgeGuard) || (!atEnd && r.start + BUDGET.excerptChars > m.length - BUDGET.edgeGuard)) { near = true; continue; }
-      const [s, e] = bounds(m, r.start, r.end);
-      const lead = s > 0 ? '…' : '';
-      const body = m.slice(s, e); // at most excerptChars - 2, on a code point (`bounds`): with both marks, within excerptChars
-      return { text: lead + body + '…', marks: [[lead.length, lead.length + body.length]], terms: new Set([term]), tiers: new Map([[term, r.tier]]) };
-    }
-    const [s, e] = bounds(m, r.start, r.end);
-    if ((!atStart && s < BUDGET.edgeGuard) || (!atEnd && e > m.length - BUDGET.edgeGuard)) { near = true; continue; }
-    return excerptOf(search, m, s, e, query);
-  }
-  return near ? 'grow' : undefined; // 'grow': found only near an edge, a wider window may do; undefined: masked away (A2)
+/**
+ * The excerpt's last hide (step 4 of `convshown.ts`). The excerpt is cut from text whose held values are hidden already (blanks of any kind are one blank there, and the
+ * end of a cut message was hidden as a cut end), so what it guards is what the excerpt adds: the `…` where it was cut. It is never a cut end: the end of a window in the
+ * middle of a message is ours, and the message's own end was read as one before the cut.
+ */
+interface Last { hide(text: string): string }
+
+/** The excerpt text with its marks, from the shown text only. Runs of blanks are one space, then the last hide (a value spaced differently shows the same). */
+function excerptOf(search: SessionSearchApi, m: string, s: number, e: number, query: string, last: Last): Cut {
+  const text = last.hide((s > 0 ? '…' : '') + m.slice(s, e).replace(/\s+/g, ' ') + (e < m.length ? '…' : ''));
+  return marksOf(search, text, query);
 }
+
+/** An excerpt of the shown text `m` around the match `r` of its word (found once for the whole message: no scan of `m` per word). */
+function cutIn(search: SessionSearchApi, m: string, r: { start: number; end: number; term: number; tier: number }, query: string, last: Last): Cut {
+  const [s, e] = bounds(m, r.start, r.end);
+  if (r.end - r.start >= BUDGET.excerptChars - 2) {
+    // a match longer than an excerpt (review of PR 1098): its start, cut on a code point, then `…`
+    const lead = s > 0 ? '…' : '';
+    const body = m.slice(s, e); // at most excerptChars - 2, on a code point (`bounds`): with both marks, within excerptChars
+    return { text: lead + body + '…', marks: [[lead.length, lead.length + body.length]], terms: new Set([r.term]), tiers: new Map([[r.term, r.tier]]) }; // no blank in it (a word), cut from text whose held values are hidden already
+  }
+  return excerptOf(search, m, s, e, query, last);
+}
+
+/** An excerpt's one-line step (each run of blanks one space), one function so the shown forms built for it are kept (`createShown`). */
+const ONE_LINE = (x: string): string => x.replace(/\s+/g, ' ');
 
 /** What the scan keeps beside an excerpt (never sent): the words it holds, the best place of each in its word, and the word it was built for. */
 type Ranked = { terms: Set<number>; tiers: Map<number, number>; tier: number; forTerm: number };
 
-const headOf = (search: SessionSearchApi, masked: string): string => [...search.anchorKey(masked)].slice(0, BUDGET.headChars).join('');
+/**
+ * The jump head: the first `headChars` characters of the key of the shown message, hidden once more (a held value the key assembles). The key is built from a
+ * prefix of the text (never the whole 20,000 characters), long enough for `headChars` (twice, in UTF-16 units) plus the longest form a held value takes there (`FORM_FACTOR` times its
+ * length: marks, the URL and JSON copies), so a value that starts inside the head is read whole; a prefix whose key is shorter (fences, blanks) grows 4 times. The head never ends inside a `••••••` (it stops before the run of `•` the cut falls in).
+ */
+const FORM_FACTOR = 30;
+const HELD_DOT = HELD_MARK[0];
+function headOf(search: SessionSearchApi, shown: string, values: readonly string[], last: (key: string, atEnd: boolean) => string): string {
+  // `need` counts UTF-16 units and the head code points: twice `headChars` so 60 astral characters fit, and a pair split at `need` is past the head's end
+  const need = 2 * BUDGET.headChars + FORM_FACTOR * values.reduce((n, v) => Math.max(n, typeof v === 'string' ? v.length : 0), 0);
+  let len = Math.max(1024, need);
+  let key = search.anchorKey(shown.slice(0, len));
+  while (key.length < need && len < shown.length) { len *= 4; key = search.anchorKey(shown.slice(0, len)); }
+  // `atEnd`: the key read reaches the end of the text, so the end of a cut text is in it (its last hide treats a value's start there as cut: `anchorKey` can assemble one the text did not show);
+  // a read that stops earlier is not the text's end, and must not be hidden as one: the cut end walks back over trailing marks (`⟦U+200B⟧`), so it can reach
+  // into the head and hide an ordinary word there (`headAtEnd` in test-convshown)
+  const cps = [...last(key.slice(0, need), len >= shown.length && key.length <= need)];
+  let end = Math.min(cps.length, BUDGET.headChars);
+  // never part of a `••••••`: when the cut falls inside a run of `•`, the head stops before the run (the jump would read the dots as text and find nothing)
+  if (cps[end] === HELD_DOT) while (end > 0 && cps[end - 1] === HELD_DOT) end--;
+  return cps.slice(0, end).join('');
+}
 
 /**
- * T014: the excerpts of one message for `query`, from masked text only. Raw hits (on the folded raw text) only choose where to mask; each
- * word is confirmed in the masked window (A2) or not at all. A window grows (`radii`, then the whole message) only while the edge guard
- * fails. `cutEnd`: the reader cut the message, so its end is not the message's own edge (review finding 3: the guard holds there too).
- * Undefined when no word is in the raw text. Throws when masking fails, and `MaskBudgetError` when the message's masks would cost more than
- * `messageWork`: the caller then drops the whole message (fail closed).
+ * T014: the excerpts of one message for `query`, from the text as shown only (`convshown.ts`). The raw text only decides whether a word may be there
+ * at all; each word is then confirmed in the shown text (A2) or not at all, so a word inside a held value is not found. The excerpts and the head are cut from
+ * the whole shown message and go through the last hide again (the `…` an excerpt adds; the head's key, which `anchorKey` makes, can assemble a value); all of it is spent on one message budget (`Meter`). Undefined when no
+ * word is in the raw text. Throws when showing the message fails, and `ShownBudgetError` when it would cost more than `messageWork`: the caller then drops the whole
+ * message (fail closed).
  */
 export function messageExcerpts(
   raw: string,
   query: string,
-  o: { n: number; speaker: Speaker; values: readonly string[]; masker: Masker; search: SessionSearchApi; cutEnd?: boolean },
+  o: { n: number; speaker: Speaker; values: readonly string[]; shown: Shown; search: SessionSearchApi; cutEnd?: boolean },
 ): { excerpts: Array<Excerpt & Ranked>; confirmed: Set<number> } | undefined {
-  const { search, masker } = o;
+  const { search } = o;
   const words = [...new Set(search.terms(query))];
   const f = search.fold(raw);
   if (!words.some((w) => f.includes(w))) return undefined;
   const confirmed = new Set<number>();
   const out: Array<Excerpt & Ranked> = [];
   const tries = new Map<number, number>();
-  let spent = 0;
-  const mask = (from: number, to: number, opt: { whole?: boolean; radius?: number }): MaskedWindow => {
-    const left = BUDGET.messageWork - spent;
-    if (left <= 0) throw new MaskBudgetError();
-    const w = masker.maskedWindow(raw, from, to, o.values, { ...opt, budget: Math.min(MASK_CALL_WORK, left) });
-    spent += w.work;
-    return { ...w, atEnd: w.atEnd && !o.cutEnd };
-  };
-  let whole: MaskedWindow | undefined;
-  const wholeOf = (): MaskedWindow => (whole ??= mask(0, raw.length, { whole: true }));
-  /** The masked windows around [from, to), smallest first, while `ok` says 'grow' (the edge guard failed); then the whole message. */
-  const grow = <T>(from: number, to: number, ok: (w: MaskedWindow) => T | 'grow' | undefined): T | undefined => {
-    const done = (r: T | 'grow' | undefined): T | undefined => (r === 'grow' ? undefined : r);
-    if (whole) return done(ok(whole));
-    for (const radius of BUDGET.radii) {
-      const w = mask(from, to, { radius });
-      const r = ok(w);
-      if (r !== 'grow' || (w.atStart && w.atEnd)) return done(r);
-    }
-    return done(ok(wholeOf()));
-  };
+  const cut = o.cutEnd === true || looksCut(raw); // decided on the text as sent, once; `cutEnd`: the scan cut it back to a blank at its cap (short or not)
+  const meter = { work: 0, budget: BUDGET.messageWork }; // the message's one budget: the text, then each excerpt's and the head's last hide (review of PR 2392)
+  const text = o.shown.text(raw, o.values, BUDGET.messageWork, cut, meter);
+  let excerptHide: ((t: string, cut: boolean) => string) | undefined;
+  const last: Last = { hide: (t) => (excerptHide ??= o.shown.lastFor(o.values, ONE_LINE, meter))(t, false) };
   let head: string | undefined;
-  for (const r of search.locateRanked(raw, query, 64)) { // issue 1904: each word's best occurrence first, so the excerpt is the whole word before the in-word hit
+  for (const r of search.locateRanked(text, query, 64)) { // once for the whole message; issue 1904: each word's best occurrence first, so the excerpt is the whole word before the in-word hit
     if (confirmed.has(r.term)) continue;
     const t = tries.get(r.term) ?? 0;
     if (t >= BUDGET.triesPerWord) continue;
     tries.set(r.term, t + 1);
-    const ex = grow(r.start, r.end, (w) => cutIn(search, w.text, w.atStart, w.atEnd, r.term, query));
-    // cutIn picked an occurrence of this word in the masked text, so `terms` holds it; the check stays as the A2 rule in one line (the excerpt's own marks must show the word)
-    if (!ex || !ex.terms.has(r.term)) continue; // the mask removed this occurrence (A2)
-    // the head: the first 60 characters of the masked message's key, from a start window that reaches well past them (masks shrink text)
-    head ??= grow(0, 0, (w) => (w.atEnd || w.text.length >= BUDGET.headChars + BUDGET.edgeGuard ? headOf(search, w.text) : 'grow')) ?? headOf(search, wholeOf().text); // a cut message: its start is far from the cut
+    const ex = cutIn(search, text, r, query, last);
+    // cutIn picked an occurrence of this word in the shown text, so `terms` holds it; the check stays as the A2 rule in one line (the excerpt's own marks must show the word)
+    if (!ex.terms.has(r.term)) continue; // the last hide removed this occurrence (A2)
+    // the head: the first 60 characters of the shown message's key, hidden once more through the key's own transform
+    head ??= headOf(search, text, o.values, (key, atEnd) => o.shown.lastFor(o.values, search.anchorKey, meter)(key, cut && atEnd));
     for (const x of ex.terms) confirmed.add(x);
     out.push({ text: ex.text, marks: ex.marks, speaker: o.speaker, anchor: { n: o.n, head }, terms: ex.terms, tiers: ex.tiers, tier: ex.tiers.get(r.term) ?? r.tier, forTerm: r.term });
   }
@@ -377,14 +390,14 @@ export function createReadGate<T>(o: { timeoutMs?: number; wait?: (ms: number) =
   };
 }
 
-/** FR-021: the masked title of a planned session, where the query words are in it, and the best place of each word (issue 1904). A throwing mask is no title hit (`failed`). */
-function titleOf(s: PlanSession, query: string, d: Pick<ScanDeps, 'masker' | 'search'>, values: readonly string[], nWords: number): { title?: string; marks: Array<[number, number]>; confirmed: Set<number>; best: number[]; failed: boolean } {
+/** FR-021: the shown title of a planned session, where the query words are in it, and the best place of each word (issue 1904). A title that cannot be shown is no title hit (`failed`). */
+function titleOf(s: PlanSession, query: string, d: Pick<ScanDeps, 'shown' | 'search'>, values: readonly string[], nWords: number): { title?: string; marks: Array<[number, number]>; confirmed: Set<number>; best: number[]; failed: boolean } {
   const marks: Array<[number, number]> = [];
   const confirmed = new Set<number>();
   const best: number[] = Array.from({ length: nWords }, () => 3);
   let title: string;
   try {
-    title = d.masker.maskText(String(s.title ?? ''), values);
+    title = d.shown.text(String(s.title ?? ''), values);
   } catch {
     return { marks, confirmed, best, failed: true };
   }
@@ -409,7 +422,7 @@ export interface EarlyTitles {
   add(sessions: readonly PlanSession[]): void;
 }
 
-export function createEarlyTitles(query: string, d: Pick<ScanDeps, 'masker' | 'search' | 'values' | 'emit'> & { platform?: NodeJS.Platform }): EarlyTitles {
+export function createEarlyTitles(query: string, d: Pick<ScanDeps, 'shown' | 'search' | 'values' | 'emit'> & { platform?: NodeJS.Platform }): EarlyTitles {
   const words = [...new Set(d.search.terms(query))];
   const emitted = new Set<string>();
   const seen = new Set<string>();
@@ -562,10 +575,10 @@ export function startScan(plan: ScanPlan, query: string, deps: ScanDeps): { canc
       try {
         values = deps.values(s);
       } catch {
-        notes.unreadable++; // no values, no masking: nothing of this session is searched (fail closed)
+        notes.unreadable++; // no values, no hiding: nothing of this session is searched (fail closed)
         return undefined;
       }
-      // FR-021: the title is masked before it is matched; a throwing mask means no title hit
+      // FR-021: the title is shown (held values hidden) before it is matched; a title that cannot be shown is no title hit
       const t = titleOf(s, query, deps, values, words.length);
       if (t.failed) notes.maskFailed++;
       const { title, marks: titleMarks, confirmed } = t;
@@ -600,8 +613,8 @@ export function startScan(plan: ScanPlan, query: string, deps: ScanDeps): { canc
         await tick();
         if (halt()) break;
         let text = typeof it.text === 'string' ? it.text : '';
-        // a reader cut it (with or without a `…`; finding 6: a text at the cap counts as cut): drop the token the cut may have split
-        // (mask before cut), back to the last whitespace
+        // a reader cut it (with or without a `…`; finding 6: a text at the cap counts as cut): drop the token the cut may have split,
+        // back to the last whitespace
         const cutEnd = text.length >= BUDGET.maxChars;
         if (cutEnd) {
           let k = BUDGET.maxChars;
@@ -611,11 +624,11 @@ export function startScan(plan: ScanPlan, query: string, deps: ScanDeps): { canc
         }
         let m: ReturnType<typeof messageExcerpts>;
         try {
-          m = messageExcerpts(text, query, { n, speaker: it.type === 'user' ? 'you' : 'agent', values, masker: deps.masker, search: deps.search, cutEnd });
+          m = messageExcerpts(text, query, { n, speaker: it.type === 'user' ? 'you' : 'agent', values, shown: deps.shown, search: deps.search, cutEnd });
         } catch (e) {
-          if (e instanceof MaskBudgetError) notes.bounded++;
+          if (e instanceof ShownBudgetError) notes.bounded++;
           else notes.maskFailed++;
-          continue; // masking failed or would cost too much: no hit from this message (fail closed, counted)
+          continue; // showing failed or would cost too much: no hit from this message (fail closed, counted)
         }
         if (!m) continue;
         for (const x of m.confirmed) confirmed.add(x);

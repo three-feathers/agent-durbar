@@ -6,7 +6,6 @@
 import * as assert from 'assert';
 import * as nodePath from 'path';
 import { plainLinks } from '../src/adapters/vscodeChat';
-import { maskWork } from '../src/main/convmask';
 import { sanitizeActivityRow } from '../src/shared/activity';
 import { createReadToolHandlers } from '../src/main/mcp/readtools';
 import { grantScope } from '../src/adapters/permissions';
@@ -172,9 +171,9 @@ const pending: Array<Promise<void>> = [];
   headCheck(head as RegExp, 'shipped');
   for (const t of quiet.filter((q) => !q.includes('://'))) assert.strictEqual(hiddenCanHide(`${ZWJ} ${t}`, [], {}), false, `a hidden character next to ${JSON.stringify(t)} stays on the fast path`);
   for (const t of fires) assert.strictEqual(hiddenCanHide(`${ZWJ} ${t}`, [], {}), true, `a hidden character next to ${JSON.stringify(t)} takes the slow path`);
-  // the 4,000-character message with one escaped path and one joined emoji: work units stay what they were on main (the old wide head cost more, and the 25k budget is close)
+  // the 4,000-character message with one escaped path and one joined emoji stays on the fast path (the old wide head took the slow one; spec 120 T560 slice 2: `convmask`'s work estimate that priced it is gone)
   const msg = (`ok `.repeat(500) + ` C:${BS}${BS}Users${BS}${BS}x${BS}${BS}a.ts ${ZWJ} ` + 'fine '.repeat(400)).slice(0, 4000);
-  assert.ok(maskWork(msg, hiddenCanHide(msg, [], {})) < 9000, 'the 4,000-character message with an escaped path and an emoji stays under its work');
+  assert.strictEqual(hiddenCanHide(msg, [], {}), false, 'the 4,000-character message with an escaped path and an emoji stays on the fast path');
   // mutant: the old wide head (every pair of separators) fails the quiet check
   let died = '';
   try { headCheck(/\\{2}|\\\/|\/\\|(?<!:)\/\//i, 'mutant wide head'); } catch (e) { died = (e as Error).message; }

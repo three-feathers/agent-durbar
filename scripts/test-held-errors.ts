@@ -313,7 +313,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('statusNotHidden', 'heldvalues.js', "x.type === 'status' ? 'intent'", "x.type === 'status' ? undefined", /status intent is not hidden/);
   await mutant('heldGetterOpen', 'ipcerror.js', 'return new shownerror_1.ShownError(heldvalues_1.HELD_UNCHECKED);', 'return err;', /throwing getter shows raw start text/, true);
   await mutant('surrogateThrows', 'heldvalues.js', 'catch {\n    return [];', 'catch (e) {\n    throw e;', /surrogateThrows/);
-  await mutant('surrogateCopies', 'heldvalues.js', '...(0, redact_1.loneSurrogateCopies)(d).flatMap(formsOf)', '', /surrogateCopies/);
+  await mutant('surrogateCopies', 'heldvalues.js', ', ...(0, redact_1.loneSurrogateCopies)(d)]', ']', /surrogateCopies/);
   await mutant('lowerPercent', 'heldvalues.js', 'return [u, ...(0, redact_1.lowerPercent)(u)]', 'return [u]', /lowerPercent/);
   await mutant('thresholdFive', 'heldvalues.js', 'v.length >= 4 && !', 'v.length >= 5 && !', /thresholdFive/);
   await mutant('overlapRemainder', 'heldvalues.js', 'to = Math.max(to, b);', 'to = to;', /overlapRemainder/);
@@ -325,7 +325,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('outwardGetterEmpty', 'heldvalues.js', 'return { of,', 'return { of: () => [],', /outwardGetterEmpty/);
   await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
   await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
-  await mutant('cutPrefixShown', 'heldvalues.js', 'if (f.startsWith(text.slice(at, cutEnd)))', 'if (false)', /cutPrefixShown/);
+  await mutant('cutPrefixShown', 'heldvalues.js', 'const q = cutPrefix(n, cutN, f, tableOf(f));', 'const q = 0;', /cutPrefixShown/);
   const INVISIBLE_JS = 'const INVISIBLE = new RegExp(`^(?:\\\\s|${redact_1.HIDDEN_CHARS.source})$`, \'u\');';
   await mutant('invisibleNotSkipped', 'heldvalues.js', INVISIBLE_JS, 'const INVISIBLE = /^[\\s]$/u;', /invisibleAfterCut/);
   await mutant('invisibleNarrowClass', 'heldvalues.js', INVISIBLE_JS, 'const INVISIBLE = /^[\\s\\p{Cc}\\p{Cf}]$/u;', /invisibleAfterCut.*U\+FE0F\)/);

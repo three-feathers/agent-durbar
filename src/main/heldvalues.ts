@@ -3,7 +3,6 @@
  * window, the log or saved state; in error text they become `••••••` and the rest stays as sent. Pure: no Electron.
  */
 import type { McpServerSpec } from '../shared/mcp';
-import { sessionMaskValues } from './convmask';
 import { HIDDEN_CHARS, loneSurrogateCopies, lowerPercent } from '../shared/redact';
 
 export const HELD_MARK = '••••••';
@@ -24,8 +23,11 @@ const formsOf = (d: string): string[] => {
   return [d, once, JSON.stringify(once).slice(1, -1), ...urlForm(d), d.replace(/[\s\u0000-\u001f\u007f]+/g, ' ').trim(), d.replace(/[\u0000-\u001f\u007f-\u009f]+/g, ' ')];
 };
 
-/** Every echo form of `d`, and of each copy a value with a lone surrogate takes through an env or a pipe (`loneSurrogateCopies`). */
-export const echoForms = (d: string): string[] => [...formsOf(d), ...loneSurrogateCopies(d).flatMap(formsOf)];
+/** A value with its line ends as sent, as LF and as CRLF (an echo through a file, a pipe or JSON can change them; the JSON and URL forms keep them as `\\r\\n`, `%0D%0A`). */
+const lineEnds = (d: string): string[] => [...new Set([d, d.replace(/\r\n/g, '\n'), d.replace(/\r?\n/g, '\r\n')])];
+
+/** Every echo form of `d` (with each of its line ends), and of each copy a value with a lone surrogate takes through an env or a pipe (`loneSurrogateCopies`). */
+export const echoForms = (d: string): string[] => [...lineEnds(d), ...loneSurrogateCopies(d)].flatMap(formsOf);
 
 /** The shortest text a cut can have produced: every adapter cut (`.slice(0, N)`, listed in spec 120 *Changes* 2026-12-07) is 200 characters or more (the lowest real N is 200, `copilotSandbox.ts` list; text cuts are 300 or more). */
 export const CUT_MIN_TEXT = 200;
@@ -62,23 +64,128 @@ function cutEndOf(text: string): { end: number; ellipsis: boolean } {
   }
 }
 
+/** A blank as `\s` reads it: every run of these is one blank for the match (an echo can change spaces, tabs and line ends). */
+const isBlank = (c: number): boolean =>
+  c === 32 || (c >= 9 && c <= 13) || c === 0xa0 || c === 0x1680 || (c >= 0x2000 && c <= 0x200a) || c === 0x2028 || c === 0x2029 || c === 0x202f || c === 0x205f || c === 0x3000 || c === 0xfeff;
+
+/** `text` with each run of blanks made one space, and where each of its characters starts in `text` (`at`; none when nothing changed); linear. */
+function oneBlank(text: string): { n: string; at?: Int32Array } {
+  if (!/[^\S ]|\s\s/.test(text)) return { n: text };
+  const at = new Int32Array(text.length);
+  let n = '';
+  let k = 0;
+  let from = 0;
+  for (let i = 0; i < text.length; ) {
+    if (!isBlank(text.charCodeAt(i))) { at[k++] = i++; continue; }
+    n += text.slice(from, i) + ' ';
+    at[k++] = i;
+    while (i < text.length && isBlank(text.charCodeAt(i))) i++;
+    from = i;
+  }
+  n += text.slice(from);
+  return { n, at: at.subarray(0, k) };
+}
+
+/** The KMP failure table of `f`: `t[i]` is the longest proper prefix of `f` that ends at `i`. */
+function failure(f: string): Int32Array {
+  const t = new Int32Array(f.length);
+  for (let i = 1, k = 0; i < f.length; i++) {
+    while (k > 0 && f.charCodeAt(i) !== f.charCodeAt(k)) k = t[k - 1];
+    if (f.charCodeAt(i) === f.charCodeAt(k)) k++;
+    t[i] = k;
+  }
+  return t;
+}
+
 /**
- * The one exact-replace loop: values of 4+ characters (not a never-secret word), every form of `echoForms`; the UNION of all matched spans
- * is replaced by `••••••` (one value inside another, or two overlapping, leave no part). A cut text (an adapter's `.slice`) can keep only part
- * of a value: a 4+ character prefix of a form at the END of a text of `CUT_MIN_TEXT` characters or more, or of any text that ends with `…` (before it), is hidden too (every adapter cut keeps the
- * HEAD of the text, so no suffix rule). `opts.cut` gives that decision when the caller made it on the text as sent (`looksCut`); the end of the cut part is found the same way either way. Limit: such a text that ends with the first 4+ characters of a held value loses them even when they were an ordinary word (a short "Waiting for localhost…" with a held `localhost:8080` becomes "Waiting for ••••••…").
- * Limit: base64 and other encodings are not found by an exact match.
+ * The union of the places `f` occurs in `n`, linear in `n.length + f.length`: `indexOf` finds a match, then the match is extended by `f`'s period while the text goes
+ * on with it (a match at `at + p` needs only the next `p` characters), and the search goes on after the last match. Another match closer than the period would make a
+ * shorter period, so none is missed; the matches the search finds are more than `f.length - p` apart (a periodic value in a periodic text is not read once per shift).
+ */
+function occurrences(n: string, f: string, spans: Array<[number, number]>, tableOf: (f: string) => Int32Array = failure): void {
+  let at = n.indexOf(f);
+  if (at === -1) return;
+  const t = tableOf(f);
+  const p = f.length - t[f.length - 1];
+  const tail = f.slice(f.length - p);
+  while (at !== -1) {
+    let last = at;
+    while (n.startsWith(tail, last + f.length)) last += p;
+    spans.push([at, last + f.length]);
+    at = n.indexOf(f, last + 1);
+  }
+}
+
+/** The longest prefix of `f` that the text ends with at `end` (shorter than `f`), with the KMP automaton over the last `f.length - 1` characters: linear. */
+function cutPrefix(n: string, end: number, f: string, t: Int32Array): number {
+  let q = 0;
+  for (let i = Math.max(0, end - f.length + 1); i < end; i++) {
+    const c = n.charCodeAt(i);
+    while (q > 0 && c !== f.charCodeAt(q)) q = t[q - 1];
+    if (c === f.charCodeAt(q)) q++;
+    if (q === f.length) q = t[q - 1];
+  }
+  return q;
+}
+
+/**
+ * The one replace loop: values of 4+ characters (not a never-secret word), every form of `echoForms`; the UNION of all matched spans is replaced by `••••••` (one value
+ * inside another, or two overlapping, leave no part). Blanks: each run of blanks (`\s`: spaces, tabs, line ends) in the text and in a form is one blank, so an echo with
+ * other line ends, doubled spaces or a tab is the value too (the text is read once with its runs made one space, `oneBlank`, and each span mapped back); a form is
+ * matched by its non-blank text (4+ characters, its edge blanks are not part of it). A cut text (an adapter's `.slice`) can keep only part of a value: a 4+ character
+ * prefix of a form at the END of a text of `CUT_MIN_TEXT` characters or more, or of any text that ends with `…` (before it), is hidden too (every adapter cut keeps the
+ * HEAD of the text, so no suffix rule). `opts.cut` gives that decision when the caller made it on the text as sent (`looksCut`); the end of the cut part is found the
+ * same way either way. Linear in the text and each form (spec 120 *Changes* 2026-12-09, review of PR 2392): no search restarts at every shift of a periodic value.
+ * Limit: such a text that ends with the first 4+ characters of a held value loses them even when they were an ordinary word (a short "Waiting for localhost…" with a
+ * held `localhost:8080` becomes "Waiting for ••••••…"). Limit: base64 and other encodings are not found by an exact match.
  */
 export function hideHeld(text: string, values: readonly string[], opts: { cut?: boolean } = {}): string {
-  const forms = [...new Set(values.filter((v) => typeof v === 'string' && v.length >= 4 && !NEVER_SECRET.test(v)).flatMap(echoForms))].filter((f) => f.length >= 4);
-  if (!forms.length || !text) return text;
-  const spans: [number, number][] = [];
-  const cutEnd = (opts.cut ?? looksCut(text)) ? cutEndOf(text).end : undefined;
-  for (const f of forms) {
-    for (let at = text.indexOf(f); at !== -1; at = text.indexOf(f, at + 1)) spans.push([at, at + f.length]);
-    const head = f.slice(0, 4); // the end of a CUT text is the start of the form
-    if (cutEnd !== undefined) for (let at = text.indexOf(head, Math.max(0, cutEnd - f.length + 1)); at !== -1 && at < cutEnd; at = text.indexOf(head, at + 1)) {
-      if (f.startsWith(text.slice(at, cutEnd))) { spans.push([at, cutEnd]); break; }
+  return hideForms(text, heldForms(values), opts);
+}
+
+/**
+ * The forms `hideHeld` looks for, built once for many texts (`hideForms`): `blank`, each run of blanks one space and the edge blanks off, when that leaves 4+ characters;
+ * `exact`, a form of 4+ characters that is mostly blanks (`\tab\n`), looked for as it is (blanks as sent), as slice 1 did.
+ */
+export interface HeldForms { blank: string[]; exact: string[]; /** each form's KMP table, made when first needed and kept with the forms */ tables: Map<string, Int32Array> }
+export function heldForms(values: readonly string[]): HeldForms {
+  const blank = new Set<string>();
+  const exact = new Set<string>();
+  for (const f of values.filter((v) => typeof v === 'string' && v.length >= 4 && !NEVER_SECRET.test(v)).flatMap(echoForms)) {
+    const b = f.replace(/\s+/g, ' ').trim();
+    if (b.length >= 4) blank.add(b);
+    else if (f.length >= 4) exact.add(f);
+  }
+  return { blank: [...blank], exact: [...exact], tables: new Map() };
+}
+
+/** `hideHeld` with the forms of `heldForms`. */
+export function hideForms(text: string, held: HeldForms, opts: { cut?: boolean } = {}): string {
+  const forms = held.blank;
+  if ((!forms.length && !held.exact.length) || !text) return text;
+  const tableOf = (f: string): Int32Array => {
+    let t = held.tables.get(f);
+    if (!t) { t = failure(f); held.tables.set(f, t); }
+    return t;
+  };
+  const { n, at: map } = oneBlank(text);
+  const at = (i: number): number => (map ? map[i] : i);
+  const len = map ? map.length : n.length;
+  const found: Array<[number, number]> = [];
+  for (const f of forms) occurrences(n, f, found, tableOf);
+  const spans: Array<[number, number]> = found.map(([a, b]) => [at(a), at(b - 1) + 1]); // a form starts and ends with a non-blank, so each end maps to one character
+  for (const f of held.exact) occurrences(text, f, spans, tableOf);
+  if (opts.cut ?? looksCut(text)) {
+    const cutEnd = cutEndOf(text).end; // the character before it is not a blank, so it starts a character of `n`
+    let cutN = 0;
+    while (cutN < len && at(cutN) < cutEnd) cutN++;
+    for (const f of forms) {
+      const q = cutPrefix(n, cutN, f, tableOf(f));
+      if (q >= 4) spans.push([at(cutN - q), cutEnd]);
+    }
+    for (const f of held.exact) {
+      const q = cutPrefix(text, cutEnd, f, tableOf(f));
+      if (q >= 4) spans.push([cutEnd - q, cutEnd]);
     }
   }
   if (!spans.length) return text;
@@ -175,4 +282,54 @@ export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[];
 /** One call for a text that goes to the window from a handler that has no session at hand: every session's held values, or the neutral sentence when they cannot be read. */
 export function hideHeldNow(text: string): string {
   try { return hideHeld(text, heldNow()); } catch { return HELD_UNCHECKED_NEUTRAL; }
+}
+
+/** The joiners `markHidden` marks or keeps by their neighbours (U+200C, U+200D, U+FE0F), at the start or end of a value. */
+const EDGE_JOINERS = /^[\u200c\u200d\ufe0f]+|[\u200c\u200d\ufe0f]+$/g;
+
+/**
+ * Spec 120 T560 slice 2: the forms the LAST hide of a text looks for (the order of slice 1): each value as sent, as it is shown (`shown`: marked, made one line, whatever
+ * the text went through) and, when it starts or ends with a joiner (marked or kept by the neighbours, not the value's), the shown form of the value without them (4+ characters).
+ */
+export function shownForms(values: readonly string[], shown: (t: string) => string): string[] {
+  const core = (v: string): string[] => { const c = v.replace(EDGE_JOINERS, ''); return c !== v && c.length >= 4 ? [shown(c)] : []; };
+  return values.flatMap((v) => (typeof v === 'string' ? [v, shown(v), ...core(v)] : []));
+}
+
+/** The MCP secret values (4 characters or more, longest first, as `mcpSecretValues` keeps them). */
+export function cleanValues(values: readonly unknown[] | undefined): string[] {
+  const out = new Set<string>();
+  for (const v of values ?? []) if (typeof v === 'string' && v.length >= 4) out.add(v);
+  return [...out].sort((a, b) => b.length - a.length);
+}
+
+/** Where the MCP secret values come from (main: the folder store and the MCP manager). */
+export interface McpValueSources {
+  /** The folder's known values; never decrypts, so never prompts the keychain. */
+  knownSecretValues(folderKey: string): readonly string[];
+  /** True when the vault can be read without a prompt. */
+  noPrompt(): boolean;
+  /** An open agent's session values; can unlock the vault, so it is called only when `noPrompt()`. */
+  secretValuesFor(agentId: string): readonly string[];
+  /** Spec 069 FR-070: a Copilot agent's Copilot CLI list values only; never reads the vault, so it is used while `noPrompt()` is false. */
+  copilotValuesFor?(agentId: string): readonly string[];
+}
+
+/**
+ * Spec 069 FR-070 (second review of #1650): an open agent's session values for notes and search: all of them (`secretValuesFor`) when the
+ * vault needs no prompt, otherwise only the Copilot CLI list's (`copilotValuesFor`), which never need the vault. Throws when a source throws.
+ */
+export function sessionMaskValues(src: Pick<McpValueSources, 'noPrompt' | 'secretValuesFor' | 'copilotValuesFor'>, agentId: string): string[] {
+  return cleanValues(src.noPrompt() ? [...(src.secretValuesFor(agentId) ?? [])] : [...(src.copilotValuesFor?.(agentId) ?? [])]);
+}
+
+/**
+ * FR-030: the values one session is searched with, taken without any keychain prompt (as spec 083 Notes does): the folder's known values,
+ * plus the open agent's session values only when `noPrompt()` (otherwise its Copilot CLI list values, spec 069 FR-070). An earlier session gets its folder's values only. Fails closed: a throwing
+ * source throws (the caller then searches nothing of that session).
+ */
+export function scanSecretValues(src: McpValueSources, s: { folderKey: string; agentId?: string; open: boolean }): string[] {
+  const out = [...(src.knownSecretValues(s.folderKey) ?? [])];
+  if (s.open && s.agentId) out.push(...sessionMaskValues(src, s.agentId)); // FR-070: the Copilot-list values also while the vault would prompt
+  return cleanValues(out);
 }

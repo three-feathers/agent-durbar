@@ -7,9 +7,9 @@ import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import type { HistoryItem } from '../src/adapters/history';
-import { MaskBudgetError, createMasker } from '../src/main/convmask';
+import { ShownBudgetError, createShown, shownWork } from '../src/main/convshown';
+import type { Shown, ShownLibs } from '../src/main/convshown';
 import { SEARCH_HISTORY_LIMITS, SEARCH_MAX_TEXT_CHARS, cut as readerCut } from '../src/adapters/history';
-import type { Masker } from '../src/main/convmask';
 import { BUDGET, createEarlyTitles, createReadGate, messageExcerpts, orderPlan, rendererScript, startScan } from '../src/main/convsearch';
 import type { PlanSession, ReadOutcome, ScanBatch, ScanHit, ScanDeps, ScanEnd, SessionSearchApi } from '../src/main/convsearch';
 
@@ -35,14 +35,14 @@ assert.throws(() => rendererScript('app.js' as never, MAIN_DIR), /not a shared w
   if (fs.existsSync(built)) assert.strictEqual(fs.readFileSync(built, 'utf8'), fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'sessionsearch.js'), 'utf8'), 'the built copy is the source');
   else console.log('convsearch: no dist build here, built-copy equality not checked');
 }
-const ST = rendererScript<{ unhide(s: string): string }>('safetext.js', MAIN_DIR);
-const MASKER = createMasker({ unhide: (s) => ST.unhide(s) });
+const MD = rendererScript<ShownLibs>('mdplain.js', MAIN_DIR);
+const SHOWN = createShown(MD);
 
 // ---- fixtures
 const GHP = 'gh' + 'p_' + 'Zx9Yw8Vu7Ts6Rq5Po4Nm3Lk2Ji1Hg0Fe9Dc8';
 const MCPV = 'mcp-secret-VALUE-77fa';
 const USER = 'alicewonder';
-const SECRETS = [GHP, MCPV, USER];
+const SECRETS = [MCPV]; // spec 120 T560 slice 2: only a held value is hidden; a token or a name that is not held is shown as sent
 const u = (text: string): HistoryItem => ({ type: 'user', text });
 const a = (text: string): HistoryItem => ({ type: 'output', text });
 const tool = (output: string): HistoryItem => ({ type: 'tool', callId: 'c' + output.length, tool: 'bash', label: output, output });
@@ -50,7 +50,7 @@ let sid = 0;
 const sess = (o: Partial<PlanSession>): PlanSession => ({ adapter: 'claude', app: 'Claude Code', folderKey: '/home/' + USER + '/proj', folderName: 'proj', sessionId: `s${++sid}`, group: 'earlier', title: 'Untitled', time: 1000 - sid, content: 'read', ...o });
 
 interface Harness { deps: ScanDeps; batches: ScanBatch[]; reads: string[]; slices: number[]; clock: { t: number }; work: { masks: number } }
-function harness(items: Record<string, readonly HistoryItem[] | ReadOutcome>, o: { masker?: Masker; cost?: number; onYield?: () => void; values?: (s: PlanSession) => readonly string[] } = {}): Harness {
+function harness(items: Record<string, readonly HistoryItem[] | ReadOutcome>, o: { shown?: Shown; cost?: number; onYield?: () => void; values?: (s: PlanSession) => readonly string[] } = {}): Harness {
   const clock = { t: 0 };
   const batches: ScanBatch[] = [];
   const reads: string[] = [];
@@ -58,11 +58,12 @@ function harness(items: Record<string, readonly HistoryItem[] | ReadOutcome>, o:
   const work = { masks: 0 };
   let last = 0;
   const cost = o.cost ?? 1;
-  const base = o.masker ?? MASKER;
-  // the fake clock: masking costs `cost` ms per 1 000 characters, a message 0.2 ms
-  const masker: Masker = {
-    maskText: (raw, v) => { work.masks++; clock.t += (cost * raw.length) / 1000; return base.maskText(raw, v); },
-    maskedWindow: (raw, f, t, v, w) => { work.masks++; const r = base.maskedWindow(raw, f, t, v, w); clock.t += (cost * r.text.length) / 1000; return r; },
+  const base = o.shown ?? SHOWN;
+  // the fake clock: showing a text costs `cost` ms per 1 000 characters, a message 0.2 ms
+  const shown: Shown = {
+    text: (raw, v, b, c, m) => { work.masks++; clock.t += (cost * raw.length) / 1000; return base.text(raw, v, b, c, m); },
+    last: (t, v, then, cut) => base.last(t, v, then, cut),
+    lastFor: (v, then, m) => base.lastFor(v, then, m),
   };
   const deps: ScanDeps = {
     now: () => (clock.t += 0.2),
@@ -77,21 +78,20 @@ function harness(items: Record<string, readonly HistoryItem[] | ReadOutcome>, o:
       return Array.isArray(x) ? { ok: true, items: x as HistoryItem[] } : (x as ReadOutcome);
     },
     values: o.values ?? (() => [MCPV]),
-    masker,
+    shown,
     search: S,
     emit: (b) => batches.push(JSON.parse(JSON.stringify(b)) as ScanBatch),
   };
   return { deps, batches, reads, slices, clock, work };
 }
 const hitsOf = (h: Harness) => h.batches.flatMap((b) => b.hits);
-/** SC-002: walk every string of every batch: no secret, no piece of one, no home path, no full path, no raw message over 180 characters. */
+/** SC-002 (spec 120 T560 slice 2): walk every string of every batch: no held value, no piece of one, no string over 180 characters. */
 function walk(h: Harness, what: string): number {
   let n = 0;
   const visit = (v: unknown, at: string): void => {
     if (typeof v === 'string') {
       n++;
       for (const x of SECRETS) for (let i = 0; i + 8 <= x.length; i += 1) if (v.includes(x.slice(i, i + Math.min(8, x.length)))) assert.fail(`${what}: piece of a secret at ${at}: ${JSON.stringify(v)}`);
-      assert.ok(!/\/home\/|\/Users\/|[A-Za-z]:\\+Users|[A-Za-z]:\/(?!\/)|\/proj\b/.test(v), `${what}: a path at ${at}: ${JSON.stringify(v)}`);
       assert.ok(v.length <= BUDGET.excerptChars, `${what}: a string over ${BUDGET.excerptChars} characters at ${at}`);
     } else if (Array.isArray(v)) v.forEach((x, i) => visit(x, `${at}[${i}]`));
     else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) visit(x, `${at}.${k}`);
@@ -122,7 +122,7 @@ async function main(): Promise<void> {
     assert.strictEqual(late.more + late.excerpts.length, 9, 'excerpt: every message with a hit is counted (the "+N more" is unchanged)');
     // inside one message: the excerpt is built around the whole word, not the first in-word hit
     const msg = 'x '.repeat(200) + 'cambiado ' + 'y '.repeat(200) + 'and the BIA team ' + 'z '.repeat(100);
-    const r = messageExcerpts(msg, 'bia', { n: 0, speaker: 'you', values: [], masker: MASKER, search: S })!;
+    const r = messageExcerpts(msg, 'bia', { n: 0, speaker: 'you', values: [], shown: SHOWN, search: S })!;
     assert.ok(r.excerpts.length === 1 && r.excerpts[0].text.includes('BIA team') && !r.excerpts[0].text.includes('cambiado'), 'excerpt: built around the whole word of the message, not the first occurrence');
     // two words: the hit is as good as its weakest word
     const h3 = harness({});
@@ -145,7 +145,7 @@ async function main(): Promise<void> {
 
   // ---- T014: the excerpt builder
   {
-    const o = { n: 4, speaker: 'agent' as const, values: [MCPV], masker: MASKER, search: S };
+    const o = { n: 4, speaker: 'agent' as const, values: [MCPV], shown: SHOWN, search: S };
     const text = 'We looked at many things first. '.repeat(4) + 'Then the plan was to fix the invoice export to CSV when the totals were empty, ' + 'and the rest of the work waited. '.repeat(6);
     const r = messageExcerpts(text, 'invoice export', o)!;
     assert.strictEqual(r.excerpts.length, 1, 'both words in one excerpt');
@@ -155,23 +155,26 @@ async function main(): Promise<void> {
     assert.deepStrictEqual(e.marks.map(([s, t]) => e.text.slice(s, t)), ['invoice', 'export'], 'every word marked');
     const body = e.text.slice(1, -1);
     assert.ok(text.includes(' ' + body + ' '), `cut at word boundaries on both sides: ${JSON.stringify(e.text)}`);
-    assert.deepStrictEqual(e.anchor, { n: 4, head: S.anchorKey(text).slice(0, 60) }, 'the anchor: n and the head of the masked message');
+    assert.deepStrictEqual(e.anchor, { n: 4, head: S.anchorKey(text).slice(0, 60) }, 'the anchor: n and the head of the shown message');
     assert.deepStrictEqual([...r.confirmed].sort(), [0, 1]);
-    // the head is built after the full masking: a secret at the start of the message is masked in the head too
+    // spec 120 T560 slice 2: the head is built from the text as shown: a token that is not held shows as sent, a held value at the start is hidden in the head too
     const r2 = messageExcerpts(`**${GHP}** then the invoice`, 'invoice', o)!;
-    assert.ok(!r2.excerpts[0].anchor.head.includes('gh' + 'p_') && r2.excerpts[0].anchor.head.startsWith('[redacted]'), `masked head: ${r2.excerpts[0].anchor.head}`);
-    // issue 1234 (spec 095 T065): a 20,000-character message with one emoji ZWJ sequence or VS16 is priced 0.55 per character and is searchable
+    assert.ok(r2.excerpts[0].anchor.head.startsWith('gh' + 'pzx9y') && r2.excerpts[0].text.includes(GHP), `a token that is not held is shown as sent: ${r2.excerpts[0].anchor.head}`);
+    const r2b = messageExcerpts(`**${MCPV}** then the invoice`, 'invoice', o)!;
+    assert.ok(r2b.excerpts[0].anchor.head.startsWith('••••••') && !r2b.excerpts[0].anchor.head.includes('mcp-secret'), `a held value at the start is hidden in the head: ${r2b.excerpts[0].anchor.head}`);
+    // issue 1234 (spec 095 T065): a 20,000-character message with one emoji ZWJ sequence or VS16 is searchable
     for (const emoji of ['\u{1F468}\u200d\u{1F4BB}', '\u2764\ufe0f\u{1F600}']) {
       const long = `Heads up ${emoji} ` + 'We looked at many things first. '.repeat(600) + 'then the invoice export was fixed. ' + 'more words here. '.repeat(10);
-      assert.ok(long.length >= 19_000 && long.length <= 25_000 / 0.55, `a long message (${long.length})`);
-      const rl = messageExcerpts(long, 'invoice export', { ...o, whole: undefined } as typeof o);
+      assert.ok(long.length >= 19_000 && long.length <= SEARCH_MAX_TEXT_CHARS, `a long message (${long.length})`);
+      const rl = messageExcerpts(long, 'invoice export', o);
       assert.ok(rl && rl.excerpts.length === 1, `a long message with ${JSON.stringify(emoji)} is searchable`);
     }
-    // A2: a word found only inside a secret is dropped (the masked text does not hold it)
-    assert.deepStrictEqual(messageExcerpts(`key ${GHP} here`, 'zx9yw8', o)!.excerpts, [], 'a match inside a token is dropped');
-    assert.deepStrictEqual(messageExcerpts(`see /home/${USER}/notes`, USER, o)!.excerpts, [], 'a match on a user name in a home path is dropped');
-    assert.deepStrictEqual(messageExcerpts(`the ${MCPV} value`, 'VALUE-77fa', o)!.excerpts, [], 'an MCP secret value cannot be found by its value');
-    assert.strictEqual(messageExcerpts('nothing here', 'invoice', o), undefined, 'no raw hit: nothing masked at all');
+    // A2 (spec 120 T560 slice 2): the text that is searched is the text that is shown. A token or a home path that is not held is shown as sent and found; a held value is not
+    assert.ok(messageExcerpts(`key ${GHP} here`, 'zx9yw8', o)!.excerpts[0].text.includes(GHP), 'a match inside a token that is not held is found and shown as sent');
+    assert.ok(messageExcerpts(`see /home/${USER}/notes`, USER, o)!.excerpts[0].text.includes(`/home/${USER}/notes`), 'a user name in a home path is found and shown as sent');
+    assert.deepStrictEqual(messageExcerpts(`the ${MCPV} value`, 'VALUE-77fa', o)!.excerpts, [], 'a match inside a held value is dropped (the shown text does not hold it)');
+    assert.deepStrictEqual(messageExcerpts(`the ${MCPV} value`, 'mcp-secret', o)!.excerpts, [], 'and the start of it');
+    assert.strictEqual(messageExcerpts('nothing here', 'invoice', o), undefined, 'no raw hit: nothing shown at all');
     // two words in far apart places: two excerpts, each marked
     const far = 'invoice ' + 'filler words go here and on '.repeat(40) + ' export';
     const r3 = messageExcerpts(far, 'invoice export', o)!;
@@ -185,44 +188,29 @@ async function main(): Promise<void> {
     assert.ok(t4.length <= BUDGET.excerptChars && t4.endsWith('…') && !/[\uD800-\uDBFF]…$/.test(t4), `cut on a code point: ${JSON.stringify(t4.slice(-4))}`);
     assert.deepStrictEqual(r4.excerpts[0].marks, [[1, t4.length - 1]], 'the visible part of the match is marked');
     assert.ok(r4.excerpts.every((x) => x.text.length <= BUDGET.excerptChars && !/[\uD800-\uDBFF]$/.test(x.text.replace(/…$/, ''))), 'a long match is cut on a code point boundary');
-    // a secret next to the hit, glued to Markdown, at the edge of the excerpt: never shown, the hit still is
+    // a held value next to the hit, glued to Markdown, at the edge of the excerpt: never shown, the hit still is
     for (let pad = 0; pad < 140; pad += 7) {
-      const t = 'w '.repeat(pad) + `x**${GHP}**` + ' w'.repeat(3) + ' invoice ' + 'w '.repeat(140 - pad) + ` x**${GHP}** tail`;
+      const t = 'w '.repeat(pad) + `x**${MCPV}**` + ' w'.repeat(3) + ' invoice ' + 'w '.repeat(140 - pad) + ` x**${MCPV}** tail`;
       const ex = messageExcerpts(t, 'invoice', o)!.excerpts;
       assert.strictEqual(ex.length, 1);
-      assert.ok(!ex[0].text.includes('Zx9Yw8') && !ex[0].text.includes('gh' + 'p_'), `no secret at pad ${pad}: ${ex[0].text}`);
+      assert.ok(!ex[0].text.includes('mcp-secr') && !ex[0].text.includes('VALUE-77fa'), `no held value at pad ${pad}: ${ex[0].text}`);
     }
-    // the edge guard: a secret whose mask needs context outside the window (`password:` before its edge), with masks between it and the hit
-    // that shrink the text, so a cut around the hit would reach it: the excerpt is then cut from the whole masked message
-    let guarded = 0;
-    for (let pad = 0; pad < 40; pad++) {
-      const toks = 'eyJ' + 'hbGciOiJIUzI1NiJ9' + '.' + 'eyJ' + 'a'.repeat(300) + '.' + 'b'.repeat(240); // a 565-character token: masked to 10
-      const t = 'lead words '.repeat(150) + ' password: hunter2value ' + 'w '.repeat(pad) + toks + ' invoice ' + 'tail words '.repeat(150);
-      for (const ex of messageExcerpts(t, 'invoice', o)!.excerpts) {
-        assert.ok(!ex.text.includes('hunter2value'), `no context-masked secret at the excerpt edge (pad ${pad}): ${ex.text}`);
-        guarded++;
-      }
-    }
-    assert.strictEqual(guarded, 40);
-    // re-review of PR 1098: a long match near a window edge that is not the message's edge is not cut there; the window grows (here
-    // straight to the whole message, which the stub marks) on both sides
+    // the excerpt is cut from the whole shown message (no window, no edge guard): a held value with spaces, where an old window's edge fell, is never shown in half
     {
-      const L = 'x' + 'y'.repeat(200);
-      const pad = (n: number) => 'p '.repeat(n);
-      for (const side of ['left', 'right'] as const) {
-        const win = side === 'left' ? pad(25) + L + ' ' + pad(400) : pad(400) + L + ' ' + pad(60);
-        const stub: Masker = {
-          maskText: (r) => r,
-          maskedWindow: (raw, _f, _t, _v, w) => (w?.whole ? { text: 'WHOLE ' + raw, atStart: true, atEnd: true, work: 1 } : { text: win, atStart: false, atEnd: false, work: 1 }),
-        };
-        const ex = messageExcerpts(pad(500) + L + ' ' + pad(500), L, { ...o, masker: stub })!.excerpts;
-        assert.strictEqual(ex.length, 1);
-        assert.ok(ex[0].anchor.head.startsWith('whole'), `${side} edge: the excerpt is cut from the whole message, not next to the window's edge (head ${ex[0].anchor.head.slice(0, 10)})`);
+      const SP = 'open sesame value 4242';
+      let n = 0;
+      for (let pad = 0; pad < 60; pad++) {
+        const t = 'lead words '.repeat(150) + SP + ' ' + 'w '.repeat(pad) + ' invoice ' + 'w '.repeat(60) + SP + ' tail words '.repeat(150);
+        for (const ex of messageExcerpts(t, 'invoice', { ...o, values: [SP] })!.excerpts) {
+          assert.ok(!/sesame|open s|value 42|4242/.test(ex.text), `no half of a held value (pad ${pad}): ${ex.text}`);
+          n++;
+        }
       }
+      assert.strictEqual(n, 60);
     }
-    // the mask throws: the caller gets the throw (and drops the message)
-    const bad = createMasker({ unhide: () => { throw new Error('x'); } });
-    assert.throws(() => messageExcerpts('the invoice', 'invoice', { ...o, masker: bad }));
+    // the marker throws: the caller gets the throw (and drops the message)
+    const bad = createShown({ markHidden: () => { throw new Error('x'); } });
+    assert.throws(() => messageExcerpts('the invoice', 'invoice', { ...o, shown: bad }));
   }
 
   // ---- T015: plan order, dedupe, caps, notes (pure)
@@ -320,26 +308,30 @@ async function main(): Promise<void> {
     assert.deepStrictEqual([h3.reads.length, h3.batches.length, e3.progress.done], [0, 0, 0], 'a blank query reads nothing');
   }
 
-  // ---- FR-021: the title is masked before it is matched; a throwing masker means no title hit
+  // ---- FR-021: the title is shown (held values hidden) before it is matched; a title that cannot be shown is no title hit
   {
     sid = 0;
     const h = harness({});
-    await run(h, [sess({ sessionId: 't1', title: `deploy with ${GHP}`, content: 'title' }), sess({ sessionId: 't2', title: `/home/${USER}/proj notes`, content: 'title' })], 'zx9yw8vu7');
-    assert.deepStrictEqual(hitsOf(h), [], 'a title cannot be found by a secret in it');
+    await run(h, [sess({ sessionId: 't1', title: `deploy with ${MCPV}`, content: 'title' })], 'VALUE-77fa');
+    assert.deepStrictEqual(hitsOf(h), [], 'a title cannot be found by a held value in it');
     const h1 = harness({});
-    await run(h1, [sess({ sessionId: 't1', title: `deploy with ${GHP}`, content: 'title' })], 'deploy');
-    assert.strictEqual(hitsOf(h1)[0].title, 'deploy with [redacted]', 'the title is sent masked');
-    walk(h1, 'masked title');
-    const throwing: Masker = { maskText: () => { throw new Error('mask'); }, maskedWindow: () => { throw new Error('mask'); } };
-    const h2 = harness({ m: [u('deploy now')] }, { masker: throwing });
+    await run(h1, [sess({ sessionId: 't1', title: `deploy with ${MCPV}`, content: 'title' }), sess({ sessionId: 't2', title: `deploy with ${GHP} in /home/${USER}/proj`, content: 'title' })], 'deploy');
+    assert.strictEqual(hitsOf(h1).find((x) => x.sessionId === 't1')!.title, 'deploy with ••••••', 'the title is sent with the held value hidden');
+    assert.strictEqual(hitsOf(h1).find((x) => x.sessionId === 't2')!.title, `deploy with ${GHP} in /home/${USER}/proj`, 'a token and a home path that are not held are sent as written');
+    walk(h1, 'shown title');
+    const h1b = harness({});
+    await run(h1b, [sess({ sessionId: 't4', title: `deploy ${GHP}`, content: 'title' })], 'zx9yw8vu7');
+    assert.deepStrictEqual(hitsOf(h1b).map((x) => x.sessionId), ['t4'], 'a title is found by a word inside a token that is not held');
+    const throwing: Shown = { text: () => { throw new Error('shown'); }, last: () => { throw new Error('shown'); }, lastFor: () => { throw new Error('shown'); } };
+    const h2 = harness({ m: [u('deploy now')] }, { shown: throwing });
     await run(h2, [sess({ sessionId: 't3', title: 'deploy', content: 'title' }), sess({ sessionId: 'm', title: 'deploy' })], 'deploy');
-    assert.deepStrictEqual(hitsOf(h2), [], 'fail closed: no title hit and no message hit when masking throws');
+    assert.deepStrictEqual(hitsOf(h2), [], 'fail closed: no title hit and no message hit when showing throws');
     const h3 = harness({ m: [u('deploy now')] }, { values: () => { throw new Error('store'); } });
     const e3 = await run(h3, [sess({ sessionId: 'm', title: 'deploy' })], 'deploy');
-    assert.deepStrictEqual([hitsOf(h3).length, h3.reads.length, e3.notes.unreadable], [0, 0, 1], 'no secret values, nothing searched (fail closed)');
+    assert.deepStrictEqual([hitsOf(h3).length, h3.reads.length, e3.notes.unreadable], [0, 0, 1], 'no held values, nothing searched (fail closed)');
   }
 
-  // ---- SC-002: a corpus of secrets in messages; every string of every batch walked
+  // ---- SC-002: a corpus of held values in messages (and tokens that are not held, shown as sent); every string of every batch walked
   {
     sid = 0;
     const pad = (n: number) => 'filler words to move things around '.repeat(n);
@@ -383,7 +375,7 @@ async function main(): Promise<void> {
   }
 
   // ---- review finding 3: a spaced MCP value cut by the reader's 20 000-character limit (the reviewer's probe 5): the cut end is not the
-  // message's own edge, so the edge guard holds there and the value's first word never shows
+  // message's own end, so a partial value there is hidden as at any cut end and the value's first word never shows
   {
     sid = 0;
     const V = 'Tr0ub4dorXYZ99 correcthorsebattery';
@@ -403,23 +395,15 @@ async function main(): Promise<void> {
     assert.strictEqual(hitsOf(h2).length, 1, 'a hit far from the cut is found');
   }
 
-  // ---- review finding 4: a token-dense 20 000-character message: its masks stop at the message budget, it shows nothing and is counted
+  // ---- review finding 4: a 20 000-character message with many held values: showing it stops at the message budget, it shows nothing and is counted
   {
-    const tok = (i: number) => 'gh' + 'p_' + (String(i).padStart(6, '0') + 'a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6').slice(0, 36);
-    let dense = '**x** ';
-    for (let i = 0; dense.length < 19_900; i++) dense += '**' + tok(i) + '** invoice '; // every token next to a mark: the costly case
-    let dense2 = '';
-    for (let i = 0; dense2.length < 19_900; i++) dense2 += '**' + tok(i) + '** ';
-    for (const [msg, q] of [[dense, 'invoice'], [dense2, 'a1b2c3d4']] as const) {
-      let work = 0;
-      const counting: Masker = { maskText: (r, v, b) => MASKER.maskText(r, v, b), maskedWindow: (r, f, t, v, w) => { const x = MASKER.maskedWindow(r, f, t, v, w); work += x.work; return x; } };
-      let threw: unknown;
-      try { messageExcerpts(msg.slice(0, 19_990), q, { n: 0, speaker: 'you', values: [], masker: counting, search: S }); } catch (e) { threw = e; }
-      assert.ok(work <= BUDGET.messageWork, `the masks of one message stay within its budget (${work} <= ${BUDGET.messageWork})`);
-      if (q === 'invoice') assert.ok(threw instanceof MaskBudgetError, 'over budget: MaskBudgetError, not an unmasked excerpt');
-    }
+    const vals = Array.from({ length: 600 }, (_, i) => `held-value-${String(i).padStart(4, '0')}-abc`);
+    const dense = 'invoice '.repeat(2_490);
+    assert.ok(dense.length <= BUDGET.maxChars && shownWork(dense.length, vals) > BUDGET.messageWork, 'the message is over its budget');
+    assert.throws(() => messageExcerpts(dense, 'invoice', { n: 0, speaker: 'you', values: vals, shown: SHOWN, search: S }), ShownBudgetError, 'over budget: ShownBudgetError, not an unchecked excerpt');
+    assert.ok(messageExcerpts(dense, 'invoice', { n: 0, speaker: 'you', values: vals.slice(0, 20), shown: SHOWN, search: S })!.excerpts.length === 1, 'a few values over the same message are within budget');
     sid = 0;
-    const h = harness({ dense: [u(dense.slice(0, 19_990)), a('the invoice is fine')] });
+    const h = harness({ dense: [u(dense), a('the invoice is fine')] }, { values: () => vals });
     const e = await run(h, [sess({ sessionId: 'dense' })], 'invoice');
     assert.deepStrictEqual([e.notes.bounded, hitsOf(h).length, hitsOf(h)[0]?.excerpts.map((x) => x.anchor.n)], [1, 1, [1]], 'the dense message is counted and shows nothing; the next message still matches');
     walk(h, 'dense');
@@ -435,13 +419,13 @@ async function main(): Promise<void> {
     assert.deepStrictEqual([e.failed, e.notes.unreadable, e.progress.done, hitsOf(h).map((x) => x.sessionId)], [false, 1, 3, ['good1', 'good2']]);
   }
 
-  // ---- review of PR 1098, finding 5: masking that fails (not the budget) is counted, and nothing of it is shown
+  // ---- review of PR 1098, finding 5: showing that fails (not the budget) is counted, and nothing of it is shown
   {
     sid = 0;
-    const broken = createMasker({ unhide: () => { throw new Error('safetext missing'); } });
-    const h = harness({ m1: [u('deploy one'), a('deploy two')] }, { masker: broken });
+    const broken = createShown({ markHidden: () => { throw new Error('mdplain missing'); } });
+    const h = harness({ m1: [u('deploy one'), a('deploy two')] }, { shown: broken });
     const e = await run(h, [sess({ sessionId: 'm1', title: 'deploy' })], 'deploy');
-    assert.deepStrictEqual([e.failed, hitsOf(h).length, e.notes.maskFailed, e.notes.bounded], [false, 0, 3, 0], 'the title and both messages counted as mask failures, none shown');
+    assert.deepStrictEqual([e.failed, hitsOf(h).length, e.notes.maskFailed, e.notes.bounded], [false, 0, 3, 0], 'the title and both messages counted as failures, none shown');
   }
 
   // ---- review of PR 1098, finding 6: one cap for the readers and the scan, and a text cut at the cap without a `…` counts as cut
@@ -455,7 +439,13 @@ async function main(): Promise<void> {
     const rawMsg = pre.slice(0, pre.length - 40) + ' invoice ' + pre.slice(pre.length - 31) + ' ' + V + ' tail';
     const h = harness({ bare: [u(rawMsg.slice(0, BUDGET.maxChars))] }, { values: () => [V] });
     await run(h, [sess({ sessionId: 'bare' })], 'invoice');
-    assert.ok(!JSON.stringify(h.batches).includes('Tr0ub4dor'), 'a bare slice at the cap keeps the guard at its end');
+    assert.ok(!JSON.stringify(h.batches).includes('Tr0ub4dor'), 'a bare slice at the cap hides the start of a value at its end');
+    // readerCutShort: the scan's own step back to a blank can leave a SHORT text (under `CUT_MIN_TEXT`, no `…`) that ends with the start of a value with a blank
+    sid = 0;
+    const h2 = harness({ bare: [u(('invoice ' + V.split(' ')[0] + ' ' + 'x'.repeat(20_000)).slice(0, BUDGET.maxChars))] }, { values: () => [V] });
+    await run(h2, [sess({ sessionId: 'bare' })], 'invoice');
+    assert.ok(JSON.stringify(h2.batches).includes('invoice'), 'readerCutShort: the message is found');
+    assert.ok(!JSON.stringify(h2.batches).toLowerCase().includes('tr0ub4dor'), 'readerCutShort: a text the scan cut back to a blank hides the start of a value at its end, however short (the excerpt and the head, whose key is lower case)');
   }
 
   // ---- review of PR 1098, finding 7: the 60 s stop holds during a read (the reader asks `stop` between its lines)
@@ -569,7 +559,7 @@ async function main(): Promise<void> {
 
   // ---- T017: the scan path's sources import no network API, no child_process, write nothing, call no *Sync fs function, log nothing
   {
-    const files = ['src/main/convsearch.ts', 'src/main/convmask.ts', 'src/adapters/claudeStream.ts'];
+    const files = ['src/main/convsearch.ts', 'src/main/convshown.ts', 'src/adapters/claudeStream.ts'];
     let imports = 0;
     for (const f of files) {
       const text = fs.readFileSync(path.join(ROOT, f), 'utf8');
@@ -577,7 +567,7 @@ async function main(): Promise<void> {
       const code = lines.filter((l) => !/^\s*(\/\/|\*|\/\*)/.test(l)).join('\n');
       const mods = [...code.matchAll(/(?:from\s+|require\()\s*'([^']+)'/g)].map((m) => m[1]);
       imports += mods.length;
-      for (const m of mods) assert.ok(['fs', 'path', 'readline', '../shared/redact', '../adapters/history', './convmask', './claudeHistory', './history'].includes(m), `${f}: unexpected import ${m}`);
+      for (const m of mods) assert.ok(['fs', 'path', 'readline', '../shared/redact', '../adapters/history', './convshown', './heldvalues', './claudeHistory', './history'].includes(m), `${f}: unexpected import ${m}`);
       if (f !== 'src/adapters/claudeStream.ts') assert.ok(!mods.includes('fs') && !mods.includes('readline'), `${f}: no fs at all`);
       assert.ok(!/\b(?:https?|net|tls|dgram|dns|http2|child_process|electron|undici)\b['"]/.test(code), `${f}: no network or process module`);
       assert.ok(!/\bfetch\s*\(|XMLHttpRequest|WebSocket/.test(code), `${f}: no network call`);
@@ -602,7 +592,7 @@ async function main(): Promise<void> {
     // early rows (while the plan is built): sent at once, and the scan does not send them again
     sid = 0;
     const h2 = harness({ c2: [u('the invoice is here')] });
-    const early = createEarlyTitles('invoice', { masker: h2.deps.masker, search: S, values: h2.deps.values, emit: h2.deps.emit });
+    const early = createEarlyTitles('invoice', { shown: h2.deps.shown, search: S, values: h2.deps.values, emit: h2.deps.emit });
     early.add([sess({ sessionId: 'c1', title: 'invoice notes' }), sess({ sessionId: 'x', title: 'other' }), sess({ sessionId: 'y', title: 'invoice hidden', hidden: true }), sess({ sessionId: 'f', title: 'invoice off floor', floorOff: true }), sess({ sessionId: 'hp', title: 'invoice helper', helper: true })]);
     assert.deepStrictEqual(h2.batches.map((b) => b.hits.map((x) => x.sessionId)), [['c1']], 'hidden, floor-off and helper sessions are not shown (orderPlan counts them); the title row is sent before the plan is complete');
     sid = 0;
@@ -617,7 +607,7 @@ async function main(): Promise<void> {
       sid = 0;
       const all = titled(210);
       const h = harness({});
-      const early = createEarlyTitles('invoice', { masker: h.deps.masker, search: S, values: h.deps.values, emit: h.deps.emit });
+      const early = createEarlyTitles('invoice', { shown: h.deps.shown, search: S, values: h.deps.values, emit: h.deps.emit });
       early.add(all.slice(0, earlyN));
       const end = await startScan({ sessions: all }, 'invoice', { ...h.deps, early }).done;
       const ids = new Set(hitsOf(h).map((x) => x.sessionId));
@@ -629,7 +619,7 @@ async function main(): Promise<void> {
     sid = 0;
     const many = Array.from({ length: 1000 }, (_x, i) => sess({ sessionId: `m${i}`, title: i === 900 ? 'invoice late' : `other ${i}`, folderKey: i === 900 ? '/g0' : `/g${i % 7}`, time: i === 900 ? 99_999 : 1000 - i }));
     const h2 = harness({});
-    const early2 = createEarlyTitles('invoice', { masker: h2.deps.masker, search: S, values: h2.deps.values, emit: h2.deps.emit });
+    const early2 = createEarlyTitles('invoice', { shown: h2.deps.shown, search: S, values: h2.deps.values, emit: h2.deps.emit });
     early2.add(many);
     assert.ok(h2.work.masks <= BUDGET.maxSessions, `a call masks at most ${BUDGET.maxSessions} titles (${h2.work.masks})`);
     // review of PR 1972: the call takes its sessions in the plan's order, so the newest of a folder is within the bound wherever it is listed, and the scan does not send it again
@@ -653,7 +643,7 @@ async function main(): Promise<void> {
     const want = new Set(Array.from({ length: BUDGET.perFolder }, (_x, i) => `a-${50 + i}`));
     for (const [what, calls] of [['one call', [all]], ['a call per folder', [f0, f1]]] as const) {
       const h = harness(items);
-      const early = createEarlyTitles('invoice', { masker: h.deps.masker, search: S, values: h.deps.values, emit: h.deps.emit });
+      const early = createEarlyTitles('invoice', { shown: h.deps.shown, search: S, values: h.deps.values, emit: h.deps.emit });
       for (const c of calls) early.add(c);
       const end = await startScan({ sessions: all }, 'invoice', { ...h.deps, early }).done;
       const rows = lastRows(h);
@@ -672,7 +662,7 @@ async function main(): Promise<void> {
       const its: Record<string, HistoryItem[]> = {};
       for (const x of folder) its[x.sessionId] = [u('the invoice is here')];
       const h = harness(its);
-      const early = createEarlyTitles('invoice', { masker: h.deps.masker, search: S, values: h.deps.values, emit: h.deps.emit });
+      const early = createEarlyTitles('invoice', { shown: h.deps.shown, search: S, values: h.deps.values, emit: h.deps.emit });
       early.add(folder); // oldest first, as a listing may come
       const end = await startScan({ sessions: folder }, 'invoice', { ...h.deps, early }).done;
       const rows = lastRows(h);
@@ -691,7 +681,7 @@ async function main(): Promise<void> {
       const its: Record<string, HistoryItem[]> = {};
       for (const x of [...fa, ...fb, ...fc]) its[x.sessionId] = [u('the invoice is here')];
       const h = harness(its);
-      const early = createEarlyTitles('invoice', { masker: h.deps.masker, search: S, values: h.deps.values, emit: h.deps.emit });
+      const early = createEarlyTitles('invoice', { shown: h.deps.shown, search: S, values: h.deps.values, emit: h.deps.emit });
       early.add(fa); early.add(fb); early.add(fc);
       assert.strictEqual(early.emitted.size, 0, 'folder c is past the plan\'s 400: no early row');
       await startScan({ sessions: [...fa, ...fb, ...fc] }, 'invoice', { ...h.deps, early }).done;
@@ -709,7 +699,7 @@ async function main(): Promise<void> {
       const its: Record<string, HistoryItem[]> = {};
       for (const x of all2) its[x.sessionId] = [u('nothing')];
       const h = harness(its);
-      const early = createEarlyTitles('invoice', { masker: h.deps.masker, search: S, values: h.deps.values, emit: h.deps.emit });
+      const early = createEarlyTitles('invoice', { shown: h.deps.shown, search: S, values: h.deps.values, emit: h.deps.emit });
       for (const c of [F1, G, H, F2]) early.add(c);
       const ids2 = [...early.emitted].map((k) => k.split('\0')[2]);
       assert.ok(ids2.some((id) => id.startsWith('claude-F-')), 'F, the first folder, gets early rows');
@@ -726,7 +716,7 @@ async function main(): Promise<void> {
       const its: Record<string, HistoryItem[]> = {};
       for (const x of [...fa, ...fb]) its[x.sessionId] = [u(x.sessionId === 'n-199' ? 'no match here' : 'the invoice is here')];
       const h = harness(its);
-      const early = createEarlyTitles('invoice', { masker: h.deps.masker, search: S, values: h.deps.values, emit: h.deps.emit });
+      const early = createEarlyTitles('invoice', { shown: h.deps.shown, search: S, values: h.deps.values, emit: h.deps.emit });
       early.add(fa); early.add(fb);
       assert.strictEqual(early.emitted.size, BUDGET.maxResults, 'the early rows fill the limit: 199 + 1');
       const end = await startScan({ sessions: [...fa, ...fb] }, 'invoice', { ...h.deps, early }).done;
@@ -738,7 +728,7 @@ async function main(): Promise<void> {
     // the early pass alone: nothing past the folder cap
     sid = 0;
     const h2 = harness({});
-    const e2 = createEarlyTitles('invoice', { masker: h2.deps.masker, search: S, values: h2.deps.values, emit: h2.deps.emit });
+    const e2 = createEarlyTitles('invoice', { shown: h2.deps.shown, search: S, values: h2.deps.values, emit: h2.deps.emit });
     e2.add(mk('a', 250, 1000).slice(0, 220));
     const ids2 = new Set([...e2.emitted].map((k) => k.split('\0')[2]));
     assert.strictEqual(ids2.size, BUDGET.perFolder, 'the early pass alone keeps the folder\'s newest 200 of 220');
@@ -746,7 +736,7 @@ async function main(): Promise<void> {
     // the 400 cap: three folders of 200; folder c is past it
     sid = 0;
     const h3 = harness({});
-    const e3 = createEarlyTitles('invoice', { masker: h3.deps.masker, search: S, values: h3.deps.values, emit: h3.deps.emit });
+    const e3 = createEarlyTitles('invoice', { shown: h3.deps.shown, search: S, values: h3.deps.values, emit: h3.deps.emit });
     e3.add([...mk('a', 100, 1000), ...mk('b', 100, 1000)]);
     e3.add(mk('c', 100, 1000));
     assert.strictEqual(e3.emitted.size, 200, 'the results limit holds');
