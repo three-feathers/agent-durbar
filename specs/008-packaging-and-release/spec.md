@@ -176,6 +176,10 @@ Retired spec numbers, never to be reused for a new spec (`specs:check` and `--ad
 
 ## Changes
 
+### 2026-12-09: FR-501, the apt guard skips another suite's mutant copy (test fix)
+
+`test:ciaptpackages` lists every file under `scripts/` and reads each one. During `npm test` another suite writes a mutant copy beside its file for a moment (`scripts/ui-suite.mutant-<pid>.js`) and deletes it; when the listing saw it and the read came after the delete, the guard failed with `ENOENT` (CI on #2393, a data-only PR). The guard now skips a pid-named `*.mutant-<digits>.<ext>` copy (not a CI file) and a file that is gone by the time it is read; any other read error still fails. Pinned by a `transientCopy` assert. No change to what the guard checks.
+
 ### 2026-12-08: FR-008, the macOS first-run steps differ by version (Mac session check, macOS 26.0 build 25A354, v0.1.41 arm64 dmg, quarantined)
 
 The Mac session found that the ad-hoc signed, unnotarized app opens a dialog "Agent Durbar Not Opened" with only **Move to Trash** and **Done**: no Open button, so the right-click > Open step cannot work on macOS 15 (Sequoia) and later. README and `docs/install.md` now say: macOS 15 and later, double-click, click Done, then System Settings > Privacy & Security > Security > **Open Anyway** and confirm with password or Touch ID; macOS 14 and earlier keep right-click > Open. `scripts/release-notes.js` only points to the README and is unchanged. `[KNOWN GAP]` The Mac session did not click Open Anyway: its exact location and the first launch after it are not verified on macOS 26. Windows SmartScreen was not checked here.
