@@ -2,11 +2,20 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.41 tag)
+## Unreleased (on `main`, after the v0.1.42 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.42 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.42), 2026-12-09)
+
+- **The activity log shows a row's words as sent** (spec 120, T560 slice 1): the activity log's own mask (`activitymask.ts`) is gone; a row that is not a permission answer is stored as written, with hidden and control characters shown as visible marks (`⟦U+202E⟧`) and the exact secret values Durbar holds for an MCP server shown as `••••••`. Permission rows are unchanged (kind, tool name, length). Checked by `test:activity`; the shared `redact` still runs on the row until stage 4.
+- **Held values with an odd character** (spec 120, FR-449): a held MCP value or an environment value that contains a lone surrogate character no longer blanks start errors and status texts and activity rows with "Details were hidden because they could not be checked.", and no longer makes the secret masker report "[redaction failed]". The value is hidden as sent and also in the forms a child process or a pipe gives it back (U+FFFD in its place, its URL form, three U+FFFD, the `%ED%A0%80` form); a percent-encoded value is also hidden with lowercase hex (`%ed%a0%80`); base64 and other re-encodings are not found.
+- **The window's last masking code is gone** (spec 120): the masks the chat, the read-out lines and the permission card used before (no longer called since the last steps) are removed, and the window no longer loads the masking file at all. Nothing you see changes in normal use. If the file that shows invisible or direction-changing characters as marks ever fails to load, Durbar now still never shows such a character raw: the office, the chat's labels, notes and toasts show every character outside plain English letters, digits and punctuation as a mark such as ⟦U+202E⟧, and the live readout, the sandbox reason and the agent profile editor's folder paths show none of that text; before, they showed the text exactly as written. Text that Durbar's own side hides before it reaches the window is still hidden until a later step. Checked with unit tests and simulator drivers (no real session).
+- **Usage names** (spec 120, T550): the all-time tool usage keeps only tool and MCP server names made of letters, digits, `_`, `.` and `-` (at most 64 characters, the same rule as the activity log); any other name is counted under `other`, and an older usage file is tidied the same way when Durbar starts. The Usage view may show `other` where it showed a long or oddly written name; the counts do not change.
+- **macOS first-run steps for macOS 15 and later** (spec 008): the README and install page now say to double-click the app, click Done, then use Open Anyway in System Settings > Privacy & Security, because macOS 15 and later no longer offers right-click > Open for this build; macOS 14 and earlier keep right-click > Open. Seen on macOS 26 by a Mac session; the Open Anyway click itself was not tried.
+- **Notice strips at the small window** (spec 102, T715): checked that the Retro arcade's restore, away, crash and follow strips keep their height at 1100x800; the arcade there still scrolls under a strip, as it does by 3 px without one. Nothing changes in the app.
 
 ## v0.1.41 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.41), 2026-12-08)
 

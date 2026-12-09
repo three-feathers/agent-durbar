@@ -415,6 +415,21 @@
         "mac": 236.4,
         "ruben-server": 1460.33
       }
+    },
+    {
+      "date": "2026-12-09",
+      "version": "v0.1.42",
+      "models": {
+        "claude-opus-5-5": 7547.63,
+        "claude-sonnet-5-5": 3261.53,
+        "claude-haiku-5-5": 11.76,
+        "claude-fable-5-2": 490.71
+      },
+      "machines": {
+        "linux": 9614.9,
+        "mac": 236.4,
+        "ruben-server": 1460.33
+      }
     }
   ]
 }

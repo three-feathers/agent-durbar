@@ -1,2 +1,0 @@
-- **Usage names** (spec 120, T550): the all-time tool usage keeps only tool and MCP server names made of letters, digits, `_`, `.` and `-` (at most 64 characters, the same rule as the activity log); any other name is counted under `other`, and an older usage file is tidied the same way when Durbar starts. The Usage view may show `other` where it showed a long or oddly written name; the counts do not change.
-  Security: yes
