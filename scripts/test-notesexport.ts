@@ -264,8 +264,8 @@ async function main(): Promise<void> {
     assert.strictEqual(temps[0].flags, 'wx', 'exclusive create (the shared helper)');
     assert.strictEqual(temps[0].mode, 0o600);
     assert.strictEqual(temps[0].p, path.join(dir, '.durbar-export.4242.100000.tmp'), 'the hidden temp name, in the chosen folder');
-    // the folder flush after the rename (POSIX only, best effort): exactly one read-only open of the folder; none where it does not apply
-    assert.deepStrictEqual(opened.filter((o) => o.p === dir).map((o) => o.flags), posix ? ['r'] : [], 'the folder is flushed once on POSIX');
+    // the folder flush after the rename (POSIX only, best effort): exactly one open of the folder, read-only and non-blocking (FR-519: O_RDONLY | O_NONBLOCK | O_NOFOLLOW, O_DIRECTORY where defined); none where it does not apply
+    assert.deepStrictEqual(opened.filter((o) => o.p === dir).map((o) => o.flags), posix ? [nodeFs.constants.O_RDONLY | nodeFs.constants.O_NONBLOCK | nodeFs.constants.O_NOFOLLOW | (nodeFs.constants.O_DIRECTORY ?? 0)] : [], 'the folder is flushed once on POSIX, non-blocking');
   });
   await test('a race: the name becomes a link, or a file appears, between the write and the rename: refused, temp removed', async () => {
     for (const kind of ['link', 'appear', 'replaced'] as const) {
