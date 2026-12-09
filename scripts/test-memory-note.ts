@@ -32,7 +32,7 @@ const MUTANTS: Record<string, Mut> = {
   nonceAtSend: { kind: 'js', mod: 'main/firstmessage', from: 'this.assemble(agentId, p.updated, p.byKind)', to: 'this.assemble(agentId, p.updated, undefined)', section: 'note' },
   noteBeforeExpansion: { kind: 'js', mod: 'main/agentops', from: 'ad.expandSlashCommand(id, text)', to: "ad.expandSlashCommand(id, (prefix ? prefix + '\\n\\n' : '') + text)", section: 'slash' },
   noteOnTypedCommand: { kind: 'js', mod: 'main/agentops', from: '(!!expanded || !/^\\s*\\//.test(text))', to: 'true', section: 'slash' },
-  sentStateInMemoryOnly: { kind: 'js', mod: 'main/notesent', from: 'this.fs.writeSync(fd, JSON.stringify({ sent: this.list }));', to: '(() => 0)();', section: 'restart' },
+  sentStateInMemoryOnly: { kind: 'js', mod: 'main/notesent', from: '(0, atomicwrite_1.atomicWriteSync)(this.file, ', to: '(() => 0)(this.file, ', section: 'restart' },
   claimless: { kind: 'js', mod: 'main/notesent', from: 'this.claimed.add(key);', to: '', section: 'restart' },
   previewNotCompared: { kind: 'js', mod: 'main/firstmessage', from: 'k.block === p.blocks[i] && keyKept(k.s, agentId, p.keys[i], k.key)', to: 'true', section: 'note' },
   offStillBuilds: { kind: 'js', mod: 'main/memorynote', from: 'd.roots(agentId)[0]', to: "d.roots(agentId)[0] ?? '/example.invalid/brain'", section: 'failclosed' },
@@ -50,10 +50,12 @@ const MUTANTS: Record<string, Mut> = {
   readerFollowsLinks: { kind: 'js', mod: 'main/notesent', from: '(0, memorygit_1.memoryGitFlags)(this.fs.constants)', to: '{ O_RDONLY: 0 }', posixOnly: true, section: 'links' },
   capRemoved: { kind: 'js', mod: 'main/notesent', from: 'file, exports.MAX_FILE)', to: 'file, Infinity)', section: 'restart' },
   hexFilterRemoved: { kind: 'js', mod: 'main/notesent', from: "typeof x === 'string' && /^[0-9a-f]{32}$/.test(x)", to: "typeof x === 'string'", section: 'restart' },
-  writeNotExclusive: { kind: 'js', mod: 'main/notesent', from: ' | c.O_EXCL', to: '', posixOnly: true, section: 'tmpplant' },
-  writeNoLinkGuards: { kind: 'js', mod: 'main/notesent', from: ' | c.O_EXCL | (c.O_NOFOLLOW ?? 0)', to: '', posixOnly: true, section: 'tmpplant' },
-  writeModeWide: { kind: 'js', mod: 'main/notesent', from: '0o600); // exclusive', to: '0o644); // exclusive', posixOnly: true, section: 'mode' },
+  // FR-515 (#1620): the write goes through atomicWriteSync; the exclusive create, link guard and cleanup are the helper's (test-atomicwrite), these pin that the store calls it with its own options
+  writeNotThroughHelper: { kind: 'js', mod: 'main/notesent', from: "(0, atomicwrite_1.atomicWriteSync)(this.file, JSON.stringify({ sent: this.list }), (0, atomicwrite_1.nodeAtomicIo)(this.fs), { mode: 0o600, tmp })", to: '(() => { this.fs.writeFileSync(tmp, JSON.stringify({ sent: this.list })); this.fs.renameSync(tmp, this.file); })()', posixOnly: true, section: 'tmpplant' },
+  writeNoCleanup: { kind: 'js', mod: 'main/notesent', from: '(0, atomicwrite_1.nodeAtomicIo)(this.fs), { mode: 0o600, tmp }', to: '{ ...(0, atomicwrite_1.nodeAtomicIo)(this.fs), rmSync: () => { } }, { mode: 0o600, tmp }', section: 'failrename' },
+  writeModeWide: { kind: 'js', mod: 'main/notesent', from: '{ mode: 0o600, tmp }', to: '{ mode: 0o644, tmp }', posixOnly: true, section: 'mode' },
   tmpNameFixed: { kind: 'js', mod: 'main/notesent', from: '(0, crypto_1.randomBytes)(8).toString(\'hex\'))', to: '\'0123456789abcdef\')', posixOnly: true, section: 'tmpplant' },
+  writeEmptyList: { kind: 'js', mod: 'main/notesent', from: 'JSON.stringify({ sent: this.list })', to: 'JSON.stringify({ sent: [] })', posixOnly: true, section: 'tmpplant' },
   folderOutOfKey: { kind: 'js', mod: 'main/notesent', from: "folder === '' ? '' : ':' + folder", to: "''", section: 'restart' },
   folderNotGivenToKey: { kind: 'js', mod: 'main/memorynote', from: 'd.keyOf(agentId, dir)', to: "d.keyOf(agentId, '')", section: 'once' },
   mainKeyIgnoresFolder: { kind: 'src', file: 'src/main/main.ts', from: 'fingerprint(app, resumeIdFor(id), folder)', to: 'fingerprint(app, resumeIdFor(id))', section: 'wiring' },
@@ -410,12 +412,15 @@ section('tmpplant', () => {
     s.commit(fp);
     eq(fs.readFileSync(victim, 'utf8'), 'keep me', 'a link planted at the temp name is never written through');
     ok(s.has(fp), 'the key is still remembered for this run');
-    // a hard link planted at the temp name (a link that O_NOFOLLOW does not stop): only the exclusive open keeps the victim intact
+    ok(new sentMod.NoteSentStore(file).has(fp) && !fs.lstatSync(file + '.deadbeef.tmp', { throwIfNoEntry: false }), 'FR-515 notesent: the planted link is replaced, the write succeeds (the store file holds the key) and no temp is left');
+    // a hard link planted at the temp name: the helper (FR-482) removes the planted name first, then creates the temp new (`wx`, so O_EXCL refuses anything planted in the last moment); the victim keeps its bytes
     const victim2 = path.join(dir, 'victim2.txt');
     fs.writeFileSync(victim2, 'keep me too');
-    fs.linkSync(victim2, file + '.cafebabe.tmp');
-    new sentMod.NoteSentStore(file, { rand: () => 'cafebabe' }).commit(fp);
+    const file2 = path.join(dir, 'second.json'); // a fresh store: a key already stored would make commit write nothing
+    fs.linkSync(victim2, file2 + '.cafebabe.tmp');
+    new sentMod.NoteSentStore(file2, { rand: () => 'cafebabe' }).commit(fp);
     eq(fs.readFileSync(victim2, 'utf8'), 'keep me too', 'a file planted at the temp name is never opened (exclusive create)');
+    ok(new sentMod.NoteSentStore(file2).has(fp) && !fs.existsSync(file2 + '.cafebabe.tmp'), 'FR-515 notesent: the planted hard link is replaced, the store file holds the key and no temp is left');
     // a normal name: a random part, no leftovers
     const s2 = new sentMod.NoteSentStore(path.join(dir, 'b.json'));
     s2.commit(fp);
@@ -426,6 +431,22 @@ section('tmpplant', () => {
     for (let i = 0; i < 5; i++) new sentMod.NoteSentStore(path.join(dir, 'c.json'), { fs: fake }).commit(sentMod.fingerprint('a', String(i)));
     const tmps = [...names].filter((n) => n.endsWith('.tmp'));
     ok(tmps.length >= 5 && new Set(tmps).size === tmps.length && tmps.every((n) => /\.[0-9a-f]{16}\.tmp$/.test(n)), 'temp names carry 64 random bits and differ');
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+section('failrename', () => {
+  // FR-515: a rename that fails for good (EXDEV): the old file stays whole, no temp is left, the key is still remembered for this run, nothing throws
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-failrename-'));
+  try {
+    const file = path.join(dir, 'memory-note-sent.json');
+    const fp1 = sentMod.fingerprint('a', 'one'), fp2 = sentMod.fingerprint('a', 'two');
+    new sentMod.NoteSentStore(file).commit(fp1);
+    const before = fs.readFileSync(file, 'utf8');
+    const failing = { ...fs, renameSync: (): void => { throw Object.assign(new Error('EXDEV'), { code: 'EXDEV' }); } } as unknown as typeof fs;
+    const s = new sentMod.NoteSentStore(file, { fs: failing });
+    s.commit(fp2);
+    eq(fs.readFileSync(file, 'utf8'), before, 'FR-515 notesent: a failed rename leaves the old file whole');
+    eq(fs.readdirSync(dir), ['memory-note-sent.json'], 'FR-515 notesent: a failed rename leaves no temp file');
+    ok(s.has(fp2), 'FR-515 notesent: the key is still remembered for this run');
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 section('mode', () => {

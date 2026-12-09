@@ -1,14 +1,16 @@
 /**
  * Spec 116 T009: which sessions have had the memory note. One small file in userData: SHA-256 fingerprints (32 hex) of `<app id>:<resume id>:<memory folder>`,
  * never an id, a path or a text. At most MAX entries (the oldest go). The store is read and written without following links, capped and never blocking:
- * read with `readCapped` (`O_NOFOLLOW`, `O_NONBLOCK`, a regular file only, at most MAX_FILE bytes); written to a fresh, randomly named temp file opened
- * exclusively (`wx`) with `O_NOFOLLOW` where it exists and mode 0600, then renamed over the store. A missing, linked, special, oversized or corrupt file
+ * read with `readCapped` (`O_NOFOLLOW`, `O_NONBLOCK`, a regular file only, at most MAX_FILE bytes); written through the shared atomic helper (`atomicWriteSync`, FR-515): a
+ * randomly named temp file (a leftover or planted file or link at that name is removed first, never followed), created new (`wx`, so `O_EXCL` refuses
+ * anything planted in the last moment) with mode 0600, flushed, then renamed over the store. A missing, linked, special, oversized or corrupt file
  * reads as empty: the note may go once more, never anything else. `claim` is taken before the send and `release`d if it fails, so two quick sends
  * carry the note at most once. No Electron: the file path (and, for tests, the fs and the random source) are injected.
  */
 import { createHash, randomBytes } from 'crypto';
 import * as fs from 'fs';
 import * as path from 'path';
+import { atomicWriteSync, nodeAtomicIo } from './atomicwrite';
 import { readCapped } from '../shared/cappedread';
 import { memoryGitFlags } from './memorygit';
 
@@ -47,19 +49,14 @@ export class NoteSentStore {
     if (this.list.length > MAX_SENT) this.list = this.list.slice(-MAX_SENT);
     this.write();
   }
+  /** Spec 060 FR-515 (#1620): the shared atomic helper (FR-482): a temp file beside the store (created new, mode 0600, flushed), renamed over it, removed on any failure; the temp name keeps the injected `rand` (16 hex). A failure keeps the key in memory only. */
   private write(): void {
-    const c = this.fs.constants;
     const tmp = `${this.file}.${this.rand()}.tmp`;
-    let fd: number | undefined;
     try {
       this.fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fd = this.fs.openSync(tmp, c.O_WRONLY | c.O_CREAT | c.O_EXCL | (c.O_NOFOLLOW ?? 0), 0o600); // exclusive: a planted file or link at this name is never opened
-      this.fs.writeSync(fd, JSON.stringify({ sent: this.list }));
-      this.fs.closeSync(fd); fd = undefined;
-      this.fs.renameSync(tmp, this.file);
+      atomicWriteSync(this.file, JSON.stringify({ sent: this.list }), nodeAtomicIo(this.fs), { mode: 0o600, tmp });
     } catch {
       /* kept in memory for this run; the note may go once more after a restart */
-      if (fd !== undefined) { try { this.fs.closeSync(fd); } catch { /* gone */ } try { this.fs.unlinkSync(tmp); } catch { /* not ours to remove */ } }
     }
   }
 }

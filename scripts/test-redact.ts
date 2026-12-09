@@ -1311,6 +1311,42 @@ assert.strictEqual(redact('{"a":"https://u:p@h/x","b":"y"}', {}), '{"a":"https:/
   try { assert.doesNotThrow(() => redact('x')); } finally { g.process = saved; }
 }
 
+// 13b. spec 120 FR-449 (2026-12-08): an env value with a lone surrogate must not throw; its U+FFFD echo and URL form are masked
+{
+  const lone = 'exampleAB' + '12xyz' + String.fromCharCode(0xd800);
+  const env = { API_TOKEN: lone };
+  const echo = lone.slice(0, -1) + '\uFFFD';
+  for (const [what, e] of [['as sent', lone], ['U+FFFD copy', echo], ['its URL form', encodeURIComponent(echo)], ['WTF-8 percent form', encodeURIComponent(lone.slice(0, -1)) + '%ED%A0%80']] as const) {
+    assert.doesNotThrow(() => redact(`x ${e} y`, env), `surrogateEnv: redact does not throw (${what})`);
+    assert.ok(!redact(`x ${e} y`, env).includes(e) && !redact(`x ${e} y`, env).includes('redaction failed'), `surrogateEnv: ${what} is masked by redact`);
+    assert.ok(!maskSecretUrl(`https://h.test/?q=${e}`, env).includes(e), `surrogateEnv: ${what} is masked by maskSecretUrl`);
+  }
+}
+{ // mutants of that site: a copy of the compiled redact.js with the guard or the copies removed must fail the same asserts
+  const dir = path.join(__dirname, '..', 'src', 'shared');
+  const src = fs.readFileSync(path.join(dir, 'redact.js'), 'utf8');
+  const lone = 'exampleAB' + '12xyz' + String.fromCharCode(0xd800);
+  const echo = lone.slice(0, -1) + '\uFFFD';
+  const low = 'p@ss' + 'wo/rd&' + 'x1y2z3';
+  const lowEsc = encodeURIComponent(low).toLowerCase(); // `%40`, `%2f`, `%26` in lowercase
+  for (const [name, from, to, env, probe, says] of [
+    ['surrogateEnvGuard', 'if (!hasLoneSurrogate(x)) {\n                const u', 'if (true) {\n                const u', { API_TOKEN: lone }, echo, (r: string) => r.includes('redaction failed')],
+    ['surrogateEnvCopies', '[value, ...loneSurrogateCopies(value)]', '[value]', { API_TOKEN: lone }, echo, (r: string) => r.includes(echo)],
+    ['envLowerPercent', 'for (const l of (0, exports.lowerPercent)(u))', 'for (const l of [])', { API_TOKEN: low }, lowEsc, (r: string) => r.includes(lowEsc)],
+  ] as const) {
+    assert.strictEqual(src.split(from).length, 2, `mutant ${name} applies once`);
+    const copy = path.join(dir, `redact.${name}.js`);
+    fs.writeFileSync(copy, src.replace(from, to));
+    try {
+      const m = require(copy) as { redact(t: string, e: Record<string, string>): string };
+      assert.ok(says(m.redact(`x ${probe} y`, env)), `mutant ${name} survived (it must die at its own assert)`); // an exception is not a kill: it fails the test
+    } finally {
+      fs.rmSync(copy, { force: true });
+    }
+  }
+  assert.ok(!redact(`x ${lowEsc} y`, { API_TOKEN: low }).includes(lowEsc), 'envLowerPercent: a lowercase-escaped env value is masked');
+}
+
 // 14. maskSecretArgs / maskSecretUrl (spec 041 FR-053)
 {
   const SEC = 'sEcReT-value-1234567';

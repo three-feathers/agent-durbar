@@ -22,7 +22,7 @@
  */
 const assert = require('assert');
 const path = require('path');
-const { helpers, jsLiteral } = require('./driver-helpers');
+const { helpers, jsLiteral, dprGuard } = require('./driver-helpers');
 const OUT = process.env.OUT || '/tmp';
 const PHOTO = process.env.DRIVER_CASE === 'photo';
 
@@ -46,6 +46,10 @@ module.exports = async (ctx) => {
     if (c.strips.includes('crash')) q.simcrash = '3';
     if (c.strips.includes('mcp')) { q.simmcplaunch = '1'; q.simmcpauth = '1'; }
     await H.load({ w, h, ready: 'fit', focus: true, query: q });
+    if (process.env.STRIPS_FONT) { /* test only (T718): another body font than system-ui's, e.g. STRIPS_FONT="DejaVu Sans" (Linux machines without Noto Sans, the nearest stand-in for Segoe UI here); the app is not changed */
+      await js(`(()=>{const s=document.createElement('style');s.textContent='body,button{font-family:'+${jsLiteral(JSON.stringify(process.env.STRIPS_FONT))}+'!important}';document.head.appendChild(s);return 0})()`);
+      await settle();
+    }
     if (!c.strips.includes('restore') && (await js(SHOW('restoreStrip')))) { await js(`document.querySelector('#restoreStrip [data-ns="keep"]').click();0`); await until(`document.getElementById('restoreStrip').hidden`, 4000); }
     if (c.strips.includes('follow')) await js(`window.__durbarSimUi.afNotice.on(true);0`);
     if (c.strips.includes('mcp')) {
@@ -54,6 +58,9 @@ module.exports = async (ctx) => {
     }
     for (const s of c.strips) assert.ok(await until(SHOW(s + 'Strip'), 6000), `${c.id} ${w}: the ${s} strip shows`);
     await settle();
+    { /* T718 (issue #1625): the ratio is asserted when ui-suite forced one (dprGuard, driver-helpers.js); STRIPS_DPR_MUTANT=1 expects one more */
+      dprGuard(await js(`window.devicePixelRatio`), `${c.id} ${w}x${h}`, process.env.STRIPS_DPR_MUTANT ? { ...process.env, DPR_WANT_PLUS: '1' } : process.env);
+    }
   };
   const STATE = `(()=>{const f=document.getElementById('floor'),r=document.querySelector('#stage .ro'),bar=document.getElementById('stripBar'),b=document.getElementById('sbBtn'),L=window.__durbarSimUi.realLayout();
     return JSON.parse(JSON.stringify({sh:f.scrollHeight,ch:f.clientHeight,fit:document.getElementById('stage').dataset.fit,inside:r?Math.round(r.getBoundingClientRect().bottom)<=Math.round(f.getBoundingClientRect().bottom)+1:false,

@@ -32,7 +32,7 @@
  */
 const assert = require('assert');
 const path = require('path');
-const { helpers, jsLiteral } = require('./driver-helpers');
+const { helpers, jsLiteral, dprGuard } = require('./driver-helpers');
 const OUT = process.env.OUT || '/tmp';
 
 module.exports = async (ctx) => {
@@ -87,6 +87,9 @@ module.exports = async (ctx) => {
     const SCENES = [['restore', {}], ['away', { simaway: '1' }], ['crash', { simcrash: '3' }], ['follow', {}], ['away+follow', { simaway: '1' }], ['restore+away', { simaway: '1' }]];
     const shownNow = `(()=>{const o={};for(const [k,i] of Object.entries(${jsLiteral(IDS)})){const e=document.getElementById(i);if(e&&!e.hidden&&e.getClientRects().length)o[k]=Math.round(e.getBoundingClientRect().height)}return o})()`;
     const ran1100 = new Set(); /* mutants (T715, test only): STRIPS_MUTANT=no1100 drops the 1100x800 scene, =nobare drops its no-strip scene, =hall760 makes the hall 760 px, =nostack counts no strips in the overflow, =clip cuts every strip to 20 px (the no-clip assert), =crash45, =restore35, =crash35wide (the height bounds, STRIP_MAX_1100 and STRIP_MAX); each dies at its own assert */
+    const M = process.env.STRIPS_MUTANT, REL = M === 'norel' ? -1e9 : M === 'wide40' ? 40 : 1; /* REL: the hall clause's allowance over clientHeight (mutants norel and wide40 change it, T716) */
+    const hallOk = (f, stack) => (f.sh <= 725 || f.sh <= f.ch + REL) && f.sh - f.ch <= 3 + stack + 1;
+    for (const [sh, ch, stack, ok, why] of [[752, 752, 0, true, 'Windows bare floor: no overflow'], [755, 752, 0, false, 'above 725 and above clientHeight + 1, only 3 px over: only the clientHeight branch could let it through'], [751, 721, 0, false, 'a real 30 px overflow'], [724, 721, 0, true, 'Linux bare floor: 3 px over'], [760, 721, 31, false, 'a taller hall']]) assert.strictEqual(hallOk({ sh, ch }, stack), ok, `hall clause self-test (T716): scrollHeight ${sh} against clientHeight ${ch}, strips ${stack} px (${why}) must be ${ok ? 'accepted' : 'rejected'}`);
     for (const [w, h] of [[1440, 900], [1280, 800], ...(process.env.STRIPS_MUTANT === 'no1100' ? [] : [[1100, 800]])]) { /* 1100x800 is below the two sizes of the rule: measured, not held to no-scroll (spec 102 Changes 2026-12-08, issue #1625) */
       for (const [name, q] of SCENES.concat(w === 1100 && process.env.STRIPS_MUTANT !== 'nobare' ? [['', {}]] : [])) {
         const want = name ? name.split('+') : [];
@@ -100,6 +103,9 @@ module.exports = async (ctx) => {
         if (want.includes('follow')) await js(`window.__durbarSimUi.afNotice.on(true);0`);
         for (const k of want) assert.ok(await until(`(()=>{const e=document.getElementById(${jsLiteral(IDS[k])});return !!e&&!e.hidden&&e.getClientRects().length>0})()`, 9000), `${name} ${w}: the ${k} strip shows`);
         await settle();
+        { /* T718 (issue #1625): the ratio is asserted when ui-suite forced one (dprGuard, driver-helpers.js); STRIPS_MUTANT=dprwrong expects one more */
+          dprGuard(await js(`window.devicePixelRatio`), `arcade ${name || 'no strip'} ${w}x${h}`, process.env.STRIPS_MUTANT === 'dprwrong' ? { ...process.env, DPR_WANT_PLUS: '1' } : process.env);
+        }
         if (process.env.STRIPS_MUTANT === 'taller') { /* test only: every strip a pixel taller, to prove the height assert below fails; the app is not changed */
           await js(`(()=>{const s=document.createElement('style');s.textContent='#restoreStrip,#awayStrip,#crashStrip,#followStrip{padding-bottom:2px!important}';document.head.appendChild(s);return 0})()`);
           await settle();
@@ -117,15 +123,17 @@ module.exports = async (ctx) => {
         assert.deepStrictEqual(Object.keys(strips).sort(), [...want].sort(), `${name || 'no strip'} ${w}: exactly the named strips are on show: ${JSON.stringify(strips)}`);
         for (const [k, px] of Object.entries(strips)) assert.ok(px <= (w === 1100 ? STRIP_MAX_1100 : STRIP_MAX)[k], `arcade ${name} strip ${w}x${h}: the ${k} strip is ${px} px, taller than the ${(w === 1100 ? STRIP_MAX_1100 : STRIP_MAX)[k]} px measured on Linux and Windows CI (Segoe UI and DejaVu Sans alike): a taller strip leaves the hall less room (the two-strip floor at 1280x800 has 3 px to spare)`);
         const F = JSON.parse(JSON.stringify(await js(`(()=>{const f=document.getElementById('floor'),r=document.querySelector('#stage .ro'),L=window.__durbarSimUi.realLayout();return {sh:f.scrollHeight,ch:f.clientHeight,roBottom:r?Math.round(r.getBoundingClientRect().bottom):0,fb:Math.round(f.getBoundingClientRect().bottom),fit:document.getElementById('stage').dataset.fit,tight:f.classList.contains('ro-tight'),scroll:!!(L&&L.scroll),lent:!!(L&&L.lent),H:L?Math.round(L.height):0}})()`)));
-        const tell = JSON.stringify({ strips, ...F, font: await js(`getComputedStyle(document.body).fontFamily.split(',')[0]`) });
+        const tell = JSON.stringify({ strips, ...F, dpr: await js(`window.devicePixelRatio`), font: await js(`getComputedStyle(document.body).fontFamily.split(',')[0]`) });
         console.log(`[058] strips ${w}x${h} ${name || 'none'} ${tell}`);
         if (w === 1100) { /* the hall needs 724 px here (narrow plates, 15 agents): the bare floor (721) is 3 px short, and each strip costs exactly its own height; nothing else grows */
           ran1100.add(name || 'none');
           if (process.env.STRIPS_MUTANT === 'hall760') await js(`document.getElementById('stage').style.minHeight='760px';0`);
           if (process.env.STRIPS_MUTANT === 'hall760') await settle();
-          const Fh = process.env.STRIPS_MUTANT === 'hall760' ? { ...F, sh: await js(`document.getElementById('floor').scrollHeight`) } : F;
+          const Fh = process.env.STRIPS_MUTANT === 'hall760' ? { ...F, sh: await js(`document.getElementById('floor').scrollHeight`) } : { ...F };
+          const FIX = !name && ['winfloor', 'norel'].includes(M); /* fixtures on the bare scene (T716, test only): winfloor = a Windows-shaped floor (scrollHeight 752, clientHeight 752: must pass), norel = the same with the clientHeight branch removed (REL) */
+          if (FIX) Object.assign(Fh, { sh: 752, ch: 752 });
           const stack = process.env.STRIPS_MUTANT === 'nostack' ? 0 : Object.values(strips).reduce((a, b) => a + b, 0);
-          assert.ok(Fh.sh <= 725 && Fh.sh - Fh.ch <= 3 + stack + 1, `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px and overflows by the strips' height plus the bare 3 px (scrollHeight ${Fh.sh} against ${Fh.ch}, strips ${stack} px): ${tell}`);
+          assert.ok(hallOk(Fh, stack), `arcade ${name || 'no strip'} ${w}x${h}: the hall needs at most 725 px (scrollHeight cannot read below the floor's clientHeight: a floor taller than the hall, Windows 752, does not overflow) and overflows by the strips' height plus the bare 3 px (scrollHeight ${Fh.sh} against ${Fh.ch}, strips ${stack} px): ${tell}`);
           if (process.env.SHOTS && (name === 'restore+away' || name === 'crash' || !name)) await H.shot(require('path').join(process.env.OUT || '/tmp', `102-1625-${name || 'none'}-${w}x${h}.png`), { prep: 'mouse', tag: '102' });
           continue;
         }
