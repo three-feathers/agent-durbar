@@ -372,6 +372,26 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
         assert.ok(ms < 1000, `hiddenBounded: refused in ${ms.toFixed(0)} ms, under 1000`);
       }
     }
+    // review of PR 2392, round 9. growthPriced: the first hide makes a text longer (a 4-character value becomes `••••••`, characters the search folds one by one):
+    // priced on what it made, before the second hide and the search
+    const probe = ' invoice ' + 'abcd '.repeat(4000);
+    assert.throws(() => mod.createShown(MD).text(probe, ['abcd']), mod.ShownBudgetError, 'growthPriced: what the first hide made is not priced before the second pass');
+    const ex9 = (t: string, vals: string[] = []): string => { try { messageExcerpts(t, 'invoice', { n: 0, speaker: 'agent', values: vals, shown: mod.createShown(MD), search: S }); return 'shown'; } catch (e) { return e instanceof mod.ShownBudgetError ? 'bounded' : String(e); } };
+    assert.strictEqual(ex9(probe, ['abcd']), 'bounded', 'growthPriced: the message is shown');
+    // emojiKept: an emoji's U+FE0F or ZWJ is kept by the marks and adds nothing: 1,600 of them are not refused
+    assert.strictEqual(ex9(('\u2764\uFE0F word ').repeat(1600) + 'invoice'), 'shown', 'emojiKept: joiners the marks keep are priced as marks they are not');
+    assert.strictEqual(ex9(('\u{1F468}\u200D\u{1F4BB} word ').repeat(1600) + 'invoice'), 'shown', 'emojiKept: joiners the marks keep are priced as marks they are not (ZWJ)');
+    // markUnit: each hidden unit is priced for its mark before the marks are made (a kept joiner costs up to 3.3 us to decide): 4,000 👨‍💻 are over, 3,000 are not
+    assert.strictEqual(ex9('invoice ' + '\u{1F468}\u200D\u{1F4BB}'.repeat(3000)), 'shown', 'markUnit: 3,000 joiners are refused');
+    assert.strictEqual(ex9('invoice ' + '\u{1F468}\u200D\u{1F4BB}'.repeat(4000)), 'bounded', 'markUnit: 4,000 joiners are not priced as their marks');
+    // hiddenThreshold: zero-width spaces made marks the search folds: 1,000 fit a short message, 1,400 do not
+    assert.strictEqual(ex9('invoice ' + '\u200B'.repeat(1000)), 'shown', 'hiddenThreshold: 1,000 zero-width spaces are refused');
+    assert.strictEqual(ex9('invoice ' + '\u200B'.repeat(1400)), 'bounded', 'hiddenThreshold: 1,400 zero-width spaces are shown');
+    // mapPriced: one `••••••` takes an ASCII text off the search's fast path: the whole shown text is priced
+    const m9 = { work: 0, budget: Infinity };
+    const asciiHeld = 'x '.repeat(9990) + 'invoice abcdef';
+    mod.createShown(MD).text(asciiHeld, ['abcdef'], Infinity, false, m9);
+    assert.ok(m9.work >= 0.7 * asciiHeld.length, `mapPriced: an ASCII text made non-ASCII by its hide is priced as ASCII (${m9.work})`);
   };
   shownScenario(require(dist('convshown.js'))); // eslint-disable-line @typescript-eslint/no-require-imports
   const H1 = '(0, heldvalues_1.hideForms)(s, k.sent, { cut })';
@@ -395,7 +415,15 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
     ['shownLastFree', [['spend(meter, Math.ceil(t.length * 0.1 + passWork(sources, t.length, cut)));', '']], /lastSpent/],
     ['shownKeptOneKey', [['const key = JSON.stringify(vals);', "const key = '';"]], /keptByValues/],
     ['shownKeyJoined', [['const key = JSON.stringify(vals);', "const key = vals.join('\\u0000');"]], /keyJson/],
-    ['shownHiddenFree', [['marksWork(hidden, MARK_GROWTH * hidden) + 4 * passWork(vals, length + MARK_GROWTH * hidden, true)', '4 * passWork(vals, length, true)'], ['marksWork(hidden, Math.max(0, marked.length - s.length)) + ', '']], /budgetMarked|hiddenBounded/],
+    ['shownHiddenFree', [['MARK_UNIT * hidden + 4', '4'], ['MARK_UNIT * hidden + passWork', 'passWork']], /budgetMarked|hiddenBounded|hiddenBeforeWork/],
+    ['shownMarkUnit4', [['const MARK_UNIT = 6;', 'const MARK_UNIT = 4;']], /markUnit/],
+    ['shownMarkUnit3', [['const MARK_UNIT = 6;', 'const MARK_UNIT = 3;']], /markUnit/],
+    ['shownFoldUnit1', [['const FOLD_UNIT = 2;', 'const FOLD_UNIT = 1;']], /hiddenThreshold/],
+    ['shownFoldUnit3', [['const FOLD_UNIT = 2;', 'const FOLD_UNIT = 3;']], /hiddenThreshold/],
+    ['shownGrowthUnpriced', [['FOLD_UNIT * Math.max(0, folded - foldedChars(s)) + ', '']], /growthPriced/],
+    ['shownGate2Dropped', [['if (work > budget || (meter && meter.work + work > meter.budget))\n            throw new ShownBudgetError();\n        spend(meter, work);', 'spend(meter, work);']], /growthPriced/],
+    ['shownHiddenAsMarks', [['Math.max(0, folded - foldedChars(s))', '(Math.max(0, folded - foldedChars(s)) + 8 * (0, exports.hiddenUnits)(s))']], /emojiKept/],
+    ['shownMapFree', [['const MAP_UNIT = 0.7;', 'const MAP_UNIT = 0;']], /mapPriced/],
     ['shownLastOneThen', [['let l = k.last.get(then);', 'let l = k.last.values().next().value;']], /lastByThen/],
   ];
   for (const [name, edits, says] of shownMutants) kill('convshown.js', name, edits, says, (mod) => shownScenario(mod as never));

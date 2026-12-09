@@ -30,22 +30,35 @@ const passWork = (sources: readonly string[], len: number, cut: boolean): number
  * a text pays only for being read: measured 2026-12-09 on the VPS (review of PR 2392), about 0.5 us per form and value, 0.0007 us per character of the text per
  * value and, at a cut end, 0.026 us per character of the value; the estimate is about twice that, plus 0.1 per character for the marks (`shownWork` counts a cut
  * end, before it is known). `text` makes two passes, the second with up to three forms of each value (as sent,
- * as shown, without edge joiners): the estimate counts four.
+ * as shown, without edge joiners): the estimate counts four, at the length as sent, and one mark per hidden unit (`MARK_UNIT`). This is `text`'s first gate, before
+ * any work; its second gate, before the second pass and the search, prices what the first hide and the marks made (review of PR 2392, round 9: `••••••` makes
+ * a 4-character value 6 characters, and both it and a mark are characters the search folds one by one).
  */
 export function shownWork(length: number, values: number | readonly string[] = 0, hidden = 0): number {
   const vals = typeof values === 'number' ? Array.from({ length: values }, () => '') : values;
-  return Math.ceil(length * 0.1 + marksWork(hidden, MARK_GROWTH * hidden) + 4 * passWork(vals, length + MARK_GROWTH * hidden, true));
+  return Math.ceil(length * 0.1 + MARK_UNIT * hidden + 4 * passWork(vals, length, true));
 }
 
-/** The most characters one hidden UTF-16 unit adds when it is marked (`⟦U+200B⟧` is 8 characters for 1; a character outside the BMP is 2 units for 9). */
-const MARK_GROWTH = 7;
+/** The cost of marking one hidden UTF-16 unit (`markHidden`, measured 0.7 us for a zero-width space and up to 3.3 us for a joiner it keeps, as in 👨‍💻; twice that): priced before the marks, for every hidden unit (some are kept, as a ZWJ in an emoji). */
+const MARK_UNIT = 6;
 /**
- * The cost of the marks of `hidden` hidden units, and of searching the `added` characters they add (review of PR 2392, round 8): measured 2026-12-09 on the VPS,
- * `markHidden` 0.85 us per hidden unit and `locateRanked` 0.9 us per character of marked text (its marks are not ASCII, so every character is folded); the estimate
- * is about twice that. A text with no hidden character costs nothing here: its search is the one the raw text always had.
+ * The cost of searching one character the search folds one by one (`locateRanked`: a run of non-blank characters with one that is not ASCII, measured 0.65 to 1.2
+ * us per character; twice that). Counted for the characters of such runs that the hide (`••••••`) and the marks (`⟦U+200B⟧`) add to the text as sent: the search of
+ * the text as sent is the one main always had (review of PR 2392, rounds 8 and 9).
  */
-const marksWork = (hidden: number, added: number): number => 2 * hidden + 2 * added;
-/** The hidden units of a text (`HIDDEN_CHARS`, one linear pass): what the marks will make it, counted before they are made. */
+const FOLD_UNIT = 2;
+/**
+ * The cost per character of a search that leaves the ASCII fast path (`foldMap` builds its map for every character once one run is not ASCII: measured 0.34 us per
+ * character for 20,000 ASCII characters and one `••••••`; twice that): counted when the text as sent was all ASCII and the shown text is not.
+ */
+const MAP_UNIT = 0.7;
+/** The characters of `s` in runs of non-blank characters that hold one that is not ASCII (what `locateRanked` folds one by one); one linear pass. */
+export function foldedChars(s: string): number {
+  let n = 0;
+  for (const m of s.matchAll(/\S+/g)) if (/[^\x00-\x7f]/.test(m[0])) n += m[0].length;
+  return n;
+}
+/** The hidden units of a text (`HIDDEN_CHARS`, one linear pass), counted before the marks are made. */
 export const hiddenUnits = (s: string): number => s.length - unhide(s).length;
 /** The most one text may cost (estimated, about 25 ms): a message's whole budget (`BUDGET.messageWork`). */
 export const SHOWN_CALL_WORK = 25_000;
@@ -108,15 +121,20 @@ export function createShown(libs: ShownLibs): Shown {
   const text = (raw: string, values: readonly string[], budget = SHOWN_CALL_WORK, cutBy = false, meter?: Meter): string => {
     const s = String(raw);
     const vals = values.filter((v): v is string => typeof v === 'string');
-    const hidden = hiddenUnits(s); // before any mark: 20,000 zero-width spaces become 160,000 characters to mark, hide and search
-    const pre = shownWork(s.length, vals, hidden);
+    // gate 1, before any work: the first hide and the marks (20,000 zero-width spaces are refused here, before they become 160,000 characters)
+    const hidden = hiddenUnits(s);
+    const pre = shownWork(s.length, vals, hidden); // the second pass counted at the length as sent, three forms of each value
     if (pre > budget || (meter && meter.work + pre > meter.budget)) throw new ShownBudgetError();
     const cut = cutBy || looksCut(s); // decided on the text as sent: marks make it longer, and a mark after a `…` hides it
     const k = keptFor(vals);
     const marked = mark(hideForms(s, k.sent, { cut }));
-    // what it cost, spent on the message's budget (the second pass counted with what it read)
-    const work = Math.ceil(s.length * 0.1 + marksWork(hidden, Math.max(0, marked.length - s.length)) + passWork(vals, s.length, cut) + passWork(k.shownSources, marked.length, cut));
-    spend(meter, work); // never over `pre`: the marks add at most `MARK_GROWTH` characters per hidden unit, and the second pass reads at most three forms of each value
+    // gate 2, before the second hide and the search, on what the first hide and the marks made: `••••••` (6 for 4 or more) and each mark (`⟦U+200B⟧`) add
+    // characters the search folds one by one; a kept joiner (an emoji's ZWJ or U+FE0F) adds none
+    const folded = foldedChars(marked);
+    const asciiAsSent = !/[^\x00-\x7f]/.test(s);
+    const work = Math.ceil(s.length * 0.1 + MARK_UNIT * hidden + passWork(vals, s.length, cut) + FOLD_UNIT * Math.max(0, folded - foldedChars(s)) + (asciiAsSent && folded > 0 ? MAP_UNIT * marked.length : 0) + passWork(k.shownSources, marked.length, cut));
+    if (work > budget || (meter && meter.work + work > meter.budget)) throw new ShownBudgetError();
+    spend(meter, work);
     return hideForms(marked, k.shown, { cut });
   };
   const lastFor = (values: readonly string[], then: (marked: string) => string, meter?: Meter): ((t: string, cut: boolean) => string) => {
