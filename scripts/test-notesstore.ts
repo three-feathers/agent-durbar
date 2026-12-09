@@ -24,6 +24,100 @@ const HANG_MS = 30_000; // a hang backstop for the retry waits (they sleep, so C
 const must = <T extends { ok: boolean }>(r: T): Extract<T, { ok: true }> => { assert.ok(r.ok, JSON.stringify(r)); return r as Extract<T, { ok: true }>; };
 const SRC = (id: string, digest: string) => ({ app: 'copilot', session: id, role: 'agent' as const, ord: 0, digest, at: new Date().toISOString() });
 
+const canLink = ((): boolean => { try { const d = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-notes-link-')); try { fs.symlinkSync(path.join(d, 'x'), path.join(d, 'l')); return true; } finally { fs.rmSync(d, { recursive: true, force: true }); } } catch { return false; } })();
+const modeOf = (f: string): number => fs.statSync(f).mode & 0o777;
+const tempsIn = (dir: string): string[] => fs.readdirSync(dir).filter((x) => x.endsWith('.tmp'));
+
+/**
+ * Spec 060 FR-517 pins for the notes store's write on the shared atomic helper. Each `pin` text is the pin's own: a mutant must fail with it
+ * (a crash or another text is not a kill). Returns the number of asserts.
+ */
+async function storePins(Store: typeof NotesStore): Promise<number> {
+  let c = 0;
+  const pin = (cond: unknown, says: string, detail = ''): void => { c++; if (!cond) throw new Error(`${says}${detail ? ` (${detail})` : ''}`); };
+  const S = 'FR-517 notesstore: ';
+  const fail = (code: string): Error => Object.assign(new Error(code.toLowerCase()), { code });
+  const fp = folderFingerprint(FOLDER);
+  const R = (k: number): number => (k >= 36 ** 6 ? 36 ** 5 : 0); // temp suffix and lock token `100000`; note ids from the first letter
+  // 1. a failed rename (EXDEV, any OS): refused with its code, the old file whole, no temp, no lock left
+  {
+    const dir = fresh();
+    must(await new Store(dir).add(FOLDER, 'demo', { text: 'kept' }));
+    const before = read(dir);
+    const xdev = { ...fs, renameSync: (a: string, b: string) => { if (b.endsWith('.json')) throw fail('EXDEV'); fs.renameSync(a, b); } } as unknown as NotesFs;
+    const r = await new Store(dir, { fs: xdev }).add(FOLDER, 'demo', { text: 'lost' });
+    pin(!r.ok && r.code === 'write' && r.error === 'Could not save the notes (EXDEV).', `${S}a failed rename is refused with its code`, JSON.stringify(r));
+    pin(read(dir) === before, `${S}a failed rename leaves the old file whole`);
+    pin(tempsIn(dir).length === 0, `${S}a failed rename leaves no temp file`, tempsIn(dir).join());
+    pin(fs.readdirSync(dir).join() === `${fp}.json`, `${S}a failed rename leaves exactly the old file (no lock)`, fs.readdirSync(dir).join());
+  }
+  // 2. Windows (forced): a busy rename is tried once more after one 200 ms pause; a second refusal is reported, old file whole, no temp
+  {
+    const dir = fresh();
+    const renames: string[] = []; const paused: number[] = [];
+    const busyOnce = { ...fs, renameSync: (a: string, b: string) => { if (b.endsWith('.json')) { renames.push(b); if (renames.length === 1) throw fail('EBUSY'); } fs.renameSync(a, b); } } as unknown as NotesFs;
+    const w = await new Store(dir, { fs: busyOnce, platform: 'win32', pause: (ms) => { paused.push(ms); } }).add(FOLDER, 'demo', { text: 'after a retry' });
+    pin(w.ok && renames.length === 2, `${S}a busy rename is tried once more on Windows`, `${JSON.stringify(w)} renames=${renames.length}`);
+    pin(paused.join() === '200', `${S}one pause of 200 ms before the retry`, paused.join());
+    pin(read(dir).includes('after a retry'), `${S}the retried rename writes the notes`);
+    const before = read(dir);
+    let tries = 0;
+    const busy = { ...fs, renameSync: (a: string, b: string) => { if (b.endsWith('.json')) { tries++; throw fail('EBUSY'); } fs.renameSync(a, b); } } as unknown as NotesFs;
+    const r = await new Store(dir, { fs: busy, platform: 'win32', pause: () => undefined }).add(FOLDER, 'demo', { text: 'never' });
+    pin(!r.ok && r.error === 'Could not save the notes (EBUSY).' && tries === 2, `${S}a second refusal on Windows is reported after one retry`, `${JSON.stringify(r)} tries=${tries}`);
+    pin(read(dir) === before && tempsIn(dir).length === 0, `${S}a refused retry leaves the old file whole and no temp`, tempsIn(dir).join());
+    tries = 0;
+    const r2 = await new Store(dir, { fs: busy, platform: 'linux', pause: () => { throw new Error('paused off Windows'); } }).add(FOLDER, 'demo', { text: 'never' });
+    pin(!r2.ok && r2.error === 'Could not save the notes (EBUSY).' && tries === 1, `${S}no retry off Windows`, `${JSON.stringify(r2)} tries=${tries}`);
+  }
+  // 3. the temp name is the store's own, beside the file; 4. it is written while the lock file holds this process's token
+  {
+    const dir = fresh();
+    const seen: Array<{ p: string; lock: string }> = [];
+    const lock = path.join(dir, `${fp}.lock`);
+    const spy = { ...fs, openSync: (p: string, fl: string, m?: number) => { if (p.endsWith('.tmp')) { let l = ''; try { l = fs.readFileSync(lock, 'utf8'); } catch { /* none */ } seen.push({ p, lock: l }); } return fs.openSync(p, fl, m); } } as unknown as NotesFs;
+    const w = await new Store(dir, { fs: spy, pid: 4242, rand: R }).add(FOLDER, 'demo', { text: 'named' });
+    pin(w.ok && seen.map((x) => x.p).join() === path.join(dir, `${fp}.json.4242.100000.tmp`), `${S}the temp name is the store's own`, seen.map((x) => x.p).join());
+    pin(seen.length === 1 && seen[0].lock === '4242.100000', `${S}the temp file is written while this process holds the lock`, JSON.stringify(seen));
+  }
+  // 5. mode 0600 exactly, under umask 0 and over a 0644 file (POSIX file modes)
+  if (posix) {
+    const dir = fresh();
+    must(await new Store(dir).add(FOLDER, 'demo', { text: 'first' }));
+    fs.chmodSync(fileOf(dir), 0o644);
+    const prev = process.umask(0);
+    let w: Awaited<ReturnType<NotesStore['add']>>;
+    try { w = await new Store(dir).add(FOLDER, 'demo', { text: 'second' }); } finally { process.umask(prev); }
+    pin(w.ok && modeOf(fileOf(dir)) === 0o600, `${S}the notes file is 0600`, modeOf(fileOf(dir)).toString(8));
+  }
+  // 6. a link already at the temp name is replaced, never written through (POSIX links)
+  if (posix && canLink) {
+    const dir = fresh();
+    must(await new Store(dir).add(FOLDER, 'demo', { text: 'first' }));
+    const victim = path.join(path.dirname(dir), 'victim.txt');
+    fs.writeFileSync(victim, 'keep me');
+    fs.symlinkSync(victim, path.join(dir, `${fp}.json.4242.100000.tmp`));
+    const w = await new Store(dir, { pid: 4242, rand: R }).add(FOLDER, 'demo', { text: 'through no link' });
+    pin(w.ok && read(dir).includes('through no link'), `${S}a planted link at the temp name does not stop the write`, JSON.stringify(w));
+    pin(fs.readFileSync(victim, 'utf8') === 'keep me' && !fs.lstatSync(fileOf(dir)).isSymbolicLink(), `${S}a planted link at the temp name is not followed`);
+    pin(tempsIn(dir).length === 0, `${S}the planted link is gone`, tempsIn(dir).join());
+  }
+  // 7. a folder at the temp name is never emptied: the change is refused with its code, the folder and its content stay, the old file whole
+  {
+    const dir = fresh();
+    must(await new Store(dir).add(FOLDER, 'demo', { text: 'first' }));
+    const before = read(dir);
+    const planted = path.join(dir, `${fp}.json.4242.100000.tmp`);
+    fs.mkdirSync(planted); fs.writeFileSync(path.join(planted, 'child'), 'mine');
+    const r = await new Store(dir, { pid: 4242, rand: R }).add(FOLDER, 'demo', { text: 'refused' });
+    pin(!r.ok && r.code === 'write' && /^Could not save the notes \([A-Z]+\)\.$/.test(r.error), `${S}a planted folder at the temp name refuses the change`, JSON.stringify(r));
+    pin(fs.existsSync(path.join(planted, 'child')) && fs.readFileSync(path.join(planted, 'child'), 'utf8') === 'mine', `${S}a planted folder at the temp name is kept with its content`);
+    pin(read(dir) === before, `${S}a planted folder at the temp name leaves the old file whole`);
+    fs.rmSync(planted, { recursive: true, force: true });
+  }
+  return c;
+}
+
 async function main(): Promise<void> {
   // AC1: one file per folder, modes, no folder path inside
   {
@@ -71,17 +165,19 @@ async function main(): Promise<void> {
     const spy = { ...fs, openSync: (p: string, f: string, m: number) => { opened.push([p, f, m]); return fs.openSync(p, f, m); } } as unknown as NotesFs;
     must(await new NotesStore(dir, { fs: spy }).add(FOLDER, 'demo', { text: 'third' }));
     const tmps = opened.filter((o) => o[0].endsWith('.tmp'));
-    assert.ok(tmps.length === 1 && tmps[0][1] === 'wx' && tmps[0][2] === 0o600 && opened.every((o) => o[1] === 'wx' && o[2] === 0o600), 'a unique wx temp file with mode 0600 (and the lock file too)');
+    const files = opened.filter((o) => o[0] !== dir); // spec 060 FR-517: the helper opens the folder once to flush it after the rename (POSIX only)
+    assert.ok(tmps.length === 1 && tmps[0][1] === 'wx' && tmps[0][2] === 0o600 && files.every((o) => o[1] === 'wx' && o[2] === 0o600), 'a unique wx temp file with mode 0600 (and the lock file too)');
+    assert.strictEqual(opened.length - files.length, posix ? 1 : 0, 'the folder is opened once for its flush on POSIX, never on Windows');
     // Windows: a rename another program blocks is tried once more after 200 ms
     let calls = 0;
     const slept: number[] = [];
     const flaky = { ...fs, renameSync: (a: string, b: string) => { if (b.endsWith('.json') && ++calls === 1) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); fs.renameSync(a, b); } } as unknown as NotesFs;
-    must(await new NotesStore(dir, { fs: flaky, platform: 'win32', sleep: async (ms) => { slept.push(ms); } }).add(FOLDER, 'demo', { text: 'fourth' }));
+    must(await new NotesStore(dir, { fs: flaky, platform: 'win32', pause: (ms) => { slept.push(ms); } }).add(FOLDER, 'demo', { text: 'fourth' }));
     assert.deepStrictEqual([calls, slept], [2, [200]], 'one retry after 200 ms');
     const stuck = { ...fs, renameSync: () => { throw Object.assign(new Error('busy'), { code: 'EBUSY' }); } } as unknown as NotesFs;
-    const r2 = await new NotesStore(dir, { fs: stuck, platform: 'win32', sleep: async () => undefined }).add(FOLDER, 'demo', { text: 'fifth' });
+    const r2 = await new NotesStore(dir, { fs: stuck, platform: 'win32', pause: () => undefined }).add(FOLDER, 'demo', { text: 'fifth' });
     assert.ok(!r2.ok && r2.code === 'write', 'a second refusal is reported');
-    const r3 = await new NotesStore(dir, { fs: stuck, platform: 'linux', sleep: async () => { throw new Error('no retry off Windows'); } }).add(FOLDER, 'demo', { text: 'sixth' });
+    const r3 = await new NotesStore(dir, { fs: stuck, platform: 'linux', pause: () => { throw new Error('no retry off Windows'); } }).add(FOLDER, 'demo', { text: 'sixth' });
     assert.ok(!r3.ok, 'no retry on POSIX');
     assert.deepStrictEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), [], 'no temp file after any failure');
   }
@@ -687,6 +783,44 @@ async function main(): Promise<void> {
     ns = 2n;
     const later = await mine.list(FOLDER);
     assert.ok(later.ok && later.notes.length === 3, `issue 1491 notes store mtimeNs: a file whose time differs by 1 ns within the same millisecond is read again (${later.ok ? later.notes.length : JSON.stringify(later)})`);
+  }
+
+  // spec 060 FR-517 (#1620): the store writes through the shared atomic helper inside the FR-008 lock; pins on the real module, then on mutant copies
+  {
+    const pins = await storePins(NotesStore);
+    console.log(`  FR-517 pins: ${pins} asserts on the real module`);
+    assert.strictEqual(pins, posix && canLink ? 19 : posix ? 16 : 15, 'FR-517 pins: the exact assert count (a deleted or skipped pin shows here)');
+    const compiled = path.join(__dirname, '..', 'src', 'main', 'notesstore.js');
+    const js = fs.readFileSync(compiled, 'utf8');
+    const IO = /\(0, atomicwrite_1\.nodeAtomicIo\)\(this\.fs, this\.platform, this\.pause\)/;
+    const CALL = /\(0, atomicwrite_1\.atomicWriteSync\)\(file, Buffer\.from\(json, 'utf8'\), \(0, atomicwrite_1\.nodeAtomicIo\)\(this\.fs, this\.platform, this\.pause\), \{ mode: 0o600, tmp \}\);/;
+    const MUT: { name: string; from: RegExp; to: string; says: string; only?: boolean }[] = [
+      { name: 'no Windows retry', from: IO, to: "(0, atomicwrite_1.nodeAtomicIo)(this.fs, 'linux', this.pause)", says: 'FR-517 notesstore: a busy rename is tried once more on Windows' },
+      { name: 'temp left after a failed rename', from: IO, to: '{ ...(0, atomicwrite_1.nodeAtomicIo)(this.fs, this.platform, this.pause), rmSync: () => { } }', says: 'FR-517 notesstore: a failed rename leaves no temp file' },
+      { name: 'a folder at the temp name emptied', from: IO, to: '{ ...(0, atomicwrite_1.nodeAtomicIo)(this.fs, this.platform, this.pause), rmSync: (p) => this.fs.rmSync(p, { recursive: true, force: true }) }', says: 'FR-517 notesstore: a planted folder at the temp name refuses the change' },
+      { name: "the helper's default temp name", from: /\{ mode: 0o600, tmp \}/, to: '{ mode: 0o600 }', says: "FR-517 notesstore: the temp name is the store's own" },
+      { name: 'mode 0644', from: /\{ mode: 0o600, tmp \}/, to: '{ mode: 0o644, tmp }', says: 'FR-517 notesstore: the notes file is 0600', only: posix },
+      { name: 'hand-rolled write through a planted link', from: CALL, to: "try { const fd = this.fs.openSync(tmp, 'w', 0o600); this.fs.writeSync(fd, json); this.fs.closeSync(fd); (0, atomicwrite_1.renameRetrying)({ renameSync: (a, b) => this.fs.renameSync(a, b), platform: this.platform, pause: this.pause }, tmp, file); } catch (e2) { try { this.fs.unlinkSync(tmp); } catch { } throw e2; }", says: 'FR-517 notesstore: a planted link at the temp name is not followed', only: posix && canLink },
+      { name: 'the write after the lock is released', from: /const w = await this\.commit\(fp, doc\);/, to: 'await this.unlockFile(fp, lk.token); const w = await this.commit(fp, doc);', says: 'FR-517 notesstore: the temp file is written while this process holds the lock' },
+    ];
+    let killed = 0;
+    for (const m of MUT) {
+      if (m.only === false) { console.log(`  FR-517 mutant SKIPPED (POSIX modes or links): ${m.name}`); continue; }
+      for (const text of [js, js.replace(/\r?\n/g, '\r\n')]) { // a CRLF copy too: the anchors match either line end
+        const mutated = text.replace(m.from, m.to);
+        if (mutated === text) throw new Error(`mutation did not apply: ${m.name}`);
+        const mfile = path.join(path.dirname(compiled), `notesstore.mutant-${process.pid}.js`); // pid-named: a parallel suite never loads this copy
+        fs.writeFileSync(mfile, mutated);
+        delete require.cache[mfile];
+        let msg = '';
+        try { await storePins((require(mfile) as typeof import('../src/main/notesstore')).NotesStore); } catch (e) { msg = (e as Error).message; }
+        finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+        assert.ok(msg.startsWith(m.says), `mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'}; wanted: ${m.says})`);
+        if (text === js) { console.log(`  FR-517 mutant killed: ${m.name}: ${msg.split('\n')[0]}`); killed++; }
+      }
+    }
+    assert.strictEqual(killed, MUT.filter((m) => m.only !== false).length, 'every FR-517 mutant ran and died');
+    assert.strictEqual(killed, posix && canLink ? 7 : posix ? 6 : 5, 'FR-517: the exact number of mutants killed');
   }
 
   console.log('notes store: modes 0700/0600, atomic writes, masked on disk, corrupt files never overwritten, two stores merge, mirror persisted, caps');
