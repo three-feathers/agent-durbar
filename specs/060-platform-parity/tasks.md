@@ -20,7 +20,7 @@
 - [x] T630 `mcpstore.ts`, `foldersetupstore.ts` write through the helper [FR-482]
 - [x] T631 `activitystore.ts`, `crashmarker.ts` write through the helper [FR-482]
 - [x] T632 Docs: spec 111 KNOWN GAP text updated (the agent-notes budget is full: no line added) [FR-482]
-- [ ] T633 Move the other temp-and-rename stores onto `atomicWriteSync` (the list in FR-482, three files left after T720), one small PR each [FR-482]
+- [ ] T633 Move the other temp-and-rename stores onto `atomicWriteSync` (the list in FR-482, two files left after T721), one small PR each [FR-482]
 - [x] T656 Slice B (#1620): `daily.ts`, `mcpcosts.ts`, `summarydays.ts`, `usagetotalsstore.ts`, `usagestore.ts` write through the helper; `scripts/test-atomicstores.ts` (`npm run test:atomicstores`, 50 asserts, 11 mutants) [FR-496]
 - [x] T657 Slice C (#1620): `settings.ts`, `folders.ts`, `doormigrate.ts` write through the helper; `test:atomicstores` extended (88 asserts, 21 mutants) [FR-497]
 - [x] T665 Slice D (#1620): `charstore.ts` (rename) and `mcp/auth.ts` (key file, mode 0600 kept) write through the helper; `test:atomicstores` extended (120 asserts, 30 mutants) [FR-499]
@@ -28,3 +28,4 @@
 - [x] T717 Slice F (#1620): `notesent.ts` writes through the helper; `test:memory-note` gets a `failrename` section and two mutants replace the two that pinned the hand-rolled open flags [FR-515]
 - [x] T719 Slice G (#1620): `notesexport.ts` (`writeNotesExport`) writes through the helper with its re-check as `beforeRename`; the helper runs `beforeRename` again before the Windows retry; `test:notesexport` gets `exportPins` and 7 mutants, `test:atomicwrite` a retry re-check pin and mutant [FR-516]
 - [x] T720 Slice H (#1620): `notesstore.ts` (`commit`) writes through the helper inside the spec 083 FR-008 lock, temp name, mode and fail-closed answers kept, no pre-rename check added; `test:notes-store` gets `storePins` and mutants, `test:atomicwrite` lists `notesstore` [FR-517]
+- [x] T721 Slice I (#1620): `notesfile.ts` (`NotesFile.syncOut`) writes `notes.md` through the helper with its hash, folder and `.gitignore` re-check as `beforeRename` (also before the Windows retry), its own temp open (`O_NOFOLLOW`, inode from the handle), temp name, mode and fail-closed answers kept; `.gitignore` stays a create-only write (not a temp-and-rename write); `test:notesfile` gets `filePins` and 16 mutants, `test:atomicwrite` lists `notesfile` [FR-518]
