@@ -82,6 +82,93 @@ function rig(o: RigOpts = {}): Rig {
 }
 const notesOf = async (store: NotesStore, key: string): Promise<Note[]> => { const v = await store.list(key); assert.ok(v.ok); return (v as { notes: Note[] }).notes; };
 
+/**
+ * Spec 060 FR-516 pins for `writeNotesExport` on the shared atomic helper. Each `fail` text is a pin's own: a mutant must throw with it
+ * (a crash or a different text is not a kill). Returns the number of asserts.
+ */
+async function exportPins(write: typeof writeNotesExport): Promise<number> {
+  let n = 0;
+  const pin = (cond: unknown, says: string, detail = ''): void => { n++; if (!cond) throw new Error(`${says}${detail ? ` (${detail})` : ''}`); };
+  const S = 'FR-516 notesexport: ';
+  // 1. a failed rename (EXDEV, any OS): refused, the old file whole, the temp removed by the helper
+  {
+    const dir = fresh('pin-xdev'), f = path.join(dir, 'x.md');
+    nodeFs.writeFileSync(f, 'old text');
+    const fs = { ...nodeFs, renameSync: () => { throw Object.assign(new Error('cross-device'), { code: 'EXDEV' }); } } as unknown as NotesExportFs;
+    const w = await write(f, 'new\n', { fs });
+    pin(!w.ok && /could not be written \(EXDEV\)/.test(w.error), `${S}a failed rename is refused with its code`, JSON.stringify(w));
+    pin(nodeFs.readFileSync(f, 'utf8') === 'old text', `${S}a failed rename leaves the old file whole`);
+    pin(leftovers(dir).length === 0, `${S}a failed rename leaves no temp file`, leftovers(dir).join());
+  }
+  // 2. the security re-check runs after the write and BEFORE the rename: a change it sees (the old file touched) refuses, renames nothing,
+  //    leaves the old file whole (same bytes) and no temp file. Fail-closed: the refusal carries the re-check's own reason.
+  {
+    const dir = fresh('pin-recheck'), f = path.join(dir, 'x.md');
+    nodeFs.writeFileSync(f, 'old text');
+    const past = new Date(Date.parse('2026-01-01T00:00:00.000Z'));
+    nodeFs.utimesSync(f, past, past);
+    let armed = true;
+    const renames: string[] = [];
+    const fs = { ...nodeFs,
+      closeSync: (fd: number) => { nodeFs.closeSync(fd); if (armed) { armed = false; const later = new Date(past.getTime() + 60_000); nodeFs.utimesSync(f, later, later); } },
+      renameSync: (a: string, b: string) => { renames.push(b); nodeFs.renameSync(a, b); },
+    } as unknown as NotesExportFs;
+    const w = await write(f, 'mine\n', { fs });
+    pin(!w.ok, `${S}a failed re-check refuses the export`, JSON.stringify(w));
+    pin(!w.ok && w.error === EXPORT_FAIL_TEXT('the chosen file changed while Durbar was writing'), `${S}the refusal is the re-check's own reason`, JSON.stringify(w));
+    pin(renames.length === 0, `${S}a failed re-check renames nothing`, renames.join());
+    pin(nodeFs.readFileSync(f, 'utf8') === 'old text', `${S}a failed re-check leaves the old file whole`);
+    pin(leftovers(dir).length === 0, `${S}a refused check leaves no temp file`, leftovers(dir).join());
+    pin(nodeFs.readdirSync(dir).length === 1, `${S}a refused check leaves exactly the old file`, nodeFs.readdirSync(dir).join());
+  }
+  // 3. Windows (forced): a busy rename is tried once more after one 200 ms pause, the re-check running again first
+  {
+    const dir = fresh('pin-win'), f = path.join(dir, 'x.md');
+    const renames: string[] = []; const paused: number[] = [];
+    const fs = { ...nodeFs, renameSync: (a: string, b: string) => { renames.push(b); if (renames.length === 1) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); nodeFs.renameSync(a, b); } } as unknown as NotesExportFs;
+    const w = await write(f, 'mine\n', { fs, platform: 'win32', pause: (ms) => { paused.push(ms); } });
+    pin(w.ok && renames.length === 2, `${S}a busy rename is tried once more on Windows`, `${JSON.stringify(w)} renames=${renames.length}`);
+    pin(paused.length === 1 && paused[0] === 200, `${S}one pause of 200 ms before the retry`, paused.join());
+    pin(nodeFs.readFileSync(f, 'utf8') === 'mine\n', `${S}the retried rename writes the export`);
+    const dir2 = fresh('pin-win2'), f2 = path.join(dir2, 'x.md');
+    const renames2: string[] = [];
+    const fs2 = { ...nodeFs, renameSync: (a: string, b: string) => { renames2.push(b); if (renames2.length === 1) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); nodeFs.renameSync(a, b); } } as unknown as NotesExportFs;
+    const w2 = await write(f2, 'mine\n', { fs: fs2, platform: 'win32', pause: () => { nodeFs.writeFileSync(f2, 'appeared while waiting'); } });
+    pin(!w2.ok && w2.error === EXPORT_FAIL_TEXT('the chosen file changed while Durbar was writing') && renames2.length === 1, `${S}the re-check runs again before the Windows retry`, `${JSON.stringify(w2)} renames=${renames2.length}`);
+    pin(nodeFs.readFileSync(f2, 'utf8') === 'appeared while waiting' && leftovers(dir2).length === 0, `${S}a refused retry keeps the new file and leaves no temp`, leftovers(dir2).join());
+  }
+  // 4. the temp name is this module's (hidden, `.durbar-export.<pid>.<random>.tmp`), not the helper's visible default
+  {
+    const dir = fresh('pin-name'), f = path.join(dir, 'x.md');
+    const opened: string[] = [];
+    const fs = { ...nodeFs, openSync: (p: string, fl: string, md?: number) => { opened.push(p); return nodeFs.openSync(p, fl, md); } } as unknown as NotesExportFs;
+    const w = await write(f, 'mine\n', { fs, pid: 4242, rand: () => 36 ** 5 });
+    pin(w.ok && opened.filter((p) => p !== dir).join() === path.join(dir, '.durbar-export.4242.100000.tmp'), `${S}the temp name is hidden and its own`, opened.join());
+  }
+  // 5. mode 0600 exactly, under a wide umask too (POSIX file modes)
+  if (posix) {
+    const dir = fresh('pin-mode'), f = path.join(dir, 'x.md');
+    nodeFs.writeFileSync(f, 'old', { mode: 0o644 });
+    const prev = process.umask(0);
+    let w: Awaited<ReturnType<typeof writeNotesExport>>;
+    try { w = await write(f, 'mine\n'); } finally { process.umask(prev); }
+    pin(w.ok && modeOf(f) === 0o600, `${S}the export is 0600`, modeOf(f).toString(8));
+  }
+  // 6. a file or link already at the temp name is replaced, never written through (POSIX links)
+  if (posix && canLink) {
+    const dir = fresh('pin-plant'), f = path.join(dir, 'x.md');
+    const victim = path.join(fresh('pin-victim'), 'v.md');
+    nodeFs.writeFileSync(victim, 'keep me');
+    nodeFs.symlinkSync(victim, path.join(dir, '.durbar-export.4242.100000.tmp'));
+    const w = await write(f, 'mine\n', { pid: 4242, rand: () => 36 ** 5 });
+    pin(w.ok && nodeFs.readFileSync(f, 'utf8') === 'mine\n', `${S}a planted link at the temp name does not stop the export`, JSON.stringify(w));
+    pin(nodeFs.readFileSync(victim, 'utf8') === 'keep me' && !nodeFs.lstatSync(f).isSymbolicLink(), `${S}a planted link at the temp name is not followed`);
+    pin(leftovers(dir).length === 0, `${S}the planted temp is gone`, leftovers(dir).join());
+  }
+  return n;
+}
+const EXPORT_FAIL_TEXT = (why: string): string => `Could not export the notes: ${why}.`;
+
 async function main(): Promise<void> {
   // ---- the file name and the dialog's options ----
   await test('exportFileName: characters no system can hold become -, reserved names and dots handled, Unicode kept', () => {
@@ -167,17 +254,18 @@ async function main(): Promise<void> {
     refusedWith(await writeNotesExport(path.join(dir, 'big.md'), 'x'.repeat(NOTES_LIMITS.mdBytes + 1)), /too large/, 'over the cap');
     assert.deepStrictEqual(nodeFs.readdirSync(dir), [], 'nothing written');
   });
-  await test('the temp file is opened O_CREAT|O_EXCL|O_WRONLY|O_NOFOLLOW 0600 in the chosen real folder', async () => {
+  await test('the temp file is created new (wx: O_EXCL never opens a planted file or link), 0600, hidden, in the chosen real folder (spec 060 FR-516)', async () => {
     const dir = fresh();
-    const opened: { p: string; flags: number; mode: number }[] = [];
-    const fs = { ...nodeFs, openSync: (p: string, flags: number, mode: number) => { opened.push({ p, flags, mode }); return nodeFs.openSync(p, flags, mode); } } as unknown as NotesExportFs;
-    okOf(await writeNotesExport(path.join(dir, 'x.md'), 'x\n', { fs }));
-    assert.strictEqual(opened.length, 1);
-    const k = nodeFs.constants;
-    const want = k.O_CREAT | k.O_EXCL | k.O_WRONLY | ((k as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0);
-    assert.strictEqual(opened[0].flags, want, 'exclusive, no follow');
-    assert.strictEqual(opened[0].mode, 0o600);
-    assert.strictEqual(path.dirname(opened[0].p), dir, 'the temp file is in the chosen folder');
+    const opened: { p: string; flags: unknown; mode: unknown }[] = [];
+    const fs = { ...nodeFs, openSync: (p: string, flags: string, mode?: number) => { opened.push({ p, flags, mode }); return nodeFs.openSync(p, flags, mode); } } as unknown as NotesExportFs;
+    okOf(await writeNotesExport(path.join(dir, 'x.md'), 'x\n', { fs, pid: 4242, rand: () => 36 ** 5 }));
+    const temps = opened.filter((o) => o.p !== dir);
+    assert.strictEqual(temps.length, 1, 'exactly one temp file opened');
+    assert.strictEqual(temps[0].flags, 'wx', 'exclusive create (the shared helper)');
+    assert.strictEqual(temps[0].mode, 0o600);
+    assert.strictEqual(temps[0].p, path.join(dir, '.durbar-export.4242.100000.tmp'), 'the hidden temp name, in the chosen folder');
+    // the folder flush after the rename (POSIX only, best effort): exactly one read-only open of the folder; none where it does not apply
+    assert.deepStrictEqual(opened.filter((o) => o.p === dir).map((o) => o.flags), posix ? ['r'] : [], 'the folder is flushed once on POSIX');
   });
   await test('a race: the name becomes a link, or a file appears, between the write and the rename: refused, temp removed', async () => {
     for (const kind of ['link', 'appear', 'replaced'] as const) {
@@ -259,8 +347,8 @@ async function main(): Promise<void> {
       const renames: string[] = [];
       const slept: number[] = [];
       const fs = { ...nodeFs, renameSync: (a: string, b: string) => { renames.push(b); if (renames.length === 1) throw Object.assign(new Error('busy'), { code: 'EBUSY' }); return nodeFs.renameSync(a, b); } } as unknown as NotesExportFs;
-      const sleep = async (ms: number): Promise<void> => { slept.push(ms); if (changed) nodeFs.writeFileSync(f, 'appeared while waiting'); };
-      const w = await writeNotesExport(f, 'mine\n', { fs, platform: 'win32', sleep });
+      const pause = (ms: number): void => { slept.push(ms); if (changed) nodeFs.writeFileSync(f, 'appeared while waiting'); };
+      const w = await writeNotesExport(f, 'mine\n', { fs, platform: 'win32', pause });
       assert.deepStrictEqual(slept, [200], `${changed}: one pause of 200 ms`);
       if (!changed) {
         okOf(w);
@@ -559,6 +647,41 @@ async function main(): Promise<void> {
     assert.deepStrictEqual(removeOpts({ deleteNotes: true }), { deleteNotes: true });
     assert.deepStrictEqual(removeOpts({ deleteNotes: false }), { deleteNotes: false });
     for (const bad of [null, 1, 'x', [], { deleteNotes: 'yes' }, { deleteNotes: 1 }, { deleteNotes: true, path: '/x' }, { key: 'k' }]) assert.strictEqual(removeOpts(bad), undefined, JSON.stringify(bad));
+  });
+
+  // ---- spec 060 FR-516 (#1620): the export writes through the shared atomic helper; pins run on the real module, then on mutant copies ----
+  await test('FR-516: the re-check runs before the rename (and before the Windows retry); a failed one leaves the old file whole and no temp; pins and mutants', async () => {
+    const pins = await exportPins(writeNotesExport);
+    console.log(`  FR-516 pins: ${pins} asserts on the real module`);
+    const compiled = path.join(__dirname, '..', 'src', 'main', 'notesexport.js');
+    const js = nodeFs.readFileSync(compiled, 'utf8');
+    const CALL = /\(0, atomicwrite_1\.atomicWriteSync\)\(first\.file, bytes, \(0, atomicwrite_1\.nodeAtomicIo\)\(fs, platform, pause\), \{\r?\n\s*mode: 0o600,\r?\n\s*tmp,\r?\n\s*beforeRename: \(\) => \{ late = recheck\(\); if \(late\)\r?\n\s*throw refused; \},\r?\n\s*\}\);/;
+    const MUT: { name: string; from: RegExp; to: string; says: string; posixOnly?: true }[] = [
+      { name: 'no re-check before the rename', from: /beforeRename: \(\) => \{ late = recheck\(\); if \(late\)\r?\n\s*throw refused; \},/, to: 'beforeRename: () => { },', says: 'FR-516 notesexport: a failed re-check refuses the export' },
+      { name: 'the re-check reason lost', from: /if \(e === refused && late\)\r?\n\s*return \{ ok: false, error: late \};/, to: '', says: 'FR-516 notesexport: the refusal is the re-check\'s own reason' },
+      { name: 'hand-rolled write, no cleanup after a refused check', from: CALL, to: "{ const fd = fs.openSync(tmp, 'wx', 0o600); fs.writeSync(fd, bytes); fs.closeSync(fd); late = recheck(); if (late) throw refused; try { fs.renameSync(tmp, first.file); } catch (e2) { fs.unlinkSync(tmp); throw e2; } }", says: 'FR-516 notesexport: a refused check leaves no temp file' },
+      { name: 'no Windows retry', from: /\(0, atomicwrite_1\.nodeAtomicIo\)\(fs, platform, pause\)/, to: "(0, atomicwrite_1.nodeAtomicIo)(fs, 'linux', pause)", says: 'FR-516 notesexport: a busy rename is tried once more on Windows' },
+      { name: 'temp left after a failed rename', from: /\(0, atomicwrite_1\.nodeAtomicIo\)\(fs, platform, pause\)/, to: '{ ...(0, atomicwrite_1.nodeAtomicIo)(fs, platform, pause), rmSync: () => { } }', says: 'FR-516 notesexport: a failed rename leaves no temp file' },
+      { name: 'mode 0644', from: /mode: 0o600,\r?\n(\s*)tmp,/, to: 'mode: 0o644,\n$1tmp,', says: 'FR-516 notesexport: the export is 0600', posixOnly: true },
+      { name: "the helper's visible default temp name", from: /mode: 0o600,\r?\n\s*tmp,/, to: 'mode: 0o600,', says: 'FR-516 notesexport: the temp name is hidden and its own' },
+    ];
+    let killed = 0;
+    for (const m of MUT) {
+      if (m.posixOnly && !posix) { console.log(`  FR-516 mutant SKIPPED (POSIX file modes): ${m.name}`); continue; }
+      for (const text of [js, js.replace(/\r?\n/g, '\r\n')]) { // a CRLF copy too: the anchors match either line end
+        const mutated = text.replace(m.from, m.to);
+        if (mutated === text) throw new Error(`mutation did not apply: ${m.name}`);
+        const mfile = path.join(path.dirname(compiled), `notesexport.mutant-${process.pid}.js`); // pid-named: a parallel suite never loads this copy
+        nodeFs.writeFileSync(mfile, mutated);
+        delete require.cache[mfile];
+        let msg = '';
+        try { await exportPins((require(mfile) as typeof import('../src/main/notesexport')).writeNotesExport); } catch (e) { msg = (e as Error).message; }
+        finally { nodeFs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+        assert.ok(msg.startsWith(m.says), `mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'}; wanted: ${m.says})`);
+        if (text === js) { console.log(`  FR-516 mutant killed: ${m.name}: ${msg.split('\n')[0]}`); killed++; }
+      }
+    }
+    assert.strictEqual(killed, MUT.filter((m) => posix || !m.posixOnly).length, 'every FR-516 mutant ran and died');
   });
 
   await test('source: no logging, no process, no Electron in the testable parts', () => {
