@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.42": {
+      "breaking": false,
+      "notes": "Daily release: the activity log shows each row's words as sent, with hidden characters as visible marks and held MCP secrets as dots; a held value with an odd character no longer blanks start errors; the Usage view counts oddly written tool names under other; the window's last masking code is gone; and the macOS 15 and later first-run steps now say to use Open Anyway in System Settings. Nothing to do before or after you update.",
+      "action": ""
+    },
     "0.1.41": {
       "breaking": false,
       "notes": "Daily release: the chat's notes, toasts, question card and permission card now show an agent's text as it was sent, with direction-changing and hidden characters as visible marks, and Copy buttons copy that text exactly; the brain view gets a keyboard shortcut, screen reader support and a Photo office look; you can turn the rules off for one chat, and a chat whose rules changed shows a note. Nothing to do before or after you update.",
