@@ -31,7 +31,7 @@ export interface AtomicOptions {
   mode?: number;
   /** A fixed temp name, for a store that removes a dead process's leftovers by name. Default: `<file>.<pid>.<random hex>.tmp`. */
   tmp?: string;
-  /** Runs after the temp file is written and before the rename; a throw stops the write, removes the temp file and is rethrown. */
+  /** Runs after the temp file is written and before the rename, and again before the Windows retry (FR-516); a throw stops the write, removes the temp file and is rethrown. */
   beforeRename?: () => void;
 }
 
@@ -105,14 +105,15 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
   };
 }
 
-/** Windows: a rename that fails with EPERM, EBUSY or EACCES is tried once more after 200 ms; any other failure, or any other OS, throws at once. */
-export function renameRetrying(io: Pick<AtomicIo, 'renameSync' | 'platform' | 'pause'>, from: string, to: string): void {
+/** Windows: a rename that fails with EPERM, EBUSY or EACCES is tried once more after 200 ms; any other failure, or any other OS, throws at once. `before` (the caller's pre-rename check) runs again after the pause, right before the retry (FR-516): a throw there stops it. */
+export function renameRetrying(io: Pick<AtomicIo, 'renameSync' | 'platform' | 'pause'>, from: string, to: string, before?: () => void): void {
   try {
     io.renameSync(from, to);
   } catch (e) {
     const code = (e as { code?: string } | null)?.code ?? '';
     if (io.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
       io.pause(200);
+      before?.();
       io.renameSync(from, to);
     } else throw e;
   }
@@ -150,7 +151,7 @@ export function atomicWriteSync(file: string, data: string | Buffer, io: AtomicI
     if (opts.tmp !== undefined) io.rmSync(tmp, { force: true }); // a leftover keeps its own mode (or is a link): always create a new one
     io.writeNew(tmp, data, opts.mode ?? 0o600);
     opts.beforeRename?.();
-    renameRetrying(io, tmp, file);
+    renameRetrying(io, tmp, file, opts.beforeRename);
   } catch (e) {
     try { io.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
     throw e;

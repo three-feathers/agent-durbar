@@ -125,6 +125,21 @@ const pins = (api: Api, dir: string): void => {
     if (platform === 'win32') { must('win32: an EPERM rename is retried once', () => api.atomicWriteSync(t, 'x', io)); assert.strictEqual(tries, 2, 'win32: the rename ran twice'); }
     else { assert.throws(() => api.atomicWriteSync(t, 'x', io), /EPERM/, 'linux: an EPERM rename is not retried'); assert.strictEqual(tries, 1, 'linux: one rename only'); }
   }
+  // FR-516: beforeRename runs again after the Windows pause, before the retry; a throw there stops it (temp removed, old file whole)
+  {
+    const t = f('recheck-retry.json'); fs.writeFileSync(t, 'old');
+    let tries = 0, checks = 0; const stopped = new Error('changed'); const events: string[] = [];
+    const io = { ...real, platform: 'win32' as NodeJS.Platform, flushDir: undefined, pause: () => { events.push('pause'); }, renameSync: (a: string, b: string) => { events.push('rename'); if (++tries === 1) throw fail('EBUSY'); fs.renameSync(a, b); } };
+    must('win32: the pre-rename check runs again before the retry', () => api.atomicWriteSync(t, 'new', io, { beforeRename: () => { checks++; events.push('check'); } }));
+    assert.strictEqual(checks, 2, 'win32: the pre-rename check runs again before the retry (twice in all)');
+    assert.deepStrictEqual(events, ['check', 'rename', 'pause', 'check', 'rename'], 'win32: the check runs after the pause, right before the retry (order)');
+    tries = 0; checks = 0; let threw: unknown;
+    try { api.atomicWriteSync(t, 'newer', io, { beforeRename: () => { if (++checks === 2) throw stopped; } }); } catch (e) { threw = e; }
+    assert.strictEqual(threw, stopped, 'win32: a failed check before the retry stops the write');
+    assert.strictEqual(tries, 1, 'win32: a failed check before the retry stops the write (one rename only)');
+    assert.strictEqual(fs.readFileSync(t, 'utf8'), 'new', 'win32: a failed check before the retry keeps the old file whole');
+    assert.deepStrictEqual(fs.readdirSync(dir).filter((x) => x.startsWith('recheck-retry.json.')), [], 'win32: a failed check before the retry leaves no temp');
+  }
   // a failing folder flush does not fail the write
   must('a failing folder flush does not fail the write', () => api.atomicWriteSync(f('flush.json'), 'x', { ...real, flushDir: () => { throw fail('EINVAL'); } }));
   assert.ok(fs.existsSync(f('flush.json')), 'a failing folder flush: the file is written');
@@ -212,6 +227,8 @@ const pins = (api: Api, dir: string): void => {
     { name: 'exclusive create dropped', from: /openSync\(tmp, 'wx', mode\)/, to: "openSync(tmp, 'w', mode)", says: 'exclusive create: an existing temp file is refused' },
     { name: 'fchmod error thrown', from: /catch \{ \/\* best effort: FAT[^\r\n]*?\*\/ \}/, to: 'catch (e) { throw e; }', says: 'a failing fchmod does not fail the write' },
     { name: 'no Windows retry', from: /io\.platform === 'win32' &&/, to: 'false &&', says: 'win32: an EPERM rename is retried once' },
+    { name: 'no re-check before the Windows retry (FR-516)', from: /io\.pause\(200\);\r?\n\s*before\?\.\(\);/, to: 'io.pause(200);', says: 'win32: the pre-rename check runs again before the retry' },
+    { name: 'the retry check runs before the pause (FR-516)', from: /io\.pause\(200\);(\r?\n)(\s*)before\?\.\(\);/, to: 'before?.();$1$2io.pause(200);', says: 'win32: the check runs after the pause, right before the retry (order)' },
     { name: 'Windows retry everywhere', from: /io\.platform === 'win32' &&/, to: '', says: 'linux: an EPERM rename is not retried' },
     { name: 'folder flush error thrown', from: /catch \{ \/\* best effort: the file is renamed[^\r\n]*?\*\/ \}/, to: 'catch (e) { throw e; }', says: 'a failing folder flush does not fail the write' },
     { name: 'name pattern loosened (any hex length)', from: /\[0-9a-f\]\{12\}\$\//, to: '[0-9a-f]+$/', says: 'the sweep keeps a near-miss name' },
@@ -246,13 +263,14 @@ const pins = (api: Api, dir: string): void => {
       let msg = '';
       try { pins(require(mfile) as Api, md); } catch (e) { msg = (e as Error).message; }
       assert.ok(msg.includes(m.says), `mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'})`);
+      console.log(`  mutant killed: ${m.name}: ${msg.split('\n')[0]}`);
       n++;
     } finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
   }
 }
 
 // source mutants: each store must write through the helper. `usesHelper` is the check; the mutant stops using it and must be caught with the intended text.
-const STORES: string[] = ['schedules', 'teamstore', 'mcpglobalio', 'mcpstore', 'foldersetupstore', 'activitystore', 'crashmarker']; // grows with each store moved (T627-T631)
+const STORES: string[] = ['schedules', 'teamstore', 'mcpglobalio', 'mcpstore', 'foldersetupstore', 'activitystore', 'crashmarker', 'notesexport']; // grows with each store moved (T627-T631)
 const usesHelper = (name: string, src: string): void => {
   assert.ok(/from '\.\/atomicwrite'/.test(src) && /\batomicWriteSync\(/.test(src), `${name} no longer writes through atomicWriteSync`);
   assert.ok(!/\brenameSync\(\s*tmp\b/.test(src), `${name} still renames its own temp file`);
