@@ -66,9 +66,26 @@ export function aptProblems(files: Record<string, string>, listed: string[]): st
 // (npm scripts). The one exclusion is this file: it names apt-get in its own test strings.
 const SELF = 'scripts/test-ci-apt-packages.ts';
 const files: Record<string, string> = {};
-for (const dir of ['.github', 'scripts']) for (const p of githubFiles(path.join(ROOT, dir))) {
-  const rel = path.relative(ROOT, p).replace(/\\/g, '/');
-  if (rel !== SELF) files[rel] = read(p);
+/** A mutant copy another suite writes next to its file for a moment while `npm test` runs in parallel (`ui-suite.mutant-<pid>.js`): not a CI file, and it may vanish between the listing and the read. */
+export const transientCopy = (rel: string): boolean => /\.mutant-\d+\.[a-z]+$/.test(rel);
+/** Reads each listed file into `files` (keyed by its repo path), skipping this file, a transient mutant copy and a file gone before the read (`ENOENT`); any other read error is thrown. */
+export function readScanned(paths: string[], readFile: (p: string) => string, files: Record<string, string>): void {
+  for (const p of paths) {
+    const rel = path.relative(ROOT, p).replace(/\\/g, '/');
+    if (rel === SELF || transientCopy(rel)) continue;
+    try { files[rel] = readFile(p); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
+  }
+}
+for (const dir of ['.github', 'scripts']) readScanned(githubFiles(path.join(ROOT, dir)), read, files);
+assert.ok(transientCopy('scripts/ui-suite.mutant-4770.js'), 'transientCopy: another suite\'s pid-named mutant copy is skipped');
+assert.ok(!transientCopy('scripts/ui-suite.js') && !transientCopy('scripts/mutant-helper.js') && !transientCopy('scripts/ui-suite.mutant-x.js'), 'transientCopy: a real file is kept (no pid, or not a mutant copy)');
+{
+  const err = (code: string) => Object.assign(new Error(code), { code });
+  const at = (n: string) => path.join(ROOT, 'scripts', n);
+  const got: Record<string, string> = {};
+  assert.doesNotThrow(() => readScanned([at('a.js'), at('gone.js'), at('b.js')], (p) => { if (p.endsWith('gone.js')) throw err('ENOENT'); return 'x'; }, got), 'readScanned: a file gone before the read (ENOENT) does not fail the guard');
+  assert.deepStrictEqual(Object.keys(got).sort(), ['scripts/a.js', 'scripts/b.js'], 'readScanned: a file gone before the read (ENOENT) is skipped, the rest are read');
+  assert.throws(() => readScanned([at('locked.js')], () => { throw err('EACCES'); }, {}), /EACCES/, 'readScanned: any other read error (EACCES) fails the guard');
 }
 files['package.json'] = read(path.join(ROOT, 'package.json'));
 const doc = read(path.join(ROOT, 'docs', 'development.md'));
