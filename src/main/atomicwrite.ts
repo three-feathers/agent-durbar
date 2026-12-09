@@ -98,9 +98,17 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
         fs.closeSync(fd);
       }
     },
+    // FR-519: never blocks. The folder can be swapped for a FIFO (or a link) between the rename and here; a plain read open of a FIFO waits for a writer and would freeze the main process.
+    // O_NONBLOCK returns at once, O_NOFOLLOW refuses a link, O_DIRECTORY (where defined) refuses a non-folder with ENOTDIR; every error is swallowed (best effort, as the flush always was).
     flushDir: platform === 'win32' ? undefined : (dir) => {
-      const fd = fs.openSync(dir, 'r');
-      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
+      const k = nodeFs.constants;
+      let fd = -1;
+      try {
+        fd = fs.openSync(dir, k.O_RDONLY | (k.O_NONBLOCK ?? 0) | (k.O_NOFOLLOW ?? 0) | (k.O_DIRECTORY ?? 0));
+        try { fs.fsyncSync(fd); } catch { /* best effort: EINVAL on a FIFO or a file system without folder fsync */ }
+      } catch { /* best effort: a missing, swapped or unreadable folder */ } finally {
+        if (fd >= 0) { try { fs.closeSync(fd); } catch { /* best effort */ } }
+      }
     },
   };
 }
