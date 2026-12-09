@@ -66,10 +66,14 @@ export function aptProblems(files: Record<string, string>, listed: string[]): st
 // (npm scripts). The one exclusion is this file: it names apt-get in its own test strings.
 const SELF = 'scripts/test-ci-apt-packages.ts';
 const files: Record<string, string> = {};
+/** A mutant copy another suite writes next to its file for a moment while `npm test` runs in parallel (`ui-suite.mutant-<pid>.js`): not a CI file, and it may vanish between the listing and the read. */
+export const transientCopy = (rel: string): boolean => /\.mutant-\d+\.[a-z]+$/.test(rel);
 for (const dir of ['.github', 'scripts']) for (const p of githubFiles(path.join(ROOT, dir))) {
   const rel = path.relative(ROOT, p).replace(/\\/g, '/');
-  if (rel !== SELF) files[rel] = read(p);
+  if (rel === SELF || transientCopy(rel)) continue;
+  try { files[rel] = read(p); } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e; }
 }
+assert.ok(transientCopy('scripts/ui-suite.mutant-4770.js') && !transientCopy('scripts/ui-suite.js') && !transientCopy('scripts/mutant-helper.js'), 'transientCopy: only another suite\'s pid-named mutant copy is skipped');
 files['package.json'] = read(path.join(ROOT, 'package.json'));
 const doc = read(path.join(ROOT, 'docs', 'development.md'));
 const listed = listedPackages(doc);
