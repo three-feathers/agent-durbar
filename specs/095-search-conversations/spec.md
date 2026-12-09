@@ -2,7 +2,7 @@
 
 <!-- specs-index (the row of the generated specs index; npm run specs:index shows it)
 group: 046
-title: Search conversations (issue #877): a search box in the top bar finds the text of open and previous sessions (title, your messages, the agent's replies; no tool output; earlier Copilot and Codex sessions by title only); results are List rows with the matching line highlighted; opening one jumps to that message; local only, masked, streamed with cancel
+title: Search conversations (issue #877): a search box in the top bar finds the text of open and previous sessions (title, your messages, the agent's replies; no tool output; earlier Copilot and Codex sessions by title only); results are List rows with the matching line highlighted; opening one jumps to that message; local only, shown as sent with held MCP values as `••••••` (spec 120), streamed with cancel
 status: built
 note: phases 1-3 built (core, IPC, window); node tests and the simulator driver shots-095 at both sizes; not yet tried on a real store (owner real: checks, T063)
 -->
