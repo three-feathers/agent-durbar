@@ -15,7 +15,7 @@ import type { McpCliValues } from './mcpfiles';
 import { envIsSet, tokenEntryOfExtra, tokenEntryOfSpec } from './mcptoken';
 import type { TokenEntry } from './mcptoken';
 import { applyFolderImport, MAX_IMPORT_FOLDERS, previewFolderImport } from './mcpimport';
-import { copilotListValues, mcpSecretValues } from './mcpmask';
+import { copilotListValues, mcpSecretValues } from './heldvalues';
 import { claudeOffKey, mergeSessionServers, offOf } from './mcpglobal';
 import { agentMcpReply, mcpRefreshOp, mcpRestartOp } from './mcpsession';
 import { McpCallTracker } from './mcpcall';
