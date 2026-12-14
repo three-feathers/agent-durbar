@@ -230,3 +230,34 @@ console.log('sessionsearch locate/anchorKey tests passed');
   assert.strictEqual(R.wordTier('abc', -5, 99), 0, 'wordTier: out of range offsets are cut to the text');
 }
 console.log('sessionsearch rank tests passed');
+
+// ---- spec 120 (review of PR 2392, round 9): an ASCII run of a text that is not all ASCII folds to its lower case without the per code point map
+{
+  const fs = require('fs') as typeof import('fs'); // eslint-disable-line @typescript-eslint/no-require-imports
+  const real = path.join(__dirname, '..', '..', 'src', 'renderer', 'sessionsearch.js');
+  type Loc = { locate(t: string, q: string): Array<{ start: number; end: number; term: number }>; locateRanked(t: string, q: string): Array<{ start: number }> };
+  const scenario = (m: Loc): void => {
+    const mixed = '\u00e9 Invoice INVOICE \u{1F600} invoice\u2022\u2022 x';
+    assert.deepStrictEqual(m.locate(mixed, 'invoice').map((r) => [r.start, r.end]), [[2, 9], [10, 17], [21, 28]], 'asciiRunFolded: an ASCII run in a text that is not ASCII is found case-blind, at its own offsets');
+    const norm = String.prototype.normalize;
+    let calls = 0;
+    String.prototype.normalize = function (this: string, form?: string): string { calls++; return norm.call(this, form); };
+    try { m.locateRanked('\u00e9 ' + 'word '.repeat(1000), 'word'); } finally { String.prototype.normalize = norm; }
+    assert.ok(calls < 20, `asciiRunFast: the ASCII runs of a text that is not ASCII were folded one code point at a time (${calls} folds)`);
+  };
+  scenario(require(real) as Loc); // eslint-disable-line @typescript-eslint/no-require-imports
+  const src = fs.readFileSync(real, 'utf8');
+  for (const [name, from, to, says] of [
+    ['asciiRunCase', 'f+=c.toLowerCase();for', 'f+=c;for', /asciiRunFolded/],
+    ['asciiRunSlow', 'if(!/[^\\x00-\\x7f]/.test(c)){f+=', 'if(false){f+=', /asciiRunFast/],
+  ] as Array<[string, string, string, RegExp]>) {
+    assert.strictEqual(src.split(from).length, 2, `mutant ${name} applies once`);
+    const copy = path.join(path.dirname(real), `sessionsearch.${name}.js`);
+    fs.writeFileSync(copy, src.replace(from, to));
+    try {
+      const m = require(copy) as Loc; // eslint-disable-line @typescript-eslint/no-require-imports
+      assert.throws(() => scenario(m), (e: Error) => (e instanceof assert.AssertionError && says.test(e.message)) || (assert.fail(`mutant ${name} died at the wrong place: ${e.message}`), true), `mutant ${name} survived`);
+    } finally { fs.rmSync(copy, { force: true }); }
+  }
+}
+console.log('sessionsearch ascii-run tests passed');

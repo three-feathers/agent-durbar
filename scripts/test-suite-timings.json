@@ -61,7 +61,7 @@
  "test:consolemask": 1.1,
  "test:contactlinks": 1.0,
  "test:contacts": 2.5,
- "test:convmask": 2.7,
+ "test:convshown": 2.7,
  "test:convsearch": 15.8,
  "test:convsearchipc": 2.8,
  "test:convsearchui": 0.1,

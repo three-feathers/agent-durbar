@@ -636,3 +636,7 @@ The `status:` of the specs-index block used to read (moved here unchanged; the b
 - **061**: shares the TOML string and comment helpers with `readCodexMcpToml` (`codextoml.ts`; the two line loops differ: 061 is
   lenient, 069 strict) and reuses `copilotDir`; folder-level files are not written by this feature.
 - **012** Q8: Claude sessions stay `--strict-mcp-config`; FR-009 passes the user list explicitly.
+
+### 2026-12-08: where the session's values are collected (spec 120 T560 slice 2)
+
+`sessionMaskValues`, `scanSecretValues`, `cleanValues` and `McpValueSources` (FR-070) moved from `src/main/convmask.ts` (removed) to `src/main/heldvalues.ts`, unchanged: they collect the held values (a locked vault still gives only the Copilot CLI list's). Their asserts moved from `test-convmask.ts` to `test-convshown.ts`.

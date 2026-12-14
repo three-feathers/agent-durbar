@@ -140,12 +140,29 @@
   /* US3.4: the live region says the progress at most every 2 s */
   const announceDue=(last,now)=>!(typeof last==='number'&&now-last<2000);
 
-  /* FR-013 (T042): which message of the chat to jump to. keys = anchorKey of each text message, in order; the nth one if it begins with
-     `head`, else the nearest one that does (a different replay cap or a message added since), else -1 ("older than the chat shows") */
+  /* FR-013 (T042): which message of the chat to jump to. keys = anchorKey of each text message, in order; the nth one if it matches `head`, else the
+     nearest one that does (a different replay cap or a message added since), else -1 ("older than the chat shows"). Main hides a held value in the head as
+     `••••••` (spec 120 T560 slice 2), so the head is its literal segments between the marks: the key must begin with the first, then hold each next one, in order,
+     after a non-empty run in place of each mark; the last segment may be cut (a prefix of what follows). Leftmost `indexOf`, so linear in the key. A head with no
+     literal text at all (only marks) gives no jump. */
+  const HELD_MARK='\u2022\u2022\u2022\u2022\u2022\u2022';
   function pickAnchor(keys,anchor){
-    const a=anchor||{}, head=String(a.head||''), n=+a.n;
-    if(!head)return -1;
-    const ok=i=>typeof keys[i]==='string'&&keys[i].startsWith(head);
+    const a=anchor||{}, n=+a.n, head=String(a.head||'');
+    const segs=head.split(HELD_MARK);
+    if(!segs.some(x=>x))return -1;
+    const ok=i=>{
+      const key=keys[i];
+      if(typeof key!=='string'||!key.startsWith(segs[0]))return false;
+      let pos=segs[0].length;
+      for(let k=1;k<segs.length;k++){
+        const from=pos+1; /* the mark stands for at least one character */
+        if(from>key.length)return false;
+        const at=segs[k]?key.indexOf(segs[k],from):from;
+        if(at<0)return false;
+        pos=at+segs[k].length;
+      }
+      return true;
+    };
     if(Number.isInteger(n)&&ok(n))return n;
     let best=-1,bd=Infinity;
     for(let i=0;i<keys.length;i++)if(ok(i)){const d=Math.abs(i-(Number.isInteger(n)?n:0));if(d<bd){bd=d;best=i;}}
