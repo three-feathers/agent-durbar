@@ -117,7 +117,7 @@ const runOf = (s: Step) => (typeof s.run === 'string' ? s.run : '');
 const STEP_KEYS = ['name', 'id', 'if', 'uses', 'with', 'run', 'env', 'shell'];
 const USES: Record<string, string[]> = {
   'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1': ['fetch-depth'],
-  'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1': ['node-version', 'cache'],
+  'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce': ['node-version', 'cache'],
   './.github/actions/npm-ci': [],
 };
 const RUNS = ['bash .github/scripts/ci-changes.sh', 'npm ci --ignore-scripts --no-audit --no-fund --prefix scripts/prereview', 'npm run build'];
@@ -401,7 +401,7 @@ mutant('a local action before npm test', pre('      - uses: ./.github/actions/ev
 mutant('a GITHUB_ENV name built at run time', pre('      - run: |\n          n=GITHUB_E; echo "NODE_OPTIONS=--require ./x.js" >> "${!n}"\n'), /a run that is not on the reviewed list/);
 mutant('an echo step before npm test (the old macOS notice shape is no longer allowed)', pre('      - run: echo "hi" | tee -a "$GITHUB_STEP_SUMMARY"\n'), /a run that is not on the reviewed list/);
 mutant('checkout with an extra input', (io) => ({ ...io, ci: swap(io.ci, '          fetch-depth: 2\n', '          fetch-depth: 2\n          path: elsewhere\n') }), /with\.path/);
-mutant('setup-node at another commit', (io) => ({ ...io, ci: swap(io.ci, 'actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1', 'actions/setup-node@0000000000000000000000000000000000000000') }), /an action that is not on the reviewed list/);
+mutant('setup-node at another commit', (io) => ({ ...io, ci: swap(io.ci, 'actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce', 'actions/setup-node@0000000000000000000000000000000000000000') }), /an action that is not on the reviewed list/);
 mutant('a pre-test step with a shell override', pre('      - shell: pwsh\n        run: npm run build\n'), /shell is not bash/);
 // the local npm-ci action runs before npm test: pinned too
 mutant('npm-ci gains a step that writes GITHUB_ENV', (io) => ({ ...io, npmci: io.npmci + '    - shell: bash\n      run: echo NODE_OPTIONS=x >> "$GITHUB_ENV"\n' }), /the npm-ci action has a step that is not a reviewed shape/);
