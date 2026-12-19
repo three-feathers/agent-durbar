@@ -1264,7 +1264,7 @@ try {
     assert.strictEqual(fromValidatedFiles(files, { ...fres, ok: false }, { origin: 'uploaded' }), null);
   }
 
-  // ---- 15. spec 060 FR-520 (#1620): every folder rename goes through the shared Windows retry; the folder flushes open non-blocking. Pins on the real module, then on mutant copies ----
+  // ---- 15. spec 060 FR-520 (#1620): every folder rename goes through the shared Windows retry; the folder flushes open non-blocking. Pins on the real module, then on mutant copies (placed before 14 on purpose: 14 is the closing guard and also checks this section's log) ----
   {
     const compiled = path.join(__dirname, '..', 'src', 'main', 'worlds', 'store.js');
     const pins = storePins(WorldStore, compiled);
