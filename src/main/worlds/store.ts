@@ -5,6 +5,7 @@
  *    `KEY_RE` and a file name from the closed list (`PART_NAMES`, `world.json`, `installed.json`): no text from a zip entry, a manifest, `installed.json` or the window becomes a path.
  *  - A save reads nothing from the disk of the pack: it takes the validator's result through one small adapter (`fromValidated`), writes a temp dot folder with `wx` and 0600,
  *    checks what it wrote, then moves it in. Replacing is two renames (old to a dot folder, new into place, then delete the old), because Windows cannot rename over a folder.
+ *    Each folder rename is the shared `renameRetrying` (spec 060 FR-520: one retry on Windows); the file writes stay the store's own (a new file in a new folder, and a file fsync EIO must fail the save).
  *  - Reads never follow a link: `lstat`, `O_NOFOLLOW | O_NONBLOCK`, `fstat` with the same inode, one link only (a hard link is refused), a size cap before the read and at most cap + 1 bytes read.
  *  - Every removal `lstat`s first and unlinks a link as a link; it never follows one out of the store.
  *  - A world is *Damaged* when `installed.json` is unreadable or when a file is not the regular file with the recorded size and sha256. The state is derived at read time, never trusted from the disk.
@@ -12,7 +13,7 @@
  * `[KNOWN GAP]` a program that can write the profile folder can swap a folder between our `lstat` of it and the open of a file in it (O_NOFOLLOW covers the last part only). The same holds for removal and
  * repair: `rmTree` re-`lstat`s the folder after listing it and before each delete and compares device and inode, so a swap before the list is caught and nothing is deleted; a swap in the instant between
  * that check and one `unlink` is not. Such a program can also rewrite `installed.json` together with a part (out of scope, spec *Known gaps*). A save `fsync`s every file and the temp folder before the rename, and the store folder after it
- * (best effort, like the notes writers; Windows cannot flush a folder), so a power cut leaves a world that is whole or one the hash check at load calls Damaged. A file in a world folder that `installed.json` does not list (a `.DS_Store`) is never read or served and does not make the world damaged.
+ * (best effort, like the notes writers; Windows cannot flush a folder; opened non-blocking, spec 060 FR-520), so a power cut leaves a world that is whole or one the hash check at load calls Damaged. A file in a world folder that `installed.json` does not list (a `.DS_Store`) is never read or served and does not make the world damaged.
  */
 import { randomBytes } from 'crypto';
 import * as fs from 'fs';
@@ -21,6 +22,7 @@ import { THEME_ID_RE } from '../../shared/credits';
 import { CALL_SHAPES, LAMP_SHAPES, MANIFEST_BYTES, MANIFEST_NAME, MAX_PARTS, PACK_MAX_BYTES, PART_TABLE, canonToken, partProblem, pictureHeader, readAnchors } from '../../shared/worldpack';
 import type { PackResult, PartSpec, SafeManifest } from '../../shared/worldpack';
 import { openZip, sha256 } from '../../shared/worldzip';
+import { flushDirSync, pauseSync, renameRetrying } from '../atomicwrite';
 
 export type Origin = 'project' | 'source' | 'uploaded' | 'made' | 'imported';
 export type WorldState = 'ok' | 'unfinished' | 'damaged' | 'revoked';
@@ -192,13 +194,15 @@ export class WorldStore {
   private readonly damaged = new Map<string, Set<string>>();
   private revokedProject: ReadonlySet<string> = new Set();
   private revokedBySource: ReadonlyMap<string, ReadonlySet<string>> = new Map();
-  /** `fsx`, `newId`, `now` and `warnBytes` (only ever lowered) are for tests. */
+  /** `fsx`, `newId`, `now`, `warnBytes` (only ever lowered), `platform` and `pause` (the Windows rename retry, spec 060 FR-520) are for tests. */
   constructor(
     private readonly root: string,
     private readonly fsx: FsLike = fs,
     private readonly newId: () => string = () => hex(8),
     private readonly now: () => Date = () => new Date(),
     private readonly warnBytes: number = WARN_STORE_BYTES,
+    private readonly platform: NodeJS.Platform = process.platform,
+    private readonly pause: (ms: number) => void = pauseSync,
   ) {}
 
   // ---- paths: the only place a path is made ----
@@ -247,17 +251,27 @@ export class WorldStore {
     return r.ok ? r.buf : null;
   }
 
-  /** Flushes a file or a folder to disk. A folder flush is best effort (some systems cannot flush a folder). A file flush ignores only the "cannot flush here" codes; any other error (EIO, ENOSPC) means the bytes may never reach the disk, so it is thrown and the save rolls back with the old copy intact. */
+  /**
+   * Flushes a file or a folder to disk. A folder flush is best effort (some systems cannot flush a folder) and never blocks: the helper's one copy (`flushDirSync`, spec 060 FR-519, FR-520) opens it
+   * `O_NONBLOCK | O_NOFOLLOW | O_DIRECTORY` where defined, so a FIFO swapped in cannot freeze the main process (on Windows, where none is defined, it is the plain read open it always was).
+   * A file flush ignores only the "cannot flush here" codes; any other error (EIO, ENOSPC) means the bytes may never reach the disk, so it is thrown and the save rolls back with the old copy intact.
+   */
   private flush(p: string, dir: boolean): void {
+    if (dir) { flushDirSync(this.fsx, p); return; }
     let fd: number | undefined;
     try {
-      fd = this.fsx.openSync(p, dir ? this.fsx.constants.O_RDONLY : this.fsx.constants.O_RDWR);
+      fd = this.fsx.openSync(p, this.fsx.constants.O_RDWR);
       this.fsx.fsyncSync(fd);
     } catch (e) {
-      if (!dir && !NO_FLUSH.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
+      if (!NO_FLUSH.has((e as NodeJS.ErrnoException).code ?? '')) throw e;
     } finally {
       if (fd !== undefined) try { this.fsx.closeSync(fd); } catch { /* closed */ }
     }
+  }
+
+  /** Every folder rename (spec 060 FR-520): on Windows one more try after 200 ms when an antivirus or indexer holds a file in the folder (EPERM, EBUSY, EACCES); anything else throws at once. */
+  private rename(from: string, to: string): void {
+    renameRetrying({ renameSync: (a, b) => this.fsx.renameSync(a, b), platform: this.platform, pause: this.pause }, from, to);
   }
 
   /** The root as a real folder: a link in its place is not used. */
@@ -574,18 +588,18 @@ export class WorldStore {
       if (existing) {
         if (this.tooDeep(dest)) throw new Stuck(); // its `.old-` could never be deleted: refuse before moving anything
         const old = this.oldOf(key);
-        this.fsx.renameSync(dest, old);
+        this.rename(dest, old);
         try {
-          this.fsx.renameSync(tmp, dest);
+          this.rename(tmp, dest);
         } catch (e) {
-          try { this.fsx.renameSync(old, dest); } catch { /* repair at the next start keeps the complete one */ }
+          try { this.rename(old, dest); } catch { /* repair at the next start keeps the complete one */ }
           throw e;
         }
         tmpMade = false;
         this.flush(this.root, true);
         try { this.rmTree(old); } catch { /* swept at the next start */ }
       } else {
-        this.fsx.renameSync(tmp, dest);
+        this.rename(tmp, dest);
         tmpMade = false;
         this.flush(this.root, true);
       }
@@ -641,7 +655,7 @@ export class WorldStore {
         if (this.lstatOf(dest) && this.checkDir(dest, key)) this.rmTree(old);
         else if (this.checkDir(old, key)) {
           if (this.lstatOf(dest)) this.rmTree(dest);
-          this.fsx.renameSync(old, dest);
+          this.rename(old, dest);
         }
       } catch { /* left for the next start */ }
     }
