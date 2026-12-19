@@ -98,19 +98,24 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
         fs.closeSync(fd);
       }
     },
-    // FR-519: never blocks. The folder can be swapped for a FIFO (or a link) between the rename and here; a plain read open of a FIFO waits for a writer and would freeze the main process.
-    // O_NONBLOCK returns at once, O_NOFOLLOW refuses a link, O_DIRECTORY (where defined) refuses a non-folder with ENOTDIR; every error is swallowed (best effort, as the flush always was).
-    flushDir: platform === 'win32' ? undefined : (dir) => {
-      const k = nodeFs.constants;
-      let fd = -1;
-      try {
-        fd = fs.openSync(dir, k.O_RDONLY | (k.O_NONBLOCK ?? 0) | (k.O_NOFOLLOW ?? 0) | (k.O_DIRECTORY ?? 0));
-        try { fs.fsyncSync(fd); } catch { /* best effort: EINVAL on a FIFO or a file system without folder fsync */ }
-      } catch { /* best effort: a missing, swapped or unreadable folder */ } finally {
-        if (fd >= 0) { try { fs.closeSync(fd); } catch { /* best effort */ } }
-      }
-    },
+    flushDir: platform === 'win32' ? undefined : (dir) => flushDirSync(fs, dir),
   };
+}
+
+/**
+ * FR-519: flushes a folder, never blocking. The folder can be swapped for a FIFO (or a link) between the rename and here; a plain read open of a FIFO waits for a writer and would freeze the main process.
+ * O_NONBLOCK returns at once, O_NOFOLLOW refuses a link, O_DIRECTORY (where defined) refuses a non-folder with ENOTDIR; every error is swallowed (best effort, as the flush always was).
+ * The one copy: `nodeAtomicIo().flushDir` and the world store's folder flushes (FR-520) call it. Where the OS defines none of the three flags (Windows) the open is a plain O_RDONLY.
+ */
+export function flushDirSync(fs: Pick<typeof nodeFs, 'openSync' | 'fsyncSync' | 'closeSync'>, dir: string): void {
+  const k = nodeFs.constants;
+  let fd = -1;
+  try {
+    fd = fs.openSync(dir, k.O_RDONLY | (k.O_NONBLOCK ?? 0) | (k.O_NOFOLLOW ?? 0) | (k.O_DIRECTORY ?? 0));
+    try { fs.fsyncSync(fd); } catch { /* best effort: EINVAL on a FIFO or a file system without folder fsync */ }
+  } catch { /* best effort: a missing, swapped or unreadable folder */ } finally {
+    if (fd >= 0) { try { fs.closeSync(fd); } catch { /* best effort */ } }
+  }
 }
 
 /** Windows: a rename that fails with EPERM, EBUSY or EACCES is tried once more after 200 ms; any other failure, or any other OS, throws at once. `before` (the caller's pre-rename check) runs again after the pause, right before the retry (FR-516): a throw there stops it. */
