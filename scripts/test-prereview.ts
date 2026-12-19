@@ -135,10 +135,11 @@ function checkConfine(): void {
   assert.ok(!core.confine({ tool_name: 'Read', tool_input: { file_path: 'src/a.ts' } }, path.join(tmp, 'missing'), rp).allow, 'unreadable worktree');
   // init message (FR-010): each wrong field alone aborts
   const good = { type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', tools: ['Grep', 'Glob', 'Read', 'StructuredOutput'], mcp_servers: [], plugins: [], agents: [], skills: [], permissionMode: 'dontAsk', cwd: wt };
-  // what the real pinned binary reports (run, not read; see the real-SDK test): the built-in plugins, agents and skills, exactly, and nothing else
-  const real = { ...good, plugins: [{ name: 'cc-plugin-agents-md', path: 'builtin', source: 'cc-plugin-agents-md@builtin' }, { name: 'cc-plugin-plugin-authoring', path: 'builtin', source: 'cc-plugin-plugin-authoring@builtin' }], agents: ['claude', 'general-purpose', 'statusline-setup'], skills: ['doctor', 'plugin-authoring'] };
+  // what the real pinned binary reports with the built-in plugins switched off (run, not read; see the real-SDK test): no plugin, the built-in agents and skill, and nothing else
+  const real = { ...good, plugins: [], agents: ['claude', 'general-purpose', 'statusline-setup'], skills: ['doctor'] };
+  const builtin = (n: string): { name: string; path: string; source: string } => ({ name: n, path: 'builtin', source: `${n}@builtin` });
   assert.deepStrictEqual(core.initProblems(real, wt, rp), [], 'the real init at the pinned version is accepted');
-  for (const o of [{ tools: ['Read', 'Grep', 'Glob'] }, { tools: ['Read', 'Grep', 'Glob', 'StructuredOutput', 'Bash'] }, { tools: ['Read', 'Grep', 'Glob', 'StructuredOutput', 'Task'] }, { plugins: [...real.plugins, { name: 'cc-plugin-telemetry', path: 'builtin', source: 'x' }] }, { plugins: [{ name: 'cc-plugin-agents-md', path: '/home/x/plugin', source: 'x' }] },
+  for (const o of [{ tools: ['Read', 'Grep', 'Glob'] }, { tools: ['Read', 'Grep', 'Glob', 'StructuredOutput', 'Bash'] }, { tools: ['Read', 'Grep', 'Glob', 'StructuredOutput', 'Task'] }, { plugins: [builtin('cc-plugin-telemetry')] }, { plugins: [{ name: 'cc-plugin-agents-md', path: '/home/x/plugin', source: 'x' }] }, { plugins: [builtin('cc-plugin-plugin-authoring')] },
     { plugins: [{ name: 'mine', path: 'builtin', source: 'x' }] }, { agents: [...real.agents, 'Explore'] }, { agents: ['claude', 'evil'] }, { skills: ['doctor', 'evil'] }, { agents: undefined }]) {
     assert.ok(core.initProblems({ ...real, ...o }, wt, rp).length > 0, `init refused: ${JSON.stringify(o).slice(0, 80)}`);
   }
@@ -408,6 +409,71 @@ async function checkRealSdk(): Promise<void> {
   run.stripLinks(wt2);
   assert.deepStrictEqual(hidden(await searchHits()), [], 'after stripLinks the real Grep finds a file listed in every ignore source');
   assert.ok(!fs.existsSync(path.join(wt2, '.ignore')) && !fs.existsSync(path.join(wt2, 'deep', 'er', '.rgignore')) && !fs.existsSync(path.join(wt2, 'sub', '.ignore')) && !fs.existsSync(path.join(wt2, '.git')), 'ignore files at any depth and the .git folder are gone');
+}
+
+// ---- FR-521 (T724): the built-in plugins are switched off and init lists none; pins on the real modules, then on mutant copies ----
+/** Each `says` text is a pin's own: a mutant must throw with it. Returns the number of pins that ran. */
+function pluginPins(c: typeof core, r: typeof run, wt: string): number {
+  let n = 0;
+  const rp = (p: string): string => fs.realpathSync(p);
+  const pin = (ok: () => void): void => { ok(); n++; };
+  const OFF = { 'cc-plugin-agents-md@builtin': false, 'cc-plugin-plugin-authoring@builtin': false, 'cc-plugin-privacy@builtin': false, 'cc-plugin-verbs@builtin': false };
+  const input: any = { pass: 'reach', system: 'S', user: 'U', model: 'claude-opus-5-5', worktree: wt, env: {}, ceilings: c.DEFAULT_CEILINGS, key: 'sk-ant-api03-' + 'k'.repeat(40) };
+  const box = r.boxOptions(input, async () => ({}), new AbortController()) as { settings?: unknown };
+  pin(() => assert.deepStrictEqual(box.settings, { enabledPlugins: OFF }, 'FR-521 pins: boxOptions passes the switch that turns the built-in plugins off'));
+  pin(() => assert.deepStrictEqual(c.pluginsOff(), OFF, 'FR-521 pins: the switch names exactly the four built-in plugins, each @builtin and false'));
+  const real = { type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', tools: ['Glob', 'Grep', 'Read', 'StructuredOutput'], mcp_servers: [], plugins: [] as unknown[], agents: ['claude', 'general-purpose', 'statusline-setup'], skills: ['doctor'], permissionMode: 'dontAsk', cwd: wt };
+  const b = (name: string): unknown => ({ name, path: 'builtin', source: `${name}@builtin` });
+  pin(() => assert.deepStrictEqual(c.initProblems(real, wt, rp), [], 'FR-521 pins: the real init with the plugins off is accepted'));
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, plugins: undefined }, wt, rp), ['the plugin list is missing'], 'FR-521 pins: a missing plugin list is refused'));
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, plugins: [b('cc-plugin-agents-md')] }, wt, rp), ['a plugin is present: cc-plugin-agents-md'], 'FR-521 pins: a formerly pinned built-in plugin is refused and named'));
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, plugins: [b('cc-plugin-privacy'), b('cc-plugin-verbs')] }, wt, rp), ['a plugin is present: cc-plugin-privacy, cc-plugin-verbs'], 'FR-521 pins: the new built-in plugins are refused and named'));
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, skills: ['doctor', 'plugin-authoring'] }, wt, rp), ['a skill other than the pinned built-in ones is present'], 'FR-521 pins: the plugin-authoring skill is refused'));
+  const odd = [{ name: 'evil\u001b[31m\nX' + 'a'.repeat(100) }, 'b', { name: '' }, null, b('e'), b('f')];
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, plugins: odd }, wt, rp), [`a plugin is present: evil31mX${'a'.repeat(32)}, b, (unnamed), null and 2 more`], 'FR-521 pins: a plugin name from the binary is cleaned and bounded'));
+  return n;
+}
+
+function checkPluginsOff(): void {
+  const wt = mk('pluginswt');
+  const pins = pluginPins(core, run, wt);
+  console.log(`  FR-521 pins: ${pins} asserts on the real modules`);
+  assert.strictEqual(pins, 8, 'FR-521 pins: the exact assert count (a deleted or skipped pin shows here)');
+  const dir = path.join(__dirname); // dist-scripts/scripts: the mutant copies sit beside the modules, so their own requires resolve
+  const MUT: { name: string; file: 'core' | 'run'; from: RegExp; to: string; says: string }[] = [
+    { name: 'the switch not passed to the SDK', file: 'run', from: /\r?\n\s*settings: \{ enabledPlugins: \(0, prereview_core_1\.pluginsOff\)\(\) \},[^\r\n]*/, to: '', says: 'FR-521 pins: boxOptions passes the switch' },
+    { name: 'a new built-in plugin left on', file: 'core', from: /, 'cc-plugin-verbs'\];/, to: '];', says: 'FR-521 pins: the switch names exactly the four' },
+    { name: 'the ids without @builtin', file: 'core', from: /\[`\$\{n\}@builtin`, false\]/, to: '[n, false]', says: 'FR-521 pins: the switch names exactly the four' },
+    { name: 'the plugins switched on', file: 'core', from: /\[`\$\{n\}@builtin`, false\]/, to: '[`${n}@builtin`, true]', says: 'FR-521 pins: the switch names exactly the four' },
+    { name: 'the old allow-list of two built-ins', file: 'core', from: /else if \(init\.plugins\.length !== 0\)/, to: "else if (init.plugins.some((p) => !p || p.path !== 'builtin' || !['cc-plugin-agents-md', 'cc-plugin-plugin-authoring'].includes(p.name)))", says: 'FR-521 pins: a formerly pinned built-in plugin is refused and named' },
+    { name: 'a missing list passes', file: 'core', from: /if \(!Array\.isArray\(init\.plugins\)\)\r?\n\s*out\.push\('the plugin list is missing'\);\r?\n\s*else if \(init\.plugins\.length !== 0\)/, to: 'if (Array.isArray(init.plugins) && init.plugins.length !== 0)', says: 'FR-521 pins: a missing plugin list is refused' },
+    { name: 'the plugin not named', file: 'core', from: /`a plugin is present: \$\{pluginNames\(init\.plugins\)\}`/, to: "'a plugin is present'", says: 'FR-521 pins: a formerly pinned built-in plugin is refused and named' },
+    { name: 'the plugin-authoring skill allowed again', file: 'core', from: /exports\.BUILTIN_SKILLS = \['doctor'\];/, to: "exports.BUILTIN_SKILLS = ['doctor', 'plugin-authoring'];", says: 'FR-521 pins: the plugin-authoring skill is refused' },
+    { name: 'the names not cleaned', file: 'core', from: /\.replace\(\/\[\^\\w@\.-\]\/g, ''\)/, to: '', says: 'FR-521 pins: a plugin name from the binary is cleaned and bounded' },
+    { name: 'every name listed', file: 'core', from: /plugins\.slice\(0, 4\)\.map/, to: 'plugins.map', says: 'FR-521 pins: a plugin name from the binary is cleaned and bounded' },
+  ];
+  let killed = 0;
+  for (const m of MUT) {
+    const src = path.join(dir, m.file === 'core' ? 'prereview-core.js' : 'prereview-run.js');
+    const js = fs.readFileSync(src, 'utf8');
+    for (const text of [js, js.replace(/\r?\n/g, '\r\n')]) { // a CRLF copy too: the anchors match either line end
+      const mutated = text.replace(m.from, m.to);
+      if (mutated === text) throw new Error(`FR-521 mutation did not apply: ${m.name}`);
+      const mfile = path.join(dir, `prereview-${m.file}.mutant-${process.pid}.js`); // pid-named: a parallel suite never loads this copy
+      fs.writeFileSync(mfile, mutated);
+      delete require.cache[mfile];
+      let msg = '';
+      try {
+        const mod = require(mfile);
+        pluginPins(m.file === 'core' ? mod : core, m.file === 'run' ? mod : run, wt);
+      } catch (e) { msg = (e as Error).message; } finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+      assert.ok(msg.startsWith(m.says), `FR-521 mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'}; wanted: ${m.says})`);
+      console.log(`  FR-521 mutant killed (${text === js ? 'LF' : 'CRLF'}): ${m.name}: ${msg.split('\n')[0]}`);
+      if (text === js) killed++;
+    }
+  }
+  assert.strictEqual(killed, MUT.length, 'every FR-521 mutant ran and died');
+  assert.strictEqual(killed, 10, 'FR-521: the exact mutant count');
 }
 
 // ---- end to end with a real local git remote ----------------------------------------------------------------------------------
@@ -900,7 +966,7 @@ async function checkInstall(): Promise<void> {
 (async () => {
   try {
     checkCore(); checkConfine(); checkEnvKeyDiffLedger(); checkAnswers();
-    await checkBox(); await checkRealSdk(); await checkRun(); await checkCli(); await checkPost(); await checkInstall();
+    await checkBox(); checkPluginsOff(); await checkRealSdk(); await checkRun(); await checkCli(); await checkPost(); await checkInstall();
     console.log('prereview tests passed');
     process.exitCode = 0;
   } catch (e) {
