@@ -9,7 +9,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import {
   BOX_TOOLS, Ceilings, OUTPUT_SCHEMA, Pass, PassReport, Report, DIFF_CAP_BYTES, clean, confine, costOf, diffProblems,
-  envProblems, finalLine, parseNotSearched, initProblems, keyFileProblems, maskAll, mayRun, minimalEnv, renderReport, reserveLine, tokensOf, validateAnswer,
+  envProblems, finalLine, parseNotSearched, initProblems, keyFileProblems, maskAll, mayRun, minimalEnv, pluginsOff, renderReport, reserveLine, tokensOf, validateAnswer,
 } from './prereview-core';
 
 // ---- process runner (no shell, ever) -------------------------------------------------------------------------------------------
@@ -123,6 +123,7 @@ export function boxOptions(i: PassInput, hook: (input: any) => Promise<any>, abo
     maxTurns: i.ceilings.maxTurns, maxBudgetUsd: i.ceilings.passUsd, abortController: abort, env: i.env, spawnClaudeCodeProcess: spawnWithKeyFd(i.key, i.spawnFn),
     hooks: { PreToolUse: [{ hooks: [hook] }] },
     outputFormat: { type: 'json_schema', schema: OUTPUT_SCHEMA },
+    settings: { enabledPlugins: pluginsOff() }, // FR-521: every built-in plugin the pinned binary loads, off; initProblems refuses any still listed
   };
 }
 
