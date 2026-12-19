@@ -123,6 +123,7 @@ export function boxOptions(i: PassInput, hook: (input: any) => Promise<any>, abo
     maxTurns: i.ceilings.maxTurns, maxBudgetUsd: i.ceilings.passUsd, abortController: abort, env: i.env, spawnClaudeCodeProcess: spawnWithKeyFd(i.key, i.spawnFn),
     hooks: { PreToolUse: [{ hooks: [hook] }] },
     outputFormat: { type: 'json_schema', schema: OUTPUT_SCHEMA },
+    settingsDelivery: 'initialize', // FR-521: the switch rides the initialize message, not argv: the SDK's argv default is deprecated and a later release changes it; the session ends if the binary does not confirm the settings
     settings: { enabledPlugins: pluginsOff() }, // FR-521: every built-in plugin the pinned binary loads, off; initProblems refuses any still listed
   };
 }
