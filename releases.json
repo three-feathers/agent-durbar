@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.43": {
+      "breaking": false,
+      "notes": "Daily release: notes, the notes export and saved worlds are written to disk through one shared safe-write step, and on Windows a saved world's folder rename retries once instead of failing; the team's pre-review tooling moves to a newer Agent SDK. Nothing to do before or after you update.",
+      "action": ""
+    },
     "0.1.42": {
       "breaking": false,
       "notes": "Daily release: the activity log shows each row's words as sent, with hidden characters as visible marks and held MCP secrets as dots; a held value with an odd character no longer blanks start errors; the Usage view counts oddly written tool names under other; the window's last masking code is gone; and the macOS 15 and later first-run steps now say to use Open Anyway in System Settings. Nothing to do before or after you update.",
