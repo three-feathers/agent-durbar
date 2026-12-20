@@ -6,7 +6,7 @@
  * Surfaces: redact, the command, argument and URL masks, the desk's maskRaw and maskLabel (other, run), maskNoteText, maskOutgoing, redactMarkdown and the
  * permission card (permText other, shell). The desk excerpt and the tool phrase left the window's masks in spec 120 stage 2 slice 2a-1 (they show text as sent). Not here (round 5, written in FR-182): LiveAct's monitor lines (`block`, `strict`, inside create(), no
  * export; they are maskRaw, the command and URL masks and the home mask, which are covered, then cut and made plain the same way in both), plainMarks (it only
- * removes marks from a masked name) and the masks outside src/shared/redact.ts and the window (convmask, mcpmask: they call redact).
+ * removes marks from a masked name) and the masks outside src/shared/redact.ts and the window (mcpmask: it calls redact; `convmask` went in spec 120 T560 slice 2).
  */
 import * as assert from 'assert';
 import * as path from 'path';

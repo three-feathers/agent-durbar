@@ -65,8 +65,9 @@ const toMs = (v: unknown): number => {
   return 0;
 };
 
+/** The characters `cleanSessionTitle` deletes from a title; also a held value's title form (`echoForms`, spec 120, review of PR 2392 R1). */
 // eslint-disable-next-line no-control-regex
-const TITLE_DROP_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\u2060\ufeff\u202a-\u202e\u2066-\u2069]/g;
+export const TITLE_DROP_RE = /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u200b\u2060\ufeff\u202a-\u202e\u2066-\u2069]/g;
 
 /**
  * A session title as the app shows it (spec 002 delta 2026-10-18): one line, control and hidden direction or zero-width

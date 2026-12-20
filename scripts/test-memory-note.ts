@@ -61,7 +61,7 @@ const MUTANTS: Record<string, Mut> = {
   mainKeyIgnoresFolder: { kind: 'src', file: 'src/main/main.ts', from: 'fingerprint(app, resumeIdFor(id), folder)', to: 'fingerprint(app, resumeIdFor(id))', section: 'wiring' },
   unhideCleanedShown: { kind: 'src', file: 'src/renderer/memory.js', from: "&&u!==''&&u===raw?u:null;", to: "&&u!==''?u:null;", section: 'ui' },
   titleKeepsNote: { kind: 'js', mod: 'adapters/history', from: 'cleanTitle((0, vendortitle_1.vendorTitle)((0, memorynote_1.userMessageText)(m.summary)))', to: 'cleanTitle(m.summary)', section: 'strip' },
-  genericTitleStrips: { kind: 'js', mod: 'adapters/history', from: "const s = v.replace(TITLE_DROP_RE", to: "const s = (0, memorynote_1.userMessageText)(v).replace(TITLE_DROP_RE", section: 'strip' },
+  genericTitleStrips: { kind: 'js', mod: 'adapters/history', from: "const s = v.replace(exports.TITLE_DROP_RE", to: "const s = (0, memorynote_1.userMessageText)(v).replace(exports.TITLE_DROP_RE", section: 'strip' },
   laterUserMessageStripped: { kind: 'js', mod: 'adapters/history', from: "{ later: items.some((x) => x.type === 'user') }", to: '{ later: false }', section: 'strip' },
   claudeMessageKeepsNote: { kind: 'js', mod: 'adapters/claudeHistory', from: 'const sp = (0, memorynote_1.splitMemoryNote)(p, ', to: 'const sp = { text: p, note: false, cutShort: false }; void (', section: 'strip' },
   claudeTitleKeepsNote: { kind: 'js', mod: 'adapters/claudeHistory', from: 'h.title = typedPrompt(o) === undefined ? undefined : (0, vendortitle_1.vendorTitle)((0, memorynote_1.userMessageText)(typedPrompt(o)));', to: 'h.title = typedPrompt(o);', section: 'strip' },

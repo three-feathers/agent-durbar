@@ -2,7 +2,7 @@
 
 <!-- specs-index (the row of the generated specs index; npm run specs:index shows it)
 group: 046
-title: Search conversations (issue #877): a search box in the top bar finds the text of open and previous sessions (title, your messages, the agent's replies; no tool output; earlier Copilot and Codex sessions by title only); results are List rows with the matching line highlighted; opening one jumps to that message; local only, masked, streamed with cancel
+title: Search conversations (issue #877): a search box in the top bar finds the text of open and previous sessions (title, your messages, the agent's replies; no tool output; earlier Copilot and Codex sessions by title only); results are List rows with the matching line highlighted; opening one jumps to that message; local only, shown as sent with held MCP values as `••••••` (spec 120), streamed with cancel
 status: built
 note: phases 1-3 built (core, IPC, window); node tests and the simulator driver shots-095 at both sizes; not yet tried on a real store (owner real: checks, T063)
 -->
@@ -439,3 +439,7 @@ Pre-review findings on FR-053 and FR-054 (trusted teammate, 2026-11-22); no new 
 - **Left alone on purpose:** the other fixed sleeps of `shots-095` (a stale id's batch adds nothing, 400 ms; a title hit marks no message, 400 ms; the old shortcut no longer focuses the box, 300 ms) are absence checks, where a wait only lets a late event show and cannot make them stricter. The drivers that sleep before an Escape or cancel assert elsewhere (`check-097-drag-cancel`, `check-rename`, `check-rename-inline`, `check-ui-text`, `check-office-fill`) are listed in the PR and not changed here.
 - Existing capability reused (FR-031): the `simaphold` / `__durbarSimApGo` hold-and-release pattern of spec 099, the driver's `until` and `jsLiteral`.
 - **Not verified:** the cause on the hosted runner; Windows and Linux (CI).
+
+## Changes 2026-12-08: the search shows the text as sent (spec 120 T560 slice 2; no new FR)
+
+Spec 120 T560 slice 2 replaces FR-030's masking, A2's "masked text" and the windows of T013: `src/main/convmask.ts` is gone. A title or a message is matched and cut as the agent app sent it, with invisible characters as marks (`⟦U+200B⟧`) and the exact held values (FR-449) hidden as `••••••` (`src/main/convshown.ts`, `hideHeld`); the text that is searched is still the text that is shown (A2). The whole message is shown once (20,000 characters at most) and the excerpts and the FR-013 `head` are cut from it, so the windows, the edge guard and the per-call budget go; a per-message work budget stays (`BUDGET.messageWork`, `ShownBudgetError`, counted as `bounded`). A token-shaped word that is not held is found and shown. See spec 120 `## Changes` 2026-12-08 "conversation search as sent".

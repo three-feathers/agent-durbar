@@ -2508,7 +2508,7 @@ export function createDebugSink(file: string, env: Env, append: (file: string, d
  */
 export const HIDDEN_CHARS = /\p{Default_Ignorable_Code_Point}|\p{Cf}|[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f-\u009f\u2028\u2029\u2006\u2008\u2009\u200a\u202f\u205f\u2800\u{13441}\u{13442}\u{16fe4}\u{1d159}]/u;
 const HIDDEN_ALL = new RegExp(HIDDEN_CHARS.source, 'gu');
-/** The text without `HIDDEN_CHARS` (DurbarSafeText.unhide in the window, `convmask` in main, and the notes and outgoing masks). */
+/** The text without `HIDDEN_CHARS` (DurbarSafeText.unhide in the window, and the notes and outgoing masks). */
 export function unhide(t: unknown): string {
   return String(t == null ? '' : t).replace(HIDDEN_ALL, '');
 }
@@ -2542,20 +2542,19 @@ function isInertSide(cp: number | undefined): boolean {
 }
 /**
  * Spec 095 *Changes* 2026-11-07 (issue 1234): whether `s` holds a hidden character (`HIDDEN_CHARS`) that can hide a token, so the masks
- * must also read the copy without hidden characters (`maskKeepingMarkdown`, three passes when live, and `convmask.maskWork`'s x3). A run of hidden
+ * must also read the copy without hidden characters (`maskKeepingMarkdown`, three passes when live). A run of hidden
  * characters is inert when the characters on both sides are non-ASCII, not spaces and not hidden (a ZWJ or VS16 inside an emoji sequence
  * or a script): every token shape is ASCII, so one split or glued by it has an ASCII neighbour and stays live. That premise fails for `name=value` (a value may be non-ASCII, and the digit look-ahead counts up to 128 characters, hidden ones too), so a text with a secret name and a separator (`LIVE_HEAD`) is always live (review of PR 1244). A run at either end, or next
  * to a space or an ASCII character, is live. Known values (and the environment's secrets) with a non-ASCII or non-printable character are
  * matched literally, so a hidden character could split one between two non-ASCII characters: then every hidden character is live.
- * The one rule of `maskNoteText`, `maskOutgoing` and `maskWork`.
+ * The one rule of `maskNoteText` and `maskOutgoing`.
  */
 export function hiddenCanHide(s: string, values: readonly string[] = [], env?: Env): boolean {
   return hiddenScan(s, values, env).live;
 }
 /**
  * `hiddenCanHide` and what the scan cost: `runs`, the hidden runs it walked (a live text stops at the first reason, so `runs` is only
- * meaningful when `live` is false). `convmask.maskWork` prices the scan per run (review of PR 1244, item 5: it runs once in `maskWork`
- * and once in the mask, and a text of joined emoji has thousands of runs).
+ * meaningful when `live` is false). A text of joined emoji has thousands of runs, so the scan is priced per run (review of PR 1244, item 5).
  */
 export function hiddenScan(s: string, values: readonly string[] = [], env?: Env): { live: boolean; runs: number } {
   const LIVE = { live: true, runs: 0 };

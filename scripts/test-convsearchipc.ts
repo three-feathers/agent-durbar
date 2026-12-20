@@ -7,7 +7,7 @@
  * remote control or schedules; no channel open under the simulator; the simulator's copy of the query rule equals main's.
  * `npm run test:convsearchipc`. No Electron, no network, no real store, no credits.
  */
-import './safetext-shared'; // the compiled hidden-character module for safetext.js (spec 084 FR-033), as test-convmask and test-convsearch
+import './safetext-shared'; // the compiled hidden-character module for the window scripts (spec 084 FR-033), as test-convshown and test-convsearch
 process.exitCode = 1;
 let stage = 'load';
 process.on('exit', (code) => { if (code) console.error(`convsearchipc: failed or never settled in: ${stage}`); });
@@ -49,12 +49,11 @@ async function main(): Promise<void> {
   type ScopeDeps = import('../src/main/convscope').ScopeDeps;
   const { DEFAULT_TIMEOUT_MS: CODEX_RPC_TIMEOUT_MS } = require('../src/adapters/codexRpc') as typeof import('../src/adapters/codexRpc');
   const { createReadGate, orderPlan, rendererScript } = require('../src/main/convsearch') as typeof import('../src/main/convsearch');
-  const { createMasker } = require('../src/main/convmask') as typeof import('../src/main/convmask');
+  const { createShown } = require('../src/main/convshown') as typeof import('../src/main/convshown');
   /* eslint-enable @typescript-eslint/no-require-imports */
   const MAIN_DIR = path.join(ROOT, 'src', 'main');
   const search = rendererScript<import('../src/main/convsearch').SessionSearchApi>('sessionsearch.js', MAIN_DIR);
-  const ST = rendererScript<{ unhide(s: string): string }>('safetext.js', MAIN_DIR);
-  const masker = createMasker({ unhide: (s) => ST.unhide(s) });
+  const shown = createShown(rendererScript<import('../src/main/convshown').ShownLibs>('mdplain.js', MAIN_DIR));
 
   // ---- FR-033: the query bounds (pure)
 
@@ -125,7 +124,7 @@ async function main(): Promise<void> {
   const NOTES0 = { floorOffFolders: 0, mcpValuesLocked: false, lateLists: 0, lateApps: [] as string[] };
   let scopeOf: () => Scope = () => ({ plan: { sessions: [] }, read: async () => ({ ok: true, items: [] }), values: () => [], notes: NOTES0 });
   let hold: Promise<void> | undefined;
-  let maskCalls = 0; // titles masked by the early title pass (a cancelled search must stop it)
+  let maskCalls = 0; // titles shown by the early title pass (a cancelled search must stop it)
   let sessionSteps: ((cb: (x: unknown[], v: () => string[]) => void) => void) | undefined; // spec 095 FR-054: the sessions the fake plan has so far
   const listingSteps: Array<[number, number]> = []; // issue 1904: what the fake plan reports while it is built
   const deferred: Array<() => void> = [];
@@ -134,7 +133,7 @@ async function main(): Promise<void> {
     keptLists: cache,
     hasSessions: () => sessions > 0,
     scope: async (...a: unknown[]) => { scopeCalls.push(a); stops.push(a[0] as () => boolean); for (const [d, t] of listingSteps) (a[2] as (d: number, t: number) => void)(d, t); sessionSteps?.(a[3] as (x: unknown[], v: () => string[]) => void); if (hold) await hold; return scopeOf(); },
-    matcher: () => ({ masker: { ...masker, maskText: (...a: Parameters<typeof masker.maskText>) => { maskCalls++; return masker.maskText(...a); } }, search }),
+    matcher: () => ({ shown: { ...shown, text: (...a: Parameters<typeof shown.text>) => { maskCalls++; return shown.text(...a); } }, search }),
     defer: (fn) => { deferred.push(fn); },
     sleep: () => tick(), // the 250 ms between batches, without waiting
   });
@@ -160,7 +159,7 @@ async function main(): Promise<void> {
   runDeferred();
   assert.strictEqual(scopeCalls.length, 0, 'no plan for a refused query');
 
-  // a plan with secrets, a home path and an MCP value in its messages; the payload walks clean (SC-002, FR-031)
+  // a plan with a token, a home path and an MCP value in its messages; the payload holds no held value (SC-002, FR-031, spec 120 T560 slice 2)
 
   const sess = (over: Partial<import('../src/main/convsearch').PlanSession>): import('../src/main/convsearch').PlanSession => ({ adapter: 'claude', app: 'Claude Code', folderKey: HOME + '/work/demo', folderName: 'demo', sessionId: 's1', agentId: 'a1', group: 'office', title: 'Untitled session', time: 0, content: 'read', ...over });
   scopeOf = () => ({
@@ -188,12 +187,13 @@ async function main(): Promise<void> {
   assert.ok(done.kind === 'done' && !done.failed && done.notes.queryCut === false && done.notes.titleOnly.count === 1, JSON.stringify(done));
   assert.ok(done.kind === 'done' && done.notes.floorOffFolders === 2 && done.notes.mcpValuesLocked === true, 'owner answers C and D reach the end state');
   const hits = evs.flatMap(([, p]) => (p.kind === 'batch' ? p.hits : []));
-  assert.deepStrictEqual(hits.map((h) => h.sessionId).sort(), ['a1', 'p1'], 'the open session by content, the earlier one by its masked title');
+  assert.deepStrictEqual(hits.map((h) => h.sessionId).sort(), ['a1', 'p1'], 'the open session by content, the earlier one by its title');
   const a1 = hits.find((h) => h.sessionId === 'a1')!;
   assert.deepStrictEqual(Object.keys(a1).sort(), ['adapter', 'agentId', 'app', 'excerpts', 'folderName', 'group', 'more', 'rank', 'sessionId', 'time', 'title', 'titleMarks'], 'FR-031: only these fields');
   assert.ok(a1.excerpts.length >= 1 && a1.excerpts.every((x) => x.marks.length > 0));
   const all = JSON.stringify(win1.sent);
-  for (const bad of [GH, GH.slice(6, 20), MCP_VALUE, HOME, 'alice', 'grep invoice']) assert.ok(!all.includes(bad), `no "${bad}" in any payload`);
+  for (const bad of [MCP_VALUE, MCP_VALUE.slice(4, 14), 'grep invoice', 'folderKey']) assert.ok(!all.includes(bad), `no "${bad}" in any payload`);
+  assert.ok(all.includes('••••••') && all.includes(GH), 'spec 120 T560 slice 2: the held value is hidden, a token that is not held is shown as sent (the earlier session\'s title)');
   assert.strictEqual(win2.sent.length, 0, 'the other window gets nothing');
 
   // issue 1904 (FR-015): the plan's progress reaches the window as `listing` events, before the scan's batches, for this search's id only
@@ -384,7 +384,7 @@ async function main(): Promise<void> {
     runDeferred();
     await settle(30);
     assert.deepStrictEqual(win1.sent.flatMap(([, p]) => (p.kind === 'batch' ? p.hits.map((h) => h.sessionId) : [])), ['a1x'], 'the first step was sent, the second never');
-    assert.strictEqual(maskCalls, masksAtCancel, 'a cancelled search masks and matches no more titles');
+    assert.strictEqual(maskCalls, masksAtCancel, 'a cancelled search shows and matches no more titles');
     sessionSteps = undefined;
   }
 
