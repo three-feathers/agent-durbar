@@ -2,11 +2,16 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.42 tag)
+## Unreleased (on `main`, after the v0.1.43 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.43 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.43), 2026-12-20)
+
+- **Notes and worlds save through one shared safe-write step** (spec 060): the notes export, the notes store, the project notes file and a world's folder moves now use the app's shared atomic-write helper (they were already written to a temp copy and renamed, so a crash still leaves the old version whole). New: on Windows, a rename refused by an antivirus or indexer is tried once more after 200 ms instead of failing the save, and the flush after a save can no longer freeze the app if the folder is swapped. Checked with the unit test suites, with the Windows retry forced in tests and run on Windows CI; not run by hand on a real Windows PC, and macOS was not run. Known gap: saving a character still moves its folder with a plain rename, without the retry.
+- **Pre-review bot on a newer Agent SDK, its built-in plugins off** (spec 103 FR-521, team tooling under `scripts/`, no app change): the bot moves to SDK 0.3.346, the newest release past the 7-day cooldown, and switches off every built-in plugin the SDK loads instead of allowing a fixed list; a session that still lists a plugin is refused and names it. Checked with `npm run test:prereview`, including the real SDK binary against a local mock (no credits). Replaces the Dependabot update, which failed that test.
 
 ## v0.1.42 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.42), 2026-12-09)
 
