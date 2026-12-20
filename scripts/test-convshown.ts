@@ -13,6 +13,7 @@ import type { Shown, ShownLibs } from '../src/main/convshown';
 import { BUDGET, messageExcerpts, rendererScript } from '../src/main/convsearch';
 import type { SessionSearchApi } from '../src/main/convsearch';
 import { cleanValues, hideHeld, scanSecretValues, sessionMaskValues } from '../src/main/heldvalues';
+import { cleanSessionTitle } from '../src/adapters/history';
 
 process.exitCode = 1;
 const ROOT = ((): string => {
@@ -298,6 +299,24 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
   }
 }
 
+// ---- 11. review of PR 2392 R1: a session title is cleaned before the search sees it (`cleanSessionTitle` deletes control, zero-width, bidi and BOM characters):
+// a held value with one of them is hidden in the title as the title shows it, whole and at the title's own cut (`…`)
+const TITLE_DROPS: Array<[string, string]> = [['a control character (U+0001)', '\u0001'], ['a zero-width space (U+200B)', '\u200B'], ['a bidi isolate (U+2066)', '\u2066'], ['a BOM (U+FEFF)', '\uFEFF']];
+{
+  let titles = 0;
+  for (const [name, c] of TITLE_DROPS) {
+    const v = A + c + B;
+    const title = cleanSessionTitle('please use ' + v + ' for the invoice server', 120)!;
+    assert.strictEqual(title, `please use ${A}${B} for the invoice server`, `the title cleaner deletes ${name}`);
+    assert.strictEqual(SHOWN.text(title, [v]), `please use ${MARK} for the invoice server`, `titleDropped: ${name}`);
+    const cut = cleanSessionTitle('please use the value ' + v + ' for the invoice server', 30)!; // cut inside the value: `please use the value exampleA…`
+    assert.ok(cut.endsWith('…') && cut.includes(A.slice(0, 4)), `the title is cut inside the value: ${cut}`);
+    assert.strictEqual(SHOWN.text(cut, [v]), `please use the value ${MARK}…`, `titleDroppedCut: ${name}`);
+    titles++;
+  }
+  assert.strictEqual(titles, 4);
+}
+
 // ---- 9. mutants: a compiled copy with one site changed; each must die at its own named assert
 {
   const edit = (src: string, edits: Array<[string, string]>, name: string): string => {
@@ -564,24 +583,56 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
   ];
   for (const [name, edits, says] of searchMutants) kill('convsearch.js', name, edits, says, (mod) => searchScenario(mod.messageExcerpts as Excerpts, ShownBudgetError));
 
+  /** The string work `run` does (deterministic, any machine): each `charCodeAt` 1, each `startsWith` the length it compares, each `indexOf` the characters it scans. */
+  const steps = (run: () => void): number => {
+    const P = String.prototype as unknown as Record<'charCodeAt' | 'startsWith' | 'indexOf', (...a: unknown[]) => unknown>;
+    const orig = { charCodeAt: P.charCodeAt, startsWith: P.startsWith, indexOf: P.indexOf };
+    let n = 0;
+    P.charCodeAt = function (this: string, ...a: unknown[]) { n++; return orig.charCodeAt.apply(this, a); };
+    P.startsWith = function (this: string, ...a: unknown[]) { n += String(a[0]).length; return orig.startsWith.apply(this, a); };
+    P.indexOf = function (this: string, ...a: unknown[]) {
+      const r = orig.indexOf.apply(this, a) as number;
+      const from = Math.min(Math.max(0, Number(a[1]) || 0), String(this).length);
+      n += r === -1 ? String(this).length - from : r - from + String(a[0]).length;
+      return r;
+    };
+    try { run(); } finally { Object.assign(P, orig); }
+    return n;
+  };
   // heldvalues.js: blanks and line ends, and the linear hide (review of PR 2392); the scenario calls `hideHeld` of the module under test
   const heldScenario = (mod: { hideHeld: typeof hideHeld }): void => {
     for (const [name, held, echo] of ECHOES) assert.strictEqual(mod.hideHeld('t ' + echo + ' u', [held]), `t ${MARK} u`, `blanksAny: ${name}`);
     assert.strictEqual(mod.hideHeld('x ' + JSON.stringify(CRLF).slice(1, -1) + ' y', [LF]), `x ${MARK} y`, 'lineEndsJson: the JSON form of a CRLF echo of an LF value');
     assert.strictEqual(mod.hideHeld('x ' + encodeURIComponent(LF) + ' y', [CRLF]), `x ${MARK} y`, 'lineEndsJson: the URL form of an LF echo of a CRLF value');
     assert.strictEqual(mod.hideHeld('x aabaaabaa y', ['aabaa']), `x ${MARK} y`, 'overlapNear: a match that overlaps the one before it by less than the value is found');
-    // cutPrefixLinear: 20 values of 8,000 characters of period 1 and a cut text that ends with 7,999 of them and one other character: no prefix is read once per start
-    const vals = Array.from({ length: 20 }, (_, i) => 'a'.repeat(8000) + 'b' + String.fromCharCode(99 + i));
-    let t0 = performance.now();
-    mod.hideHeld('x '.repeat(3000) + 'a'.repeat(7999) + 'c', vals, { cut: true });
-    let ms = performance.now() - t0;
-    assert.ok(ms < 750, `cutPrefixLinear: the cut-prefix check is quadratic in the value (${ms.toFixed(0)} ms, under 750)`);
+    // R1: the title form, with the module under test
+    for (const [name, c] of TITLE_DROPS) assert.strictEqual(mod.hideHeld('t ' + cleanSessionTitle(A + c + B)! + ' u', [A + c + B]), `t ${MARK} u`, `titleForm: ${name}`);
+    // R3: at a cut end, exactly 4 characters of a held value's start are hidden, 3 are shown (blank forms, then the mostly-blank `exact` forms)
+    assert.strictEqual(mod.hideHeld('x ' + HELD.slice(0, 4), [HELD], { cut: true }), `x ${MARK}`, 'cutFour: the first 4 characters of a held value at a cut end are shown');
+    assert.strictEqual(mod.hideHeld('x ' + HELD.slice(0, 3), [HELD], { cut: true }), 'x ' + HELD.slice(0, 3), 'cutThree: 3 characters at a cut end are hidden');
+    // R4: a value that is mostly blanks (under 4 characters once its blanks are one space) is looked for as sent, its start at a cut end too
+    const BLANKY = 'q\t\t\tz\t\t';
+    assert.strictEqual(mod.hideHeld('x ' + BLANKY.slice(0, 5), [BLANKY], { cut: true }), `x ${MARK}`, 'cutExact: the start of a mostly-blank held value at a cut end is shown');
+    // R2: every prefix of 4 to length-1 characters at a cut end is hidden (the read starts length-1 characters before the end)
+    let prefixes = 0;
+    for (let q = 4; q < HELD.length; q++) {
+      assert.strictEqual(mod.hideHeld('x ' + HELD.slice(0, q), [HELD], { cut: true }), `x ${MARK}`, `cutPrefixEvery: a ${q}-character start of a ${HELD.length}-character held value at a cut end is shown`);
+      prefixes++;
+    }
+    assert.strictEqual(prefixes, HELD.length - 4);
+    // F1 (review of PR 2392): linear, by a count of the work, not by time (a fast runner ran the quadratic mutant under the old time limit). Counted: each
+    // `charCodeAt`, the characters each `startsWith` compares, and the characters each `indexOf` scans (to its match and the match itself, or to the end).
+    // cutPrefixLinear: 20 values of 2,000 characters of period 1 and a cut text that ends with 1,999 of them and one other character
+    const vals = Array.from({ length: 20 }, (_, i) => 'a'.repeat(2000) + 'b' + String.fromCharCode(99 + i));
+    const cutText = 'x '.repeat(3000) + 'a'.repeat(1999) + 'c';
+    const cutSteps = steps(() => mod.hideHeld(cutText, vals, { cut: true }));
+    const cutBound = 32 * (cutText.length + vals.reduce((n, v) => n + v.length, 0)); // the real code: 559,900 steps (11.7x); the quadratic read: 40,220,020 (837x)
+    assert.ok(cutSteps <= cutBound, `cutPrefixLinear: the cut-prefix check is quadratic in the value (${cutSteps} steps, bound ${cutBound})`);
     // overlapLinear: a value of period 1 in a text of the same character: the matches overlap at every shift
-    t0 = performance.now();
-    const out = mod.hideHeld('a'.repeat(300_000), ['a'.repeat(10_000)], { cut: false });
-    ms = performance.now() - t0;
+    let out = '';
+    const overSteps = steps(() => { out = mod.hideHeld('a'.repeat(60_000), ['a'.repeat(2_000)], { cut: false }); });
     assert.strictEqual(out, MARK);
-    assert.ok(ms < 500, `overlapLinear: an overlapping match is read once per shift (${ms.toFixed(0)} ms, under 500)`);
+    assert.ok(overSteps <= 32 * (60_000 + 2_000), `overlapLinear: an overlapping match is read once per shift (${overSteps} steps, bound ${32 * 62_000})`); // real: 69,994 (1.1x); restarting at every shift: 116,011,993
   };
   heldScenario({ hideHeld });
   const heldMutants: Array<[string, Array<[string, string]>, RegExp]> = [
@@ -592,6 +643,11 @@ const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
     ['heldNbspNotBlank', [['c === 0xa0 || ', '']], /blanksAny: no-break/],
     ['heldIdeographicNotBlank', [['c === 0x3000 || ', '']], /blanksAny: ideographic/],
     ['heldOverlapRestart', [['while (n.startsWith(tail, last + f.length))\n            last += p;', '']], /overlapLinear/],
+    ['heldTitleFormDropped', [['...titleForm(x)', '']], /titleForm/],
+    ['heldCutStartLate', [['Math.max(0, end - f.length + 1)', 'Math.max(0, end - f.length + 2)']], /cutPrefixEvery/],
+    ['heldCutFive', [['if (q >= 4)\n                spans.push([at(cutN - q), cutEnd]);', 'if (q >= 5)\n                spans.push([at(cutN - q), cutEnd]);']], /cutFour/],
+    ['heldCutThree', [['if (q >= 4)\n                spans.push([at(cutN - q), cutEnd]);', 'if (q >= 3)\n                spans.push([at(cutN - q), cutEnd]);']], /cutThree/],
+    ['heldCutExactSkipped', [['if (q >= 4)\n                spans.push([cutEnd - q, cutEnd]);', '']], /cutExact/],
   ];
   for (const [name, edits, says] of heldMutants) kill('heldvalues.js', name, edits, says, (mod) => heldScenario(mod as never));
 }

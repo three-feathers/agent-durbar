@@ -4,6 +4,7 @@
  */
 import type { McpServerSpec } from '../shared/mcp';
 import { HIDDEN_CHARS, loneSurrogateCopies, lowerPercent } from '../shared/redact';
+import { TITLE_DROP_RE } from '../adapters/history';
 
 export const HELD_MARK = '••••••';
 /** Shown instead of an error text when the held values could not be read: fail closed, never the raw text. */
@@ -26,8 +27,14 @@ const formsOf = (d: string): string[] => {
 /** A value with its line ends as sent, as LF and as CRLF (an echo through a file, a pipe or JSON can change them; the JSON and URL forms keep them as `\\r\\n`, `%0D%0A`). */
 const lineEnds = (d: string): string[] => [...new Set([d, d.replace(/\r\n/g, '\n'), d.replace(/\r?\n/g, '\r\n')])];
 
-/** Every echo form of `d` (with each of its line ends), and of each copy a value with a lone surrogate takes through an env or a pipe (`loneSurrogateCopies`). */
-export const echoForms = (d: string): string[] => [...lineEnds(d), ...loneSurrogateCopies(d)].flatMap(formsOf);
+/**
+ * The value as a session title shows it: `cleanSessionTitle` (`TITLE_DROP_RE`, one definition) DELETES control, zero-width, bidi and BOM characters before the search
+ * sees the title, so `exampleAAA\u0001exampleBBB` is `exampleAAAexampleBBB` there (spec 120 *Changes* 2026-12-20, review of PR 2392 R1). One more form when that changes it.
+ */
+const titleForm = (d: string): string[] => { const t = d.replace(TITLE_DROP_RE, ''); return t !== d ? [t] : []; };
+
+/** Every echo form of `d` (with each of its line ends, and as a title shows it), and of each copy a value with a lone surrogate takes through an env or a pipe (`loneSurrogateCopies`). */
+export const echoForms = (d: string): string[] => [...lineEnds(d), ...loneSurrogateCopies(d)].flatMap((x) => [...formsOf(x), ...titleForm(x)]);
 
 /** The shortest text a cut can have produced: every adapter cut (`.slice(0, N)`, listed in spec 120 *Changes* 2026-12-07) is 200 characters or more (the lowest real N is 200, `copilotSandbox.ts` list; text cuts are 300 or more). */
 export const CUT_MIN_TEXT = 200;
