@@ -607,12 +607,25 @@ const TITLE_DROPS: Array<[string, string]> = [['a control character (U+0001)', '
     assert.strictEqual(mod.hideHeld('x aabaaabaa y', ['aabaa']), `x ${MARK} y`, 'overlapNear: a match that overlaps the one before it by less than the value is found');
     // R1: the title form, with the module under test
     for (const [name, c] of TITLE_DROPS) assert.strictEqual(mod.hideHeld('t ' + cleanSessionTitle(A + c + B)! + ' u', [A + c + B]), `t ${MARK} u`, `titleForm: ${name}`);
+    // the title form of the copies a value with a lone surrogate takes (`loneSurrogateCopies`: U+FFFD, three U+FFFD), not only of the value as held (review of PR 2392, round 3, item 1)
+    const LONE_HELD = A + '\u0001\uD800' + B;
+    let copies = 0;
+    for (const [name, copy] of [['one U+FFFD', '\uFFFD'], ['three U+FFFD', '\uFFFD\uFFFD\uFFFD']]) {
+      const title = cleanSessionTitle('use ' + A + '\u0001' + copy + B + ' now')!;
+      assert.strictEqual(title, `use ${A}${copy}${B} now`, `the title cleaner deletes the control character (${name})`);
+      assert.strictEqual(mod.hideHeld(title, [LONE_HELD]), `use ${MARK} now`, `titleFormCopies: the title form of the ${name} copy of a held value with a lone surrogate`);
+      copies++;
+    }
+    assert.strictEqual(copies, 2);
     // R3: at a cut end, exactly 4 characters of a held value's start are hidden, 3 are shown (blank forms, then the mostly-blank `exact` forms)
     assert.strictEqual(mod.hideHeld('x ' + HELD.slice(0, 4), [HELD], { cut: true }), `x ${MARK}`, 'cutFour: the first 4 characters of a held value at a cut end are shown');
     assert.strictEqual(mod.hideHeld('x ' + HELD.slice(0, 3), [HELD], { cut: true }), 'x ' + HELD.slice(0, 3), 'cutThree: 3 characters at a cut end are hidden');
     // R4: a value that is mostly blanks (under 4 characters once its blanks are one space) is looked for as sent, its start at a cut end too
     const BLANKY = 'q\t\t\tz\t\t';
     assert.strictEqual(mod.hideHeld('x ' + BLANKY.slice(0, 5), [BLANKY], { cut: true }), `x ${MARK}`, 'cutExact: the start of a mostly-blank held value at a cut end is shown');
+    // the `exact` branch's own threshold (round 3, item 2): a 4-character start is hidden, a 3-character one is shown
+    assert.strictEqual(mod.hideHeld('x a\t\tb', ['a\t\tb\t\t\t'], { cut: true }), `x ${MARK}`, 'cutExactFour: the first 4 characters of a mostly-blank held value at a cut end are shown');
+    assert.strictEqual(mod.hideHeld('x a\tb', ['a\tb\t\t'], { cut: true }), 'x a\tb', 'cutExactThree: 3 characters of a mostly-blank held value at a cut end are hidden');
     // R2: every prefix of 4 to length-1 characters at a cut end is hidden (the read starts length-1 characters before the end)
     let prefixes = 0;
     for (let q = 4; q < HELD.length; q++) {
@@ -628,10 +641,14 @@ const TITLE_DROPS: Array<[string, string]> = [['a control character (U+0001)', '
     const cutSteps = steps(() => mod.hideHeld(cutText, vals, { cut: true }));
     const cutBound = 32 * (cutText.length + vals.reduce((n, v) => n + v.length, 0)); // the real code: 559,900 steps (11.7x); the quadratic read: 40,220,020 (837x)
     assert.ok(cutSteps <= cutBound, `cutPrefixLinear: the cut-prefix check is quadratic in the value (${cutSteps} steps, bound ${cutBound})`);
+    // the counter sees the work (round 3): a rewrite the counter cannot see (`codePointAt`, a regex) would count near 0 and pass the upper bound
+    const cutFloor = 8 * (cutText.length + vals.reduce((n, v) => n + v.length, 0));
+    assert.ok(cutSteps >= cutFloor, `cutStepsCounted: the cut-prefix work is not counted (${cutSteps} steps, at least ${cutFloor})`);
     // overlapLinear: a value of period 1 in a text of the same character: the matches overlap at every shift
     let out = '';
     const overSteps = steps(() => { out = mod.hideHeld('a'.repeat(60_000), ['a'.repeat(2_000)], { cut: false }); });
     assert.strictEqual(out, MARK);
+    assert.ok(overSteps >= 60_000, `overStepsCounted: the overlap work is not counted (${overSteps} steps, at least 60000)`);
     assert.ok(overSteps <= 32 * (60_000 + 2_000), `overlapLinear: an overlapping match is read once per shift (${overSteps} steps, bound ${32 * 62_000})`); // real: 69,994 (1.1x); restarting at every shift: 116,011,993
   };
   heldScenario({ hideHeld });
@@ -644,6 +661,11 @@ const TITLE_DROPS: Array<[string, string]> = [['a control character (U+0001)', '
     ['heldIdeographicNotBlank', [['c === 0x3000 || ', '']], /blanksAny: ideographic/],
     ['heldOverlapRestart', [['while (n.startsWith(tail, last + f.length))\n            last += p;', '']], /overlapLinear/],
     ['heldTitleFormDropped', [['...titleForm(x)', '']], /titleForm/],
+    ['heldTitleFormValueOnly', [['[...lineEnds(d), ...(0, redact_1.loneSurrogateCopies)(d)].flatMap((x) => [...formsOf(x), ...titleForm(x)]);', '[...[...lineEnds(d), ...(0, redact_1.loneSurrogateCopies)(d)].flatMap(formsOf), ...titleForm(d)];']], /titleFormCopies: the title form of the one U\+FFFD/],
+    ['heldCutExactFive', [['if (q >= 4)\n                spans.push([cutEnd - q, cutEnd]);', 'if (q >= 5)\n                spans.push([cutEnd - q, cutEnd]);']], /cutExactFour/],
+    ['heldCutExactThree', [['if (q >= 4)\n                spans.push([cutEnd - q, cutEnd]);', 'if (q >= 3)\n                spans.push([cutEnd - q, cutEnd]);']], /cutExactThree/],
+    ['heldStepsCutBlind', [['while (k > 0 && f.charCodeAt(i) !== f.charCodeAt(k))', 'while (k > 0 && f.codePointAt(i) !== f.codePointAt(k))'], ['if (f.charCodeAt(i) === f.charCodeAt(k))', 'if (f.codePointAt(i) === f.codePointAt(k))'], ['const c = n.charCodeAt(i);', 'const c = n.codePointAt(i);'], ['while (q > 0 && c !== f.charCodeAt(q))', 'while (q > 0 && c !== f.codePointAt(q))'], ['if (c === f.charCodeAt(q))', 'if (c === f.codePointAt(q))']], /cutStepsCounted/],
+    ['heldStepsOverlapBlind', [['while (n.startsWith(tail, last + f.length))', 'while (n.slice(last + f.length, last + f.length + tail.length) === tail)']], /overStepsCounted/],
     ['heldCutStartLate', [['Math.max(0, end - f.length + 1)', 'Math.max(0, end - f.length + 2)']], /cutPrefixEvery/],
     ['heldCutFive', [['if (q >= 4)\n                spans.push([at(cutN - q), cutEnd]);', 'if (q >= 5)\n                spans.push([at(cutN - q), cutEnd]);']], /cutFour/],
     ['heldCutThree', [['if (q >= 4)\n                spans.push([at(cutN - q), cutEnd]);', 'if (q >= 3)\n                spans.push([at(cutN - q), cutEnd]);']], /cutThree/],
