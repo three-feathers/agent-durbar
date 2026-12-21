@@ -215,6 +215,8 @@ export function initProblems(init: any, worktree: string, realpath: (p: string) 
   return out;
 }
 
+/** FR-522: the pre-prompt calls answer within a few seconds on the real binary; a hang is refused after this, not after the whole pass budget. */
+export const PRE_PROMPT_TIMEOUT_MS = 60_000;
 /**
  * FR-522: what the SDK tells BEFORE the prompt is sent (the real binary sends `init` only after it): `initializationResult()` and
  * `reloadPlugins()`. Returns the problems (empty = the prompt may go). Every field must be there and right; anything else refuses.

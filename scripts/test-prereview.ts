@@ -536,6 +536,12 @@ async function prePromptPins(c: typeof core, r: typeof run, wt: string): Promise
   await pin(async () => { const { o, call } = await pass({ controlThrows: true }); assert.ok(o.status === 'misconfigured' && call.sent === false && o.note === 'refused before the prompt: the check failed', `FR-522 pins: a failing pre-prompt call refuses and nothing is sent: ${o.status} sent=${call.sent} ${o.note}`); });
   await pin(async () => { let o: run.PassOutcome | null = null; let sent: boolean | undefined; try { const x = await pass({ controlHangs: true }); o = x.o; sent = x.call.sent; } catch { /* did not return */ }
     assert.ok(o !== null && o.status === 'misconfigured' && sent === false && o.note === 'refused before the prompt: no answer before the time limit', `FR-522 pins: a pre-prompt call that never answers is stopped at the time limit and nothing is sent: ${o && o.status} ${o && o.note}`); });
+  await pin(async () => { let o: run.PassOutcome | null = null; let sent: boolean | undefined; let ev: string[] | undefined; try { const x = await pass({ reloadHangs: true }); o = x.o; sent = x.call.sent; ev = x.call.events; } catch { /* did not return */ }
+    assert.ok(o !== null && o.status === 'misconfigured' && sent === false && o.note === 'refused before the prompt: no answer before the time limit' && JSON.stringify(ev) === JSON.stringify(['initializationResult', 'reloadPlugins:{"holdOnCacheImpact":true}']), `FR-522 pins: a plugin reload that never answers is stopped at the time limit and nothing is sent: ${o && o.status} ${o && o.note}`); });
+  await pin(async () => { const rec: FakeRecord = { calls: [], decisions: [] }; let o: run.PassOutcome | null = null;
+    try { o = await Promise.race([r.claudePass(fakeQuery({ controlHangs: true }, rec), { ...input, ceilings: { ...c.DEFAULT_CEILINGS, passTimeoutMs: 60_000 }, prePromptMs: 200 }), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('late')), 3_000))]); } catch { /* did not return in time */ }
+    assert.ok(o !== null && o.status === 'misconfigured' && rec.calls[0].sent === false && o.note === 'refused before the prompt: no answer before the time limit', `FR-522 pins: the pre-prompt check has its own time limit, shorter than the pass's: ${o && o.status} ${o && o.note}`); });
+  await pin(() => assert.ok(c.PRE_PROMPT_TIMEOUT_MS === 60_000 && c.PRE_PROMPT_TIMEOUT_MS < c.DEFAULT_CEILINGS.passTimeoutMs, 'FR-522 pins: the default pre-prompt limit is 60 s, below the pass limit'));
   return { ran, failures };
 }
 
@@ -544,7 +550,7 @@ async function checkPrePrompt(): Promise<void> {
   const real = await prePromptPins(core, run, wt);
   assert.deepStrictEqual(real.failures, [], 'FR-522 pins: every pin holds on the real modules');
   console.log(`  FR-522 pins: ${real.ran} asserts on the real modules`);
-  assert.strictEqual(real.ran, 14, 'FR-522 pins: the exact assert count (a deleted or skipped pin shows here)');
+  assert.strictEqual(real.ran, 17, 'FR-522 pins: the exact assert count (a deleted or skipped pin shows here)');
   const dir = path.join(__dirname);
   const MUT: { name: string; file: 'core' | 'run'; from: RegExp; to: string; says: string }[] = [
     { name: 'the prompt not held back', file: 'run', from: /\{ if \(await gate\)\r?\n\s*yield/, to: '{ yield', says: 'FR-522 pins: a plugin found before the prompt refuses and nothing is sent' },
@@ -553,6 +559,9 @@ async function checkPrePrompt(): Promise<void> {
     { name: 'a failing call let through', file: 'run', from: /pre = \[abort\.signal\.aborted \? 'no answer before the time limit' : 'the check failed'\];/, to: 'pre = [];', says: 'FR-522 pins: a failing pre-prompt call refuses and nothing is sent' },
     { name: 'the reload not held', file: 'run', from: /q\.reloadPlugins\(\{ holdOnCacheImpact: true \}\)/, to: 'q.reloadPlugins()', says: 'FR-522 pins: both checks run before the prompt (the reload held)' },
     { name: 'no time limit on the first call', file: 'run', from: /await Promise\.race\(\[q\.initializationResult\(\), stopped\]\)/, to: 'await q.initializationResult()', says: 'FR-522 pins: a pre-prompt call that never answers is stopped at the time limit' },
+    { name: 'no time limit on the plugin reload', file: 'run', from: /await Promise\.race\(\[q\.reloadPlugins\(\{ holdOnCacheImpact: true \}\), stopped\]\)/, to: 'await q.reloadPlugins({ holdOnCacheImpact: true })', says: 'FR-522 pins: a plugin reload that never answers is stopped at the time limit' },
+    { name: 'no own time limit for the pre-prompt check', file: 'run', from: /preTimer = setTimeout\(\(\) => abort\.abort\(\), [^;]*\);/, to: 'preTimer = undefined;', says: 'FR-522 pins: the pre-prompt check has its own time limit, shorter than the pass' },
+    { name: 'the pre-prompt limit as long as the pass', file: 'core', from: /exports\.PRE_PROMPT_TIMEOUT_MS = 60_000;/, to: 'exports.PRE_PROMPT_TIMEOUT_MS = 15 * 60_000;', says: 'FR-522 pins: the default pre-prompt limit is 60 s' },
     { name: 'the key source not checked', file: 'core', from: /if \(!acct \|\| acct\.apiKeySource !== 'ANTHROPIC_API_KEY'\)\r?\n[^\r\n]*/, to: '', says: 'FR-522 pins: a key source other than ANTHROPIC_API_KEY refuses before the prompt' },
     { name: 'the provider not checked', file: 'core', from: /if \(!acct \|\| acct\.apiProvider !== 'firstParty'\)\r?\n[^\r\n]*/, to: '', says: 'FR-522 pins: a provider other than firstParty refuses before the prompt' },
     { name: 'a stricter provider than the real one', file: 'core', from: /acct\.apiProvider !== 'firstParty'/, to: "acct.apiProvider !== 'first-party'", says: 'FR-522 pins: the real clean answers pass' },
@@ -585,7 +594,7 @@ async function checkPrePrompt(): Promise<void> {
     }
   }
   assert.strictEqual(killed, MUT.length, 'every FR-522 mutant ran and died');
-  assert.strictEqual(killed, 15, 'FR-522: the exact mutant count');
+  assert.strictEqual(killed, 18, 'FR-522: the exact mutant count');
 }
 
 // ---- end to end with a real local git remote ----------------------------------------------------------------------------------

@@ -27,6 +27,8 @@ export interface FakeScript {
   controlThrows?: boolean;
   /** FR-522: the first pre-prompt call never answers */
   controlHangs?: boolean;
+  /** FR-522: only the second pre-prompt call (`reloadPlugins`) never answers */
+  reloadHangs?: boolean;
 }
 /**
  * `prompt` is the text the session was sent ('' while none), `sent` whether it was, and `events` the order of the pre-prompt calls and the
@@ -34,7 +36,10 @@ export interface FakeScript {
  */
 export interface FakeRecord { calls: Array<{ prompt: string; sent?: boolean; events?: string[]; options: any; linkAtStart?: boolean }>; decisions: Array<{ tool: string; decision: string }> }
 
-/** What the real 0.3.346 binary answered before a prompt with the plugins switched off (probe 2026-12-21, loopback mock, fake key). */
+/**
+ * What the real 0.3.346 binary answered before a prompt with the plugins switched off (probe 2026-12-21, loopback mock, fake key). `commands`
+ * is left empty here: the real answer lists the built-in slash commands, and the bot does not check it (skills are checked at `init` only).
+ */
 export const realInitResult = (): Record<string, unknown> => ({ commands: [], agents: [{ name: 'claude' }, { name: 'general-purpose' }, { name: 'statusline-setup' }], output_style: 'default', available_output_styles: [], models: [], account: { tokenSource: 'none', apiKeySource: 'ANTHROPIC_API_KEY', apiProvider: 'firstParty' }, settings_applied: true });
 export const realReload = (): Record<string, unknown> => ({ commands: [], agents: [{ name: 'claude' }, { name: 'general-purpose' }, { name: 'statusline-setup' }], plugins: [], mcpServers: [], error_count: 0, held: false });
 
@@ -75,7 +80,7 @@ export function fakeQuery(script: FakeScript | ((n: number) => FakeScript), rec:
     const control = (name: string, answer: () => Record<string, unknown>) => async (arg?: unknown): Promise<any> => {
       call.events!.push(arg === undefined ? name : `${name}:${JSON.stringify(arg)}`);
       if (s.controlThrows) throw new Error('control failed');
-      if (s.controlHangs) await new Promise<void>(() => {}); // never settles; the caller's time limit must stop it
+      if (s.controlHangs || (s.reloadHangs && name === 'reloadPlugins')) await new Promise<void>(() => {}); // never settles; the caller's time limit must stop it
       return answer();
     };
     return Object.assign(gen, {
