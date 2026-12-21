@@ -100,6 +100,8 @@ export function registerMcpIpc(deps: {
   /** The same from the last read, for the often repainted list (never waits). */
   orgMcpNow?(agentId: string, s: OrgMcpServer): OrgVerdict | undefined;
   orgTool?(agentId: string, server: string, tool: string): Promise<OrgVerdict | undefined>;
+  /** Where `agents:mcpTools` finds `../renderer/mdplain.js` (spec 120 T560 slice 4; tests: the source tree); the built tree by default. */
+  rendererBase?: string;
   /** Spec 100 FR-003: new MCP figures for the window. */
   pushContext?(id: string, view: McpContextView): void;
   /** Spec 100 FR-004, FR-012: the last figures, in their own file: never in the store that holds the user's servers and secrets. */
@@ -646,7 +648,7 @@ export function registerMcpIpc(deps: {
     return store().setToolsOff(keyOf(a), name as string, off);
   });
   /** Spec 069 FR-032: the tools of one server of this agent's running session, as sent with held values hidden, cut (spec 120 T560 slice 4). */
-  ipcHandle('agents:mcpTools', (_e, id: unknown, name: unknown) => mcpToolsOp({ agents, router, secrets: secretValuesFor, orgTool: deps.orgTool }, id, name));
+  ipcHandle('agents:mcpTools', (_e, id: unknown, name: unknown) => mcpToolsOp({ agents, router, secrets: secretValuesFor, orgTool: deps.orgTool, baseDir: deps.rendererBase }, id, name));
   /** Spec 100 FR-003: the last figures; `open` asks first, at most once a minute. Names and numbers only (FR-040). */
   ipcHandle('agents:mcpContext', (_e, id: unknown, open: unknown) => contexts.get(id, open));
   /** Spec 100 FR-012: the last figures per agent app, for Settings. */
