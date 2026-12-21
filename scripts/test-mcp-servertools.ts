@@ -1,5 +1,5 @@
 /**
- * Spec 069 part 3 (FR-031..FR-033): a server's tools. The normalizer, `agents:mcpTools` in main (limits, first line, masking, timeout,
+ * Spec 069 part 3 (FR-031..FR-033): a server's tools. The normalizer, `agents:mcpTools` in main (limits, first line, held values, timeout,
  * not running), the Copilot adapter on the fake SDK, the Codex adapter on the fake app-server, `agentMcpReply`'s per-app lists and
  * sources. Claude Code's `mcp_status` tools are in `test-claude-adapter`. `npm run test:mcpservertools`. No account, no credits.
  */
@@ -58,7 +58,8 @@ async function main(): Promise<void> {
     const r = await mcpToolsOp(deps, sid, 'notes');
     assert.ok(r.ok && r.tools, JSON.stringify(r));
     assert.strictEqual(r.total, 3);
-    assert.ok(!JSON.stringify(r).includes(SECRET) && !JSON.stringify(r).includes('ghp_AAAA'), 'masked: ' + JSON.stringify(r.tools?.[0]));
+    // spec 120 T560 slice 4: the held value hidden, a token kept as sent (no other mask)
+    assert.ok(!JSON.stringify(r).includes(SECRET) && r.tools?.[0].description === 'Search notes. Uses •••••• and ghp_' + 'A'.repeat(36), 'held value hidden, token as sent: ' + JSON.stringify(r.tools?.[0]));
     assert.ok(r.tools?.[0].description?.startsWith('Search notes.') && !r.tools?.[0].description?.includes('Second line'), 'first non-empty line only');
     assert.ok((r.tools?.[1].name.length ?? 0) <= MCP_TOOL_NAME_MAX && (r.tools?.[1].description?.length ?? 0) <= MCP_TOOL_DESC_MAX, 'cut');
     assert.deepStrictEqual(r.tools?.[2], { name: 'bare' });
@@ -67,7 +68,7 @@ async function main(): Promise<void> {
     assert.ok(!missing.ok && /not running in this session/.test(missing.error ?? ''));
     ad.failTools = 'failed with ' + SECRET;
     const failed = await mcpToolsOp(deps, sid, 'notes');
-    assert.ok(!failed.ok && !(failed.error ?? '').includes(SECRET), 'errors masked');
+    assert.ok(!failed.ok && !(failed.error ?? '').includes(SECRET), 'held value hidden in the error');
     ad.failTools = undefined;
     for (const [id, name] of [[42, 'notes'], ['nope', 'notes'], [sid, ''], [sid, 'n'.repeat(65)], [sid, 7]] as const)
       assert.deepStrictEqual(await mcpToolsOp(deps, id, name), { ok: false, error: 'Unknown agent or server.' });
