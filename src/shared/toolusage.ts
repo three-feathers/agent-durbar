@@ -99,7 +99,7 @@ export function toolKey(ev: { tool?: unknown; mcpServer?: unknown; mcpTool?: unk
 /** Parse a stored document defensively: unknown shapes become an empty document, bad entries are dropped, limits enforced. */
 export function sanitizeDoc(raw: unknown, now: Date = new Date(), report?: { masked: number }): UsageDoc {
   const doc = emptyDoc(now);
-  const keyOf = new Map<string, string>(); // a stored key -> the key it is kept under now (a secret-shaped name moves to the placeholder, spec 020 FR-033)
+  const keyOf = new Map<string, string>(); // a stored key -> the key it is kept under now (a name outside the activity log's shape, or an empty one, moves to `other`: spec 020 FR-033 as changed by spec 120)
   if (!isObj(raw)) return doc;
   if (typeof raw.since === 'string' && !Number.isNaN(Date.parse(raw.since))) doc.since = new Date(raw.since).toISOString();
   if (isObj(raw.tools)) {
