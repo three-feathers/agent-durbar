@@ -18,8 +18,14 @@ export const MCP_TOOLS_MAX = 500;
 export const MCP_TOOL_NAME_MAX = 128;
 export const MCP_TOOL_DESC_MAX = 200;
 export const MCP_TOOLS_TIMEOUT_MS = 10_000;
-/** How much of a description is read to show its first line (spec 120 T560 slice 4): the held-value hide runs on this much, not only on the first line. */
-export const MCP_DESC_READ = 65_536;
+/**
+ * Spec 120 T560 slice 4 (Paco's reviews of PR 2415): how much of each text is read, from a description's first non-blank character, a name's or an error's start.
+ * Only the first line (200), the name (128) and the error (300) are shown; a read this long holds them and a held value that runs past them (with junk), and a text
+ * longer than its read is a cut text (a value's start at its end is hidden). The cost of a list is then bounded: 500 tools read at most 500 x (4,096 + 1,024) characters.
+ */
+export const MCP_DESC_READ = 4096;
+export const MCP_NAME_READ = 1024;
+export const MCP_ERROR_READ = 4096;
 
 export interface McpToolsDeps {
   agents: Map<string, AgentInfo>;
@@ -45,8 +51,14 @@ const HIDDEN_ANY = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\u0000-\\u001f\\u007
 const CONTROL_ONE = /[\u0000-\u001f\u007f-\u009f]/y;
 const INTRO_ONE = /\x1b[[\]PX^_]/y;
 const TRUNCATED_END = /⟦[^⟧]*(?= \[truncated\]$)/;
-/** The work one split search may do (steps); over it the text counts as holding a value (fail closed). */
+/** The work the split searches of ONE call (a whole tool list, or one error) may do together (steps, shared by every name and description); once it is spent, every
+ *  later text with any control or hidden character counts as holding a value and is hidden whole (fail closed); a plain text needs no search and is still shown. */
 export const SPLIT_STEPS_MAX = 1_000_000;
+/** One call's budget, shared by its texts. */
+export interface SplitBudget { left: number }
+export const newSplitBudget = (): SplitBudget => ({ left: SPLIT_STEPS_MAX });
+/** Test only (spec 120 T560 slice 4): the steps spent and the characters read, counted (never timed), since the last reset. */
+export const splitWork = { steps: 0, read: 0 };
 
 /**
  * The lengths of the "junk" tokens that start at `i`: what the window drops or shows as a mark between two characters of a value, so a reader still reads the value:
@@ -65,12 +77,14 @@ function junkAt(t: string, i: number, term: RegExp): number[] {
 /**
  * Spec 120 T560 slice 4 (Paco's review of PR 2415, FR-449): whether `t` holds a held value with junk between its characters (any mix of `junkAt` tokens, each choice
  * tried: a lone ESC alone, `\x1b[` with its introducer, a whole sequence), so it reads as the value once the window drops or marks the junk. `words` are the values with
- * their own control and hidden characters deleted, 4+ characters. Linear per start and value; over `SPLIT_STEPS_MAX` steps it answers yes (fail closed).
+ * their own control and hidden characters deleted, 4+ characters. Linear per start and value; the steps come out of the call's shared `budget`, and when it runs out
+ * the answer is yes (fail closed). `cutEnd`: the text is a cut read, so a match of 4+ characters still open at its end counts too (a value's start before the cut).
  */
-export function splitHeld(t: string, words: readonly string[], terminal: RegExp): boolean {
+export function splitHeld(t: string, words: readonly string[], terminal: RegExp, budget: SplitBudget, cutEnd = false): boolean {
   if (!HIDDEN_ANY.test(t)) return false; // no junk at all: the exact hides already ran
+  if (budget.left <= 0) return true; // the call's budget is spent: hidden whole
   const term = new RegExp(terminal.source, 'y');
-  let steps = 0;
+  const spend = (k: number): boolean => { splitWork.steps += k; budget.left -= k; return budget.left < 0; };
   for (const w of words) {
     for (let from = t.indexOf(w[0]); from >= 0; from = t.indexOf(w[0], from + 1)) {
       let states = new Set<number>([from]);
@@ -80,13 +94,15 @@ export function splitHeld(t: string, words: readonly string[], terminal: RegExp)
           while (stack.length) {
             const p = stack.pop() as number;
             for (const k of junkAt(t, p, term)) if (!states.has(p + k)) { states.add(p + k); stack.push(p + k); }
-            if (++steps > SPLIT_STEPS_MAX) return true;
+            if (spend(1)) return true;
           }
+          if (cutEnd && j >= 4 && states.has(t.length)) return true; // the value runs past the cut read
         }
         const next = new Set<number>();
         for (const p of states) if (t[p] === w[j]) next.add(p + 1);
-        steps += states.size;
+        if (spend(states.size)) return true;
         states = next;
+        if (cutEnd && j + 1 >= 4 && j + 1 < w.length && states.has(t.length)) return true; // the value runs past the cut read
       }
       if (states.size) return true;
     }
@@ -104,14 +120,17 @@ export function splitHeld(t: string, words: readonly string[], terminal: RegExp)
  * keeps it hidden). Hide before the cut (a value across it leaves no head); a mark the cut splits is dropped whole. Throws when the marker has no shared list of hidden
  * characters (the caller fails closed).
  */
-export function shownText(md: MdPlainApi, raw: string, values: readonly string[], max: number, keepTerminal = false): string {
+export function shownText(md: MdPlainApi, text: string, values: readonly string[], max: number, read: number, budget: SplitBudget, keepTerminal = false): string {
   if (typeof md.hasShared === 'function' && !md.hasShared()) throw new Error('no shared hidden-character list');
   const view = (t: string): string => md.markHidden(keepTerminal ? t : md.stripTerminal(t));
-  const cutRaw = looksCut(raw);
+  const raw = text.slice(0, read); // at most `read` characters (a longer text is a cut read)
+  splitWork.read += raw.length;
+  const cutTail = text.length > raw.length;
+  const cutRaw = cutTail || looksCut(raw);
   const asSent = hideHeld(raw, values);
   let out = hideHeld(view(asSent), shownForms(values, view), { cut: cutRaw });
   const words = [...new Set(values.map((v) => String(v).replace(new RegExp(HIDDEN_ANY.source, 'gu'), '')))].filter((w) => w.length >= 4 && !NEVER_SECRET.test(w));
-  if (splitHeld(asSent, words, md.TERMINAL)) out = HELD_MARK;
+  if (splitHeld(asSent, words, md.TERMINAL, budget, cutTail)) out = HELD_MARK;
   return cut(out, max).replace(TRUNCATED_END, '');
 }
 
@@ -135,20 +154,21 @@ export async function mcpToolsOp(d: McpToolsDeps, id: unknown, name: unknown): P
     const all = Array.isArray(list) ? list : [];
     const org = await Promise.all(all.slice(0, MCP_TOOLS_MAX).map((t) => d.orgTool?.(a.id, name, String(t.name)))); // on the tool's own name, before the hide and the cut
     const md = rendererScript<MdPlainApi>('mdplain.js', d.baseDir);
+    const budget = newSplitBudget(); // one budget for the whole list (Paco's review of PR 2415: per text, 500 tools could hold main for minutes)
     const tools = all.slice(0, MCP_TOOLS_MAX).map((t, i) => {
-      // the whole description is shown (held values hidden, read back) BEFORE its first line is taken: the first line is a cut, and a value across a line break would
-      // leave its head on it (Paco's review of PR 2415); at most `MCP_DESC_READ` characters are read (a longer text is cut, and `hideHeld` hides a value's start at the end)
-      const whole = typeof t.description === 'string' ? shownText(md, t.description.slice(0, MCP_DESC_READ), secrets, Infinity) : undefined;
+      // the description from its first non-blank character, `MCP_DESC_READ` characters, is shown (held values hidden, read back) BEFORE its first line is taken: the first
+      // line is a cut, and a value across a line break would leave its head on it (Paco's review of PR 2415); a longer text is a cut read
+      const whole = typeof t.description === 'string' ? shownText(md, t.description.slice(Math.max(0, t.description.search(/\S/))), secrets, Infinity, MCP_DESC_READ, budget) : undefined;
       const first = whole === undefined ? undefined : whole.split(/\r?\n/).find((l) => l.trim());
       const desc = first === undefined ? undefined : cut(first.trim(), MCP_TOOL_DESC_MAX).replace(TRUNCATED_END, '');
       const v = org[i];
-      return { name: shownText(md, String(t.name), secrets, MCP_TOOL_NAME_MAX, true), ...(desc ? { description: desc } : {}), ...(v?.refuse ? { orgBlocked: v.why } : v ? { orgDoubt: v.why } : {}) };
+      return { name: shownText(md, String(t.name), secrets, MCP_TOOL_NAME_MAX, MCP_NAME_READ, budget, true), ...(desc ? { description: desc } : {}), ...(v?.refuse ? { orgBlocked: v.why } : v ? { orgDoubt: v.why } : {}) };
     });
     return { ok: true, tools, total: all.length };
   } catch (err) {
     let error: string;
     try {
-      error = shownText(rendererScript<MdPlainApi>('mdplain.js', d.baseDir), failText(err, 'mcp tools'), secrets, MCP_ERROR_MAX_CHARS); // failText's own masks stay until its slice
+      error = shownText(rendererScript<MdPlainApi>('mdplain.js', d.baseDir), failText(err, 'mcp tools'), secrets, MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, newSplitBudget()); // failText's own masks stay until its slice
     } catch {
       error = HELD_UNCHECKED_NEUTRAL; // the marker or the held values could not be read: no text
     }
