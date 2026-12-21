@@ -8,7 +8,6 @@
  * Honest limits: `HIDDEN_CHARS` is the engine's property set of the day; the frame guard is a second guard behind the nonce of FR-036.
  * Not run on Windows or macOS (pure code).
  */
-import { maskOutgoing } from './redact';
 import { TEXT_LIMITS, hiddenError, frameCheck, frameError, tooLong } from './instructiontext';
 export { frameCheck } from './instructiontext';
 export type { FrameReason, FrameResult } from './instructiontext';
@@ -155,7 +154,7 @@ export function checkMember(value: unknown, level: Level, n: number = 1): Member
     const from = f.get('briefFrom');
     if (from !== undefined && from !== 'file') errors.push(`${at}, briefFrom: ${UNREADABLE}`);
 
-    // the brief: size, hidden characters, LF, the mask, then the frame guard on what the agent gets
+    // the brief: size, hidden characters, LF, then the frame guard on what the agent gets; kept as written (spec 120 FR-448: no mask)
     let brief: string | undefined;
     const rawBrief = f.get('brief');
     if (rawBrief !== undefined) {
@@ -168,13 +167,11 @@ export function checkMember(value: unknown, level: Level, n: number = 1): Member
         if (h) errors.push(h);
         else if (tooLong(lf, lim)) errors.push(`${at}, brief: at most ${lim.chars.toLocaleString('en-US')} characters and ${lim.lines} lines.`);
         else {
-          const masked = maskOutgoing(lf).text;
-          const fe = frameError(`${at}, brief`, frameCheck(lf)) ?? (masked === lf ? undefined : frameError(`${at}, brief`, frameCheck(masked)));
+          const fe = frameError(`${at}, brief`, frameCheck(lf));
           // the text the agent receives: two fields can be joined into one forged marker
-          const joined = fe ?? (role.error || roleBad ? undefined : frameError(`${at}, role and brief`, frameCheck(`Role: ${role.text}. ${masked}`, { colonRule: false }), false));
+          const joined = fe ?? (role.error || roleBad ? undefined : frameError(`${at}, role and brief`, frameCheck(`Role: ${role.text}. ${lf}`, { colonRule: false }), false));
           if (joined) errors.push(joined);
-          else if (tooLong(masked, lim)) errors.push(`${at}, brief: at most ${lim.chars.toLocaleString('en-US')} characters and ${lim.lines} lines.`);
-          else if (masked.trim() !== '') brief = masked;
+          else if (lf.trim() !== '') brief = lf;
         }
       }
     }

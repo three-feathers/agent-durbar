@@ -409,9 +409,9 @@ function parseTeamMember(v: unknown): TeamRecordMember | undefined {
       if (x && typeof x.id === 'string' && sessionIdOk(typeof o.app === 'string' ? o.app : undefined, x.id) && !sessions.some((y) => y.id === x.id)) sessions.push({ id: x.id, ...(x.briefSent === true ? { briefSent: true as const } : {}) });
     }
   }
-  // the same check the template store runs on every read of team-templates.json (FR-031, level `own`): hidden characters, lone surrogates, unmasked
-  // tokens, frame-guard text, lengths in code points, the fields' shapes. A member that fails is dropped, as the store drops a bad template. The record's
-  // `mode` is the member's `permMode`; an unknown mode reads as read-only.
+  // the same check the template store runs on every read of team-templates.json (FR-031, level `own`): hidden characters, lone surrogates,
+  // frame-guard text, lengths in code points, the fields' shapes; the brief is kept as written (spec 120 FR-448). A member that fails is dropped,
+  // as the store drops a bad template. The record's `mode` is the member's `permMode`; an unknown mode reads as read-only.
   const cand: Record<string, unknown> = { memberId: o.memberId, name: o.name, role: o.role, app: o.app, sendBrief: o.sendBrief, permMode: o.mode === 'ask' || o.mode === 'allow' ? o.mode : 'read-only' };
   for (const k of ['brief', 'briefFrom', 'profile', 'model', 'effort', 'cap'] as const) if (o[k] !== undefined) cand[k] = o[k];
   const r = checkMember(cand, 'own');
