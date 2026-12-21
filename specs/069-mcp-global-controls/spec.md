@@ -640,3 +640,7 @@ The `status:` of the specs-index block used to read (moved here unchanged; the b
 ### 2026-12-08: where the session's values are collected (spec 120 T560 slice 2)
 
 `sessionMaskValues`, `scanSecretValues`, `cleanValues` and `McpValueSources` (FR-070) moved from `src/main/convmask.ts` (removed) to `src/main/heldvalues.ts`, unchanged: they collect the held values (a locked vault still gives only the Copilot CLI list's). Their asserts moved from `test-convmask.ts` to `test-convshown.ts`.
+
+### 2026-12-21: a server's tool list as sent (spec 120 T560 slice 4)
+
+FR-032's mask is superseded: `agents:mcpTools` shows each tool's name and the first line of its description as the MCP server sent them, with the session's held values (env and header values Durbar holds, FR-070) as `••••••` before the cut; limits, first line, cuts (128, 200), timeout and states unchanged. The error is `failText`'s text with the session's held values hidden, cut at 300, without `maskMcpError`'s second pass. Details and tests: spec 120 `## Changes` 2026-12-21 "T560 slice 4" (`test:mcptools-as-sent`).
