@@ -2,11 +2,15 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.43 tag)
+## Unreleased (on `main`, after the v0.1.44 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.44 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.44), 2026-12-21)
+
+- **The conversation search shows the text as sent** (spec 120, T560 slice 2): the search's own mask (`convmask.ts`) is gone; a title or an excerpt is matched and shown as written, with hidden and control characters as visible marks (`⟦U+202E⟧`) and the exact secret values Durbar holds for an MCP server shown as `••••••`, also when a copy has other line ends, doubled spaces or a tab, or has lost its control, zero-width, bidi or BOM characters (as a session title shows it; the activity log and error text hide that copy too) (a match never sits inside one, and an excerpt cannot cut one in half). The same holds for held values in the activity log and in error text. The excerpts are cut from the whole message, so the search windows are gone. Checked by `test:convshown`, `test:convsearch` and `test:convsearchui`.
 
 ## v0.1.43 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.43), 2026-12-20)
 
