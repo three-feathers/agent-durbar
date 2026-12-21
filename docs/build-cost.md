@@ -27,7 +27,7 @@ Estimated, not measured: US$3,666 of the total, spent before telemetry could cou
 
 - By model: Opus 5.5 67% (US$7,649), Sonnet 5.5 29% (US$3,284), Fable 5.2 4% (US$491), Haiku 5.5 0% (US$12).
 - By machine or team: linux 85% (US$9,675), ruben-server 13% (US$1,525), mac 2% (US$236).
-- Not counted yet: work before 2026-10-25, Copilot and Codex, and machines that publish no usage file yet (Paco's server has none yet; the Mac's file ends 2026-11-09 for now; Ruben's server file ends on 2026-12-09, and the Linux file on 2026-12-21, a partial day (data up to about 01:45 UTC), so those totals may be a little higher).
+- Not counted yet: work before 2026-10-25, Copilot and Codex, and machines that publish no usage file yet (Paco's server has none yet; the Mac's file ends 2026-11-09 for now; Ruben's server file ends on 2026-12-09, and the Linux file on 2026-12-21, a partial day, so those totals may be a little higher).
 <!-- build-cost-detail:end -->
 
 ## 1. Point Claude Code at the receiver
