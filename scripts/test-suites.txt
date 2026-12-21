@@ -173,6 +173,7 @@ test:window-as-sent
 test:lookalike
 test:skeleton
 test:teamtemplate
+test:brief-as-written
 test:teamstore
 test:teamstore-fs
 test:unlinksites

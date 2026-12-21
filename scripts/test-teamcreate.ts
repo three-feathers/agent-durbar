@@ -612,8 +612,8 @@ section('folders', async () => {
       eq(parseTeamRecord(badRec(o)), undefined, label + ': the member is dropped');
     }
     const secret = 'ghp' + '_' + 'A1b2C3d4'.repeat(5);
-    const masked = parseTeamRecord(badRec({ brief: 'use ' + secret + ' now' }));
-    ok(!JSON.stringify(masked ?? '').includes(secret), 'a token in the brief never comes back as it was');
+    // spec 120 FR-448 (T561): the person's brief is kept as written, a token in it too
+    eq(parseTeamRecord(badRec({ brief: 'use ' + secret + ' now' }))?.members[0].brief, 'use ' + secret + ' now', 'a token in the brief comes back as written');
     // the session ids of a member are checked when READ with the strict `sessionIdOk` (letters, digits, `_`, `-`; at most 100): a path, a drive letter, a dot, a colon, a leading `-`, a space, a number, a 101-character id and a repeat are dropped
     const longId = 'a'.repeat(101);
     const sess = parseTeamRecord(badRec({ sessions: [{ id: '../x' }, { id: 'a/../x' }, { id: 'a/../../x' }, { id: 'C:/x' }, { id: 'a..b' }, { id: 'x:y' }, { id: '-a' }, { id: longId }, { id: 'ok1' }, { id: 'ok1', briefSent: true }, { id: 'a b' }, { id: 5 }, { id: 'ok_2-x', briefSent: true }, { id: 'a'.repeat(100) }] }));
@@ -623,7 +623,9 @@ section('folders', async () => {
     const tn = parseTeamRecord({ ...badRec({}), templates: ['Fine', 'Ev\u202Eil', tok, 'Fine'] })!.templates;
     ok(tn.includes('Fine') && tn.filter((x) => x === 'Fine').length === 1, 'read: a good template name stays, once');
     ok(!tn.some((x) => /[\u202A-\u202E\u2066-\u2069]/.test(x) || x.includes(secret)), 'read: a bidi-control name and a token-shaped name come back cleaned or dropped');
-    eq(new FolderStore(path.join(dir, 'tok.json')).setTeamRecord(ws, badRec({ brief: 'use ' + secret + ' now' })), false, 'a record whose brief would be masked is refused whole');
+    const st = new FolderStore(path.join(dir, 'tok.json')); st.load();
+    eq(st.setTeamRecord(ws, badRec({ brief: 'use ' + secret + ' now' })), true, 'a record with a token in its brief is saved (no mask changes it)');
+    eq(new FolderStore(path.join(dir, 'tok.json')).load()[0].team?.members[0].brief, 'use ' + secret + ' now', 'and read back from the file as written');
     // restoreTeamRecord: the record from before, the names of the batch dropped, a created room removed
     const sr = new FolderStore(path.join(dir, 'restore.json')); sr.load();
     const prevRec = teamOf(1, 'Old', 500);
