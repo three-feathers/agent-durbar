@@ -76,21 +76,38 @@ blocked.flush();
 assert.ok(blocked.lastError, 'write error is reported, not thrown');
 assert.strictEqual(blocked.view().tools['builtin:bash'].calls, 1);
 
-// spec 020 FR-033 (issue #1291): the file never holds a secret-shaped name; an old file that does is cleaned on load, on disk at once
+// spec 020 FR-033 (issue #1291) as changed by spec 120: the file never holds a name outside the activity log's shape; an old file that does is
+// re-bucketed on load, on disk at once. A token-shaped name inside the shape is kept as sent (spec 120 T560 slice 3; `test:usage-names-as-sent`)
 {
   const TK = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4', AW = 'AKIA' + 'Z7Q2W9X4C6V8B1N3';
   const PARTS = /ghp_|A1b2C3d4|E5f6G7h8|K1l2M3n4|AKIAZ7|Z7Q2W9|X4C6V8/;
+  const BAD = 'git ' + TK; // a space: outside the shape
   const f = path.join(dir, 'masked', 'usage.json');
   const live = new UsageStore(f, opts);
   live.load();
-  live.record('Ada · app', start(TK));
+  live.record('Ada · app', start(BAD));
   live.record('Ada · app', start(TK.slice(0, 12) + '\u001b[0m' + TK.slice(12)));
-  live.record('Ada · app', start('t', { mcpServer: 'srv', mcpTool: AW }));
+  live.record('Ada · app', start('t', { mcpServer: 'srv', mcpTool: AW + '\t' }));
   live.flush();
-  assert.ok(!PARTS.test(fs.readFileSync(f, 'utf8')), 'a recorded secret-shaped name never reaches the disk');
+  assert.ok(!PARTS.test(fs.readFileSync(f, 'utf8')), 'a recorded name outside the shape never reaches the disk');
   assert.strictEqual(live.view().tools['builtin:other'].calls, 2, 'counted under the placeholder');
-  // a file from before the mask
-  const oldDoc = { version: 1, since: '2026-10-01T00:00:00.000Z', tools: { ['builtin:' + TK]: { source: 'builtin', server: '', name: TK, calls: 7, failed: 0 } }, servers: {}, agents: { 'Ada · app': { calls: 7, failed: 0, tools: { ['builtin:' + TK]: { calls: 7, failed: 0 } } } } };
+  // a token-shaped name of name characters reaches the disk as sent (spec 120 T560 slice 3)
+  {
+    const g = path.join(dir, 'kept', 'usage.json');
+    const k = new UsageStore(g, opts);
+    k.load();
+    k.record('Ada · app', start(TK));
+    k.record('Ada · app', start('t', { mcpServer: AW, mcpTool: TK }));
+    k.flush();
+    const disk = JSON.parse(fs.readFileSync(g, 'utf8'));
+    assert.deepStrictEqual(Object.keys(disk.tools).sort(), ['builtin:' + TK, `mcp:${AW}/${TK}`].sort(), 'kept as sent: on disk');
+    const t0 = fs.readFileSync(g, 'utf8'), m0 = fs.statSync(g).mtimeMs;
+    new UsageStore(g, opts).load();
+    assert.strictEqual(fs.readFileSync(g, 'utf8'), t0, 'kept as sent: load does not rewrite the file');
+    assert.strictEqual(fs.statSync(g).mtimeMs, m0, 'kept as sent: and does not touch it');
+  }
+  // a file from before the shape rule
+  const oldDoc = { version: 1, since: '2026-10-01T00:00:00.000Z', tools: { ['builtin:' + BAD]: { source: 'builtin', server: '', name: BAD, calls: 7, failed: 0 } }, servers: {}, agents: { 'Ada · app': { calls: 7, failed: 0, tools: { ['builtin:' + BAD]: { calls: 7, failed: 0 } } } } };
   fs.writeFileSync(f, JSON.stringify(oldDoc));
   assert.ok(PARTS.test(fs.readFileSync(f, 'utf8')), 'the old file holds the name (the premise)');
   const mig = new UsageStore(f, opts);
@@ -107,9 +124,9 @@ assert.strictEqual(blocked.view().tools['builtin:bash'].calls, 1);
   assert.strictEqual(fs.statSync(f).mtimeMs, before, 'and not touched');
 }
 
-// review of #1294: a leftover .tmp can hold a pre-mask name; it is removed on load and after a failed rename
+// review of #1294: a leftover .tmp can hold an old name; it is removed on load and after a failed rename
 {
-  const TK = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
+  const TK = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4' + ' run'; // a space: outside the shape (spec 120 T560 slice 3)
   const PARTS = /ghp_|A1b2C3d4|E5f6G7h8|K1l2M3n4/;
   const f = path.join(dir, 'tmp-case', 'usage.json');
   fs.mkdirSync(path.dirname(f), { recursive: true });

@@ -63,6 +63,7 @@ test:toolargs-mask
 test:toolargcopy
 test:toolusage
 test:usagestore
+test:usage-names-as-sent
 test:about
 test:contacts
 test:usagetotals

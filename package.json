@@ -360,6 +360,7 @@
     "test:updatecheck": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-updatecheck.js",
     "test:url": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-url.js",
     "test:usage": "node scripts/test-usage.js",
+    "test:usage-names-as-sent": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-usage-names-as-sent.js",
     "test:usagedoc": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-usagedoc.js",
     "test:usagestore": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-usagestore.js",
     "test:usagetotals": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-usagetotals.js",

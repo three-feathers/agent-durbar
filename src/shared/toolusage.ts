@@ -1,11 +1,8 @@
-import { createHash } from 'crypto';
 import { isObj } from './guards';
-import { stripAnsi } from './harnesssetup';
-import { maskNoteText } from './redact';
 import { isActivityName } from './toolname';
 /**
  * "All time" tool usage (spec 020): cumulative counts that are kept on disk across restarts.
- * Pure (no Electron; `crypto` only for the verdict cache key) so the main process, the simulator and the tests share it.
+ * Pure (no Electron, no Node module) so the main process, the simulator and the tests share it.
  *
  * Privacy (FR-005): only tool names, MCP server names, agent labels and counts are stored. A recorded event's arguments, output,
  * call id and session id are never copied into the document.
@@ -53,41 +50,15 @@ export const emptyDoc = (now: Date = new Date()): UsageDoc => ({ version: 1, sin
 const name = (v: unknown): string => (typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]/g, ' ').trim().slice(0, MAX_NAME) : '');
 
 /**
- * Spec 020 FR-033 (issue #1291): a tool or MCP server name that looks like a secret (an MCP server chooses the names) is never stored.
- * It is kept under the one fixed word `other` (spec 120 T550, 2026-12-07; before, one placeholder per kind), so the counts stay right and the number of keys stays bounded, and the file holds no
- * token and nothing derived from one (no hash). The mask is the shared one the notes and outgoing messages use (`maskNoteText`: values
- * that hidden characters, an escape or Markdown marks split, then `redact`); the text with its ANSI and OSC sequences cut out is tried too (a
- * sequence with a terminator, cut out of the middle of a token, leaves it whole). Either finding a secret hides the name. A name the mask
- * cannot judge (it throws) is hidden too. Before this mask, `hideable` applies the shape rule (`isActivityName`, at most 64 name characters): a name outside it is `other`
- * too, and so is an empty name (no tool name at all). A real tool literally named `other` shares that row.
+ * Spec 020 FR-033 (issue #1291) as changed by spec 120: a tool, MCP server or MCP tool name is kept only in the activity log's shape
+ * (`isActivityName`: letters, digits, `_`, `.`, `-`, at most 64; owners' decision 2026-12-06, built 2026-12-07); any other name, and an empty one,
+ * is counted under the one fixed word `other`, so the counts stay right and the number of keys stays bounded. A name in the shape is kept as
+ * sent, also when it looks like a token (spec 120 T560 slice 3, 2026-12-21: the secret mask is gone, as in the activity log since slice A).
+ * A real tool literally named `other` shares that row.
  */
 export const HIDDEN_TOOL = 'other';
 export const HIDDEN_SERVER = 'other';
-const NAME_LOOK = 4096; // longer names are judged on their first 4096 characters, a name over 64 characters never reaches the mask: it is `other` first
-/* Verdict cache (review of #1294): keyed by the SHA-256 (hex) of the judged slice, so no name text, secret or not, stays in memory; at most 500
-   entries, each a boolean; a throw is never cached. A repeated hostile name is judged once, not once per event. */
-const hiddenCache = new Map<string, boolean>();
-const CACHE_MAX = 500;
-export const nameCacheStats = (): { size: number; maxKeyLength: number; allHashes: boolean } => ({ size: hiddenCache.size, allHashes: [...hiddenCache.keys()].every((k) => /^[0-9a-f]{64}$/.test(k)), maxKeyLength: Math.max(0, ...[...hiddenCache.keys()].map((k) => k.length)) });
-const WHITE = /[\s\u0000-\u001f\u007f]/g;
-function looksSecret(raw: string): boolean {
-  const text = raw.slice(0, NAME_LOOK);
-  const key = createHash('sha256').update(text).digest('hex');
-  const hit = hiddenCache.get(key);
-  if (hit !== undefined) return hit;
-  let r: boolean;
-  try {
-    const plain = stripAnsi(text);
-    // the text as it is, with its escape sequences cut out, and with tabs, line breaks, other control codes and spaces cut out (a token split by one is a token)
-    r = [text, plain, plain.replace(WHITE, '')].some((v) => maskNoteText(v).changed);
-  } catch {
-    return true;
-  }
-  if (hiddenCache.size >= CACHE_MAX) hiddenCache.clear();
-  hiddenCache.set(key, r);
-  return r;
-}
-/** A tool or server name for the file: the plain `name` when it has the activity log's shape (`isActivityName`: name characters, at most 64) and does not look like a secret; otherwise `placeholder` (`other`), also for an empty name. `report.masked` counts the replaced ones. */
+/** A tool or server name for the file: the name as sent when it has the activity log's shape (`isActivityName`: name characters, at most 64) and is a usable key; otherwise `placeholder` (`other`); '' for no name at all. `report.masked` counts the replaced ones. */
 function hideable(v: unknown, placeholder: string, report?: { masked: number }): string {
   if (typeof v !== 'string') return '';
   if (!name(v)) return ''; // empty, or only blanks and control codes: no name (the callers count it under `placeholder`)
@@ -99,13 +70,7 @@ function hideable(v: unknown, placeholder: string, report?: { masked: number }):
     if (report) report.masked++;
     return placeholder;
   }
-  const n = v;
-  // judge the name as it comes, AND with its leading padding (spaces, control codes, NBSP) cut off before the look-ahead, which is what the
-  // stored name is cut from (a token behind thousands of spaces is not out of view), AND the stored name itself as a backstop (review of #1294, round 2)
-  const lead = v.replace(/^[\s\u0000-\u001f\u007f]+/, '');
-  if (!looksSecret(v) && !looksSecret(lead) && !looksSecret(n)) return n;
-  if (report) report.masked++;
-  return placeholder;
+  return v; // spec 120 T560 slice 3: the shape is the whole rule, no mask
 }
 const toolName = (v: unknown, report?: { masked: number }): string => hideable(v, HIDDEN_TOOL, report);
 const serverName = (v: unknown, report?: { masked: number }): string => hideable(v, HIDDEN_SERVER, report);

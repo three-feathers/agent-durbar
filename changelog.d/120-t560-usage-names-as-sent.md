@@ -1,0 +1,2 @@
+- **Tool names in the all-time usage are kept as sent** (spec 120, T560 slice 3): the Tools view's *All time* counts no longer hide a tool or MCP server name of letters, digits, `_`, `.` and `-` (at most 64 characters) because it looks like a password, a token or a key; such a name is kept and shown as the agent app reported it, as the activity log already does. Any other name is still counted under `other`, as before. Checked by `test:usage-names-as-sent`, `test:toolusage` and `test:usagestore` (unit tests, no real session).
+  Security: yes
