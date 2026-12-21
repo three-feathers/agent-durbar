@@ -215,6 +215,24 @@ export function initProblems(init: any, worktree: string, realpath: (p: string) 
   return out;
 }
 
+/**
+ * FR-522: what the SDK tells BEFORE the prompt is sent (the real binary sends `init` only after it): `initializationResult()` and
+ * `reloadPlugins()`. Returns the problems (empty = the prompt may go). Every field must be there and right; anything else refuses.
+ */
+export function prePromptProblems(init: any, reload: any): string[] {
+  const out: string[] = [];
+  const acct = init && typeof init === 'object' ? init.account : undefined;
+  if (!acct || acct.apiKeySource !== 'ANTHROPIC_API_KEY') out.push(`apiKeySource is ${String(acct && acct.apiKeySource).slice(0, 30)}, not ANTHROPIC_API_KEY`);
+  if (!acct || acct.apiProvider !== 'firstParty') out.push(`apiProvider is ${String(acct && acct.apiProvider).slice(0, 20).replace(/[^\w-]/g, '')}, not firstParty`);
+  if (!init || init.settings_applied !== true) out.push('the settings were not confirmed');
+  const agentOk = (list: unknown): boolean => Array.isArray(list) && list.every((a: any) => a && typeof a === 'object' && (BUILTIN_AGENTS as readonly string[]).includes(String(a.name)));
+  if (!init || !agentOk(init.agents) || !reload || !agentOk(reload.agents)) out.push('an agent other than the pinned built-in ones is present');
+  if (!reload || !Array.isArray(reload.plugins)) out.push('the plugin list is missing');
+  else if (reload.plugins.length !== 0) out.push(`a plugin is present: ${pluginNames(reload.plugins)}`);
+  if (!reload || !Array.isArray(reload.mcpServers) || reload.mcpServers.length !== 0) out.push('an MCP server is present');
+  return out;
+}
+
 // ---- environment and key (FR-011, FR-013) -----------------------------------------------------------------------------------
 
 /** The SDK's `env` replaces the environment: only these. */
