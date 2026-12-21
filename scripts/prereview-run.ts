@@ -9,7 +9,7 @@ import * as path from 'path';
 import { spawn } from 'child_process';
 import {
   BOX_TOOLS, Ceilings, OUTPUT_SCHEMA, Pass, PassReport, Report, DIFF_CAP_BYTES, clean, confine, costOf, diffProblems,
-  envProblems, finalLine, parseNotSearched, initProblems, keyFileProblems, maskAll, mayRun, minimalEnv, pluginsOff, renderReport, reserveLine, tokensOf, validateAnswer,
+  envProblems, finalLine, parseNotSearched, initProblems, prePromptProblems, PRE_PROMPT_TIMEOUT_MS, keyFileProblems, maskAll, mayRun, minimalEnv, pluginsOff, renderReport, reserveLine, tokensOf, validateAnswer,
 } from './prereview-core';
 
 // ---- process runner (no shell, ever) -------------------------------------------------------------------------------------------
@@ -85,7 +85,10 @@ export function buildUserMessage(m: UserMessage): string {
 
 // ---- the Claude pass: the box (FR-008..FR-010, FR-015, FR-018) --------------------------------------------------------------
 
-export type QueryFn = (p: { prompt: string; options: Record<string, unknown> }) => AsyncIterable<any>;
+/** The SDK's `query`: the prompt goes in as a stream (FR-522), and the two calls that answer before a prompt are used when the SDK has them. */
+export type QueryFn = (p: { prompt: string | AsyncIterable<any>; options: Record<string, unknown> }) => AsyncIterable<any> & {
+  initializationResult?: () => Promise<any>; reloadPlugins?: (o?: { holdOnCacheImpact?: boolean }) => Promise<any>;
+};
 export interface PassInput {
   pass: Pass; system: string; user: string; model: string; worktree: string; env: Record<string, string>; ceilings: Ceilings;
   /** the API key, handed to the claude process on file descriptor 3 and nowhere else */
@@ -93,6 +96,8 @@ export interface PassInput {
   realpath?: (p: string) => string;
   /** test seam: the process starter (default child_process.spawn) */
   spawnFn?: typeof spawn;
+  /** FR-522: the time limit of the pre-prompt check (default PRE_PROMPT_TIMEOUT_MS; never longer than the pass's) */
+  prePromptMs?: number;
 }
 export type PassOutcome = PassReport & { raw?: string };
 const emptyTokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
@@ -150,8 +155,33 @@ export async function claudePass(query: QueryFn, i: PassInput, clock: () => numb
     }
   };
   let initSeen = false; let refusalSeen = false; let result: any = null; let misconfigured = '';
+  // FR-522: the prompt is a stream that yields only after the box was checked; the real binary sends `init` only after the prompt
+  let release: (send: boolean) => void = () => {};
+  const gate = new Promise<boolean>((res) => { release = res; });
+  const user = i.user;
+  const promptStream = async function* (): AsyncGenerator<any> { if (await gate) yield { type: 'user', message: { role: 'user', content: user }, parent_tool_use_id: null }; };
+  let it: AsyncIterator<any> | null = null; let preTimer: NodeJS.Timeout | undefined;
   try {
-    for await (const m of query({ prompt: i.user, options: boxOptions(i, hook, abort) })) {
+    const q = query({ prompt: promptStream(), options: boxOptions(i, hook, abort) });
+    it = q[Symbol.asyncIterator]();
+    const first = it.next(); first.catch(() => {}); // the SDK starts reading; nothing is sent before release(true)
+    const stopped = new Promise<never>((_, rej) => { const f = (): void => rej(new Error('aborted')); if (abort.signal.aborted) f(); else abort.signal.addEventListener('abort', f, { once: true }); });
+    stopped.catch(() => {});
+    let pre: string[];
+    preTimer = setTimeout(() => abort.abort(), Math.min(i.prePromptMs ?? PRE_PROMPT_TIMEOUT_MS, i.ceilings.passTimeoutMs)); // its own, shorter bound
+    if (typeof q.initializationResult !== 'function' || typeof q.reloadPlugins !== 'function') pre = ['the SDK gives no check before the prompt'];
+    else {
+      try {
+        const ir = await Promise.race([q.initializationResult(), stopped]);
+        const rp = await Promise.race([q.reloadPlugins({ holdOnCacheImpact: true }), stopped]);
+        pre = prePromptProblems(ir, rp);
+      } catch { pre = [abort.signal.aborted ? 'no answer before the time limit' : 'the check failed']; }
+    }
+    clearTimeout(preTimer);
+    if (pre.length) { misconfigured = `refused before the prompt: ${pre.join('; ')}`; release(false); abort.abort(); }
+    else release(true);
+    for (let r = misconfigured ? { done: true, value: undefined } as IteratorResult<any> : await first; !r.done; r = await it.next()) {
+      const m = r.value;
       if (!m || typeof m !== 'object') continue;
       if (m.type === 'system' && m.subtype === 'init') {
         const probs = initProblems(m, i.worktree, realpath);
@@ -164,7 +194,13 @@ export async function claudePass(query: QueryFn, i: PassInput, clock: () => numb
     }
   } catch (e: any) {
     if (!misconfigured && !abort.signal.aborted) out.note = `the SDK threw: ${clean(e && e.name, 40)}`; // the message may hold anything: its name only
-  } finally { clearTimeout(timer); }
+  } finally {
+    clearTimeout(timer); clearTimeout(preTimer); release(false);
+    if (it && typeof it.return === 'function') { // ends the session (a break no longer does it for us); bounded, and the bound never holds the process open
+      let t: NodeJS.Timeout | undefined;
+      try { await Promise.race([it.return(undefined), new Promise((res) => { t = setTimeout(res, 5_000); })]); } catch { /* ended */ } finally { if (t) clearTimeout(t); }
+    }
+  }
   out.durationMs = clock() - t0;
   if (misconfigured) { out.status = 'misconfigured'; out.note = clean(misconfigured, 300); return out; }
   if (!initSeen) { out.status = abort.signal.aborted ? 'stopped' : out.note ? 'failed' : 'misconfigured'; out.note = abort.signal.aborted ? 'timed out before any message' : (out.note || 'no init message'); return out; }
