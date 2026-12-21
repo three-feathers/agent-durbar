@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.44": {
+      "breaking": false,
+      "notes": "Daily release: the conversation search shows a title or an excerpt as it was sent, with hidden characters as visible marks and held MCP secrets as dots, and its own search mask is gone. Nothing to do before or after you update.",
+      "action": ""
+    },
     "0.1.43": {
       "breaking": false,
       "notes": "Daily release: notes, the notes export and saved worlds are written to disk through one shared safe-write step, and on Windows a saved world's folder rename retries once instead of failing; the team's pre-review tooling moves to a newer Agent SDK. Nothing to do before or after you update.",
