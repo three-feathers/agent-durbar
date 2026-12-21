@@ -172,7 +172,7 @@ export function registerMcpIpc(deps: {
   };
   /**
    * The secret values one session is masked with: its folder's extras, Claude Code's user list (FR-009) and, for a Copilot agent, the
-   * Copilot CLI list (FR-070); used to mask server errors, tool cards, edits, history, notes and search.
+   * Copilot CLI list (FR-070); used to hide held values in server errors, tool cards, edits, history, notes, search and tool lists.
    */
   const secretValuesFor = (agentId: string): string[] => {
     const a = agents.get(agentId);
@@ -645,7 +645,7 @@ export function registerMcpIpc(deps: {
     if (!a) return { ok: false, error: 'Unknown agent.' };
     return store().setToolsOff(keyOf(a), name as string, off);
   });
-  /** Spec 069 FR-032: the tools of one server of this agent's running session, masked and cut. */
+  /** Spec 069 FR-032: the tools of one server of this agent's running session, as sent with held values hidden, cut (spec 120 T560 slice 4). */
   ipcHandle('agents:mcpTools', (_e, id: unknown, name: unknown) => mcpToolsOp({ agents, router, secrets: secretValuesFor, orgTool: deps.orgTool }, id, name));
   /** Spec 100 FR-003: the last figures; `open` asks first, at most once a minute. Names and numbers only (FR-040). */
   ipcHandle('agents:mcpContext', (_e, id: unknown, open: unknown) => contexts.get(id, open));

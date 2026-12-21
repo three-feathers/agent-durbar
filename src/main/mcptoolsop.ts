@@ -1,15 +1,16 @@
 /**
  * Spec 069 FR-032: `agents:mcpTools(id, name)`, the tools of one MCP server of a running session for the expanded row. Pure (no Electron):
  * a known agent, a valid server name, an adapter with `listMcpTools`, a running session; at most 500 tools, names cut at 128 characters,
- * each description reduced to its first line and cut at 200 characters; 10 s at most. Spec 120 T560 slice 4 (FR-441, FR-449): names and descriptions
- * as the MCP server sent them, only the session's held values `••••••` (before the cut, so a value across it leaves no head); no other mask.
+ * each description reduced to its first line and cut at 200 characters; 10 s at most. Spec 120 T560 slice 4 (FR-441, FR-449): names, descriptions and the
+ * error as the MCP server sent them, no mask, made the form the window shows (`shownText`), with the session's held values `••••••`.
  */
 import type { OrgVerdict } from '../shared/orgpolicy';
 import type { AdapterRouter } from '../adapters/router';
 import type { AgentInfo, McpToolsResult } from '../shared/api';
-import { cut } from '../shared/redact';
+import { HIDDEN_CHARS, cut } from '../shared/redact';
 import { MCP_ERROR_MAX_CHARS } from './mcpmask';
-import { hideHeld } from './heldvalues';
+import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, hideHeld, looksCut, shownForms } from './heldvalues';
+import { rendererScript } from './convsearch';
 import { failText } from './ipcerror';
 import { ShownError } from '../shared/shownerror';
 
@@ -25,6 +26,41 @@ export interface McpToolsDeps {
   timeoutMs?: number;
   /** Spec 076 FR-202 (issue #602): why the agent app's own organization policy blocks this tool, or undefined. */
   orgTool?(agentId: string, server: string, tool: string): Promise<OrgVerdict | undefined>;
+  /** Where `rendererScript` finds `../renderer/mdplain.js` (tests: the source tree); the built tree by default. */
+  baseDir?: string;
+}
+
+/** The window's own marker (`mdplain.js`, through `rendererScript`: one definition, as slices 1 and 2). */
+export interface MdPlainApi {
+  markHidden(t: unknown): string;
+  stripTerminal(t: unknown): string;
+  hasShared?(): boolean;
+}
+/** A visible mark of `markHidden`, read back to its character (`⟦ESC⟧`, `⟦U+200B⟧`). */
+const MARK_BACK = /\u27e6(ESC|LF|CR|TAB|U\+[0-9A-F]{4,6})\u27e7/g;
+const NAMED: Readonly<Record<string, string>> = { ESC: '\x1b', LF: '\n', CR: '\r', TAB: '\t' };
+const HIDDEN_ALL = new RegExp(HIDDEN_CHARS.source, 'gu');
+const TRUNCATED_END = /\u27e6[^\u27e7]*(?= \[truncated\]$)/;
+
+/**
+ * Spec 120 T560 slice 4 (FR-441, FR-449; review of PR 2415): a server's text as the window shows it, at most `max` characters. The order of slices 1 and 2: hide the
+ * held values in the text as sent; make the shown form (terminal sequences out with the one `TERMINAL` of `mdplain.js`, as the window's `clearShown` does, then each hidden
+ * character as its mark); hide again by each value as sent and as shown (`shownForms`). A tool NAME keeps its terminal sequences as marks (`keepTerminal`): it is also the
+ * tool's identity for the off switch, so `del\x1b[0mete` must not become the other tool `delete` (the window's `toolName` then finds no escape left to drop). Then a check:
+ * with every mark read back to its character, terminal sequences out and hidden characters out, no held value may be left; else the whole text is `••••••` (a value split
+ * by a zero-width character or an escape shows as pieces with marks between them, which slices 1 and 2 accept as not the value; here the old mask hid such a token-shaped
+ * value, so this list keeps it hidden). Hide before the cut (a value across it leaves no head); a mark the cut splits is dropped whole. Throws when the marker has no
+ * shared list of hidden characters (the caller fails closed).
+ */
+export function shownText(md: MdPlainApi, raw: string, values: readonly string[], max: number, keepTerminal = false): string {
+  if (typeof md.hasShared === 'function' && !md.hasShared()) throw new Error('no shared hidden-character list');
+  const view = (t: string): string => md.markHidden(keepTerminal ? t : md.stripTerminal(t));
+  const bare = (t: string): string => md.stripTerminal(t.replace(MARK_BACK, (_m, n: string) => NAMED[n] ?? String.fromCodePoint(parseInt(n.slice(2), 16)))).replace(HIDDEN_ALL, '');
+  const cutRaw = looksCut(raw);
+  let out = hideHeld(view(hideHeld(raw, values)), shownForms(values, view), { cut: cutRaw });
+  const b = bare(out);
+  if (hideHeld(b, [...values, ...values.map(bare)], { cut: cutRaw }) !== b) out = HELD_MARK;
+  return cut(out, max).replace(TRUNCATED_END, '');
 }
 
 
@@ -46,15 +82,23 @@ export async function mcpToolsOp(d: McpToolsDeps, id: unknown, name: unknown): P
     ]);
     const all = Array.isArray(list) ? list : [];
     const org = await Promise.all(all.slice(0, MCP_TOOLS_MAX).map((t) => d.orgTool?.(a.id, name, String(t.name)))); // on the tool's own name, before the hide and the cut
+    const md = rendererScript<MdPlainApi>('mdplain.js', d.baseDir);
     const tools = all.slice(0, MCP_TOOLS_MAX).map((t, i) => {
       const first = typeof t.description === 'string' ? t.description.split(/\r?\n/).find((l) => l.trim()) : undefined;
-      const desc = first === undefined ? undefined : cut(hideHeld(first.trim(), secrets), MCP_TOOL_DESC_MAX);
+      const desc = first === undefined ? undefined : shownText(md, first.trim(), secrets, MCP_TOOL_DESC_MAX);
       const v = org[i];
-      return { name: cut(hideHeld(String(t.name), secrets), MCP_TOOL_NAME_MAX), ...(desc ? { description: desc } : {}), ...(v?.refuse ? { orgBlocked: v.why } : v ? { orgDoubt: v.why } : {}) };
+      return { name: shownText(md, String(t.name), secrets, MCP_TOOL_NAME_MAX, true), ...(desc ? { description: desc } : {}), ...(v?.refuse ? { orgBlocked: v.why } : v ? { orgDoubt: v.why } : {}) };
     });
     return { ok: true, tools, total: all.length };
   } catch (err) {
-    return { ok: false, error: cut(hideHeld(failText(err, 'mcp tools'), secrets), MCP_ERROR_MAX_CHARS) || 'Could not list the tools.' }; // failText's own masks stay until its slice
+    let error: string;
+    try {
+      error = shownText(rendererScript<MdPlainApi>('mdplain.js', d.baseDir), failText(err, 'mcp tools'), secrets, MCP_ERROR_MAX_CHARS); // failText's own masks stay until its slice
+    } catch {
+      error = HELD_UNCHECKED_NEUTRAL; // the marker or the held values could not be read: no text
+    }
+    return { ok: false, error: error.trim() ? error : 'Could not list the tools.' }; // an empty or blank text says what failed
+
   } finally {
     if (timer) clearTimeout(timer);
   }

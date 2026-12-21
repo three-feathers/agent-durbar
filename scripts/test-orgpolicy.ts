@@ -10,6 +10,7 @@
  *  (f) main: the cache, the refusals (only `blocked` / `fatal`), and the wiring by behaviour: start, mode, model, MCP switch, list, tools;
  *  (g) the glob matcher stays fast on a hostile pattern.
  */
+import './safetext-shared'; // mcpToolsOp marks hidden characters with the source tree's mdplain.js (spec 120 T560 slice 4)
 import * as assert from 'assert';
 import { mergeClaudeSettings, parseClaudeOrgPolicy, readClaudeOrgPolicy } from '../src/adapters/claudeOrgPolicy';
 import { copilotOrgPolicyFromResolve, parseCopilotOrgPolicy, readCopilotFileOrgPolicy, readCopilotOrgPolicy, resolveCopilotManaged } from '../src/adapters/copilotOrgPolicy';
@@ -441,7 +442,7 @@ async function main(): Promise<void> {
     assert.strictEqual(reply.servers.find((x) => x.name === 'maybe')?.orgBlocked, undefined, 'f: advice is not a block');
     assert.strictEqual(reply.servers.find((x) => x.name === 'good')?.orgBlocked, undefined, 'f: an allowed row has none');
     const live = { ...fa, isLive: () => true, listMcpTools: async () => [{ name: 'create_issue' }, { name: 'search' }], displayName: C } as unknown as FakeAdapter;
-    const tr = await mcpToolsOp({ agents, router: { forAgent: () => live }, secrets: () => [], orgTool: async (_id, s, tool) => toolVerdict(claude({ permissions: { deny: ['mcp__github__create_issue'] } }), s, tool) }, 's', 'github');
+    const tr = await mcpToolsOp({ agents, router: { forAgent: () => live }, secrets: () => [], baseDir: path.join(__dirname, '..', '..', 'src', 'main'), orgTool: async (_id, s, tool) => toolVerdict(claude({ permissions: { deny: ['mcp__github__create_issue'] } }), s, tool) }, 's', 'github');
     assert.deepStrictEqual(tr.tools, [{ name: 'create_issue', orgBlocked: orgBlockedText(C) }, { name: 'search' }], 'f: the blocked tool carries the reason');
   }
 
