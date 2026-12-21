@@ -33,7 +33,11 @@ const URL_Q = 'https://api.example.com/v1/list?session=' + 'plainvalue' + hex(3)
 const HELD = 'held-' + hex(8);
 /** a held value of words, so a cut before the hide (which backs over token characters, not blanks) would leave its first words */
 const HELD_WORDS = 'Ra7 Mn8 Qp9 Tz6 Wk5 ' + hex(4);
-const SECRETS = [HELD, HELD_WORDS];
+/** a held value with digits after its sixth character, for `\x1b[` + digits */
+const HELD_DIGITS = 'kqWxyz' + '0123456789' + hex(4);
+/** a held value with a control character inside */
+const HELD_CTRL = 'ctlAbc' + '1' + '\u0001' + hex(5);
+const SECRETS = [HELD, HELD_WORDS, HELD_DIGITS, HELD_CTRL];
 
 /** One agent whose live session lists `tools`, or fails with `fail` (a ShownError, the adapters' kind). */
 /** rendererScript reads <BASE>/../renderer/mdplain.js: the source tree */
@@ -85,16 +89,27 @@ const checks: [string, (op: Op) => Promise<void>][] = [
     const pad = 'a '.repeat(95);
     assert.strictEqual((await one(op, { name: 'pad', description: pad + HELD_WORDS })).description, pad + HELD_MARK, 'heldBeforeCut');
   }],
-  // a held value split by a terminal sequence in a description: the sequence goes (as on the screen), the value is found again and hidden, the rest as sent
-  ['descEscHeldHidden', async (op) => assert.strictEqual((await one(op, { name: 'use', description: 'Uses ' + HELD.slice(0, 4) + '\x1b[1m' + HELD.slice(4) + ' now' })).description, 'Uses ' + HELD_MARK + ' now', 'descEscHeldHidden')],
   // a held value split by a terminal sequence in a name (kept as a mark there): the whole name is hidden
   ['nameEscHeldHidden', async (op) => assert.strictEqual((await one(op, { name: HELD.slice(0, 4) + '\x1b[0m' + HELD.slice(4) })).name, HELD_MARK, 'nameEscHeldHidden')],
   // a held value split by a zero-width space in a name: the whole name is hidden (the old mask hid such a token)
   ['nameZwHeldHidden', async (op) => assert.strictEqual((await one(op, { name: 'get_' + HELD.slice(0, 4) + '\u200b' + HELD.slice(4) })).name, HELD_MARK, 'nameZwHeldHidden')],
   // the same in a description
   ['descZwHeldHidden', async (op) => assert.strictEqual((await one(op, { name: 'zw', description: 'Uses ' + HELD.slice(0, 6) + '\u200b' + HELD.slice(6) })).description, HELD_MARK, 'descZwHeldHidden')],
+  // Paco's review of PR 2415: a held value split by a TAB in a name (the window shows a blank): the whole name is hidden
+  ['nameTabHidden', async (op) => assert.strictEqual((await one(op, { name: HELD.slice(0, 7) + '\t' + HELD.slice(7) })).name, HELD_MARK, 'nameTabHidden')],
+  // a held value across the description's first line break: the whole description is hidden (the first line is a cut; Paco's review of PR 2415)
+  ['descFirstLineSplitHidden', async (op) => assert.strictEqual((await one(op, { name: 'nl', description: 'use ' + HELD.slice(0, 9) + '\n' + HELD.slice(9) + ' tail' })).description, HELD_MARK, 'descFirstLineSplitHidden')],
+  // a lone ESC in a description (stripTerminal would eat the character after it): the whole description is hidden; also a CR in another
+  ['descLoneEscHidden', async (op) => {
+    const got = [await one(op, { name: 'e', description: 'use ' + HELD.slice(0, 9) + '\x1b' + HELD.slice(9) + ' tail' }), await one(op, { name: 'r', description: 'use ' + HELD.slice(0, 7) + '\r' + HELD.slice(7) + ' tail' })].map((t) => t.description);
+    assert.deepStrictEqual(got, [HELD_MARK, HELD_MARK], 'descLoneEscHidden');
+  }],
+  // the split search is bounded: a text that would take more than SPLIT_STEPS_MAX steps is hidden whole (fail closed), not searched on
+  ['splitBudgetClosed', async (op) => assert.strictEqual((await one(op, { name: 'b', description: '\x1bk'.repeat(2500) })).description, HELD_MARK, 'splitBudgetClosed')],
   // FR-441: hidden and direction characters in a description reach the window as visible marks (the window's own markHidden)
   ['descMarked', async (op) => assert.strictEqual((await one(op, { name: 'mk', description: 'a\u202eb \u200bc \x07d' })).description, 'a⟦U+202E⟧b ⟦U+200B⟧c ⟦U+0007⟧d', 'descMarked')],
+  // text that shows the same as a held value with a control character inside (its mark typed out): hidden by the last hide, the rest as sent
+  ['descShownFormHidden', async (op) => assert.strictEqual((await one(op, { name: 'use', description: 'Uses ' + HELD_CTRL.slice(0, 7) + '⟦U+0001⟧' + HELD_CTRL.slice(8) + ' now' })).description, 'Uses ' + HELD_MARK + ' now', 'descShownFormHidden')],
   // a name keeps a terminal sequence as a mark: `del<ESC>[0mete` must not become the other tool `delete` (the name is also the off switch's key)
   ['nameEscMarked', async (op) => assert.strictEqual((await one(op, { name: 'del\x1b[0mete' })).name, 'del⟦ESC⟧[0mete', 'nameEscMarked')],
   // a mark the cut splits is dropped whole, never half a mark
@@ -107,12 +122,19 @@ const checks: [string, (op: Op) => Promise<void>][] = [
     const r = await list(op, [], 'server said ' + HELD + ' is wrong');
     assert.strictEqual(r.error, 'server said ' + HELD_MARK + ' is wrong', 'errorHeldHidden');
   }],
+  // `\x1b[` before digits in the error (the CSI would eat the digits): the whole error is hidden
+  ['errorCsiDigitsHidden', async (op) => assert.strictEqual((await list(op, [], 'bad ' + HELD_DIGITS.slice(0, 6) + '\x1b[' + HELD_DIGITS.slice(6) + ' end')).error, HELD_MARK, 'errorCsiDigitsHidden')],
   // FR-441: hidden characters in the error reach the window as marks
   ['errorMarked', async (op) => assert.strictEqual((await list(op, [], 'bad \u202ename')).error, 'bad ⟦U+202E⟧name', 'errorMarked')],
   // the error is cut at 300 characters, as before
   ['errorCut', async (op) => {
     const r = await list(op, [], 'e '.repeat(400));
     assert.ok(typeof r.error === 'string' && r.error.endsWith(' [truncated]') && r.error.length <= 300 + ' [truncated]'.length, 'errorCut');
+  }],
+  // a mark the error's cut splits is dropped whole
+  ['errorWholeMark', async (op) => {
+    const e = (await list(op, [], 'w '.repeat(148) + '\u200bzz')).error ?? '';
+    assert.ok(e.endsWith(' [truncated]') && !e.includes('\u27e6'), 'errorWholeMark');
   }],
   // an empty error says what failed
   ['errorEmptyFallback', async (op) => assert.strictEqual((await list(op, [], '')).error, 'Could not list the tools.', 'errorEmptyFallback')],
@@ -145,46 +167,62 @@ async function firstFailure(op: Op): Promise<string | undefined> {
 }
 
 const OP = path.join(__dirname, '..', 'src', 'main', 'mcptoolsop.js');
-const DESC = 'shownText(md, first.trim(), secrets, exports.MCP_TOOL_DESC_MAX)';
+const DESC = 'shownText(md, t.description.slice(0, exports.MCP_DESC_READ), secrets, Infinity)';
 const NAME = 'shownText(md, String(t.name), secrets, exports.MCP_TOOL_NAME_MAX, true)';
 const ERR_MD = "shownText((0, convsearch_1.rendererScript)('mdplain.js', d.baseDir), (0, ipcerror_1.failText)(err, 'mcp tools'), secrets, mcpmask_1.MCP_ERROR_MAX_CHARS)";
 const MAP = 'const tools = all.slice(0, exports.MCP_TOOLS_MAX).map((t, i) => {';
-const LAST = 'let out = (0, heldvalues_1.hideHeld)(view((0, heldvalues_1.hideHeld)(raw, values)), (0, heldvalues_1.shownForms)(values, view), { cut: cutRaw });';
-const BARE = "const bare = (t) => md.stripTerminal(t.replace(MARK_BACK, (_m, n) => NAMED[n] ?? String.fromCodePoint(parseInt(n.slice(2), 16)))).replace(HIDDEN_ALL, '');";
-const CHECK = 'if ((0, heldvalues_1.hideHeld)(b, [...values, ...values.map(bare)], { cut: cutRaw }) !== b)';
+const LAST = 'let out = (0, heldvalues_1.hideHeld)(view(asSent), (0, heldvalues_1.shownForms)(values, view), { cut: cutRaw });';
+const CHECK = 'if (splitHeld(asSent, words, md.TERMINAL))';
+const CONTROL_PUSH = 'if (CONTROL_ONE.test(t))\n        out.push(1);';
+const HIDDEN_PUSH = 'if (h)\n        out.push(h[0].length);';
+const INTRO_PUSH = 'if (INTRO_ONE.test(t))\n        out.push(2);';
+const TERM_PUSH = 'if (m && m[0].length)\n        out.push(m[0].length);';
+const EACH_JUNK = 'for (const k of junkAt(t, p, term))';
 const VIEW = 'const view = (t) => md.markHidden(keepTerminal ? t : md.stripTerminal(t));';
 const FALLBACK = "error.trim() ? error : 'Could not list the tools.'";
 const MM = 'require("./mcpmask")';
 const RD = 'require("../shared/redact")';
 const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // only the URL mask back on the description
-  { name: 'descUrlBack', from: DESC, to: `shownText(md, ${RD}.maskSecretUrl(first.trim()), secrets, exports.MCP_TOOL_DESC_MAX)`, dies: 'descUrlKept' },
+  { name: 'descUrlBack', from: DESC, to: `shownText(md, ${RD}.maskSecretUrl(t.description.slice(0, exports.MCP_DESC_READ)), secrets, Infinity)`, dies: 'descUrlKept' },
   // the shared token and env mask (`redact`) back on the description
-  { name: 'descRedactBack', from: DESC, to: `shownText(md, ${RD}.redact(first.trim()), secrets, exports.MCP_TOOL_DESC_MAX)`, dies: 'descTokenKept' },
+  { name: 'descRedactBack', from: DESC, to: `shownText(md, ${RD}.redact(t.description.slice(0, exports.MCP_DESC_READ)), secrets, Infinity)`, dies: 'descTokenKept' },
   // the old mask back on the name
   { name: 'nameMaskBack', from: NAME, to: `shownText(md, ${MM}.maskMcpText(String(t.name), secrets) ?? '', secrets, exports.MCP_TOOL_NAME_MAX, true)`, dies: 'nameTokenKept' },
   // only the home-path mask back on the description
-  { name: 'descHomeBack', from: DESC, to: `shownText(md, ${RD}.maskHomePaths(first.trim()), secrets, exports.MCP_TOOL_DESC_MAX)`, dies: 'descHomeKept' },
+  { name: 'descHomeBack', from: DESC, to: `shownText(md, ${RD}.maskHomePaths(t.description.slice(0, exports.MCP_DESC_READ)), secrets, Infinity)`, dies: 'descHomeKept' },
   // the held values not hidden in the description
-  { name: 'descHeldSkipped', from: DESC, to: 'shownText(md, first.trim(), [], exports.MCP_TOOL_DESC_MAX)', dies: 'descHeldHidden' },
+  { name: 'descHeldSkipped', from: DESC, to: 'shownText(md, t.description.slice(0, exports.MCP_DESC_READ), [], Infinity)', dies: 'descHeldHidden' },
   // the held values not hidden in the name
   { name: 'nameHeldSkipped', from: NAME, to: 'shownText(md, String(t.name), [], exports.MCP_TOOL_NAME_MAX, true)', dies: 'nameHeldHidden' },
   // the cut before the hide
-  { name: 'descCutFirst', from: DESC, to: 'shownText(md, (0, redact_1.cut)(first.trim(), exports.MCP_TOOL_DESC_MAX), secrets, 1e9)', dies: 'heldBeforeCut' },
+  { name: 'descCutFirst', from: DESC, to: 'shownText(md, (0, redact_1.cut)(t.description, exports.MCP_TOOL_DESC_MAX), secrets, Infinity)', dies: 'heldBeforeCut' },
+  // the first line taken before the hide (the first version): a value across a line break leaves its head
+  { name: 'firstLineFirst', from: DESC, to: "shownText(md, String(t.description.split(/\\r?\\n/).find((l) => l.trim()) ?? ''), secrets, Infinity)", dies: 'descFirstLineSplitHidden' },
   // no hide over the shown form (the check after it then hides the whole text)
-  { name: 'lastHideDropped', from: LAST, to: 'let out = view((0, heldvalues_1.hideHeld)(raw, values));', dies: 'descEscHeldHidden' },
-  // the check reads terminal sequences as text
-  { name: 'bareKeepsTerminal', from: BARE, to: "const bare = (t) => t.replace(MARK_BACK, (_m, n) => NAMED[n] ?? String.fromCodePoint(parseInt(n.slice(2), 16))).replace(HIDDEN_ALL, '');", dies: 'nameEscHeldHidden' },
-  // the check keeps hidden characters
-  { name: 'bareKeepsHidden', from: BARE, to: "const bare = (t) => md.stripTerminal(t.replace(MARK_BACK, (_m, n) => NAMED[n] ?? String.fromCodePoint(parseInt(n.slice(2), 16))));", dies: 'nameZwHeldHidden' },
+  { name: 'lastHideDropped', from: LAST, to: 'let out = view(asSent);', dies: 'descShownFormHidden' },
   // the check only for names
+  // no work bound on the split search
+  { name: 'splitUnbounded', from: 'if (++steps > exports.SPLIT_STEPS_MAX)', to: 'if (++steps > Infinity)', dies: 'splitBudgetClosed' },
+  // a whole terminal sequence not junk: a value split by `\x1b[0m` in a name (kept as marks there) shows in pieces
+  { name: 'junkNoTerminal', from: TERM_PUSH, to: 'if (false) out.push(0);', dies: 'nameEscHeldHidden' },
+  // hidden characters not junk: a value split by a zero-width space
+  { name: 'junkNoHidden', from: HIDDEN_PUSH, to: 'if (false) out.push(0);', dies: 'nameZwHeldHidden' },
   { name: 'checkNamesOnly', from: CHECK, to: `if (keepTerminal && ${CHECK.slice(4, -1)})`, dies: 'descZwHeldHidden' },
+  // controls not junk (TAB, CR and LF are not in the shared hidden list): a value split by a TAB shows as words
+  { name: 'junkNoControls', from: CONTROL_PUSH, to: 'if (false) out.push(0);', dies: 'nameTabHidden' },
+  // only the longest junk token tried: a lone ESC (whose next character a terminal sequence would eat) leaves the value
+  { name: 'lastJunkOnly', from: EACH_JUNK, to: 'for (const k of junkAt(t, p, term).slice(-1))', dies: 'descLoneEscHidden' },
+  // an ESC with its introducer not junk: `\x1b[` before digits leaves the value
+  { name: 'junkNoIntro', from: INTRO_PUSH, to: 'if (false) out.push(0);', dies: 'errorCsiDigitsHidden' },
   // no marks
   { name: 'viewNoMarks', from: VIEW, to: 'const view = (t) => keepTerminal ? t : md.stripTerminal(t);', dies: 'descMarked' },
   // terminal sequences dropped from names too
   { name: 'nameStripsTerminal', from: NAME, to: 'shownText(md, String(t.name), secrets, exports.MCP_TOOL_NAME_MAX)', dies: 'nameEscMarked' },
   // a mark split by the cut kept
-  { name: 'halfMarkKept', from: ".replace(TRUNCATED_END, '')", to: '', dies: 'cutWholeMark' },
+  { name: 'halfMarkKept', from: "(0, redact_1.cut)(first.trim(), exports.MCP_TOOL_DESC_MAX).replace(TRUNCATED_END, '')", to: '(0, redact_1.cut)(first.trim(), exports.MCP_TOOL_DESC_MAX)', dies: 'cutWholeMark' },
+  // the same in the name and error cut
+  { name: 'halfMarkKeptError', from: "return (0, redact_1.cut)(out, max).replace(TRUNCATED_END, '');", to: 'return (0, redact_1.cut)(out, max);', dies: 'errorWholeMark' },
   // the held values not hidden in the error (no held source is set here, so `failText` hides none)
   { name: 'errorHeldSkipped', from: ERR_MD, to: "shownText((0, convsearch_1.rendererScript)('mdplain.js', d.baseDir), (0, ipcerror_1.failText)(err, 'mcp tools'), [], mcpmask_1.MCP_ERROR_MAX_CHARS)", dies: 'errorHeldHidden' },
   // the error not marked
@@ -227,9 +265,9 @@ async function main(): Promise<void> {
       delete require.cache[file];
     }
   }
-  assert.strictEqual(killed, 21);
+  assert.strictEqual(killed, 27);
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 21);
+  assert.strictEqual(checks.length, 27);
   fs.rmSync(BARE_TREE, { recursive: true, force: true });
   console.log(`test-mcptools-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }
