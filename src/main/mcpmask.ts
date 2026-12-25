@@ -16,8 +16,23 @@ export const MCP_ERROR_MAX_CHARS = 300;
  */
 export function mcpSecretValues(...lists: (Readonly<Record<string, McpServerSpec | Pick<McpServerSpec, 'env' | 'headers'>>> | undefined)[]): string[] {
   const out = new Set<string>();
-  for (const s of lists.flatMap((l) => Object.values(l ?? {}))) for (const v of [...Object.values(s.env ?? {}), ...Object.values(s.headers ?? {})]) if (typeof v === 'string' && v.length >= 4) out.add(v);
+  for (const s of lists.flatMap((l) => Object.values(l ?? {}))) {
+    for (const v of Object.values(s.env ?? {})) if (typeof v === 'string' && v.length >= 4) out.add(v);
+    for (const v of Object.values(s.headers ?? {})) if (typeof v === 'string' && v.length >= 4) { out.add(v); const c = credentialPart(v); if (c) out.add(c); }
+  }
   return [...out].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Spec 120 (review of PR 2419, round 2, agreed by Ruben and Paco, FR-030): the credential of a header value that is a known scheme and a credential (`Bearer`, `Basic`,
+ * `Token`, any case; then blanks or a colon; then the credential, 4+ characters, not a never-secret word), held next to the whole value: the token is hidden also when
+ * echoed alone, glued to the scheme or after a colon, and the scheme word stays readable (it is never held). Undefined for any other value.
+ */
+const SCHEME_CREDENTIAL = /^(?:Bearer|Basic|Token)(?:\s*:\s*|\s+)(\S[\s\S]*?)\s*$/i;
+export function credentialPart(v: string): string | undefined {
+  const m = SCHEME_CREDENTIAL.exec(v);
+  const c = m?.[1];
+  return c && c.length >= 4 && !NEVER_SECRET.test(c) ? c : undefined;
 }
 
 /** Spec 069 FR-070: words that cannot be a secret, left out under any name (`AUTH_ENABLED: true` stays readable). */
@@ -99,6 +114,8 @@ export function copilotListValues(maps: readonly Pick<McpServerSpec, 'env' | 'he
       if (typeof v !== 'string' || v.length < 4 || NEVER_SECRET.test(v)) continue;
       if (secretSettingName(k) || !plainSettingValue(v)) out.add(v);
     }
+    for (const v of Object.values(m.headers ?? {})) { const c = typeof v === 'string' && v.length >= 4 && out.has(v) ? credentialPart(v) : undefined; if (c) out.add(c); } // the credential of a held scheme header value
+
   }
   return [...out].sort((a, b) => b.length - a.length);
 }

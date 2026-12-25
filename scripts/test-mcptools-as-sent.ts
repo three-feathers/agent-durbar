@@ -49,7 +49,10 @@ const HELD_SHORT = 'q' + hex(3);
 const HELD_URLISH = 'pw/' + hex(5) + '+=';
 /** a held path in a home folder (failText's maskHomePaths rewrites it) */
 const HELD_PATH = '/' + 'home' + '/' + 'bob' + hex(2) + '/' + 'tok' + hex(7);
-const SECRETS = [HELD, HELD_WORDS, HELD_DIGITS, HELD_CTRL, HELD_SOFT, HELD_BEARER, HELD_SHORT, HELD_URLISH, HELD_PATH];
+/** review of PR 2419 (Paco 1): a held `Bearer <token>` whose token has a character a URL echo encodes (`/`) */
+const SLASH_TOK = 'tk/' + hex(8);
+const HELD_BEARER_SLASH = 'Bearer ' + SLASH_TOK;
+const SECRETS = [HELD, HELD_WORDS, HELD_DIGITS, HELD_CTRL, HELD_SOFT, HELD_BEARER, HELD_SHORT, HELD_URLISH, HELD_PATH, HELD_BEARER_SLASH];
 /** 20 held values that start with a run of `a` (Paco's cost probe): a text of `a`s and TABs makes every start a long search */
 const MANY = Array.from({ length: 20 }, (_x, i) => 'a'.repeat(30) + 'b' + i);
 /** a text that costs the split search about 500,000 steps with MANY */
@@ -216,8 +219,10 @@ const checks: [string, (op: Op) => Promise<void>][] = [
   }],
   // 4: an unfinished C1 sequence at the read's end (`\x9d` with no end, `\x9b` with only parameters) is junk up to the end
   ['descCutOpenC1Hidden', async (op) => {
-    const got = await Promise.all(['\x9d' + 'q'.repeat(200), '\x9b' + '1'.repeat(200)].map((tail) => one(op, { name: 'c', description: PAD.slice(0, 4000) + 'ab' + HELD.slice(0, 5) + '\u200b' + HELD.slice(5, 12) + tail })));
-    assert.deepStrictEqual(got.map((t) => t.description), [HELD_MARK, HELD_MARK], 'descCutOpenC1Hidden');
+    // the third: the cut right after the ESC of the sequence's `ESC \\` terminator (Ruben's review of PR 2419)
+    const got = await Promise.all(['\x9d' + 'q'.repeat(200), '\x9b' + '1'.repeat(200), '\x9d0;t' + 'q'.repeat(76) + '\x1b\\' + HELD.slice(12)].map((tail) => one(op, { name: 'c', description: PAD.slice(0, 4000) + 'ab' + HELD.slice(0, 5) + '\u200b' + HELD.slice(5, 12) + tail })));
+    assert.strictEqual((PAD.slice(0, 4000) + 'ab' + HELD.slice(0, 5) + '\u200b' + HELD.slice(5, 12) + '\x9d0;t' + 'q'.repeat(76)).length, MCP_DESC_READ - 1, 'descCutOpenC1Hidden: fixture');
+    assert.deepStrictEqual(got.map((t) => t.description), [HELD_MARK, HELD_MARK, HELD_MARK], 'descCutOpenC1Hidden');
   }],
   // Ruben's review: a short held value (7 characters) split by a zero-width space: hidden
   ['shortSplitHidden', async (op) => assert.strictEqual((await one(op, { name: 'p', description: 'pin ' + HELD_SHORT.slice(0, 3) + '\u200b' + HELD_SHORT.slice(3) })).description, HELD_MARK, 'shortSplitHidden')],
@@ -266,6 +271,28 @@ const checks: [string, (op: Op) => Promise<void>][] = [
   ['errorPathSplitHidden', async (op) => assert.strictEqual((await list(op, [], 'cannot read ' + HELD_PATH.slice(0, 16) + '\t' + HELD_PATH.slice(16))).error, HELD_MARK, 'errorPathSplitHidden')],
   // 6: the same path whole in the error: `••••••`, the rest as sent (hidden before failText's mask)
   ['errorPathExactHidden', async (op) => assert.strictEqual((await list(op, [], 'cannot read ' + HELD_PATH + ' now')).error, 'cannot read ' + HELD_MARK + ' now', 'errorPathExactHidden')],
+  // review of PR 2419 (Paco 1): a held `Bearer <token>` with its blank encoded (`+`, `%09`, `%20%20`, `%C2%A0`, a JSON `\t` or `\u0009` as text): hidden
+  ['encBlankHidden', async (op) => {
+    const got = await Promise.all(['+', '%09', '%20%20', '%C2%A0', '\\t', '\\u0009', '\\\\t'].map((b) => one(op, { name: 'eb', description: 'auth=Bearer' + b + SLASH_TOK + '&x=1' })));
+    assert.deepStrictEqual(got.map((t) => t.description), Array(7).fill(HELD_MARK), 'encBlankHidden');
+  }],
+  // the same in a URL-encoded echo, whose other characters are encoded too (`/` as `%2F`): the URL form's blank is a blank
+  ['encFormBlankHidden', async (op) => assert.strictEqual((await one(op, { name: 'ef', description: 'q=Bearer%09' + encodeURIComponent(SLASH_TOK) })).description, HELD_MARK, 'encFormBlankHidden')],
+  // Paco 2: a split of an ordinary space with junk next to it (before or after): hidden
+  ['spaceJunkHidden', async (op) => {
+    const got = await Promise.all([' \u200b', '\t ', ' \x1b[0m', ' \u00a0', '  \u200b'].map((c) => one(op, { name: 'sj', description: 'use ' + HELD.slice(0, 9) + c + HELD.slice(9) + ' now' })));
+    assert.deepStrictEqual(got.map((t) => t.description), Array(5).fill(HELD_MARK), 'spaceJunkHidden');
+  }],
+  // the gap as stated: where a value is split by ordinary spaces only (here after a zero-width split elsewhere in it), it is shown as sent (marked)
+  ['spaceOnlyShown', async (op) => assert.strictEqual((await one(op, { name: 'so', description: 'use ' + HELD.slice(0, 5) + '\u200b' + HELD.slice(5, 9) + '  ' + HELD.slice(9) })).description, 'use ' + HELD.slice(0, 5) + '⟦U+200B⟧' + HELD.slice(5, 9) + '  ' + HELD.slice(9), 'spaceOnlyShown')],
+  // Ruben's review of PR 2419: a held value with a soft hyphen sent without it, a TAB elsewhere: hidden (the whole-word check)
+  ['wholeWordHidden', async (op) => assert.strictEqual((await one(op, { name: 'ww', description: 'key ' + HELD_SOFT.replace('\u00ad', '') + ' and\tmore' })).description, HELD_MARK, 'wholeWordHidden')],
+  // Ruben 4: a text hidden whole gets no shown form (marks, last hide): 100 costly descriptions after a spent budget make no views, only the 100 names and the first few
+  ['hiddenNoView', async (op) => {
+    op.splitWork.views = 0;
+    await list(op, Array.from({ length: 100 }, (_x, i) => ({ name: 't' + i, description: COSTLY })), undefined, BASE, MANY);
+    assert.ok(op.splitWork.views <= 100 + 5, `hiddenNoView: ${op.splitWork.views} views`);
+  }],
 ];
 
 async function firstFailure(op: Op): Promise<string | undefined> {
@@ -287,7 +314,7 @@ const ERR_MD = "shownText(md, (0, ipcerror_1.failText)(source, 'mcp tools'), sec
 const ERR_SOURCE = "const source = msg !== undefined ? new shownerror_1.ShownError((0, heldvalues_1.hideHeld)(msg, secrets)) : err;";
 const ERR_OWN = "const own = msg !== undefined && shownText(md, msg, secrets, Infinity, exports.MCP_ERROR_READ, budget) === heldvalues_1.HELD_MARK;";
 const MAP = 'const tools = all.slice(0, exports.MCP_TOOLS_MAX).map((t, i) => {';
-const LAST = 'let out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });';
+const LAST = 'const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });';
 const CHECK = 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))';
 const ODD_PUSH = 'if (o)\n        out.push(o[0].length);';
 const WORDS_FILTER = ".filter((w) => w.length >= 4 && !heldvalues_1.NEVER_SECRET.test(w))";
@@ -295,7 +322,7 @@ const CONTROL_PUSH = 'if (CONTROL_ONE.test(t))\n        out.push(1);';
 const HIDDEN_PUSH = 'if (h)\n        out.push(h[0].length);';
 const INTRO_PUSH = 'if (INTRO_ONE.test(t))\n        out.push(2);';
 const TERM_PUSH = 'if (m && m[0].length)\n        out.push(m[0].length);';
-const EACH_JUNK = 'for (const k of ks)';
+const EACH_JUNK = 'for (const k of tokensAt(p))';
 const VIEW = 'const view = (t) => md.markHidden(keepTerminal ? t : md.stripTerminal(t));';
 const FALLBACK = "error.trim() ? error : 'Could not list the tools.'";
 const MM = 'require("./mcpmask")';
@@ -318,7 +345,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // the first line taken before the hide (the first version): a value across a line break leaves its head
   { name: 'firstLineFirst', from: DESC, to: "shownText(md, String(t.description.split(/\\r?\\n/).find((l) => l.trim()) ?? ''), secrets, Infinity, exports.MCP_DESC_READ, budget)", dies: 'descFirstLineSplitHidden' },
   // no hide over the shown form (the check after it then hides the whole text)
-  { name: 'lastHideDropped', from: LAST, to: 'let out = view(asSent);', dies: 'descShownFormHidden' },
+  { name: 'lastHideDropped', from: LAST, to: 'const out = view(asSent);', dies: 'descShownFormHidden' },
   // the check only for names
   // no work bound on the split search
   { name: 'splitUnbounded', from: 'budget.left -= k; return budget.left < 0;', to: 'budget.left -= k; return false;', dies: 'splitBudgetClosed' },
@@ -338,7 +365,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // controls not junk (TAB, CR and LF are not in the shared hidden list): a value split by a TAB shows as words
   { name: 'junkNoControls', from: CONTROL_PUSH, to: 'if (false) out.push(0);', dies: 'nameTabHidden' },
   // only the longest junk token tried: a lone ESC (whose next character a terminal sequence would eat) leaves the value
-  { name: 'lastJunkOnly', from: EACH_JUNK, to: 'for (const k of ks.slice(-1))', dies: 'descLoneEscHidden' },
+  { name: 'lastJunkOnly', from: EACH_JUNK, to: 'for (const k of tokensAt(p).slice(-1))', dies: 'descLoneEscHidden' },
   // an ESC with its introducer not junk: `\x1b[` before digits leaves the value
   { name: 'junkNoIntro', from: INTRO_PUSH, to: 'if (false) out.push(0);', dies: 'errorCsiDigitsHidden' },
   // no marks
@@ -382,7 +409,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // the name read as short as it is shown
   { name: 'nameRead128', from: 'exports.MCP_NAME_READ = 1024;', to: 'exports.MCP_NAME_READ = 128;', dies: 'nameReadBound' },
   // an ordinary space tried as junk (every word boundary a start)
-  { name: 'spaceAnchorsAll', from: "const map = t[q] === ' ' ? sw.blankStarts : sw.starts;", to: 'const map = sw.starts;', dies: 'ordinaryListShown' },
+  { name: 'spaceAnchorsAll', from: 'const map = space ? sw.blankStarts : sw.starts;', to: 'const map = sw.starts;', dies: 'ordinaryListShown' },
   // the forms built for each text
   { name: 'formsPerText', from: 'if (f && f.values === values && f.md === md)\n        return f;', to: 'if (false)\n        return f;', dies: 'formsOncePerCall' },
   // the junk tokens read again at each visit
@@ -393,6 +420,20 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'errorCheckedAfter', from: ERR_OWN, to: 'const own = false;', dies: 'errorPathSplitHidden' },
   // the error's message given to failText as it came
   { name: 'errorSourceRaw', from: ERR_SOURCE, to: 'const source = err;', dies: 'errorPathExactHidden' },
+  // review of PR 2419: an encoded blank not a blank in the text
+  { name: 'encNotBlank', from: 'ENC_ONE.lastIndex = p;', to: 'ENC_ONE.lastIndex = t.length + 1;', dies: 'encBlankHidden' },
+  // an encoded blank not a blank in the split words
+  { name: 'encWordsRaw', from: ".replace(new RegExp(ENC_BLANK, 'g'), ' ')", to: '', dies: 'encFormBlankHidden' },
+  // ordinary spaces never in a junk run
+  { name: 'spaceNeverJunk', from: "if (t[p] === ' ') {\n                const seen", to: "if (false) {\n                const seen", dies: 'spaceJunkHidden' },
+  // ordinary spaces alone a junk run
+  { name: 'spaceAlwaysJunk', from: 'const seen = junk ? seen1 : seen0;', to: 'const seen = seen1;', dies: 'spaceOnlyShown' },
+  // the whole-word check removed
+  { name: 'noWholeWord', from: 'if (t.includes(w))\n            return true;', to: 'if (false)\n            return true;', dies: 'wholeWordHidden' },
+  // an ESC at the read's end taken as a finished terminator
+  { name: 'lastEscStops', from: "t.lastIndexOf('\\x1b', t.length - 2)", to: "t.lastIndexOf('\\x1b')", dies: 'descCutOpenC1Hidden' },
+  // the shown form made before the split check
+  { name: 'viewFirst', from: 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;\n    exports.splitWork.views++;\n    const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });', to: 'exports.splitWork.views++;\n    const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });\n    if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;', dies: 'hiddenNoView' },
   // a mask called on every name and its result dropped: no verdict changes while it works, the list fails when it throws
   { name: 'maskCalled', from: MAP, to: `${MAP} ${MM}.maskMcpText(String(t.name));`, dies: 'noMaskCalled' },
   // no fail-closed check of the shared list (the marker's own fallback list marks instead)
@@ -425,9 +466,9 @@ async function main(): Promise<void> {
       delete require.cache[file];
     }
   }
-  assert.strictEqual(killed, 48);
+  assert.strictEqual(killed, 55);
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 48);
+  assert.strictEqual(checks.length, 54);
   fs.rmSync(BARE_TREE, { recursive: true, force: true });
   console.log(`test-mcptools-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }

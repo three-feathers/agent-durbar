@@ -55,8 +55,11 @@ const ODD_CHARS = '\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3
 const ODD_ONE = new RegExp(`[${ODD_CHARS}]|\\p{M}`, 'uy');
 /** any character a junk token starts with: a text with none needs no split search */
 const JUNK_ANY = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M}`, 'u');
-/** the places a match's first junk or blank can be at */
-const ANCHOR = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\s\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M}`, 'gu');
+/** the places a match's first junk or blank can be at (with the first character of an encoded blank: `+`, `%`, a backslash) */
+const ANCHOR = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\s\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}+%\\\\]|\\p{M}`, 'gu');
+/** Review of PR 2419 (Paco 1): a blank as a URL or JSON echo spells it (`+`, `%20`, `%09`, `%C2%A0`, `\t`, `\u0009`, one or two backslashes); in a split word it is a blank */
+const ENC_BLANK = '\\+|%(?:20|09|0[aAdD]|[cC]2%[aA]0|[eE]2%80%8[0-9aA]|[eE]3%80%80)|\\\\{1,2}(?:[tnr]|u(?:00(?:20|09|0[aAdD]|[aA]0)|200[0-9aA]|3000))';
+const ENC_ONE = new RegExp(ENC_BLANK, 'y');
 /** Durbar's own mark (`⟦ESC⟧`, `⟦U+202E⟧`) cut before its end: dropped whole; any other `⟦` is the server's text (Ruben's review of PR 2415) */
 const TRUNCATED_END = /⟦(?:E(?:SC?)?|L(?:F)?|C(?:R)?|T(?:AB?)?|U(?:\+[0-9A-F]{0,6})?)?(?= \[truncated\]$)/;
 /** The work the split searches of ONE call (a whole tool list, or one error) may do together (steps, shared by every name and description); once it is spent, every
@@ -77,7 +80,7 @@ interface CallForms {
 export interface SplitBudget { left: number; forms?: CallForms }
 export const newSplitBudget = (): SplitBudget => ({ left: SPLIT_STEPS_MAX });
 /** Test only (spec 120 T560 slice 4): the steps spent, the characters read, the junk places read and the form sets built, counted (never timed), since the last reset. */
-export const splitWork = { steps: 0, read: 0, junk: 0, forms: 0 };
+export const splitWork = { steps: 0, read: 0, junk: 0, forms: 0, views: 0 };
 
 /**
  * The words `splitHeld` looks for, and where a match can start: each echo form of each value (`echoForms`, as `hideHeld`; Ruben's review: a URL-encoded or JSON echo),
@@ -88,7 +91,7 @@ export const splitWork = { steps: 0, read: 0, junk: 0, forms: 0 };
  */
 export interface SplitWords { words: string[]; starts: Map<string, Array<[number, number]>>; blankStarts: Map<string, Array<[number, number]>> }
 export function splitWords(values: readonly string[]): SplitWords {
-  const clean = (f: string): string => f.replace(/\s+/g, ' ').replace(new RegExp(HIDDEN_ANY.source, 'gu'), '').replace(/ {2,}/g, ' ').trim();
+  const clean = (f: string): string => f.replace(new RegExp(ENC_BLANK, 'g'), ' ').replace(/\s+/g, ' ').replace(new RegExp(HIDDEN_ANY.source, 'gu'), '').replace(/ {2,}/g, ' ').trim();
   const words = [...new Set(values.filter((v) => typeof v === 'string').flatMap(echoForms).map(clean))].filter((w) => w.length >= 4 && !NEVER_SECRET.test(w));
   const starts = new Map<string, Array<[number, number]>>();
   const blankStarts = new Map<string, Array<[number, number]>>();
@@ -126,7 +129,7 @@ function junkAt(t: string, i: number, term: RegExp): number[] {
  * `\x9d` or `\x9b` sequence at the end is junk up to the end.
  */
 export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: SplitBudget, cutEnd = false): boolean {
-  if (!JUNK_ANY.test(t)) return false; // no junk at all: the exact hides already ran
+  if (!JUNK_ANY.test(t) && !/[+%\\]/.test(t)) return false; // no junk and no encoded blank at all: the exact hides already ran
   if (budget.left <= 0) return true; // the call's budget is spent: hidden whole
   const term = new RegExp(terminal.source, 'y');
   const spend = (k: number): boolean => { splitWork.steps += k; budget.left -= k; return budget.left < 0; };
@@ -136,7 +139,7 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
   // an unfinished sequence at a cut end (Ruben's review of PR 2415): `\x9d` after the last terminator, `\x9b` with only parameters after it
   let lastStop = -1; let params = t.length;
   if (cutEnd) {
-    lastStop = Math.max(t.lastIndexOf('\x07'), t.lastIndexOf('\x1b'), t.lastIndexOf('\x9c'));
+    lastStop = Math.max(t.lastIndexOf('\x07'), t.lastIndexOf('\x1b', t.length - 2), t.lastIndexOf('\x9c')); // an ESC that is the read's last character finishes nothing (Ruben's review of PR 2419)
     while (params > 0 && t.charCodeAt(params - 1) >= 0x20 && t.charCodeAt(params - 1) <= 0x3f) params--;
   }
   const table: Array<number[] | undefined> = new Array(t.length + 1);
@@ -149,29 +152,49 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
     table[p] = ks;
     return ks;
   };
-  /** the positions `from` reaches by `min`+ tokens (junk, and also an ordinary space when `blank`) */
-  const closure = (from: Set<number>, blank: boolean, min: number): Set<number> | undefined => {
-    const out = new Set<number>(min ? [] : from);
+  /** the positions a value's blank reaches from `from`: one or more junk tokens, ordinary spaces and encoded blanks (`ENC_BLANK`), in any mix */
+  const blankRun = (from: Set<number>): Set<number> | undefined => {
+    const out = new Set<number>();
     const stack = [...from];
     while (stack.length) {
       const p = stack.pop() as number;
-      const ks = tokensAt(p);
+      const ks = [...tokensAt(p)];
+      if (t[p] === ' ') ks.push(1);
+      ENC_ONE.lastIndex = p; const e = ENC_ONE.exec(t); if (e) ks.push(e[0].length);
       for (const k of ks) if (!out.has(p + k)) { out.add(p + k); stack.push(p + k); }
-      if (blank && t[p] === ' ' && !out.has(p + 1)) { out.add(p + 1); stack.push(p + 1); }
       if (spend(1)) return undefined;
     }
     return out;
+  };
+  /**
+   * The positions `from` reaches by zero or more junk tokens where the value has no blank; ordinary spaces may be in the run only when a junk token is too (review of
+   * PR 2419, Paco 2: `' \u200b'`, `'\t '`); a place reached by spaces alone is not an answer.
+   */
+  const closure = (from: Set<number>): Set<number> | undefined => {
+    const seen0 = new Set<number>(from); // reached by ordinary spaces alone (or not moved): not junk yet
+    const seen1 = new Set<number>(); // reached by a run with a junk token in it
+    const stack: Array<[number, boolean]> = [...from].map((p) => [p, false]);
+    while (stack.length) {
+      const [p, junk] = stack.pop() as [number, boolean];
+      for (const k of tokensAt(p)) if (!seen1.has(p + k)) { seen1.add(p + k); stack.push([p + k, true]); }
+      if (t[p] === ' ') {
+        const seen = junk ? seen1 : seen0;
+        if (!seen.has(p + 1)) { seen.add(p + 1); stack.push([p + 1, junk]); }
+      }
+      if (spend(1)) return undefined;
+    }
+    return new Set<number>([...from, ...seen1]);
   };
   /** from `q`, the value's first `k` characters matched before it */
   const from = (w: string, q: number, k: number): boolean => {
     let states: Set<number> | undefined = new Set<number>([q]);
     for (let j = k; j < w.length && states.size; j++) {
       if (w[j] === ' ') { // a blank of the value: one or more blanks or junk tokens (a cut read's end right before it is found by the value's URL form, `%20`, a word too)
-        states = closure(states, true, 1);
+        states = blankRun(states);
         if (!states) return true;
         continue;
       }
-      states = closure(states, false, 0);
+      states = closure(states);
       if (!states) return true;
       if (cutEnd && j >= 4 && states.has(t.length)) return true; // the value runs past the cut read
       const next = new Set<number>();
@@ -185,15 +208,22 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
   for (let m = ANCHOR.exec(t); m; m = ANCHOR.exec(t)) {
     const q = m.index;
     if (q === 0) continue;
-    const map = t[q] === ' ' ? sw.blankStarts : sw.starts; // an ordinary space is only a blank of the value, never junk
-    for (const key of [t[q - 1], q > 1 ? t.slice(q - 2, q) : undefined]) {
-      const list = key === undefined ? undefined : map.get(key);
-      if (!list) continue;
-      for (const [wi, k] of list) {
-        if (spend(1)) return true;
-        const w = words[wi];
-        if (q - k < 0 || !t.startsWith(w.slice(0, k), q - k)) continue;
-        if (spend(k) || from(w, q, k)) return true;
+    const space = t[q] === ' ';
+    // an ordinary space alone is only a blank of the value; before a junk place it may start a run with junk (Paco 2): a search starts at the first space too
+    let q0 = q;
+    if (!space) while (q0 > 0 && t[q0 - 1] === ' ') q0--;
+    for (const at of q0 < q ? [q, q0] : [q]) {
+      if (at === 0) continue;
+      const map = space ? sw.blankStarts : sw.starts;
+      for (const key of [t[at - 1], at > 1 ? t.slice(at - 2, at) : undefined]) {
+        const list = key === undefined ? undefined : map.get(key);
+        if (!list) continue;
+        for (const [wi, k] of list) {
+          if (spend(1)) return true;
+          const w = words[wi];
+          if (at - k < 0 || !t.startsWith(w.slice(0, k), at - k)) continue;
+          if (spend(k) || from(w, at, k)) return true;
+        }
       }
     }
   }
@@ -232,8 +262,10 @@ export function shownText(md: MdPlainApi, text: string, values: readonly string[
   let last = forms.shown.get(keepTerminal);
   if (!last) { last = heldForms(shownForms(values, view)); forms.shown.set(keepTerminal, last); }
   const asSent = hideForms(raw, forms.asSent);
-  let out = hideForms(view(asSent), last, { cut: cutRaw });
-  if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail)) out = HELD_MARK;
+  // the split check first: a text hidden whole needs no shown form (review of PR 2419, Ruben 4: hostile lists spent seconds on marks they then hid)
+  if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail)) return HELD_MARK;
+  splitWork.views++;
+  const out = hideForms(view(asSent), last, { cut: cutRaw });
   return cut(out, max).replace(TRUNCATED_END, '');
 }
 
