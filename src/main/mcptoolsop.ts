@@ -274,8 +274,9 @@ export async function mcpToolsOp(d: McpToolsDeps, id: unknown, name: unknown): P
       const budget = newSplitBudget();
       // the held values are hidden, and the split check made, on the error's own message BEFORE `failText`'s masks: its `maskHomePaths` rewrites a held
       // `/home/<user>/<token>` so it no longer matches (Ruben's review of PR 2415); `failText` logs the class and code only, the same for the copy
-      const own = err instanceof ShownError && shownText(md, err.message, secrets, Infinity, MCP_ERROR_READ, budget) === HELD_MARK;
-      const source = err instanceof ShownError ? new ShownError(hideHeld(err.message, secrets)) : err;
+      const msg = err instanceof ShownError ? err.message : undefined; // FR-066: shown masked (held values hidden here, then failText's own masks and shownText)
+      const own = msg !== undefined && shownText(md, msg, secrets, Infinity, MCP_ERROR_READ, budget) === HELD_MARK;
+      const source = msg !== undefined ? new ShownError(hideHeld(msg, secrets)) : err;
       error = own ? HELD_MARK : shownText(md, failText(source, 'mcp tools'), secrets, MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, budget); // failText's own masks stay until its slice
     } catch {
       error = HELD_UNCHECKED_NEUTRAL; // the marker or the held values could not be read: no text
