@@ -38,9 +38,28 @@ const HELD_WORDS = 'Ra7 Mn8 Qp9 Tz6 Wk5 ' + hex(4);
 const HELD_DIGITS = 'kqWxyz' + '0123456789' + hex(4);
 /** a held value with a control character inside */
 const HELD_CTRL = 'ctlAbc' + '1' + '\u0001' + hex(5);
-const SECRETS = [HELD, HELD_WORDS, HELD_DIGITS, HELD_CTRL];
-/** 20 held values that start with a run of `a` (Paco's cost probe): a text of `a`s and a TAB makes every start a long search */
+/** Ruben's review of PR 2415: a held value with a soft hyphen inside (a hidden character a title does not delete) */
+const HELD_SOFT = 'sftAbc' + '\u00ad' + hex(5);
+/** a held header value with a blank */
+const BEARER_TOK = 'tk' + hex(9);
+const HELD_BEARER = 'Bearer ' + BEARER_TOK;
+/** a short held value (7 characters) */
+const HELD_SHORT = 'q' + hex(3);
+/** a held value with characters a URL-encoded echo changes */
+const HELD_URLISH = 'pw/' + hex(5) + '+=';
+/** a held path in a home folder (failText's maskHomePaths rewrites it) */
+const HELD_PATH = '/' + 'home' + '/' + 'bob' + hex(2) + '/' + 'tok' + hex(7);
+const SECRETS = [HELD, HELD_WORDS, HELD_DIGITS, HELD_CTRL, HELD_SOFT, HELD_BEARER, HELD_SHORT, HELD_URLISH, HELD_PATH];
+/** 20 held values that start with a run of `a` (Paco's cost probe): a text of `a`s and TABs makes every start a long search */
 const MANY = Array.from({ length: 20 }, (_x, i) => 'a'.repeat(30) + 'b' + i);
+/** a text that costs the split search about 500,000 steps with MANY */
+const COSTLY = 'a\t'.repeat(200);
+/** escape sequences the window drops: 4,080 characters before a value, so a value near the read's end is still in the shown 200 */
+const PAD = '\x1b[0m'.repeat(1020);
+/** Ruben's review of PR 2415 (FR-441): ordinary multi-line prose, about 4,000 characters, and 20 held values that start with common letters */
+const PROSE_WORDS = 'the tool reads files and lists issues for a repository with care each line ends here'.split(' ');
+const prose = (seed: number): string => { let o = ''; let x = seed; while (o.length < 4000) { x = (x * 1103515245 + 12345) & 0x7fffffff; o += PROSE_WORDS[x % PROSE_WORDS.length] + ((x >> 8) % 12 === 0 ? '.\n' : (x >> 8) % 12 === 1 ? '\n' : ' '); } return o; };
+const LETTERS = Array.from({ length: 20 }, (_x, i) => 'etaoinsrhl'[i % 10] + hex(11));
 
 /** One agent whose live session lists `tools`, or fails with `fail` (a ShownError, the adapters' kind). */
 /** rendererScript reads <BASE>/../renderer/mdplain.js: the source tree */
@@ -111,15 +130,15 @@ const checks: [string, (op: Op) => Promise<void>][] = [
   ['splitBudgetClosed', async (op) => assert.strictEqual((await one(op, { name: 'b', description: '\x1bk'.repeat(2500) })).description, HELD_MARK, 'splitBudgetClosed')],
   // a cut read: a value's start before the cut, with junk running past the read, hides the whole description
   ['descCutSplitHidden', async (op) => assert.strictEqual((await one(op, { name: 'cr', description: 'use ' + HELD.slice(0, 8) + '\x1b[0m'.repeat(1100) + HELD.slice(8) })).description, HELD_MARK, 'descCutSplitHidden')],
-  // Paco's review of PR 2415 (cost): ONE step budget for the whole list, counted (never timed): 100 descriptions that each need about 250,000 steps spend at most the one budget
+  // Paco's review of PR 2415 (cost): ONE step budget for the whole list, counted (never timed): 100 descriptions that each need about 500,000 steps spend at most the one budget
   ['callBudgetShared', async (op) => {
     op.splitWork.steps = 0;
-    await list(op, Array.from({ length: 100 }, (_x, i) => ({ name: 't' + i, description: 'a'.repeat(400) + '\t' })), undefined, BASE, MANY);
+    await list(op, Array.from({ length: 100 }, (_x, i) => ({ name: 't' + i, description: COSTLY })), undefined, BASE, MANY);
     assert.ok(op.splitWork.steps <= SPLIT_STEPS_MAX + 1000, `callBudgetShared: ${op.splitWork.steps} steps`);
   }],
   // a spent budget hides every later text with a control or hidden character whole (fail closed); a plain text after it is still shown
   ['budgetOutHidden', async (op) => {
-    const r = await list(op, [...Array.from({ length: 100 }, (_x, i) => ({ name: 't' + i, description: 'a'.repeat(400) + '\t' })), { name: 'u', description: 'ok\tgo' }, { name: 'p', description: 'plain words' }], undefined, BASE, MANY);
+    const r = await list(op, [...Array.from({ length: 100 }, (_x, i) => ({ name: 't' + i, description: COSTLY })), { name: 'u', description: 'ok\tgo' }, { name: 'p', description: 'plain words' }], undefined, BASE, MANY);
     assert.deepStrictEqual(r.tools?.slice(-2).map((t) => t.description), [HELD_MARK, 'plain words'], 'budgetOutHidden');
   }],
   // each text is read up to its bound, not whole: 500 tools of 64 KiB descriptions and 2 KiB names read at most 500 x (MCP_DESC_READ + MCP_NAME_READ) characters
@@ -174,6 +193,79 @@ const checks: [string, (op: Op) => Promise<void>][] = [
   }],
   // fail closed: a marker without the shared list of hidden characters shows no text (neither the list nor the error)
   ['failClosedNoShared', async (op) => assert.deepStrictEqual(await list(op, [{ name: 'get_' + HELD, description: 'x\u200by' }], undefined, path.join(BARE_TREE, 'main')), { ok: false, error: HELD_UNCHECKED_NEUTRAL }, 'failClosedNoShared')],
+  // Ruben's review of PR 2415 (FR-449), 2: a held `Bearer <token>` with a TAB for its blank and its token split by a TAB, or two spaces and a zero-width space: hidden
+  ['bearerBlankHidden', async (op) => {
+    const got = [await one(op, { name: 'a', description: 'Authorization:\tBearer\t' + BEARER_TOK.slice(0, 5) + '\t' + BEARER_TOK.slice(5) }), await one(op, { name: 'b', description: 'use Bearer  ' + BEARER_TOK.slice(0, 6) + '\u200b' + BEARER_TOK.slice(6) + ' now' })].map((t) => t.description);
+    assert.deepStrictEqual(got, [HELD_MARK, HELD_MARK], 'bearerBlankHidden');
+  }],
+  // 7: a value split by a blank other than the ordinary space (NBSP, U+3000) or by a combining mark: hidden
+  ['oddBlankHidden', async (op) => {
+    const got = await Promise.all(['\u00a0', '\u3000', '\u0301'].map((c) => one(op, { name: 'o', description: 'use ' + HELD.slice(0, 6) + c + HELD.slice(6) + ' now' })));
+    assert.deepStrictEqual(got.map((t) => t.description), [HELD_MARK, HELD_MARK, HELD_MARK], 'oddBlankHidden');
+  }],
+  // 3: an echo form (URL-encoded) split by a zero-width space: hidden
+  ['echoSplitHidden', async (op) => {
+    const u = encodeURIComponent(HELD_URLISH);
+    assert.strictEqual((await one(op, { name: 'e', description: 'GET /x?p=' + u.slice(0, 7) + '\u200b' + u.slice(7) })).description, HELD_MARK, 'echoSplitHidden');
+  }],
+  // 4: a read that ends in half a surrogate pair is cut one character before it: a value split by a zero-width space and running into an astral hidden character is hidden
+  ['descCutSurrogateHidden', async (op) => {
+    const head = PAD + 'ab' + HELD.slice(0, 5) + '\u200b' + HELD.slice(5, 5 + (MCP_DESC_READ - 1 - PAD.length - 2 - 5 - 1));
+    assert.strictEqual(head.length, MCP_DESC_READ - 1, 'descCutSurrogateHidden: fixture');
+    assert.strictEqual((await one(op, { name: 's', description: head + '\u{E0001}' + HELD.slice(head.length - PAD.length - 3) + ' tail' })).description, HELD_MARK, 'descCutSurrogateHidden');
+  }],
+  // 4: an unfinished C1 sequence at the read's end (`\x9d` with no end, `\x9b` with only parameters) is junk up to the end
+  ['descCutOpenC1Hidden', async (op) => {
+    const got = await Promise.all(['\x9d' + 'q'.repeat(200), '\x9b' + '1'.repeat(200)].map((tail) => one(op, { name: 'c', description: PAD.slice(0, 4000) + 'ab' + HELD.slice(0, 5) + '\u200b' + HELD.slice(5, 12) + tail })));
+    assert.deepStrictEqual(got.map((t) => t.description), [HELD_MARK, HELD_MARK], 'descCutOpenC1Hidden');
+  }],
+  // Ruben's review: a short held value (7 characters) split by a zero-width space: hidden
+  ['shortSplitHidden', async (op) => assert.strictEqual((await one(op, { name: 'p', description: 'pin ' + HELD_SHORT.slice(0, 3) + '\u200b' + HELD_SHORT.slice(3) })).description, HELD_MARK, 'shortSplitHidden')],
+  // a held value's own hidden character (a soft hyphen) is not needed: the value without it, split by a zero-width space, is hidden
+  ['ctrlWordHidden', async (op) => assert.strictEqual((await one(op, { name: 'w', description: 'key ' + HELD_SOFT.slice(0, 4) + '\u200b' + HELD_SOFT.slice(4, 6) + HELD_SOFT.slice(7) })).description, HELD_MARK, 'ctrlWordHidden')],
+  // a never-secret word (`null`) held: split by a zero-width space it is shown, marked
+  ['neverSecretShown', async (op) => {
+    const r = await list(op, [{ name: 'n', description: 'returns nu\u200bll' }], undefined, BASE, ['null', ...SECRETS]);
+    assert.strictEqual(r.tools?.[0].description, 'returns nu⟦U+200B⟧ll', 'neverSecretShown');
+  }],
+  // a text that looks cut (200+ characters as sent) whose shown form is short: a value's start at its end, split by a terminal sequence, is hidden
+  ['descCutRawHidden', async (op) => assert.strictEqual((await one(op, { name: 'cr', description: '\x1b[0m'.repeat(50) + 'x ' + HELD.slice(0, 3) + '\x1b[0m' + HELD.slice(3, 9) })).description, 'x ' + HELD_MARK, 'descCutRawHidden')],
+  // a description is read from its first non-blank character: 5,000 line ends before it do not use up the read
+  ['descLeadingBlankSkipped', async (op) => assert.strictEqual((await one(op, { name: 'lb', description: '\n'.repeat(5000) + 'Real text' })).description, 'Real text', 'descLeadingBlankSkipped')],
+  // a name is read for MCP_NAME_READ characters (a value past the shown 128 is still read)
+  ['nameReadBound', async (op) => {
+    op.splitWork.read = 0;
+    await list(op, [{ name: 'n'.repeat(2048) }]);
+    assert.strictEqual(op.splitWork.read, MCP_NAME_READ, `nameReadBound: ${op.splitWork.read} characters`);
+  }],
+  // 5 (FR-441): an ordinary list (100 tools of 4,000 characters of multi-line prose, 20 held values that start with common letters) keeps every description, for little work
+  ['ordinaryListShown', async (op) => {
+    op.splitWork.steps = 0;
+    const r = await list(op, Array.from({ length: 100 }, (_x, i) => ({ name: 't' + i, description: prose(i + 1) })), undefined, BASE, LETTERS);
+    const hidden = (r.tools ?? []).filter((t) => t.description === HELD_MARK).length;
+    assert.ok(hidden === 0 && op.splitWork.steps <= 150_000, `ordinaryListShown: ${hidden} hidden, ${op.splitWork.steps} steps`);
+  }],
+  // 5: the forms are built once per call, not for each text
+  ['formsOncePerCall', async (op) => {
+    op.splitWork.forms = 0;
+    await list(op, Array.from({ length: 50 }, (_x, i) => ({ name: 't' + i, description: 'd\t' + i })));
+    assert.strictEqual(op.splitWork.forms, 1, `formsOncePerCall: ${op.splitWork.forms} builds`);
+  }],
+  // 1: the junk tokens of each place are read once per text (a table), however many searches pass it
+  ['junkReadOnce', async (op) => {
+    op.splitWork.junk = 0;
+    await list(op, [{ name: 'j', description: COSTLY }], undefined, BASE, MANY);
+    assert.ok(op.splitWork.junk <= COSTLY.length + 1 + 'j'.length + 1, `junkReadOnce: ${op.splitWork.junk} reads`);
+  }],
+  // 8: an unclosed `⟦` in a server's text is the server's: the text after it stays
+  ['serverBracketKept', async (op) => {
+    const d = (await one(op, { name: 'br', description: '⟦note without end ' + 'word '.repeat(60) })).description ?? '';
+    assert.ok(d.startsWith('⟦note without end word word') && d.endsWith(' [truncated]'), `serverBracketKept: ${d.slice(0, 40)}`);
+  }],
+  // 6: a held home-folder path split by a TAB in the error: hidden whole (checked before failText's home-path mask)
+  ['errorPathSplitHidden', async (op) => assert.strictEqual((await list(op, [], 'cannot read ' + HELD_PATH.slice(0, 16) + '\t' + HELD_PATH.slice(16))).error, HELD_MARK, 'errorPathSplitHidden')],
+  // 6: the same path whole in the error: `••••••`, the rest as sent (hidden before failText's mask)
+  ['errorPathExactHidden', async (op) => assert.strictEqual((await list(op, [], 'cannot read ' + HELD_PATH + ' now')).error, 'cannot read ' + HELD_MARK + ' now', 'errorPathExactHidden')],
 ];
 
 async function firstFailure(op: Op): Promise<string | undefined> {
@@ -191,15 +283,19 @@ async function firstFailure(op: Op): Promise<string | undefined> {
 const OP = path.join(__dirname, '..', 'src', 'main', 'mcptoolsop.js');
 const DESC = 'shownText(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget)';
 const NAME = 'shownText(md, String(t.name), secrets, exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget, true)';
-const ERR_MD = "shownText((0, convsearch_1.rendererScript)('mdplain.js', d.baseDir), (0, ipcerror_1.failText)(err, 'mcp tools'), secrets, mcpmask_1.MCP_ERROR_MAX_CHARS, exports.MCP_ERROR_READ, (0, exports.newSplitBudget)())";
+const ERR_MD = "shownText(md, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpmask_1.MCP_ERROR_MAX_CHARS, exports.MCP_ERROR_READ, budget)";
+const ERR_SOURCE = "const source = err instanceof shownerror_1.ShownError ? new shownerror_1.ShownError((0, heldvalues_1.hideHeld)(err.message, secrets)) : err;";
+const ERR_OWN = "const own = err instanceof shownerror_1.ShownError && shownText(md, err.message, secrets, Infinity, exports.MCP_ERROR_READ, budget) === heldvalues_1.HELD_MARK;";
 const MAP = 'const tools = all.slice(0, exports.MCP_TOOLS_MAX).map((t, i) => {';
-const LAST = 'let out = (0, heldvalues_1.hideHeld)(view(asSent), (0, heldvalues_1.shownForms)(values, view), { cut: cutRaw });';
-const CHECK = 'if (splitHeld(asSent, words, md.TERMINAL, budget, cutTail))';
+const LAST = 'let out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });';
+const CHECK = 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))';
+const ODD_PUSH = 'if (o)\n        out.push(o[0].length);';
+const WORDS_FILTER = ".filter((w) => w.length >= 4 && !heldvalues_1.NEVER_SECRET.test(w))";
 const CONTROL_PUSH = 'if (CONTROL_ONE.test(t))\n        out.push(1);';
 const HIDDEN_PUSH = 'if (h)\n        out.push(h[0].length);';
 const INTRO_PUSH = 'if (INTRO_ONE.test(t))\n        out.push(2);';
 const TERM_PUSH = 'if (m && m[0].length)\n        out.push(m[0].length);';
-const EACH_JUNK = 'for (const k of junkAt(t, p, term))';
+const EACH_JUNK = 'for (const k of ks)';
 const VIEW = 'const view = (t) => md.markHidden(keepTerminal ? t : md.stripTerminal(t));';
 const FALLBACK = "error.trim() ? error : 'Could not list the tools.'";
 const MM = 'require("./mcpmask")';
@@ -227,13 +323,13 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // no work bound on the split search
   { name: 'splitUnbounded', from: 'budget.left -= k; return budget.left < 0;', to: 'budget.left -= k; return false;', dies: 'splitBudgetClosed' },
   // one budget per text again (the first version): a list of many such texts does many budgets of work
-  { name: 'perTextBudget', from: CHECK, to: 'if (splitHeld(asSent, words, md.TERMINAL, (0, exports.newSplitBudget)(), cutTail))', dies: 'callBudgetShared' },
+  { name: 'perTextBudget', from: CHECK, to: 'if (splitHeld(asSent, forms.split, md.TERMINAL, (0, exports.newSplitBudget)(), cutTail))', dies: 'callBudgetShared' },
   // a spent budget shows the text instead of hiding it
   { name: 'budgetOutShown', from: 'if (budget.left <= 0)\n        return true;', to: 'if (budget.left <= 0)\n        return false;', dies: 'budgetOutHidden' },
   // the whole 64 KiB read again
   { name: 'descReadFull', from: 'exports.MCP_DESC_READ = 4096;', to: 'exports.MCP_DESC_READ = 65536;', dies: 'readBounded' },
   // a cut read not treated as cut: a value's start before the cut, in junk, shows
-  { name: 'cutEndIgnored', from: CHECK, to: 'if (splitHeld(asSent, words, md.TERMINAL, budget, false))', dies: 'descCutSplitHidden' },
+  { name: 'cutEndIgnored', from: CHECK, to: 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, false))', dies: 'descCutSplitHidden' },
   // a whole terminal sequence not junk: a value split by `\x1b[0m` in a name (kept as marks there) shows in pieces
   { name: 'junkNoTerminal', from: TERM_PUSH, to: 'if (false) out.push(0);', dies: 'nameEscHeldHidden' },
   // hidden characters not junk: a value split by a zero-width space
@@ -242,7 +338,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // controls not junk (TAB, CR and LF are not in the shared hidden list): a value split by a TAB shows as words
   { name: 'junkNoControls', from: CONTROL_PUSH, to: 'if (false) out.push(0);', dies: 'nameTabHidden' },
   // only the longest junk token tried: a lone ESC (whose next character a terminal sequence would eat) leaves the value
-  { name: 'lastJunkOnly', from: EACH_JUNK, to: 'for (const k of junkAt(t, p, term).slice(-1))', dies: 'descLoneEscHidden' },
+  { name: 'lastJunkOnly', from: EACH_JUNK, to: 'for (const k of ks.slice(-1))', dies: 'descLoneEscHidden' },
   // an ESC with its introducer not junk: `\x1b[` before digits leaves the value
   { name: 'junkNoIntro', from: INTRO_PUSH, to: 'if (false) out.push(0);', dies: 'errorCsiDigitsHidden' },
   // no marks
@@ -254,15 +350,49 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // the same in the name and error cut
   { name: 'halfMarkKeptError', from: "return (0, redact_1.cut)(out, max).replace(TRUNCATED_END, '');", to: 'return (0, redact_1.cut)(out, max);', dies: 'errorWholeMark' },
   // the held values not hidden in the error (no held source is set here, so `failText` hides none)
-  { name: 'errorHeldSkipped', from: ERR_MD, to: "shownText((0, convsearch_1.rendererScript)('mdplain.js', d.baseDir), (0, ipcerror_1.failText)(err, 'mcp tools'), [], mcpmask_1.MCP_ERROR_MAX_CHARS, exports.MCP_ERROR_READ, (0, exports.newSplitBudget)())", dies: 'errorHeldHidden' },
+  { name: 'errorHeldSkipped', from: `${ERR_SOURCE}\n            error = own ? heldvalues_1.HELD_MARK : ${ERR_MD}`, to: "const source = err;\n            error = own ? heldvalues_1.HELD_MARK : shownText(md, (0, ipcerror_1.failText)(source, 'mcp tools'), [], mcpmask_1.MCP_ERROR_MAX_CHARS, exports.MCP_ERROR_READ, budget)", dies: 'errorHeldHidden' },
   // the error not marked
-  { name: 'errorNoMarks', from: ERR_MD, to: "shownText({ ...(0, convsearch_1.rendererScript)('mdplain.js', d.baseDir), markHidden: (t) => String(t) }, (0, ipcerror_1.failText)(err, 'mcp tools'), secrets, mcpmask_1.MCP_ERROR_MAX_CHARS, exports.MCP_ERROR_READ, (0, exports.newSplitBudget)())", dies: 'errorMarked' },
+  { name: 'errorNoMarks', from: ERR_MD, to: "shownText({ ...md, markHidden: (t) => String(t) }, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpmask_1.MCP_ERROR_MAX_CHARS, exports.MCP_ERROR_READ, budget)", dies: 'errorMarked' },
   // the error not cut
-  { name: 'errorUncut', from: ERR_MD, to: "shownText((0, convsearch_1.rendererScript)('mdplain.js', d.baseDir), (0, ipcerror_1.failText)(err, 'mcp tools'), secrets, 1e9, exports.MCP_ERROR_READ, (0, exports.newSplitBudget)())", dies: 'errorCut' },
+  { name: 'errorUncut', from: ERR_MD, to: "shownText(md, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, 1e9, exports.MCP_ERROR_READ, budget)", dies: 'errorCut' },
   // the first version's fallback: only for no text at all (`??`)
   { name: 'errorFallbackNullish', from: FALLBACK, to: "error ?? 'Could not list the tools.'", dies: 'errorEmptyFallback' },
   // the fallback for an empty text but not a blank one (`||`)
   { name: 'errorFallbackNoTrim', from: FALLBACK, to: "error || 'Could not list the tools.'", dies: 'errorBlankFallback' },
+  // Ruben's review of PR 2415: a blank of a value read as the exact character
+  { name: 'blankExact', from: "if (w[j] === ' ') {", to: 'if (false) {', dies: 'bearerBlankHidden' },
+  // other blanks and combining marks not junk
+  { name: 'junkNoOdd', from: ODD_PUSH, to: 'if (false) out.push(0);', dies: 'oddBlankHidden' },
+  // the split words from the raw values only (no echo forms)
+  { name: 'wordsRawOnly', from: '.flatMap(heldvalues_1.echoForms)', to: '.flatMap((v) => [v])', dies: 'echoSplitHidden' },
+  // half a surrogate pair kept at the read's end
+  { name: 'halfPairRead', from: 'if (raw.length < text.length && /[\\ud800-\\udbff]$/.test(raw))', to: 'if (false)', dies: 'descCutSurrogateHidden' },
+  // an unfinished C1 sequence at a cut end not junk
+  { name: 'noOpenTail', from: "if (cutEnd && ((t[p] === '\\x9d' && p > lastStop) || (t[p] === '\\x9b' && p + 1 >= params)))", to: 'if (false)', dies: 'descCutOpenC1Hidden' },
+  // Ruben's mutants: split words of 12+ characters only
+  { name: 'wordsMin12', from: WORDS_FILTER, to: '.filter((w) => w.length >= 12 && !heldvalues_1.NEVER_SECRET.test(w))', dies: 'shortSplitHidden' },
+  // a value's own hidden characters kept in its split word
+  { name: 'wordsKeepHidden', from: ".replace(new RegExp(HIDDEN_ANY.source, 'gu'), '')", to: ".replace(new RegExp(HIDDEN_ANY.source, 'gu'), (c) => c)", dies: 'ctrlWordHidden' },
+  // the never-secret filter dropped
+  { name: 'wordsNeverSecret', from: WORDS_FILTER, to: '.filter((w) => w.length >= 4)', dies: 'neverSecretShown' },
+  // a text that looks cut not treated as cut in the last hide
+  { name: 'cutRawFalse', from: 'const cutRaw = cutTail || (0, heldvalues_1.looksCut)(raw);', to: 'const cutRaw = false;', dies: 'descCutRawHidden' },
+  // no leading-blank skip
+  { name: 'noLeadingSkip', from: DESC, to: 'shownText(md, t.description, secrets, Infinity, exports.MCP_DESC_READ, budget)', dies: 'descLeadingBlankSkipped' },
+  // the name read as short as it is shown
+  { name: 'nameRead128', from: 'exports.MCP_NAME_READ = 1024;', to: 'exports.MCP_NAME_READ = 128;', dies: 'nameReadBound' },
+  // an ordinary space tried as junk (every word boundary a start)
+  { name: 'spaceAnchorsAll', from: "const map = t[q] === ' ' ? sw.blankStarts : sw.starts;", to: 'const map = sw.starts;', dies: 'ordinaryListShown' },
+  // the forms built for each text
+  { name: 'formsPerText', from: 'if (f && f.values === values && f.md === md)\n        return f;', to: 'if (false)\n        return f;', dies: 'formsOncePerCall' },
+  // the junk tokens read again at each visit
+  { name: 'junkUnmemoized', from: 'if (ks)\n            return ks;', to: 'if (false)\n            return ks;', dies: 'junkReadOnce' },
+  // the first version's half-mark rule: any `⟦` to the cut
+  { name: 'anyBracketCut', from: 'const TRUNCATED_END = /⟦(?:E(?:SC?)?|L(?:F)?|C(?:R)?|T(?:AB?)?|U(?:\\+[0-9A-F]{0,6})?)?(?= \\[truncated\\]$)/;', to: 'const TRUNCATED_END = /⟦[^⟧]*(?= \\[truncated\\]$)/;', dies: 'serverBracketKept' },
+  // the error checked only after failText's masks
+  { name: 'errorCheckedAfter', from: ERR_OWN, to: 'const own = false;', dies: 'errorPathSplitHidden' },
+  // the error's message given to failText as it came
+  { name: 'errorSourceRaw', from: ERR_SOURCE, to: 'const source = err;', dies: 'errorPathExactHidden' },
   // a mask called on every name and its result dropped: no verdict changes while it works, the list fails when it throws
   { name: 'maskCalled', from: MAP, to: `${MAP} ${MM}.maskMcpText(String(t.name));`, dies: 'noMaskCalled' },
   // no fail-closed check of the shared list (the marker's own fallback list marks instead)
@@ -295,9 +425,9 @@ async function main(): Promise<void> {
       delete require.cache[file];
     }
   }
-  assert.strictEqual(killed, 31);
+  assert.strictEqual(killed, 48);
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 31);
+  assert.strictEqual(checks.length, 48);
   fs.rmSync(BARE_TREE, { recursive: true, force: true });
   console.log(`test-mcptools-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }

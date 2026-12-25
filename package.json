@@ -343,6 +343,7 @@
     "test:teamstore": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-teamstore.js",
     "test:teamstore-fs": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-teamstore-fs.js",
     "test:teamtemplate": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-teamtemplate.js",
+    "test:terminal-linear": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-terminal-linear.js",
     "test:theme": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-theme.js",
     "test:theme-tokens": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-theme-tokens.js",
     "test:themegen": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-themegen.js",
