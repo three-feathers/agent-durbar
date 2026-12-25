@@ -856,7 +856,7 @@ export interface McpCostEntry {
 /** By agent app id, then server name. */
 export type McpCosts = Record<string, Record<string, McpCostEntry>>;
 
-/** `agents:mcpTools` (spec 069 FR-032): one server's tools, masked and cut in main. */
+/** `agents:mcpTools` (spec 069 FR-032): one server's tools, as the server sent them in the form the window shows (hidden characters marked, held values `••••••`, spec 120 T560 slice 4), cut in main. */
 export interface McpToolsResult {
   ok: boolean;
   tools?: { name: string; description?: string; orgBlocked?: string; orgDoubt?: string }[];

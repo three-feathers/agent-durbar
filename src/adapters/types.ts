@@ -406,7 +406,7 @@ export interface McpServerStatus {
   signInEnd?: 'next-message' | 'failed';
 }
 
-/** Spec 069 FR-031: one tool of an MCP server (main masks and cuts the description before the window gets it). */
+/** Spec 069 FR-031: one tool of an MCP server (main marks hidden characters, hides held values and cuts before the window gets it; no mask, spec 120 T560 slice 4). */
 export interface McpToolInfo {
   name: string;
   description?: string;

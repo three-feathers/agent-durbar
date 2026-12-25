@@ -208,6 +208,7 @@ test:profileeditor
 test:profilegen
 test:mcpglobal
 test:mcpservertools
+test:mcptools-as-sent
 test:navigator
 test:crew
 test:characters
