@@ -1,8 +1,9 @@
 /**
- * Spec 069 part 3 (FR-031..FR-033): a server's tools. The normalizer, `agents:mcpTools` in main (limits, first line, masking, timeout,
+ * Spec 069 part 3 (FR-031..FR-033): a server's tools. The normalizer, `agents:mcpTools` in main (limits, first line, held values, timeout,
  * not running), the Copilot adapter on the fake SDK, the Codex adapter on the fake app-server, `agentMcpReply`'s per-app lists and
  * sources. Claude Code's `mcp_status` tools are in `test-claude-adapter`. `npm run test:mcpservertools`. No account, no credits.
  */
+import './safetext-shared'; // mcpToolsOp marks hidden characters with the source tree's mdplain.js (spec 120 T560 slice 4)
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -23,6 +24,7 @@ import { McpStore } from '../src/main/mcpstore';
 import { tmpDir } from './test-tmp';
 
 const info = (id: string): AgentInfo => ({ id, name: 'Ana', cwd: '/w', permMode: 'ask', model: 'auto' }) as AgentInfo;
+const BASE = path.join(__dirname, '..', '..', 'src', 'main'); // rendererScript reads the source tree's mdplain.js
 const routerOf = (ad: AgentAdapter | undefined) => ({ forAgent: () => ad });
 let done = false;
 process.on('exit', (code) => {
@@ -46,7 +48,7 @@ async function main(): Promise<void> {
     const sid = await ad.start({ workspace: ws, quiet: true });
     const agents = new Map([[sid, info(sid)]]);
     const SECRET = 'planted-session-secret-0123';
-    const deps = { agents, router: routerOf(ad), secrets: () => [SECRET] };
+    const deps = { agents, router: routerOf(ad), secrets: () => [SECRET], baseDir: BASE };
     ad.toolsByServer = {
       notes: [
         { name: 'search', description: '\n  Search notes. Uses ' + SECRET + ' and ghp_' + 'A'.repeat(36) + '\nSecond line never shown' },
@@ -58,7 +60,8 @@ async function main(): Promise<void> {
     const r = await mcpToolsOp(deps, sid, 'notes');
     assert.ok(r.ok && r.tools, JSON.stringify(r));
     assert.strictEqual(r.total, 3);
-    assert.ok(!JSON.stringify(r).includes(SECRET) && !JSON.stringify(r).includes('ghp_AAAA'), 'masked: ' + JSON.stringify(r.tools?.[0]));
+    // spec 120 T560 slice 4: the held value hidden, a token kept as sent (no other mask)
+    assert.ok(!JSON.stringify(r).includes(SECRET) && r.tools?.[0].description === 'Search notes. Uses •••••• and ghp_' + 'A'.repeat(36), 'held value hidden, token as sent: ' + JSON.stringify(r.tools?.[0]));
     assert.ok(r.tools?.[0].description?.startsWith('Search notes.') && !r.tools?.[0].description?.includes('Second line'), 'first non-empty line only');
     assert.ok((r.tools?.[1].name.length ?? 0) <= MCP_TOOL_NAME_MAX && (r.tools?.[1].description?.length ?? 0) <= MCP_TOOL_DESC_MAX, 'cut');
     assert.deepStrictEqual(r.tools?.[2], { name: 'bare' });
@@ -67,14 +70,14 @@ async function main(): Promise<void> {
     assert.ok(!missing.ok && /not running in this session/.test(missing.error ?? ''));
     ad.failTools = 'failed with ' + SECRET;
     const failed = await mcpToolsOp(deps, sid, 'notes');
-    assert.ok(!failed.ok && !(failed.error ?? '').includes(SECRET), 'errors masked');
+    assert.ok(!failed.ok && !(failed.error ?? '').includes(SECRET), 'held value hidden in the error');
     ad.failTools = undefined;
     for (const [id, name] of [[42, 'notes'], ['nope', 'notes'], [sid, ''], [sid, 'n'.repeat(65)], [sid, 7]] as const)
       assert.deepStrictEqual(await mcpToolsOp(deps, id, name), { ok: false, error: 'Unknown agent or server.' });
     const slow = new FakeAdapter();
     const s2 = await slow.start({ workspace: ws, quiet: true });
     slow.listMcpTools = () => new Promise(() => undefined);
-    const t = await mcpToolsOp({ agents: new Map([[s2, info(s2)]]), router: routerOf(slow), secrets: () => [], timeoutMs: 50 }, s2, 'notes');
+    const t = await mcpToolsOp({ agents: new Map([[s2, info(s2)]]), router: routerOf(slow), secrets: () => [], timeoutMs: 50, baseDir: BASE }, s2, 'notes');
     assert.ok(!t.ok && /in time/.test(t.error ?? ''), 'timeout');
     const none = new FakeAdapter({ omit: ['listMcpTools'] });
     const s3 = await none.start({ workspace: ws, quiet: true });

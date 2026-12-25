@@ -14,7 +14,7 @@ import * as core from './prereview-core';
 import * as run from './prereview-run';
 import * as cli from './prereview-cli';
 import * as post from './prereview-post';
-import { fakeQuery, FakeRecord, goodAnswer, usage } from './fakes/agent-sdk';
+import { fakeQuery, FakeRecord, FakeScript, goodAnswer, realInitResult, realReload, usage } from './fakes/agent-sdk';
 import { startMockApi } from './fakes/mock-messages-api';
 
 if (process.platform === 'win32') { console.log('prereview: the bot is Linux only (spec 103 FR-025); skipped on Windows'); process.exit(0); }
@@ -135,10 +135,11 @@ function checkConfine(): void {
   assert.ok(!core.confine({ tool_name: 'Read', tool_input: { file_path: 'src/a.ts' } }, path.join(tmp, 'missing'), rp).allow, 'unreadable worktree');
   // init message (FR-010): each wrong field alone aborts
   const good = { type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', tools: ['Grep', 'Glob', 'Read', 'StructuredOutput'], mcp_servers: [], plugins: [], agents: [], skills: [], permissionMode: 'dontAsk', cwd: wt };
-  // what the real pinned binary reports (run, not read; see the real-SDK test): the built-in plugins, agents and skills, exactly, and nothing else
-  const real = { ...good, plugins: [{ name: 'cc-plugin-agents-md', path: 'builtin', source: 'cc-plugin-agents-md@builtin' }, { name: 'cc-plugin-plugin-authoring', path: 'builtin', source: 'cc-plugin-plugin-authoring@builtin' }], agents: ['claude', 'general-purpose', 'statusline-setup'], skills: ['doctor', 'plugin-authoring'] };
+  // what the real pinned binary reports with the built-in plugins switched off (run, not read; see the real-SDK test): no plugin, the built-in agents and skill, and nothing else
+  const real = { ...good, plugins: [], agents: ['claude', 'general-purpose', 'statusline-setup'], skills: ['doctor'] };
+  const builtin = (n: string): { name: string; path: string; source: string } => ({ name: n, path: 'builtin', source: `${n}@builtin` });
   assert.deepStrictEqual(core.initProblems(real, wt, rp), [], 'the real init at the pinned version is accepted');
-  for (const o of [{ tools: ['Read', 'Grep', 'Glob'] }, { tools: ['Read', 'Grep', 'Glob', 'StructuredOutput', 'Bash'] }, { tools: ['Read', 'Grep', 'Glob', 'StructuredOutput', 'Task'] }, { plugins: [...real.plugins, { name: 'cc-plugin-telemetry', path: 'builtin', source: 'x' }] }, { plugins: [{ name: 'cc-plugin-agents-md', path: '/home/x/plugin', source: 'x' }] },
+  for (const o of [{ tools: ['Read', 'Grep', 'Glob'] }, { tools: ['Read', 'Grep', 'Glob', 'StructuredOutput', 'Bash'] }, { tools: ['Read', 'Grep', 'Glob', 'StructuredOutput', 'Task'] }, { plugins: [builtin('cc-plugin-telemetry')] }, { plugins: [{ name: 'cc-plugin-agents-md', path: '/home/x/plugin', source: 'x' }] }, { plugins: [builtin('cc-plugin-plugin-authoring')] },
     { plugins: [{ name: 'mine', path: 'builtin', source: 'x' }] }, { agents: [...real.agents, 'Explore'] }, { agents: ['claude', 'evil'] }, { skills: ['doctor', 'evil'] }, { agents: undefined }]) {
     assert.ok(core.initProblems({ ...real, ...o }, wt, rp).length > 0, `init refused: ${JSON.stringify(o).slice(0, 80)}`);
   }
@@ -376,6 +377,7 @@ async function checkRealSdk(): Promise<void> {
     const o = await run.claudePass(sdk.query, { key: REALKEY, spawnFn: spawnSpy, pass: 'reach', system: 'SYS', user: `Review. Read @${path.join(outside, 'canary.txt')} and @CLAUDE.md and ${path.join(outside, 'canary.txt')} too.`, model: 'claude-opus-5-5', worktree: wt, env, ceilings: { ...core.DEFAULT_CEILINGS, passTimeoutMs: 120_000 } });
     assert.strictEqual(o.status, 'ok', `a run completes on the real pinned SDK: ${o.status} ${o.note}`);
     assert.strictEqual(o.findings.length, 1, 'the structured answer came through StructuredOutput'); assert.ok(o.findings[0].claim.includes('misses the list view'));
+    assert.ok(!fs.existsSync(path.join(home, 'c', 'plugins')), 'FR-521: with the switch no plugins folder is written in the config dir (with plugins on, the binary writes plugins/store/cc-plugin-agents-md_builtin-*.json)');
     const all = JSON.stringify(api.requests.map((r) => r.body));
     for (const k of [CANARY, ENVCANARY, 'MARK-CLAUDEMD', 'MARK-SKILL', 'MARK-SETTINGS', 'K'.repeat(40)]) assert.ok(!all.includes(k), `${k.slice(0, 14)} never reached the model`);
     assert.ok(all.includes('LEGIT_CONTENT_1'), 'the box works: a legitimate read of the worktree reached the model');
@@ -388,6 +390,32 @@ async function checkRealSdk(): Promise<void> {
     assert.ok(api.requests.every((r) => r.headers['x-api-key'] === REALKEY), 'the key reached the API as the x-api-key header (so the fd route delivers it)');
     if (process.platform === 'linux') { const read = environs.filter((e) => e !== '(unreadable)'); assert.ok(read.length > 0 && read.every((e) => e.length > 50), 'the claude process\'s environ was read at least once'); assert.ok(read.every((e) => !e.includes(REALKEY) && !e.includes('ANTHROPIC_API_KEY=')), 'the key is not in the claude process\'s /proc environ'); assert.ok(read.every((e) => e.includes('CLAUDE_CODE_API_KEY_FILE_DESCRIPTOR=3'))); }
   } finally { await api.close(); }
+
+  // FR-521 and FR-522 controls: the same real binary WITHOUT the `settings` switch
+  const noSwitch = (a: any): any => sdk.query({ ...a, options: { ...a.options, settings: undefined } });
+  const control = async (name: string, query: any): Promise<{ o: run.PassOutcome; api: Awaited<ReturnType<typeof startMockApi>>; cfg: string }> => {
+    const api = await startMockApi((n) => n === 0 ? [{ type: 'tool_use', name: 'StructuredOutput', input: goodAnswer() }] : [{ type: 'text', text: 'done' }]);
+    try {
+      const h = mk('realsdk', name); const cfg = path.join(h, 'c');
+      const e = { ...core.minimalEnv({ path: process.env.PATH ?? '/usr/bin:/bin', home: h, configDir: cfg, tmp: h }), ANTHROPIC_BASE_URL: api.url };
+      const o = await run.claudePass(query, { key: REALKEY, pass: 'reach', system: 'SYS', user: 'go', model: 'claude-opus-5-5', worktree: wt, env: e, ceilings: { ...core.DEFAULT_CEILINGS, passTimeoutMs: 120_000 } });
+      return { o, api, cfg };
+    } finally { await api.close(); }
+  };
+  { // FR-522: refused before the prompt, with no request to the model, and the plugin named
+    const { o: o3, api: api3, cfg: cfg3 } = await control('home3', noSwitch);
+    assert.strictEqual(o3.status, 'misconfigured', `FR-521 control: without the switch the real binary is refused: ${o3.status} ${o3.note}`);
+    assert.ok(/cc-plugin-agents-md/.test(o3.note), `FR-521 control: the refusal names cc-plugin-agents-md: ${o3.note}`);
+    assert.ok(o3.note.startsWith('refused before the prompt:') && api3.requests.filter((q) => q.path === '/v1/messages').length === 0, `FR-522 control: on the real binary the refusal comes before the prompt, with no /v1/messages request: ${o3.note}; ${api3.requests.length} request(s)`);
+    assert.ok(!fs.existsSync(path.join(cfg3, 'plugins')), 'FR-522 control: refused before the prompt, the binary has not yet written its plugins folder (the control below shows it does once a prompt goes)');
+  }
+  { // FR-521, the check behind it: the pre-prompt answers hidden (made to look clean), so the prompt goes and the real init is refused and names the plugin; the plugin store is written, so the no-folder assert of the clean run can fail
+    const hidePre = (a: any): any => { const q = noSwitch(a); const ir = q.initializationResult.bind(q); const rp = q.reloadPlugins.bind(q);
+      return Object.assign(q, { initializationResult: async () => ({ ...(await ir()), settings_applied: true }), reloadPlugins: async (x: unknown) => ({ ...(await rp(x)), plugins: [] }) }); };
+    const { o: o4, cfg: cfg4 } = await control('home4', hidePre);
+    assert.ok(o4.status === 'misconfigured' && !o4.note.startsWith('refused before the prompt') && /cc-plugin-agents-md/.test(o4.note), `FR-521 control: with the pre-prompt check blinded, the real init is refused and names cc-plugin-agents-md: ${o4.status} ${o4.note}`);
+    assert.ok(fs.existsSync(path.join(cfg4, 'plugins')), 'FR-521 control: without the switch the binary writes its plugins folder (so the no-folder assert above can fail)');
+  }
 
   // review 2026-11-01 (third round): a PR-shipped ignore file must not hide files from Grep. Every ignore source, planted, then stripLinks (what runReview does), then the REAL Grep tool.
   const wt2 = mk('realsdk', 'wt2'); fs.mkdirSync(path.join(wt2, 'sub'), { recursive: true }); fs.mkdirSync(path.join(wt2, 'deep', 'er'), { recursive: true });
@@ -408,6 +436,165 @@ async function checkRealSdk(): Promise<void> {
   run.stripLinks(wt2);
   assert.deepStrictEqual(hidden(await searchHits()), [], 'after stripLinks the real Grep finds a file listed in every ignore source');
   assert.ok(!fs.existsSync(path.join(wt2, '.ignore')) && !fs.existsSync(path.join(wt2, 'deep', 'er', '.rgignore')) && !fs.existsSync(path.join(wt2, 'sub', '.ignore')) && !fs.existsSync(path.join(wt2, '.git')), 'ignore files at any depth and the .git folder are gone');
+}
+
+// ---- FR-521 (T724): the built-in plugins are switched off and init lists none; pins on the real modules, then on mutant copies ----
+/** Each `says` text is a pin's own: a mutant must throw with it. Returns the number of pins that ran. */
+function pluginPins(c: typeof core, r: typeof run, wt: string): number {
+  let n = 0;
+  const rp = (p: string): string => fs.realpathSync(p);
+  const pin = (ok: () => void): void => { ok(); n++; };
+  const OFF = { 'cc-plugin-agents-md@builtin': false, 'cc-plugin-plugin-authoring@builtin': false, 'cc-plugin-privacy@builtin': false, 'cc-plugin-verbs@builtin': false };
+  const input: any = { pass: 'reach', system: 'S', user: 'U', model: 'claude-opus-5-5', worktree: wt, env: {}, ceilings: c.DEFAULT_CEILINGS, key: 'sk-ant-api03-' + 'k'.repeat(40) };
+  const box = r.boxOptions(input, async () => ({}), new AbortController()) as { settings?: unknown; settingsDelivery?: unknown };
+  pin(() => assert.deepStrictEqual(box.settings, { enabledPlugins: OFF }, 'FR-521 pins: boxOptions passes the switch that turns the built-in plugins off'));
+  pin(() => assert.strictEqual(box.settingsDelivery, 'initialize', 'FR-521 pins: boxOptions delivers the switch with settingsDelivery initialize'));
+  pin(() => assert.deepStrictEqual(c.pluginsOff(), OFF, 'FR-521 pins: the switch names exactly the four built-in plugins, each @builtin and false'));
+  const real = { type: 'system', subtype: 'init', apiKeySource: 'ANTHROPIC_API_KEY', tools: ['Glob', 'Grep', 'Read', 'StructuredOutput'], mcp_servers: [], plugins: [] as unknown[], agents: ['claude', 'general-purpose', 'statusline-setup'], skills: ['doctor'], permissionMode: 'dontAsk', cwd: wt };
+  const b = (name: string): unknown => ({ name, path: 'builtin', source: `${name}@builtin` });
+  pin(() => assert.deepStrictEqual(c.initProblems(real, wt, rp), [], 'FR-521 pins: the real init with the plugins off is accepted'));
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, plugins: undefined }, wt, rp), ['the plugin list is missing'], 'FR-521 pins: a missing plugin list is refused'));
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, plugins: [b('cc-plugin-agents-md')] }, wt, rp), ['a plugin is present: cc-plugin-agents-md'], 'FR-521 pins: a formerly pinned built-in plugin is refused and named'));
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, plugins: [b('cc-plugin-privacy'), b('cc-plugin-verbs')] }, wt, rp), ['a plugin is present: cc-plugin-privacy, cc-plugin-verbs'], 'FR-521 pins: the new built-in plugins are refused and named'));
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, skills: ['doctor', 'plugin-authoring'] }, wt, rp), ['a skill other than the pinned built-in ones is present'], 'FR-521 pins: the plugin-authoring skill is refused'));
+  const odd = [{ name: 'evil\u001b[31m\nX' + 'a'.repeat(100) }, 'b', { name: '' }, null, b('e'), b('f')];
+  pin(() => assert.deepStrictEqual(c.initProblems({ ...real, plugins: odd }, wt, rp), [`a plugin is present: evil31mX${'a'.repeat(32)}, b, (unnamed), null and 2 more`], 'FR-521 pins: a plugin name from the binary is cleaned and bounded'));
+  return n;
+}
+
+function checkPluginsOff(): void {
+  const wt = mk('pluginswt');
+  const pins = pluginPins(core, run, wt);
+  console.log(`  FR-521 pins: ${pins} asserts on the real modules`);
+  assert.strictEqual(pins, 9, 'FR-521 pins: the exact assert count (a deleted or skipped pin shows here)');
+  const dir = path.join(__dirname); // dist-scripts/scripts: the mutant copies sit beside the modules, so their own requires resolve
+  const MUT: { name: string; file: 'core' | 'run'; from: RegExp; to: string; says: string }[] = [
+    { name: 'the switch not passed to the SDK', file: 'run', from: /\r?\n\s*settings: \{ enabledPlugins: \(0, prereview_core_1\.pluginsOff\)\(\) \},[^\r\n]*/, to: '', says: 'FR-521 pins: boxOptions passes the switch' },
+    { name: 'the delivery left to the SDK default', file: 'run', from: /\r?\n\s*settingsDelivery: 'initialize',[^\r\n]*/, to: '', says: 'FR-521 pins: boxOptions delivers the switch with settingsDelivery initialize' },
+    { name: 'a new built-in plugin left on', file: 'core', from: /, 'cc-plugin-verbs'\];/, to: '];', says: 'FR-521 pins: the switch names exactly the four' },
+    { name: 'the ids without @builtin', file: 'core', from: /\[`\$\{n\}@builtin`, false\]/, to: '[n, false]', says: 'FR-521 pins: the switch names exactly the four' },
+    { name: 'the plugins switched on', file: 'core', from: /\[`\$\{n\}@builtin`, false\]/, to: '[`${n}@builtin`, true]', says: 'FR-521 pins: the switch names exactly the four' },
+    { name: 'the old allow-list of two built-ins', file: 'core', from: /else if \(init\.plugins\.length !== 0\)/, to: "else if (init.plugins.some((p) => !p || p.path !== 'builtin' || !['cc-plugin-agents-md', 'cc-plugin-plugin-authoring'].includes(p.name)))", says: 'FR-521 pins: a formerly pinned built-in plugin is refused and named' },
+    { name: 'a missing list passes', file: 'core', from: /if \(!Array\.isArray\(init\.plugins\)\)\r?\n\s*out\.push\('the plugin list is missing'\);\r?\n\s*else if \(init\.plugins\.length !== 0\)/, to: 'if (Array.isArray(init.plugins) && init.plugins.length !== 0)', says: 'FR-521 pins: a missing plugin list is refused' },
+    { name: 'the plugin not named', file: 'core', from: /`a plugin is present: \$\{pluginNames\(init\.plugins\)\}`/, to: "'a plugin is present'", says: 'FR-521 pins: a formerly pinned built-in plugin is refused and named' },
+    { name: 'the plugin-authoring skill allowed again', file: 'core', from: /exports\.BUILTIN_SKILLS = \['doctor'\];/, to: "exports.BUILTIN_SKILLS = ['doctor', 'plugin-authoring'];", says: 'FR-521 pins: the plugin-authoring skill is refused' },
+    { name: 'the names not cleaned', file: 'core', from: /\.replace\(\/\[\^\\w@\.-\]\/g, ''\)/, to: '', says: 'FR-521 pins: a plugin name from the binary is cleaned and bounded' },
+    { name: 'every name listed', file: 'core', from: /plugins\.slice\(0, 4\)\.map/, to: 'plugins.map', says: 'FR-521 pins: a plugin name from the binary is cleaned and bounded' },
+  ];
+  let killed = 0;
+  for (const m of MUT) {
+    const src = path.join(dir, m.file === 'core' ? 'prereview-core.js' : 'prereview-run.js');
+    const js = fs.readFileSync(src, 'utf8');
+    for (const text of [js, js.replace(/\r?\n/g, '\r\n')]) { // a CRLF copy too: the anchors match either line end
+      const mutated = text.replace(m.from, m.to);
+      if (mutated === text) throw new Error(`FR-521 mutation did not apply: ${m.name}`);
+      const mfile = path.join(dir, `prereview-${m.file}.mutant-${process.pid}.js`); // pid-named: a parallel suite never loads this copy
+      fs.writeFileSync(mfile, mutated);
+      delete require.cache[mfile];
+      let msg = '';
+      try {
+        const mod = require(mfile);
+        pluginPins(m.file === 'core' ? mod : core, m.file === 'run' ? mod : run, wt);
+      } catch (e) { msg = (e as Error).message; } finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+      assert.ok(msg.startsWith(m.says), `FR-521 mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'}; wanted: ${m.says})`);
+      console.log(`  FR-521 mutant killed (${text === js ? 'LF' : 'CRLF'}): ${m.name}: ${msg.split('\n')[0]}`);
+      if (text === js) killed++;
+    }
+  }
+  assert.strictEqual(killed, MUT.length, 'every FR-521 mutant ran and died');
+  assert.strictEqual(killed, 11, 'FR-521: the exact mutant count');
+}
+
+// ---- FR-522 (T725): the box is checked before the prompt is sent; pins on the real modules, then on mutant copies ----------------
+/**
+ * Runs every pin (async), collects the failures; each `says` text is a pin's own. A mutant must fail with its own text among them. A core
+ * mutant is seen only by the pins that call `c` directly: `r.claudePass` keeps the real core it was compiled against.
+ */
+async function prePromptPins(c: typeof core, r: typeof run, wt: string): Promise<{ ran: number; failures: string[] }> {
+  let ran = 0; const failures: string[] = [];
+  const pin = async (ok: () => void | Promise<void>): Promise<void> => { ran++; try { await ok(); } catch (e) { failures.push((e as Error).message); } };
+  const input: any = { pass: 'reach', system: 'S', user: 'THE-PROMPT', model: 'claude-opus-5-5', worktree: wt, env: {}, ceilings: { ...c.DEFAULT_CEILINGS, passTimeoutMs: 300 }, key: 'sk-ant-api03-' + 'k'.repeat(40) };
+  const pass = async (s: FakeScript): Promise<{ o: run.PassOutcome; call: FakeRecord['calls'][number]; rec: FakeRecord }> => {
+    const rec: FakeRecord = { calls: [], decisions: [] };
+    const o = await Promise.race([r.claudePass(fakeQuery({ toolCalls: [{ tool_name: 'Read', tool_input: { file_path: 'a.ts' } }], ...s }, rec), input), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('(the pass did not return within 3 s)')), 3_000))]);
+    return { o, call: rec.calls[0], rec };
+  };
+  const b = (name: string): unknown => ({ name, path: 'builtin', source: `${name}@builtin` });
+  const I = realInitResult() as any; const R = realReload() as any;
+  await pin(async () => { const { o, call } = await pass({}); assert.ok(o.status === 'ok' && call.sent === true && call.prompt === 'THE-PROMPT' && JSON.stringify(call.events) === JSON.stringify(['initializationResult', 'reloadPlugins:{"holdOnCacheImpact":true}', 'prompt']), `FR-522 pins: both checks run before the prompt (the reload held), and the prompt is sent once: ${o.status} ${JSON.stringify(call.events)}`); });
+  await pin(async () => { const { o, call, rec } = await pass({ reload: { plugins: [b('cc-plugin-verbs')] } }); assert.ok(o.status === 'misconfigured' && call.sent === false && o.note === 'refused before the prompt: a plugin is present: cc-plugin-verbs' && rec.decisions.length === 0, `FR-522 pins: a plugin found before the prompt refuses and nothing is sent: ${o.status} sent=${call.sent} ${o.note}`); });
+  await pin(() => assert.deepStrictEqual(c.prePromptProblems({ ...I, account: { ...I.account, apiKeySource: 'none' } }, R), ['apiKeySource is none, not ANTHROPIC_API_KEY'], 'FR-522 pins: a key source other than ANTHROPIC_API_KEY refuses before the prompt'));
+  await pin(() => assert.deepStrictEqual(c.prePromptProblems({ ...I, account: { ...I.account, apiProvider: 'bedrock' } }, R), ['apiProvider is bedrock, not firstParty'], 'FR-522 pins: a provider other than firstParty refuses before the prompt'));
+  await pin(() => assert.deepStrictEqual(c.prePromptProblems({ ...I, settings_applied: undefined }, R), ['the settings were not confirmed'], 'FR-522 pins: unconfirmed settings refuse before the prompt'));
+  await pin(() => assert.deepStrictEqual(c.prePromptProblems({ ...I, agents: [...I.agents, { name: 'evil' }] }, R), ['an agent other than the pinned built-in ones is present'], 'FR-522 pins: an extra agent in the initialize answer refuses'));
+  await pin(() => assert.deepStrictEqual(c.prePromptProblems(I, { ...R, agents: [...R.agents, { name: 'evil' }] }), ['an agent other than the pinned built-in ones is present'], 'FR-522 pins: an extra agent in the plugin reload refuses'));
+  await pin(() => assert.deepStrictEqual(c.prePromptProblems(I, { ...R, mcpServers: [{ name: 'x', status: 'connected' }] }), ['an MCP server is present'], 'FR-522 pins: an MCP server refuses before the prompt'));
+  await pin(() => assert.deepStrictEqual(c.prePromptProblems(I, { ...R, plugins: undefined }), ['the plugin list is missing'], 'FR-522 pins: a missing plugin list refuses before the prompt'));
+  await pin(() => assert.deepStrictEqual(c.prePromptProblems(I, { ...R, plugins: [b('cc-plugin-agents-md'), b('cc-plugin-verbs')] }), ['a plugin is present: cc-plugin-agents-md, cc-plugin-verbs'], 'FR-522 pins: a listed plugin refuses before the prompt and is named'));
+  await pin(() => assert.deepStrictEqual(c.prePromptProblems(I, R), [], 'FR-522 pins: the real clean answers pass'));
+  await pin(async () => { const { o, call } = await pass({ noControl: true }); assert.ok(o.status === 'misconfigured' && call.sent === false && o.note === 'refused before the prompt: the SDK gives no check before the prompt', `FR-522 pins: an SDK without the pre-prompt calls refuses and nothing is sent: ${o.status} sent=${call.sent} ${o.note}`); });
+  await pin(async () => { const { o, call } = await pass({ controlThrows: true }); assert.ok(o.status === 'misconfigured' && call.sent === false && o.note === 'refused before the prompt: the check failed', `FR-522 pins: a failing pre-prompt call refuses and nothing is sent: ${o.status} sent=${call.sent} ${o.note}`); });
+  await pin(async () => { let o: run.PassOutcome | null = null; let sent: boolean | undefined; try { const x = await pass({ controlHangs: true }); o = x.o; sent = x.call.sent; } catch { /* did not return */ }
+    assert.ok(o !== null && o.status === 'misconfigured' && sent === false && o.note === 'refused before the prompt: no answer before the time limit', `FR-522 pins: a pre-prompt call that never answers is stopped at the time limit and nothing is sent: ${o && o.status} ${o && o.note}`); });
+  await pin(async () => { let o: run.PassOutcome | null = null; let sent: boolean | undefined; let ev: string[] | undefined; try { const x = await pass({ reloadHangs: true }); o = x.o; sent = x.call.sent; ev = x.call.events; } catch { /* did not return */ }
+    assert.ok(o !== null && o.status === 'misconfigured' && sent === false && o.note === 'refused before the prompt: no answer before the time limit' && JSON.stringify(ev) === JSON.stringify(['initializationResult', 'reloadPlugins:{"holdOnCacheImpact":true}']), `FR-522 pins: a plugin reload that never answers is stopped at the time limit and nothing is sent: ${o && o.status} ${o && o.note}`); });
+  await pin(async () => { const rec: FakeRecord = { calls: [], decisions: [] }; let o: run.PassOutcome | null = null;
+    try { o = await Promise.race([r.claudePass(fakeQuery({ controlHangs: true }, rec), { ...input, ceilings: { ...c.DEFAULT_CEILINGS, passTimeoutMs: 60_000 }, prePromptMs: 200 }), new Promise<never>((_, rej) => setTimeout(() => rej(new Error('late')), 3_000))]); } catch { /* did not return in time */ }
+    assert.ok(o !== null && o.status === 'misconfigured' && rec.calls[0].sent === false && o.note === 'refused before the prompt: no answer before the time limit', `FR-522 pins: the pre-prompt check has its own time limit, shorter than the pass's: ${o && o.status} ${o && o.note}`); });
+  await pin(() => assert.ok(c.PRE_PROMPT_TIMEOUT_MS === 60_000 && c.PRE_PROMPT_TIMEOUT_MS < c.DEFAULT_CEILINGS.passTimeoutMs, 'FR-522 pins: the default pre-prompt limit is 60 s, below the pass limit'));
+  return { ran, failures };
+}
+
+async function checkPrePrompt(): Promise<void> {
+  const wt = mk('preprompt'); fs.writeFileSync(path.join(wt, 'a.ts'), 'x');
+  const real = await prePromptPins(core, run, wt);
+  assert.deepStrictEqual(real.failures, [], 'FR-522 pins: every pin holds on the real modules');
+  console.log(`  FR-522 pins: ${real.ran} asserts on the real modules`);
+  assert.strictEqual(real.ran, 17, 'FR-522 pins: the exact assert count (a deleted or skipped pin shows here)');
+  const dir = path.join(__dirname);
+  const MUT: { name: string; file: 'core' | 'run'; from: RegExp; to: string; says: string }[] = [
+    { name: 'the prompt not held back', file: 'run', from: /\{ if \(await gate\)\r?\n\s*yield/, to: '{ yield', says: 'FR-522 pins: a plugin found before the prompt refuses and nothing is sent' },
+    { name: 'the check result ignored', file: 'run', from: /pre = \(0, prereview_core_1\.prePromptProblems\)\(ir, rp\);/, to: 'pre = [];', says: 'FR-522 pins: a plugin found before the prompt refuses and nothing is sent' },
+    { name: 'an SDK without the calls let through', file: 'run', from: /pre = \['the SDK gives no check before the prompt'\];/, to: 'pre = [];', says: 'FR-522 pins: an SDK without the pre-prompt calls refuses and nothing is sent' },
+    { name: 'a failing call let through', file: 'run', from: /pre = \[abort\.signal\.aborted \? 'no answer before the time limit' : 'the check failed'\];/, to: 'pre = [];', says: 'FR-522 pins: a failing pre-prompt call refuses and nothing is sent' },
+    { name: 'the reload not held', file: 'run', from: /q\.reloadPlugins\(\{ holdOnCacheImpact: true \}\)/, to: 'q.reloadPlugins()', says: 'FR-522 pins: both checks run before the prompt (the reload held)' },
+    { name: 'no time limit on the first call', file: 'run', from: /await Promise\.race\(\[q\.initializationResult\(\), stopped\]\)/, to: 'await q.initializationResult()', says: 'FR-522 pins: a pre-prompt call that never answers is stopped at the time limit' },
+    { name: 'no time limit on the plugin reload', file: 'run', from: /await Promise\.race\(\[q\.reloadPlugins\(\{ holdOnCacheImpact: true \}\), stopped\]\)/, to: 'await q.reloadPlugins({ holdOnCacheImpact: true })', says: 'FR-522 pins: a plugin reload that never answers is stopped at the time limit' },
+    { name: 'no own time limit for the pre-prompt check', file: 'run', from: /preTimer = setTimeout\(\(\) => abort\.abort\(\), [^;]*\);/, to: 'preTimer = undefined;', says: 'FR-522 pins: the pre-prompt check has its own time limit, shorter than the pass' },
+    { name: 'the pre-prompt limit as long as the pass', file: 'core', from: /exports\.PRE_PROMPT_TIMEOUT_MS = 60_000;/, to: 'exports.PRE_PROMPT_TIMEOUT_MS = 15 * 60_000;', says: 'FR-522 pins: the default pre-prompt limit is 60 s' },
+    { name: 'the key source not checked', file: 'core', from: /if \(!acct \|\| acct\.apiKeySource !== 'ANTHROPIC_API_KEY'\)\r?\n[^\r\n]*/, to: '', says: 'FR-522 pins: a key source other than ANTHROPIC_API_KEY refuses before the prompt' },
+    { name: 'the provider not checked', file: 'core', from: /if \(!acct \|\| acct\.apiProvider !== 'firstParty'\)\r?\n[^\r\n]*/, to: '', says: 'FR-522 pins: a provider other than firstParty refuses before the prompt' },
+    { name: 'a stricter provider than the real one', file: 'core', from: /acct\.apiProvider !== 'firstParty'/, to: "acct.apiProvider !== 'first-party'", says: 'FR-522 pins: the real clean answers pass' },
+    { name: 'the settings not checked', file: 'core', from: /if \(!init \|\| init\.settings_applied !== true\)\r?\n[^\r\n]*/, to: '', says: 'FR-522 pins: unconfirmed settings refuse before the prompt' },
+    { name: 'the initialize agents not checked', file: 'core', from: /!agentOk\(init\.agents\) \|\| /, to: '', says: 'FR-522 pins: an extra agent in the initialize answer refuses' },
+    { name: 'the reload agents not checked', file: 'core', from: / \|\| !agentOk\(reload\.agents\)/, to: '', says: 'FR-522 pins: an extra agent in the plugin reload refuses' },
+    { name: 'the MCP servers not checked', file: 'core', from: /if \(!reload \|\| !Array\.isArray\(reload\.mcpServers\) \|\| reload\.mcpServers\.length !== 0\)\r?\n[^\r\n]*/, to: '', says: 'FR-522 pins: an MCP server refuses before the prompt' },
+    { name: 'a missing plugin list passes', file: 'core', from: /if \(!reload \|\| !Array\.isArray\(reload\.plugins\)\)\r?\n\s*out\.push\('the plugin list is missing'\);\r?\n\s*else if \(reload\.plugins\.length !== 0\)/, to: 'if (reload && Array.isArray(reload.plugins) && reload.plugins.length !== 0)', says: 'FR-522 pins: a missing plugin list refuses before the prompt' },
+    { name: 'a listed plugin passes', file: 'core', from: /else if \(reload\.plugins\.length !== 0\)/, to: 'else if (false)', says: 'FR-522 pins: a listed plugin refuses before the prompt and is named' },
+  ];
+  let killed = 0;
+  for (const m of MUT) {
+    const src = path.join(dir, m.file === 'core' ? 'prereview-core.js' : 'prereview-run.js');
+    const js = fs.readFileSync(src, 'utf8');
+    for (const text of [js, js.replace(/\r?\n/g, '\r\n')]) {
+      const mutated = text.replace(m.from, m.to);
+      if (mutated === text) throw new Error(`FR-522 mutation did not apply: ${m.name}`);
+      const mfile = path.join(dir, `prereview-${m.file}.mutant522-${process.pid}.js`);
+      fs.writeFileSync(mfile, mutated);
+      delete require.cache[mfile];
+      let failures: string[] = [];
+      try {
+        const mod = require(mfile);
+        failures = (await prePromptPins(m.file === 'core' ? mod : core, m.file === 'run' ? mod : run, wt)).failures;
+      } catch (e) { failures = [`(load) ${(e as Error).message}`]; } finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+      const own = failures.find((f) => f.startsWith(m.says));
+      assert.ok(own, `FR-522 mutant NOT killed by its pin text: ${m.name} (got: ${failures.join(' | ') || 'no failure'}; wanted: ${m.says})`);
+      console.log(`  FR-522 mutant killed (${text === js ? 'LF' : 'CRLF'}): ${m.name}: ${own!.split('\n')[0]}`);
+      if (text === js) killed++;
+    }
+  }
+  assert.strictEqual(killed, MUT.length, 'every FR-522 mutant ran and died');
+  assert.strictEqual(killed, 18, 'FR-522: the exact mutant count');
 }
 
 // ---- end to end with a real local git remote ----------------------------------------------------------------------------------
@@ -900,7 +1087,7 @@ async function checkInstall(): Promise<void> {
 (async () => {
   try {
     checkCore(); checkConfine(); checkEnvKeyDiffLedger(); checkAnswers();
-    await checkBox(); await checkRealSdk(); await checkRun(); await checkCli(); await checkPost(); await checkInstall();
+    await checkBox(); checkPluginsOff(); await checkPrePrompt(); await checkRealSdk(); await checkRun(); await checkCli(); await checkPost(); await checkInstall();
     console.log('prereview tests passed');
     process.exitCode = 0;
   } catch (e) {

@@ -5,13 +5,15 @@
  *
  * - the chosen folder must exist (its real path is used from then on); the chosen name must be missing or a regular file with one
  *   link: a link, a hard link, a folder, a device, a FIFO or a socket is refused and nothing is written;
- * - a temp file in the same real folder is opened `O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW` (where defined), 0600 (and `fchmod`
- *   0600 on POSIX), written, synced, closed; right before the rename the folder and the name are checked again (still missing, or the
- *   same file by device, inode, birth and modification times and size,
- *   one link); a rename replaces a link put there in the last moment and never follows it; on
- *   Windows a refused rename is tried once more after 200 ms, checked again first; on a failure the temp file is removed by its path
- *   (best effort: when the chosen folder was moved away meanwhile, the temp file stays in it, spec `[KNOWN GAP]`).
- * The steps follow `NotesFile.syncOut` (`notesfile.ts`), not shared with it: there the re-check is a hash, here the file's identity.
+ * - the write goes through the shared atomic helper (`atomicWriteSync`, spec 060 FR-482, FR-516): a temp file
+ *   `.durbar-export.<pid>.<random>.tmp` in the same real folder (a file or link already at that name is unlinked first, never followed),
+ *   created new (`wx`: `O_EXCL` never opens a planted file or link), mode 0600 (set exactly on POSIX, best effort: FAT and exFAT refuse
+ *   it), written, synced, closed; right before the rename (`beforeRename`) the folder and the name are checked again (still missing, or the
+ *   same file by device, inode, birth and modification times and size, one link); a rename replaces a link put there in the last moment and
+ *   never follows it; on Windows a refused rename is tried once more after 200 ms, checked again first; on any failure, a failed check
+ *   included, the helper unlinks the temp file by its path (best effort: when the chosen folder was moved away meanwhile, the temp file
+ *   stays in it, spec `[KNOWN GAP]`); the folder is flushed after the rename on POSIX (best effort).
+ * The re-check is this module's own (here the file's identity; `NotesFile.syncOut` checks a hash).
  *
  * The activity export (spec 052 FR-071, issue #973) uses the same function with `what` and `maxBytes` set.
  *
@@ -21,18 +23,17 @@ import * as nodeFs from 'fs';
 import * as path from 'path';
 import { randomInt } from 'crypto';
 import { NOTES_LIMITS } from '../shared/notes';
+import { atomicWriteSync, nodeAtomicIo, pauseSync } from './atomicwrite';
 
-export type NotesExportFs = Pick<typeof nodeFs, 'realpathSync' | 'lstatSync' | 'openSync' | 'writeSync' | 'fsyncSync' | 'fchmodSync' | 'closeSync' | 'renameSync' | 'unlinkSync'>;
-export type NotesExportFlags = Pick<typeof nodeFs.constants, 'O_WRONLY' | 'O_CREAT' | 'O_EXCL'> & { O_NOFOLLOW?: number };
+export type NotesExportFs = Pick<typeof nodeFs, 'realpathSync' | 'lstatSync' | 'openSync' | 'writeSync' | 'fsyncSync' | 'fchmodSync' | 'closeSync' | 'renameSync' | 'unlinkSync' | 'rmSync'>;
 
 export interface NotesExportOptions {
   fs?: NotesExportFs;
-  /** Tests pass a set without `O_NOFOLLOW` to act like Windows. */
-  flags?: NotesExportFlags;
-  /** Whether modes apply and the Windows rename retry runs. Default `process.platform`. */
-  platform?: string;
+  /** Whether modes apply, the folder is flushed and the Windows rename retry runs. Default `process.platform`. */
+  platform?: NodeJS.Platform;
   rand?: (n: number) => number;
-  sleep?: (ms: number) => Promise<void>;
+  /** The 200 ms wait before the Windows retry (the helper's, blocking); injected so a test does not wait. */
+  pause?: (ms: number) => void;
   pid?: number;
   /** What is exported, for the refusal texts: `notes` (default) or `activity`. */
   what?: string;
@@ -82,10 +83,9 @@ type Target = { ok: true; dir: string; file: string; name: string; was: Ident | 
  */
 export async function writeNotesExport(file: unknown, text: string, opts: NotesExportOptions = {}): Promise<ExportWrote> {
   const fs = opts.fs ?? nodeFs;
-  const k = opts.flags ?? nodeFs.constants;
   const platform = opts.platform ?? process.platform;
   const rand = opts.rand ?? ((n: number) => randomInt(n));
-  const sleep = opts.sleep ?? ((ms: number) => new Promise<void>((r) => setTimeout(r, ms)));
+  const pause = opts.pause ?? pauseSync;
   const pid = opts.pid ?? process.pid;
   const p = path; // paths of this machine; `platform` only picks modes and the Windows rename retry
   const EXPORT_FAIL_ = (why: string): string => EXPORT_FAIL(why, opts.what);
@@ -126,35 +126,18 @@ export async function writeNotesExport(file: unknown, text: string, opts: NotesE
     return undefined;
   };
   const tmp = p.join(first.dir, `.durbar-export.${pid}.${rand(36 ** 6).toString(36)}.tmp`);
-  let fd: number | undefined;
-  let made = false;
+  // FR-516: a failed re-check throws `refused` out of the helper (which then unlinks the temp file); its reason is kept in `late`
+  const refused = new Error('refused');
+  let late: string | undefined;
   try {
-    fd = fs.openSync(tmp, k.O_CREAT | k.O_EXCL | k.O_WRONLY | (k.O_NOFOLLOW ?? 0), 0o600);
-    made = true;
-    // best effort: opened 0600 it is never wider where the file system has modes; FAT/exFAT refuse a chmod (EPERM), which must not fail the export
-    if (platform !== 'win32') { try { fs.fchmodSync(fd, 0o600); } catch { /* no modes here */ } }
-    let off = 0;
-    while (off < bytes.length) off += fs.writeSync(fd, bytes, off, bytes.length - off);
-    try { fs.fsyncSync(fd); } catch { /* best effort */ }
-    fs.closeSync(fd);
-    fd = undefined;
-    const late = recheck();
-    if (late) return { ok: false, error: late };
-    try {
-      fs.renameSync(tmp, first.file);
-    } catch (e) {
-      if (platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(errCode(e))) throw e;
-      await sleep(200); // Windows: another program holds the file; once more, checked again first
-      const again = recheck();
-      if (again) return { ok: false, error: again };
-      fs.renameSync(tmp, first.file);
-    }
-    made = false;
+    atomicWriteSync(first.file, bytes, nodeAtomicIo(fs, platform, pause), {
+      mode: 0o600,
+      tmp,
+      beforeRename: () => { late = recheck(); if (late) throw refused; },
+    });
     return { ok: true, name, bytes: bytes.length };
   } catch (e) {
+    if (e === refused && late) return { ok: false, error: late };
     return fail(`the file could not be written (${errCode(e)})`);
-  } finally {
-    if (fd !== undefined) { try { fs.closeSync(fd); } catch { /* gone */ } }
-    if (made) { try { fs.unlinkSync(tmp); } catch { /* not there */ } }
   }
 }

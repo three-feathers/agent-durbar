@@ -1,2 +1,0 @@
-- **The activity log shows a row's words as sent** (spec 120, T560 slice 1): the activity log's own mask (`activitymask.ts`) is gone; a row that is not a permission answer is stored as written, with hidden and control characters shown as visible marks (`⟦U+202E⟧`) and the exact secret values Durbar holds for an MCP server shown as `••••••`. Permission rows are unchanged (kind, tool name, length). Checked by `test:activity`; the shared `redact` still runs on the row until stage 4.
-  Security: yes

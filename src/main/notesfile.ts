@@ -7,9 +7,10 @@
  *   its parent's real path; `notes.md` must be missing or a regular file with one link (`lstat`, not a link). A FIFO, a folder or a device is refused, and a
  *   read opens with `O_RDONLY | O_NONBLOCK | O_NOFOLLOW` (where the OS has them), checks `fstat` and reads at most `mdBytes + 1`
  *   bytes, so the cap is checked before anything is decoded.
- * - Writes go to a temp file in `.durbar/notes` opened `O_CREAT | O_EXCL | O_WRONLY` (and `O_NOFOLLOW`), 0600 on POSIX; right before the
- *   rename everything is checked again, including that `notes.md` still has the hash this cycle started from (an outside edit is
- *   imported first, never overwritten). On Windows a refused rename is tried once more after 200 ms.
+ * - Writes go through the shared atomic helper (`atomicWriteSync`, spec 060 FR-518) to a temp file in `.durbar/notes` opened `O_CREAT |
+ *   O_EXCL | O_WRONLY` (and `O_NOFOLLOW`), 0600 on POSIX; right before the rename everything is checked again (`beforeRename`), including
+ *   that `notes.md` still has the hash this cycle started from (an outside edit is imported first, never overwritten). On Windows a
+ *   refused rename is tried once more after a blocking 200 ms pause, checked again first.
  * - FR-051 (spec Changes 2026-11-01): no process is ever started (no git) and nothing outside `.durbar/notes` is written. `.durbar/notes/.gitignore`
  *   holds `*`, so git ignores the folder and itself; it is kept in place before every write, unless the person chose to keep the notes in git.
  *
@@ -26,8 +27,9 @@ import { NOTES_MD_UNREADABLE, parseNotesMd, writeNotesMd, type NotesMdSection } 
 import { isInsideRoots } from '../adapters/permissions';
 import type { NotesStore } from './notesstore';
 import { maskNoteText } from '../shared/redact';
+import { atomicWriteSync, nodeAtomicIo, pauseSync, type AtomicIo } from './atomicwrite';
 
-export type NotesFileFs = Pick<typeof nodeFs, 'realpathSync' | 'lstatSync' | 'statSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'readdirSync' | 'unlinkSync' | 'mkdirSync' | 'rmdirSync' | 'linkSync'>;
+export type NotesFileFs = Pick<typeof nodeFs, 'realpathSync' | 'lstatSync' | 'statSync' | 'openSync' | 'fstatSync' | 'readSync' | 'writeSync' | 'fsyncSync' | 'closeSync' | 'renameSync' | 'readdirSync' | 'unlinkSync' | 'mkdirSync' | 'rmdirSync' | 'linkSync' | 'rmSync'>;
 /** The open flags used; tests pass a set without `O_NOFOLLOW` to act like Windows. */
 export type NotesFileFlags = Pick<typeof nodeFs.constants, 'O_RDONLY' | 'O_WRONLY' | 'O_CREAT' | 'O_EXCL' | 'O_APPEND'> & { O_NOFOLLOW?: number; O_NONBLOCK?: number };
 
@@ -38,7 +40,8 @@ export interface NotesFileOptions {
   platform?: string;
   now?: () => Date;
   rand?: (n: number) => number;
-  sleep?: (ms: number) => Promise<void>;
+  /** The 200 ms wait before the Windows rename retry (the atomic helper's, blocking; spec 060 FR-518); injected so a test does not wait. */
+  pause?: (ms: number) => void;
   pid?: number;
 }
 
@@ -85,7 +88,7 @@ export class NotesFile {
   private readonly platform: string;
   private readonly now: () => Date;
   private readonly rand: (n: number) => number;
-  private readonly sleep: (ms: number) => Promise<void>;
+  private readonly pause: (ms: number) => void;
   private readonly pid: number;
   /** Per real folder: the hash of a `notes.md` that did not parse (a conflict): the same bytes are not parsed again on every cycle. */
   private readonly unreadable = new Map<string, { sha: string; code: 'conflict' | 'too-big' }>();
@@ -115,7 +118,7 @@ export class NotesFile {
     this.platform = opts.platform ?? process.platform;
     this.now = opts.now ?? (() => new Date());
     this.rand = opts.rand ?? ((n) => randomInt(n));
-    this.sleep = opts.sleep ?? ((ms) => new Promise((r) => setTimeout(r, ms)));
+    this.pause = opts.pause ?? pauseSync;
     this.pid = opts.pid ?? process.pid;
   }
 
@@ -284,9 +287,11 @@ export class NotesFile {
   }
 
   /**
-   * FR-053: write `text` as `notes.md`, replacing the file whose hash was `expect` (`null`: no file). Temp file `O_CREAT | O_EXCL |
-   * O_WRONLY | O_NOFOLLOW`, 0600; everything is checked again right before the rename (and before the Windows retry); any failure
-   * deletes the temp file. Returns the `mirror` for the store to persist.
+   * FR-053: write `text` as `notes.md`, replacing the file whose hash was `expect` (`null`: no file). Through the shared atomic helper
+   * (spec 060 FR-518): the hidden temp `.notes.md.<pid>.<random>.tmp` in `.durbar/notes` (the helper's fixed `tmp`: no folder sweep in the
+   * project), created by `writeNew` here with `O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW`, 0600, the inode read from its own handle;
+   * everything is checked again right before the rename and before the Windows retry (`beforeRename`); any failure removes the temp
+   * file and leaves the old one whole. Returns the `mirror` for the store to persist.
    */
   async syncOut(folderPath: string, text: string, expect: string | null, git = false): Promise<{ ok: true; mirror: NotesMirror } | FileFail> {
     const bytes = Buffer.from(text, 'utf8');
@@ -303,37 +308,30 @@ export class NotesFile {
     const early = check();
     if (early) return early;
     const tmp = path.join(p.dir, `.notes.md.${this.pid}.${this.rand(36 ** 6).toString(36)}.tmp`);
-    let fd: number | undefined;
-    let made = false;
+    let id: string | undefined;
+    let late: FileFail | undefined;
+    const refused = new Error('refused');
+    const io: AtomicIo = {
+      ...nodeAtomicIo(this.fs, this.platform as NodeJS.Platform, this.pause),
+      // the temp file as before: exclusive, never through a link (`O_NOFOLLOW` where the OS has it), and the inode Durbar wrote read from
+      // its own handle (spec 083 Changes 2026-11-10: no path lookup a swapped link could redirect)
+      writeNew: (t, data, mode) => {
+        const fd = this.fs.openSync(t, this.k.O_CREAT | this.k.O_EXCL | this.k.O_WRONLY | (this.k.O_NOFOLLOW ?? 0), mode);
+        try {
+          const buf = typeof data === 'string' ? Buffer.from(data, 'utf8') : data;
+          let off = 0;
+          while (off < buf.length) off += this.fs.writeSync(fd, buf, off, buf.length - off);
+          try { this.fs.fsyncSync(fd); } catch { /* best effort */ }
+          id = this.fdId(fd);
+        } finally { this.fs.closeSync(fd); }
+      },
+    };
     try {
-      fd = this.fs.openSync(tmp, this.k.O_CREAT | this.k.O_EXCL | this.k.O_WRONLY | (this.k.O_NOFOLLOW ?? 0), 0o600);
-      made = true;
-      let off = 0;
-      while (off < bytes.length) off += this.fs.writeSync(fd, bytes, off, bytes.length - off);
-      try { this.fs.fsyncSync(fd); } catch { /* best effort */ }
-      // spec 083 Changes 2026-11-10: the inode Durbar wrote, from its own handle (no path lookup a swapped link could redirect)
-      const id = this.fdId(fd);
-      this.fs.closeSync(fd);
-      fd = undefined;
-      const late = check();
-      if (late) return late;
-      try {
-        this.fs.renameSync(tmp, p.notes);
-      } catch (e) {
-        if (this.platform !== 'win32' || !['EPERM', 'EBUSY', 'EACCES'].includes(errCode(e))) throw e;
-        // Windows: another program (an editor, an indexer) holds the file; once more after 200 ms, checked again first
-        await this.sleep(200);
-        const again = check();
-        if (again) return again;
-        this.fs.renameSync(tmp, p.notes);
-      }
-      made = false;
+      atomicWriteSync(p.notes, bytes, io, { mode: 0o600, tmp, beforeRename: () => { late = check(); if (late) throw refused; } });
       return { ok: true, mirror: { sha256: sha256(bytes), bytes: bytes.length, at: this.now().toISOString(), ...(id ? { id } : {}) } };
     } catch (e) {
+      if (e === refused && late) return late;
       return { ok: false, code: 'write', error: WRITE_FAIL(errCode(e)) };
-    } finally {
-      if (fd !== undefined) { try { this.fs.closeSync(fd); } catch { /* gone */ } }
-      if (made) { try { this.fs.unlinkSync(tmp); } catch { /* not there */ } }
     }
   }
 

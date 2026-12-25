@@ -50,7 +50,7 @@ export class UsageStore {
       if (fs.statSync(this.file).size > MAX_FILE) return;
       const report = { masked: 0 };
       this.doc = sanitizeDoc(JSON.parse(fs.readFileSync(this.file, 'utf8')), this.now(), report);
-      // spec 020 FR-033 (#1291): a file written before the mask held a secret-shaped name; it is replaced on disk now, not at the next count
+      // spec 020 FR-033 (#1291), spec 120: a file written by an older version can hold a name outside the shape; it is re-bucketed on disk now, not at the next count
       if (report.masked > 0) {
         this.dirty = true;
         this.flush();

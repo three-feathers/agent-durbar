@@ -12,7 +12,8 @@ import { SHOWN_CALL_WORK, ShownBudgetError, createShown, shownWork } from '../sr
 import type { Shown, ShownLibs } from '../src/main/convshown';
 import { BUDGET, messageExcerpts, rendererScript } from '../src/main/convsearch';
 import type { SessionSearchApi } from '../src/main/convsearch';
-import { cleanValues, scanSecretValues, sessionMaskValues } from '../src/main/heldvalues';
+import { cleanValues, hideHeld, scanSecretValues, sessionMaskValues } from '../src/main/heldvalues';
+import { cleanSessionTitle } from '../src/adapters/history';
 
 process.exitCode = 1;
 const ROOT = ((): string => {
@@ -35,6 +36,8 @@ const B = 'example' + 'BBB';
 const HELD = 'mcp-secret-' + 'VALUE-77fa';
 const SPACED = 'open sesame ' + 'value 4242';
 const ODD = A + '\u0001' + B; // a control character inside a held value
+const SAME = (x: string): string => x;
+const LOWER = (x: string): string => x.toLowerCase();
 const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main', name);
 
 // ---- 1. the text as sent: nothing that is not held is changed
@@ -100,8 +103,8 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
 // ---- 5. the work budget (not a mask): the cost is the characters times the held values; over it ShownBudgetError, nothing run
 {
   assert.strictEqual(shownWork(1000), 100, 'linear: 0.1 per character');
-  assert.strictEqual(shownWork(1000, 10), Math.ceil(100 + 10 * 1000 * 0.003), 'each held value: 0.003 per character');
-  assert.strictEqual(shownWork(1000, ['aaaa', 'bbbb']), shownWork(1000, 2), 'a list counts as its length');
+  assert.strictEqual(shownWork(1000, 10), Math.ceil(100 + 4 * 10 * (1 + 0.0014 * 1000)), 'each held value: four passes of 1 us and 0.0014 us per character of the text');
+  assert.strictEqual(shownWork(1000, ['a'.repeat(4000)]), Math.ceil(shownWork(1000, 1) + 4 * 0.06 * 4000), 'valueLength: 0.06 us per character of the value in each pass (a cut end)');
   assert.strictEqual(SHOWN_CALL_WORK, BUDGET.messageWork, 'one budget for a message, the same number as the scan keeps');
   const plain = 'We looked at many things first. '.repeat(625); // 20,000 characters
   assert.ok(shownWork(plain.length, 20) <= SHOWN_CALL_WORK, 'a 20,000-character message with 20 values fits');
@@ -245,6 +248,75 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
   assert.strictEqual(ex('nothing here', 'invoice'), undefined, 'no word in the raw text: nothing is shown at all');
 }
 
+// ---- 10. review of PR 2392: an echo with other line ends or blanks is the value; the hide is linear; the estimate holds
+const LF = ['line-one-', 'line-two-', 'line-three-'].map((x) => x + 'Q7' + 'x').join('\n'); // a key block held with LF line ends
+const CRLF = LF.replace(/\n/g, '\r\n');
+const PIECE = /line-(one|two|three)|sesame|4242/;
+const ECHOES: Array<[string, string, string]> = [ // [name, held, echo]
+  ['LF held, CRLF echo', LF, CRLF],
+  ['CRLF held, LF echo', CRLF, LF],
+  ['doubled spaces', SPACED, SPACED.replace(/ /g, '  ')],
+  ['held doubled, single echo', SPACED.replace(/ /g, '  '), SPACED],
+  ['a tab', SPACED, SPACED.replace(/ /g, '\t')],
+  ['no-break spaces (U+00A0)', SPACED, SPACED.replace(/ /g, '\u00A0')],
+  ['ideographic spaces (U+3000)', SPACED, SPACED.replace(/ /g, '\u3000')],
+];
+{
+  for (const [name, held, echo] of ECHOES) {
+    // the title: drawn with `white-space: normal`, so its line ends show as spaces
+    assert.strictEqual(SHOWN.text('t ' + echo, [held]), `t ${MARK}`, `blanksTitle: ${name}`);
+    // an excerpt edge: the value is hidden in the whole message before any cut
+    for (let k = 0; k < 120; k++) {
+      const t = 'x '.repeat(100) + 'invoice ' + 'y '.repeat(k) + echo + ' tail words after it ' + 'z '.repeat(50);
+      for (const e of messageExcerpts(t, 'invoice', { n: 0, speaker: 'agent', values: [held], shown: SHOWN, search: S })!.excerpts) assert.ok(!PIECE.test(e.text), `blanksEdge: ${name}, offset ${k}: ${e.text}`);
+    }
+    const head = messageExcerpts(echo + ' then the invoice', 'invoice', { n: 0, speaker: 'agent', values: [held], shown: SHOWN, search: S })!.excerpts[0].anchor.head;
+    assert.ok(!PIECE.test(head), `blanksHead: ${name}: ${head}`);
+  }
+  // the estimate holds: the two costly cases of the review, timed with no budget (loose: the server is shared), and refused at once with the message budget
+  const longVals = Array.from({ length: 20 }, (_, i) => 'a'.repeat(4000) + 'b' + String.fromCharCode(99 + i));
+  const longText = ('invoice ' + 'w '.repeat(9000)).slice(0, 16_000) + 'a'.repeat(3999) + 'c';
+  let seed = 7;
+  const rnd = (): number => (seed = (seed * 1103515245 + 12345) & 0x7fffffff);
+  const ALNUM = 'abcdefghijklmnopqrstuvwxyz0123456789';
+  const manyVals = Array.from({ length: 2000 }, () => Array.from({ length: 81 }, () => ALNUM[rnd() % 36]).join(''));
+  const shortText = ('invoice export ' + 'words of a chat '.repeat(200)).slice(0, 1770);
+  for (const [name, t, vals, over] of [['20 values of 4,001 characters', longText, longVals, true], ['2,000 values of 81 characters', shortText, manyVals, true]] as Array<[string, string, string[], boolean]>) {
+    const sh = createShown(MD);
+    let t0 = performance.now();
+    sh.text('x', vals, Infinity); // the forms of the values, built once per set (from Durbar's settings, not the text: not on the message budget)
+    const built = performance.now() - t0;
+    t0 = performance.now();
+    sh.text(t, vals, Infinity, true);
+    const ms = performance.now() - t0;
+    const est = shownWork(t.length, vals) / 1000;
+    assert.ok(ms < 3 * est + 50, `estimateHolds: ${name}: ${ms.toFixed(1)} ms, estimated ${est.toFixed(1)} ms (forms built in ${built.toFixed(1)} ms)`);
+    t0 = performance.now();
+    const run = (): unknown => messageExcerpts(t, 'invoice', { n: 0, speaker: 'agent', values: vals, shown: sh, search: S });
+    if (over) assert.throws(run, ShownBudgetError, `estimateHolds: ${name} is over the message budget`);
+    else assert.ok(run(), `estimateHolds: ${name} is within the message budget`);
+    assert.ok(performance.now() - t0 < 1000, `estimateHolds: ${name}: one message in under 1 s (${(performance.now() - t0).toFixed(1)} ms)`);
+  }
+}
+
+// ---- 11. review of PR 2392 R1: a session title is cleaned before the search sees it (`cleanSessionTitle` deletes control, zero-width, bidi and BOM characters):
+// a held value with one of them is hidden in the title as the title shows it, whole and at the title's own cut (`…`)
+const TITLE_DROPS: Array<[string, string]> = [['a control character (U+0001)', '\u0001'], ['a zero-width space (U+200B)', '\u200B'], ['a bidi isolate (U+2066)', '\u2066'], ['a BOM (U+FEFF)', '\uFEFF']];
+{
+  let titles = 0;
+  for (const [name, c] of TITLE_DROPS) {
+    const v = A + c + B;
+    const title = cleanSessionTitle('please use ' + v + ' for the invoice server', 120)!;
+    assert.strictEqual(title, `please use ${A}${B} for the invoice server`, `the title cleaner deletes ${name}`);
+    assert.strictEqual(SHOWN.text(title, [v]), `please use ${MARK} for the invoice server`, `titleDropped: ${name}`);
+    const cut = cleanSessionTitle('please use the value ' + v + ' for the invoice server', 30)!; // cut inside the value: `please use the value exampleA…`
+    assert.ok(cut.endsWith('…') && cut.includes(A.slice(0, 4)), `the title is cut inside the value: ${cut}`);
+    assert.strictEqual(SHOWN.text(cut, [v]), `please use the value ${MARK}…`, `titleDroppedCut: ${name}`);
+    titles++;
+  }
+  assert.strictEqual(titles, 4);
+}
+
 // ---- 9. mutants: a compiled copy with one site changed; each must die at its own named assert
 {
   const edit = (src: string, edits: Array<[string, string]>, name: string): string => {
@@ -269,6 +341,9 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
   // convshown.js: a scenario over `text`, `last` and the budget, with the real module passing every assert
   const shownScenario = (mod: { createShown(l: ShownLibs): Shown; ShownBudgetError: typeof ShownBudgetError }): void => {
     const sh = mod.createShown(MD);
+    // keptByValues: the forms are kept per set of held values, never another set's
+    assert.strictEqual(sh.text(`a ${A} b`, [A]), `a ${MARK} b`, 'heldShown: a held value is shown');
+    assert.strictEqual(sh.text(`a ${B} b`, [B]), `a ${MARK} b`, 'keptByValues: the forms of another set of held values were used');
     assert.strictEqual(sh.text(`the ${HELD} value`, [HELD]), `the ${MARK} value`, 'heldShown: a held value is shown');
     assert.strictEqual(sh.text('a\u200Bb', []), 'a⟦U+200B⟧b', 'marksMissing: a hidden character is not marked');
     assert.strictEqual(sh.text(`x ${A}⟦U+0001⟧${B} y`, [ODD]), `x ${MARK} y`, 'shownSame: text that shows as the held value is left');
@@ -287,26 +362,88 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     assert.throws(() => mod.createShown({ markHidden: (t) => { marks++; return MD.markHidden(t); } }).text(plain, many), mod.ShownBudgetError);
     assert.strictEqual(marks, 0, 'budgetBeforeWork: the marker ran on an over-budget text');
     assert.throws(() => sh.text('\u200B'.repeat(20_000), Array.from({ length: 100 }, (_, i) => `held-value-${String(i).padStart(4, '0')}-abc`)), mod.ShownBudgetError, 'budgetMarked: the text the marks make is not counted');
+    const sw = (mod as unknown as { shownWork: typeof shownWork }).shownWork;
+    assert.ok(sw(1000, ['a'.repeat(4000)]) >= sw(1000, 1) + 4 * 0.06 * 4000 - 1, 'valueLength: the length of a held value is not counted');
+    const meter = { work: 0, budget: Infinity };
+    const hide = sh.lastFor([HELD], SAME, meter);
+    hide('a short text', false);
+    const one = meter.work;
+    hide('another text', false);
+    assert.ok(one > 0 && meter.work > one, `lastSpent: each last hide is not counted (${one}, ${meter.work})`);
+    // lastByThen: the forms of `lastFor` are kept per transform
+    assert.strictEqual(sh.last('x exampleaaa1 y', ['ExampleAAA1'], SAME, false), 'x exampleaaa1 y', 'lastByThen: the forms of another transform were used');
+    assert.strictEqual(sh.last('x exampleaaa1 y', ['ExampleAAA1'], LOWER, false), `x ${MARK} y`, "lastByThen: the forms of another transform were used");
+    // keyJson: a list of one value with a NUL in it is not the list of its two halves
+    sh.text('warm', ['abcd\u0000efgh']);
+    assert.strictEqual(sh.text('x abcd and efgh y', ['abcd', 'efgh']), `x ${MARK} and ${MARK} y`, 'keyJson: the forms of a list that joins to the same key were used');
+    // hiddenBounded: a message of hidden characters (each a mark of 8 characters, all of them searched) is over the budget before it is marked (review of PR 2392, round 8)
+    for (const c of ['\u200B', '\u0001']) {
+      for (const n of [0, 1, 20]) {
+        const vals = Array.from({ length: n }, (_, i) => `held-value-${String(i).padStart(4, '0')}-abc`);
+        let marks = 0;
+        const counting = mod.createShown({ markHidden: (t) => { marks++; return MD.markHidden(t); } });
+        const t0 = performance.now();
+        let out = 'shown';
+        try { messageExcerpts('invoice ' + c.repeat(19_990), 'invoice', { n: 0, speaker: 'agent', values: vals, shown: counting, search: S }); } catch (e) { out = e instanceof mod.ShownBudgetError ? 'bounded' : String(e); }
+        const ms = performance.now() - t0;
+        assert.strictEqual(out, 'bounded', `hiddenBounded: 19,990 × ${JSON.stringify(c)} with ${n} held values is shown (${ms.toFixed(0)} ms)`);
+        assert.strictEqual(marks, 0, `hiddenBeforeWork: the marks were made before the budget refused it (${JSON.stringify(c)}, ${n} values)`);
+        assert.ok(ms < 1000, `hiddenBounded: refused in ${ms.toFixed(0)} ms, under 1000`);
+      }
+    }
+    // review of PR 2392, round 9. growthPriced: the first hide makes a text longer (a 4-character value becomes `••••••`, characters the search folds one by one):
+    // priced on what it made, before the second hide and the search
+    const probe = ' invoice ' + 'abcd '.repeat(4000);
+    assert.throws(() => mod.createShown(MD).text(probe, ['abcd']), mod.ShownBudgetError, 'growthPriced: what the first hide made is not priced before the second pass');
+    const ex9 = (t: string, vals: string[] = []): string => { try { messageExcerpts(t, 'invoice', { n: 0, speaker: 'agent', values: vals, shown: mod.createShown(MD), search: S }); return 'shown'; } catch (e) { return e instanceof mod.ShownBudgetError ? 'bounded' : String(e); } };
+    assert.strictEqual(ex9(probe, ['abcd']), 'bounded', 'growthPriced: the message is shown');
+    // emojiKept: an emoji's U+FE0F or ZWJ is kept by the marks and adds nothing: 1,600 of them are not refused
+    assert.strictEqual(ex9(('\u2764\uFE0F word ').repeat(1600) + 'invoice'), 'shown', 'emojiKept: joiners the marks keep are priced as marks they are not');
+    assert.strictEqual(ex9(('\u{1F468}\u200D\u{1F4BB} word ').repeat(1600) + 'invoice'), 'shown', 'emojiKept: joiners the marks keep are priced as marks they are not (ZWJ)');
+    // markUnit: each hidden unit is priced for its mark before the marks are made (a kept joiner costs up to 3.3 us to decide): 4,000 👨‍💻 are over, 3,000 are not
+    assert.strictEqual(ex9('invoice ' + '\u{1F468}\u200D\u{1F4BB}'.repeat(3000)), 'shown', 'markUnit: 3,000 joiners are refused');
+    assert.strictEqual(ex9('invoice ' + '\u{1F468}\u200D\u{1F4BB}'.repeat(4000)), 'bounded', 'markUnit: 4,000 joiners are not priced as their marks');
+    // hiddenThreshold: zero-width spaces made marks the search folds: 1,000 fit a short message, 1,400 do not
+    assert.strictEqual(ex9('invoice ' + '\u200B'.repeat(1000)), 'shown', 'hiddenThreshold: 1,000 zero-width spaces are refused');
+    assert.strictEqual(ex9('invoice ' + '\u200B'.repeat(1400)), 'bounded', 'hiddenThreshold: 1,400 zero-width spaces are shown');
+    // mapPriced: one `••••••` takes an ASCII text off the search's fast path: the whole shown text is priced
+    const m9 = { work: 0, budget: Infinity };
+    const asciiHeld = 'x '.repeat(9990) + 'invoice abcdef';
+    mod.createShown(MD).text(asciiHeld, ['abcdef'], Infinity, false, m9);
+    assert.ok(m9.work >= 0.7 * asciiHeld.length, `mapPriced: an ASCII text made non-ASCII by its hide is priced as ASCII (${m9.work})`);
   };
   shownScenario(require(dist('convshown.js'))); // eslint-disable-line @typescript-eslint/no-require-imports
-  const H1 = '(0, heldvalues_1.hideHeld)(s, vals, { cut })';
-  const L1 = '(0, heldvalues_1.hideHeld)(marked, (0, heldvalues_1.shownForms)(vals, mark), { cut })';
-  const F1 = '(0, heldvalues_1.shownForms)(vals, mark)';
+  const H1 = '(0, heldvalues_1.hideForms)(s, k.sent, { cut })';
+  const L1 = '(0, heldvalues_1.hideForms)(marked, k.shown, { cut })';
+  const F1 = 'const shownSources = (0, heldvalues_1.shownForms)(vals, mark);';
   const shownMutants: Array<[string, Array<[string, string]>, RegExp]> = [
     ['shownHeldSkipped', [[H1, 's'], [L1, 'marked']], /heldShown/],
     ['shownMarkSkipped', [[`mark(${H1})`, H1]], /marksMissing/],
     ['shownLastDropped', [[`return ${L1}`, 'return marked']], /shownSame/],
-    ['shownFormsAsSent', [[F1, 'vals']], /shownSame/],
-    ['shownCoreSkipped', [[F1, 'vals.flatMap((v) => [v, mark(v)])']], /shownJoiner/],
-    ['shownFirstOnly', [[F1, '(0, heldvalues_1.shownForms)(vals.slice(0, 1), mark)'], [H1, '(0, heldvalues_1.hideHeld)(s, vals.slice(0, 1), { cut })']], /manyHeld/],
-    ['shownCutDropped', [[H1, '(0, heldvalues_1.hideHeld)(s, vals, { cut: false })'], [L1, '(0, heldvalues_1.hideHeld)(marked, (0, heldvalues_1.shownForms)(vals, mark), { cut: false })']], /cutDropped/],
+    ['shownFormsAsSent', [[F1, 'const shownSources = vals;']], /shownSame/],
+    ['shownCoreSkipped', [[F1, 'const shownSources = vals.flatMap((v) => [v, mark(v)]);']], /shownJoiner/],
+    ['shownFirstOnly', [[F1, 'const shownSources = (0, heldvalues_1.shownForms)(vals.slice(0, 1), mark);'], ['sent: (0, heldvalues_1.heldForms)(vals)', 'sent: (0, heldvalues_1.heldForms)(vals.slice(0, 1))']], /manyHeld/],
+    ['shownCutDropped', [[H1, '(0, heldvalues_1.hideForms)(s, k.sent, { cut: false })'], [L1, '(0, heldvalues_1.hideForms)(marked, k.shown, { cut: false })']], /cutDropped/],
     ['shownCutGivenIgnored', [['cutBy || ', '']], /cutGiven/],
     ['shownCutOnMarked', [['const cut = cutBy || (0, heldvalues_1.looksCut)(s);', 'const cut = cutBy || (0, heldvalues_1.looksCut)(mark(s));']], /cutMarked/],
     ['shownThenDropped', [['then(mark(x))', 'mark(x)']], /thenKept/],
     ['shownNonStringKept', [["if (typeof m !== 'string')\n            throw new Error('shown failed');", '']], /nonString/],
     ['shownSharedUnchecked', [["if (typeof libs.hasShared === 'function' && !libs.hasShared())\n            throw new Error('shown failed'); // the list of hidden characters is missing", '']], /sharedUnchecked/],
-    ['shownBudgetDropped', [['if (work > budget)\n            throw new ShownBudgetError();\n        const cut', 'const cut']], /budgetBeforeWork/],
-    ['shownBudgetMarksFree', [['work += shownWork(marked.length, vals);', 'work += 0;']], /budgetMarked/],
+    ['shownBudgetDropped', [['if (pre > budget || (meter && meter.work + pre > meter.budget))\n            throw new ShownBudgetError();\n        const cut', 'const cut']], /budgetMissing|budgetBeforeWork/],
+    ['shownValueLengthFree', [['0.06 * vlen', '0 * vlen']], /valueLength/],
+    ['shownLastFree', [['spend(meter, Math.ceil(t.length * 0.1 + passWork(sources, t.length, cut)));', '']], /lastSpent/],
+    ['shownKeptOneKey', [['const key = JSON.stringify(vals);', "const key = '';"]], /keptByValues/],
+    ['shownKeyJoined', [['const key = JSON.stringify(vals);', "const key = vals.join('\\u0000');"]], /keyJson/],
+    ['shownHiddenFree', [['MARK_UNIT * hidden + 4', '4'], ['MARK_UNIT * hidden + passWork', 'passWork']], /budgetMarked|hiddenBounded|hiddenBeforeWork/],
+    ['shownMarkUnit4', [['const MARK_UNIT = 6;', 'const MARK_UNIT = 4;']], /markUnit/],
+    ['shownMarkUnit3', [['const MARK_UNIT = 6;', 'const MARK_UNIT = 3;']], /markUnit/],
+    ['shownFoldUnit1', [['const FOLD_UNIT = 2;', 'const FOLD_UNIT = 1;']], /hiddenThreshold/],
+    ['shownFoldUnit3', [['const FOLD_UNIT = 2;', 'const FOLD_UNIT = 3;']], /hiddenThreshold/],
+    ['shownGrowthUnpriced', [['FOLD_UNIT * Math.max(0, folded - foldedChars(s)) + ', '']], /growthPriced/],
+    ['shownGate2Dropped', [['if (work > budget || (meter && meter.work + work > meter.budget))\n            throw new ShownBudgetError();\n        spend(meter, work);', 'spend(meter, work);']], /growthPriced/],
+    ['shownHiddenAsMarks', [['Math.max(0, folded - foldedChars(s))', '(Math.max(0, folded - foldedChars(s)) + 8 * (0, exports.hiddenUnits)(s))']], /emojiKept/],
+    ['shownMapFree', [['const MAP_UNIT = 0.7;', 'const MAP_UNIT = 0;']], /mapPriced/],
+    ['shownLastOneThen', [['let l = k.last.get(then);', 'let l = k.last.values().next().value;']], /lastByThen/],
   ];
   for (const [name, edits, says] of shownMutants) kill('convshown.js', name, edits, says, (mod) => shownScenario(mod as never));
 
@@ -322,12 +459,26 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
       for (const e of ex(t, 'invoice', [SPACED])!.excerpts) assert.ok(!/open|sesame|4242/.test(e.text), `windowEdge: half of a held value at the cut (k ${k}): ${e.text}`);
     }
     assert.strictEqual(ex(`x ${A}\u0001  ${B} invoice`, 'invoice', [A + '\u0001 ' + B])!.excerpts[0].text, `x ${MARK} invoice`, 'excerptBlanks: blanks made one space show a held value');
+    {
+      // excerptEllipsis: the `…` an excerpt gets where it was cut can make a held value that starts with one (the text had a blank there): the excerpt's own last hide
+      const t = Array.from({ length: 150 }, (_, i) => `wd${i}x`).join(' ') + ' and more words then the invoice is here ' + 'v '.repeat(50); // every word once
+      const plain = ex(t, 'invoice', [])!.excerpts[0].text;
+      const first = plain.slice(1).split(' ')[0];
+      assert.ok(plain.startsWith('…') && first.length >= 4, `the excerpt is cut at its start: ${plain}`);
+      assert.ok(!ex(t, 'invoice', ['…' + first])!.excerpts[0].text.startsWith('…' + first), `excerptEllipsis: an excerpt shows a held value its own \`…\` makes (${first})`);
+    }
     assert.ok(!ex('w '.repeat(100) + `invoice ${A}\u0001  ${B.slice(0, 3)}`, 'invoice', [A + '\u0001 ' + B])!.excerpts[0].text.includes(A), 'cutAsSent: the end of a cut text shows the start of a held value');
     assert.ok(ex('w '.repeat(60) + 'invoice ' + 'q '.repeat(30) + A.slice(0, 5) + ' ' + 'w '.repeat(60), 'invoice', [A])!.excerpts[0].text.endsWith(A.slice(0, 5) + '…'), 'cutMid: the middle of a message is hidden as if it were a cut end');
     assert.strictEqual(ex(`${HELD} then the invoice`, 'invoice')!.excerpts[0].anchor.head, `${MARK} then the invoice`, 'headHidden: a held value at the start of the head shows');
     assert.strictEqual(ex('exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, `${MARK} then the invoice`, 'headKey: the head shows a value its key assembled');
     assert.strictEqual(ex('w '.repeat(25) + ' '.repeat(969) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headGrow: a prefix whose key is short (blanks collapse) grows until the value is whole');
     assert.ok(!ex(`${(HELD + ' ').repeat(9)}w w … invoice ${A}\u0001  exa`, 'invoice', [HELD, A + '\u0001 ' + B])!.excerpts[0].text.includes(A), 'cutOnShown: the cut is decided on the shown text');
+    {
+      // cutOnShown (the head): 200+ characters as sent, under 200 once a long held value is `••••••`; the key assembles the start of another value at the end
+      const longHeld = 'held-' + 'k'.repeat(200);
+      const head = ex(longHeld + ' invoice exa*mple_aa', 'invoice', [longHeld, 'ExampleAAA1'])!.excerpts[0].anchor.head;
+      assert.ok(!head.includes('exampleaa'), `cutOnShown: the cut of the head is decided on the shown text: ${head}`);
+    }
     assert.strictEqual(ex('w '.repeat(25) + 'exa*mple_aaa1 then the invoice', 'invoice', ['ExampleAAA1'])!.excerpts[0].anchor.head, ('w '.repeat(25) + MARK + ' then the invoice').slice(0, BUDGET.headChars), 'headWindow: the head reads only its own 60 characters of key');
     {
       const byScan = messageEx('invoice open sesame ', 'invoice', { n: 0, speaker: 'agent', values: [SPACED], shown: SHOWN, search: S, cutEnd: true })!.excerpts[0];
@@ -397,19 +548,26 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
       assert.ok(ms < 5_000, `41 messages of 20,000 characters in ${ms} ms, under 5000`);
     }
     assert.throws(() => ex('invoice '.repeat(2_490), 'invoice', Array.from({ length: 600 }, (_, i) => `held-value-${String(i).padStart(4, '0')}-abc`)), budgetError, 'budgetMissing: an over-budget message is searched');
+    {
+      // lastCounted: the text fits the message budget, its excerpt's and head's last hides do not: the message is refused (they are counted on the same budget)
+      const vals900 = Array.from({ length: 900 }, (_, i) => `held-value-${String(i).padStart(4, '0')}-abc`);
+      const fill = ' filler words of a long chat'.repeat(20); // 560 characters: each word gets its own excerpt
+      const t = 'alpha' + fill + ' bravo' + fill + ' charlie' + fill + ' delta' + fill;
+      SHOWN.text(t, vals900, BUDGET.messageWork); // the text alone is within it
+      assert.throws(() => ex(t, 'alpha bravo charlie delta', vals900), budgetError, 'lastCounted: the last hides of the excerpts and the head are not counted');
+    }
   };
   searchScenario(messageExcerpts, ShownBudgetError);
-  const CUT = '{ hide: (t, atEnd) => o.shown.last(t, o.values, (x) => x.replace(/\\s+/g, \' \'), cut && atEnd) }';
+  const CUT = '{ hide: (t) => (excerptHide ??= o.shown.lastFor(o.values, ONE_LINE, meter))(t, false) }';
   const searchMutants: Array<[string, Array<[string, string]>, RegExp]> = [
-    ['searchShownSkipped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut)', 'raw']], /windowEdge/],
-    ['searchExcerptLastDropped', [[CUT, '{ hide: (t) => t }']], /excerptBlanks/],
-    ['searchCutIgnored', [['cut && atEnd) }', 'false) }']], /cutAsSent/],
+    ['searchShownSkipped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut, meter)', 'raw']], /windowEdge/],
+    ['searchExcerptLastDropped', [[CUT, '{ hide: (t) => t }']], /excerptEllipsis/],
     ['searchCutByScanDropped', [['o.cutEnd === true || ', '']], /cutByScan/],
-    ['searchCutAlways', [['cut && atEnd) }', 'cut) }']], /cutMid/],
-    ['searchCutNotIntoText', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut)', 'o.shown.text(raw, o.values, exports.BUDGET.messageWork)']], /cutTextOnly/],
+    ['searchCutAlways', [['meter))(t, false) }', 'meter))(t, cut) }']], /cutMid/],
+    ['searchCutNotIntoText', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut, meter)', 'o.shown.text(raw, o.values, exports.BUDGET.messageWork, false, meter)']], /cutByScan/],
     ['searchHeadAtEndAlways', [['len >= shown.length && key.length <= need', 'true']], /headAtEnd/],
-    ['searchHeadCutDropped', [['(x) => search.anchorKey(x), cut && atEnd))', '(x) => search.anchorKey(x), false))']], /headCutEnd/],
-    ['searchHeadLastDropped', [['o.shown.last(key, o.values, (x) => search.anchorKey(x), cut && atEnd)', 'key']], /headKey/],
+    ['searchHeadCutDropped', [['meter)(key, cut && atEnd))', 'meter)(key, false))']], /cutOnShown|headCutEnd/],
+    ['searchHeadLastDropped', [['o.shown.lastFor(o.values, search.anchorKey, meter)(key, cut && atEnd)', 'key']], /headKey/],
     ['searchCutOnShown', [['(0, heldvalues_1.looksCut)(raw);', '(0, heldvalues_1.looksCut)(o.shown.text(raw, o.values));']], /cutOnShown/],
     ['searchHeadWindowShort', [['2 * exports.BUDGET.headChars + FORM_FACTOR * values.reduce', '2 * exports.BUDGET.headChars + 0 * values.reduce']], /headWindow|headGrow/],
     ['searchHeadUnitsShort', [['2 * exports.BUDGET.headChars + FORM_FACTOR', 'exports.BUDGET.headChars + FORM_FACTOR']], /headAstral/],
@@ -417,11 +575,103 @@ const dist = (name: string): string => path.join(__dirname, '..', 'src', 'main',
     ['searchHeadPartialMark', [['cps[end] === HELD_DOT', 'false']], /headWholeMark/],
     ['searchHeadGrowDropped', [['while (key.length < need && len < shown.length) {', 'while (false) {']], /headGrow/],
     ['searchHeadWholeKey', [['let len = Math.max(1024, need);', 'let len = shown.length;']], /headBounded/],
-    ['searchHeadKeyDropped', [['(x) => search.anchorKey(x), cut && atEnd)', '(x) => x, cut && atEnd)']], /headKey/],
-    ['searchBudgetDropped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut)', 'o.shown.text(raw, o.values, Infinity, cut)']], /budgetMissing/],
+    ['searchHeadKeyDropped', [['o.shown.lastFor(o.values, search.anchorKey, meter)(key', 'o.shown.lastFor(o.values, (x) => x, meter)(key']], /headKey/],
+    ['searchBudgetDropped', [['o.shown.text(raw, o.values, exports.BUDGET.messageWork, cut, meter)', 'o.shown.text(raw, o.values, Infinity, cut, meter)'], ['budget: exports.BUDGET.messageWork }', 'budget: Infinity }']], /budgetMissing/],
+    ['searchLastUnmetered', [['ONE_LINE, meter))', 'ONE_LINE))'], ['search.anchorKey, meter)(key', 'search.anchorKey)(key']], /lastCounted/],
+    ['searchLocatePerWord', [['search.locateRanked(text, query, 64)', 'words.flatMap(() => [...search.locateRanked(text, query, 64)])']], /matchOnce/],
     ['searchRawMatched', [['search.locateRanked(text, query, 64)', 'search.locateRanked(raw, query, 64)'], ['cutIn(search, text, r, query, last)', 'cutIn(search, raw, r, query, last)']], /windowEdge|matchInside/],
   ];
   for (const [name, edits, says] of searchMutants) kill('convsearch.js', name, edits, says, (mod) => searchScenario(mod.messageExcerpts as Excerpts, ShownBudgetError));
+
+  /** The string work `run` does (deterministic, any machine): each `charCodeAt` 1, each `startsWith` the length it compares, each `indexOf` the characters it scans. */
+  const steps = (run: () => void): number => {
+    const P = String.prototype as unknown as Record<'charCodeAt' | 'startsWith' | 'indexOf', (...a: unknown[]) => unknown>;
+    const orig = { charCodeAt: P.charCodeAt, startsWith: P.startsWith, indexOf: P.indexOf };
+    let n = 0;
+    P.charCodeAt = function (this: string, ...a: unknown[]) { n++; return orig.charCodeAt.apply(this, a); };
+    P.startsWith = function (this: string, ...a: unknown[]) { n += String(a[0]).length; return orig.startsWith.apply(this, a); };
+    P.indexOf = function (this: string, ...a: unknown[]) {
+      const r = orig.indexOf.apply(this, a) as number;
+      const from = Math.min(Math.max(0, Number(a[1]) || 0), String(this).length);
+      n += r === -1 ? String(this).length - from : r - from + String(a[0]).length;
+      return r;
+    };
+    try { run(); } finally { Object.assign(P, orig); }
+    return n;
+  };
+  // heldvalues.js: blanks and line ends, and the linear hide (review of PR 2392); the scenario calls `hideHeld` of the module under test
+  const heldScenario = (mod: { hideHeld: typeof hideHeld }): void => {
+    for (const [name, held, echo] of ECHOES) assert.strictEqual(mod.hideHeld('t ' + echo + ' u', [held]), `t ${MARK} u`, `blanksAny: ${name}`);
+    assert.strictEqual(mod.hideHeld('x ' + JSON.stringify(CRLF).slice(1, -1) + ' y', [LF]), `x ${MARK} y`, 'lineEndsJson: the JSON form of a CRLF echo of an LF value');
+    assert.strictEqual(mod.hideHeld('x ' + encodeURIComponent(LF) + ' y', [CRLF]), `x ${MARK} y`, 'lineEndsJson: the URL form of an LF echo of a CRLF value');
+    assert.strictEqual(mod.hideHeld('x aabaaabaa y', ['aabaa']), `x ${MARK} y`, 'overlapNear: a match that overlaps the one before it by less than the value is found');
+    // R1: the title form, with the module under test
+    for (const [name, c] of TITLE_DROPS) assert.strictEqual(mod.hideHeld('t ' + cleanSessionTitle(A + c + B)! + ' u', [A + c + B]), `t ${MARK} u`, `titleForm: ${name}`);
+    // the title form of the copies a value with a lone surrogate takes (`loneSurrogateCopies`: U+FFFD, three U+FFFD), not only of the value as held (review of PR 2392, round 3, item 1)
+    const LONE_HELD = A + '\u0001\uD800' + B;
+    let copies = 0;
+    for (const [name, copy] of [['one U+FFFD', '\uFFFD'], ['three U+FFFD', '\uFFFD\uFFFD\uFFFD']]) {
+      const title = cleanSessionTitle('use ' + A + '\u0001' + copy + B + ' now')!;
+      assert.strictEqual(title, `use ${A}${copy}${B} now`, `the title cleaner deletes the control character (${name})`);
+      assert.strictEqual(mod.hideHeld(title, [LONE_HELD]), `use ${MARK} now`, `titleFormCopies: the title form of the ${name} copy of a held value with a lone surrogate`);
+      copies++;
+    }
+    assert.strictEqual(copies, 2);
+    // R3: at a cut end, exactly 4 characters of a held value's start are hidden, 3 are shown (blank forms, then the mostly-blank `exact` forms)
+    assert.strictEqual(mod.hideHeld('x ' + HELD.slice(0, 4), [HELD], { cut: true }), `x ${MARK}`, 'cutFour: the first 4 characters of a held value at a cut end are shown');
+    assert.strictEqual(mod.hideHeld('x ' + HELD.slice(0, 3), [HELD], { cut: true }), 'x ' + HELD.slice(0, 3), 'cutThree: 3 characters at a cut end are hidden');
+    // R4: a value that is mostly blanks (under 4 characters once its blanks are one space) is looked for as sent, its start at a cut end too
+    const BLANKY = 'q\t\t\tz\t\t';
+    assert.strictEqual(mod.hideHeld('x ' + BLANKY.slice(0, 5), [BLANKY], { cut: true }), `x ${MARK}`, 'cutExact: the start of a mostly-blank held value at a cut end is shown');
+    // the `exact` branch's own threshold (round 3, item 2): a 4-character start is hidden, a 3-character one is shown
+    assert.strictEqual(mod.hideHeld('x a\t\tb', ['a\t\tb\t\t\t'], { cut: true }), `x ${MARK}`, 'cutExactFour: the first 4 characters of a mostly-blank held value at a cut end are shown');
+    assert.strictEqual(mod.hideHeld('x a\tb', ['a\tb\t\t'], { cut: true }), 'x a\tb', 'cutExactThree: 3 characters of a mostly-blank held value at a cut end are hidden');
+    // R2: every prefix of 4 to length-1 characters at a cut end is hidden (the read starts length-1 characters before the end)
+    let prefixes = 0;
+    for (let q = 4; q < HELD.length; q++) {
+      assert.strictEqual(mod.hideHeld('x ' + HELD.slice(0, q), [HELD], { cut: true }), `x ${MARK}`, `cutPrefixEvery: a ${q}-character start of a ${HELD.length}-character held value at a cut end is shown`);
+      prefixes++;
+    }
+    assert.strictEqual(prefixes, HELD.length - 4);
+    // F1 (review of PR 2392): linear, by a count of the work, not by time (a fast runner ran the quadratic mutant under the old time limit). Counted: each
+    // `charCodeAt`, the characters each `startsWith` compares, and the characters each `indexOf` scans (to its match and the match itself, or to the end).
+    // cutPrefixLinear: 20 values of 2,000 characters of period 1 and a cut text that ends with 1,999 of them and one other character
+    const vals = Array.from({ length: 20 }, (_, i) => 'a'.repeat(2000) + 'b' + String.fromCharCode(99 + i));
+    const cutText = 'x '.repeat(3000) + 'a'.repeat(1999) + 'c';
+    const cutSteps = steps(() => mod.hideHeld(cutText, vals, { cut: true }));
+    const cutBound = 32 * (cutText.length + vals.reduce((n, v) => n + v.length, 0)); // the real code: 559,900 steps (11.7x); the quadratic read: 40,220,020 (837x)
+    assert.ok(cutSteps <= cutBound, `cutPrefixLinear: the cut-prefix check is quadratic in the value (${cutSteps} steps, bound ${cutBound})`);
+    // the counter sees the work (round 3): a rewrite the counter cannot see (`codePointAt`, a regex) would count near 0 and pass the upper bound
+    const cutFloor = 8 * (cutText.length + vals.reduce((n, v) => n + v.length, 0));
+    assert.ok(cutSteps >= cutFloor, `cutStepsCounted: the cut-prefix work is not counted (${cutSteps} steps, at least ${cutFloor})`);
+    // overlapLinear: a value of period 1 in a text of the same character: the matches overlap at every shift
+    let out = '';
+    const overSteps = steps(() => { out = mod.hideHeld('a'.repeat(60_000), ['a'.repeat(2_000)], { cut: false }); });
+    assert.strictEqual(out, MARK);
+    assert.ok(overSteps >= 60_000, `overStepsCounted: the overlap work is not counted (${overSteps} steps, at least 60000)`);
+    assert.ok(overSteps <= 32 * (60_000 + 2_000), `overlapLinear: an overlapping match is read once per shift (${overSteps} steps, bound ${32 * 62_000})`); // real: 69,994 (1.1x); restarting at every shift: 116,011,993
+  };
+  heldScenario({ hideHeld });
+  const heldMutants: Array<[string, Array<[string, string]>, RegExp]> = [
+    ['heldBlanksExact', [['if (!/[^\\S ]|\\s\\s/.test(text))', 'if (true)']], /blanksAny/],
+    ['heldLineEndsDropped', [["const lineEnds = (d) => [...new Set([d, d.replace(/\\r\\n/g, '\\n'), d.replace(/\\r?\\n/g, '\\r\\n')])];", 'const lineEnds = (d) => [d];']], /lineEndsJson/],
+    ['heldCutPrefixQuadratic', [['const q = cutPrefix(n, cutN, f, tableOf(f));', 'let q = 0; for (let s = Math.max(0, cutN - f.length + 1); s < cutN; s++) if (f.startsWith(n.slice(s, cutN))) { q = cutN - s; break; }']], /cutPrefixLinear/],
+    ['heldOverlapFar', [['at = n.indexOf(f, last + 1);', 'at = n.indexOf(f, last + f.length);']], /overlapNear/],
+    ['heldNbspNotBlank', [['c === 0xa0 || ', '']], /blanksAny: no-break/],
+    ['heldIdeographicNotBlank', [['c === 0x3000 || ', '']], /blanksAny: ideographic/],
+    ['heldOverlapRestart', [['while (n.startsWith(tail, last + f.length))\n            last += p;', '']], /overlapLinear/],
+    ['heldTitleFormDropped', [['...titleForm(x)', '']], /titleForm/],
+    ['heldTitleFormValueOnly', [['[...lineEnds(d), ...(0, redact_1.loneSurrogateCopies)(d)].flatMap((x) => [...formsOf(x), ...titleForm(x)]);', '[...[...lineEnds(d), ...(0, redact_1.loneSurrogateCopies)(d)].flatMap(formsOf), ...titleForm(d)];']], /titleFormCopies: the title form of the one U\+FFFD/],
+    ['heldCutExactFive', [['if (q >= 4)\n                spans.push([cutEnd - q, cutEnd]);', 'if (q >= 5)\n                spans.push([cutEnd - q, cutEnd]);']], /cutExactFour/],
+    ['heldCutExactThree', [['if (q >= 4)\n                spans.push([cutEnd - q, cutEnd]);', 'if (q >= 3)\n                spans.push([cutEnd - q, cutEnd]);']], /cutExactThree/],
+    ['heldStepsCutBlind', [['while (k > 0 && f.charCodeAt(i) !== f.charCodeAt(k))', 'while (k > 0 && f.codePointAt(i) !== f.codePointAt(k))'], ['if (f.charCodeAt(i) === f.charCodeAt(k))', 'if (f.codePointAt(i) === f.codePointAt(k))'], ['const c = n.charCodeAt(i);', 'const c = n.codePointAt(i);'], ['while (q > 0 && c !== f.charCodeAt(q))', 'while (q > 0 && c !== f.codePointAt(q))'], ['if (c === f.charCodeAt(q))', 'if (c === f.codePointAt(q))']], /cutStepsCounted/],
+    ['heldStepsOverlapBlind', [['while (n.startsWith(tail, last + f.length))', 'while (n.slice(last + f.length, last + f.length + tail.length) === tail)']], /overStepsCounted/],
+    ['heldCutStartLate', [['Math.max(0, end - f.length + 1)', 'Math.max(0, end - f.length + 2)']], /cutPrefixEvery/],
+    ['heldCutFive', [['if (q >= 4)\n                spans.push([at(cutN - q), cutEnd]);', 'if (q >= 5)\n                spans.push([at(cutN - q), cutEnd]);']], /cutFour/],
+    ['heldCutThree', [['if (q >= 4)\n                spans.push([at(cutN - q), cutEnd]);', 'if (q >= 3)\n                spans.push([at(cutN - q), cutEnd]);']], /cutThree/],
+    ['heldCutExactSkipped', [['if (q >= 4)\n                spans.push([cutEnd - q, cutEnd]);', '']], /cutExact/],
+  ];
+  for (const [name, edits, says] of heldMutants) kill('heldvalues.js', name, edits, says, (mod) => heldScenario(mod as never));
 }
 
 console.log('convshown tests passed');

@@ -36,6 +36,15 @@ const opts = { clean: T._tokens(), knownSets: ['office'], requireHashes: false }
 const base = fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-worldstore-'));
 let fresh = 0;
 const win = process.platform === 'win32';
+/** Whether this system makes FIFOs (POSIX with `mkfifo`); the FIFO pin prints its skip otherwise. */
+const canFifo = ((): boolean => {
+  if (win) { console.log('test-worldstore: FR-520 FIFO pin skipped (Windows)'); return false; }
+  const p = path.join(base, 'fifo-probe');
+  const ok = require('child_process').spawnSync('mkfifo', [p]).status === 0;
+  try { fs.rmSync(p, { force: true }); } catch { /* gone */ }
+  if (!ok) console.log('test-worldstore: FR-520 FIFO pin skipped (no mkfifo)');
+  return ok;
+})();
 interface Env { dir: string; root: string; outside: string; store: WorldStore }
 function env(fsx?: FsLike, ids?: () => string, warnBytes?: number): Env {
   const dir = path.join(base, 't' + fresh++);
@@ -1255,6 +1264,46 @@ try {
     assert.strictEqual(fromValidatedFiles(files, { ...fres, ok: false }, { origin: 'uploaded' }), null);
   }
 
+  // ---- 15. spec 060 FR-520 (#1620): every folder rename goes through the shared Windows retry; the folder flushes open non-blocking. Pins on the real module, then on mutant copies (placed before 14 on purpose: 14 is the closing guard and also checks this section's log) ----
+  {
+    const compiled = path.join(__dirname, '..', 'src', 'main', 'worlds', 'store.js');
+    const pins = storePins(WorldStore, compiled);
+    console.log(`  FR-520 pins: ${pins} asserts on the real module`);
+    assert.strictEqual(pins, 13 + (canFifo ? 1 : 0), 'FR-520 pins: the exact assert count (a deleted or skipped pin shows here)');
+    const js = fs.readFileSync(compiled, 'utf8');
+    const S = 'FR-520 worldstore: ';
+    const MUT: Array<{ name: string; from: RegExp; to: string; says: string; posixOnly?: true }> = [
+      { name: 'no retry on any rename', from: /\(0, atomicwrite_1\.renameRetrying\)\(\{ renameSync: \(a, b\) => this\.fsx\.renameSync\(a, b\), platform: this\.platform, pause: this\.pause \}, from, to\);/, to: 'this.fsx.renameSync(from, to);', says: S + 'save: a busy folder rename is tried once more on Windows' },
+      { name: 'the retry on every OS', from: /platform: this\.platform, pause: this\.pause \}, from, to\)/, to: "platform: 'win32', pause: this.pause }, from, to)", says: S + 'no retry off Windows' },
+      { name: 'the old folder moved aside without the retry', from: /this\.rename\(dest, old\);/, to: 'this.fsx.renameSync(dest, old);', says: S + 'replace: a busy rename of the old folder aside is tried once more on Windows' },
+      { name: 'the new folder moved in without the retry (replace)', from: /try \{(\r?\n\s*)this\.rename\(tmp, dest\);/, to: 'try {$1this.fsx.renameSync(tmp, dest);', says: S + 'replace: a busy rename of the new folder in is tried once more on Windows' },
+      { name: 'the rollback without the retry', from: /this\.rename\(old, dest\);(\r?\n\s*\}\r?\n\s*catch \{ \/\* repair at the next start)/, to: 'this.fsx.renameSync(old, dest);$1', says: S + 'rollback: a busy rename back is tried once more on Windows' },
+      { name: 'no rollback', from: /this\.rename\(old, dest\);(\r?\n\s*\}\r?\n\s*catch \{ \/\* repair at the next start)/, to: '$1', says: S + 'replace: a failed replace puts the old version back' },
+      { name: 'repair without the retry', from: /this\.rename\(old, dest\);(\r?\n\s*\}\r?\n\s*\}\r?\n\s*catch \{ \/\* left for the next start)/, to: 'this.fsx.renameSync(old, dest);$1', says: S + 'repair: a busy rename back is tried once more on Windows' },
+      { name: 'the temp folder left after a failure', from: /if \(tmpMade\)\r?\n\s*try \{\r?\n\s*this\.rmTree\(tmp\);/, to: 'if (false) try { this.rmTree(tmp);', says: S + 'replace: a failed replace leaves no temp or old folder' },
+      { name: 'the folder flush opens blocking again (FR-519)', from: /\(0, atomicwrite_1\.flushDirSync\)\(this\.fsx, p\);/, to: '{ let fd; try { fd = this.fsx.openSync(p, this.fsx.constants.O_RDONLY); this.fsx.fsyncSync(fd); } catch { } finally { if (fd !== undefined) this.fsx.closeSync(fd); } }', says: S + (canFifo ? 'a store folder swapped for a FIFO after the rename does not block the save' : 'the folder flushes open non-blocking, no link followed'), posixOnly: true }, // Windows defines none of the three flags: there the old open and the new one are the same plain O_RDONLY
+    ];
+    let killed = 0;
+    for (const m of MUT) {
+      if (win && m.posixOnly) { console.log(`  FR-520 mutant SKIPPED (Windows has no O_NONBLOCK, O_NOFOLLOW or O_DIRECTORY): ${m.name}`); continue; }
+      for (const text of [js, js.replace(/\r?\n/g, '\r\n')]) { // a CRLF copy too: the anchors match either line end
+        const mutated = text.replace(m.from, m.to);
+        if (mutated === text) throw new Error(`mutation did not apply: ${m.name}`);
+        const mfile = path.join(path.dirname(compiled), `store.mutant-${process.pid}.js`); // pid-named: a parallel suite never loads this copy
+        fs.writeFileSync(mfile, mutated);
+        delete require.cache[mfile];
+        let msg = '';
+        try { storePins((require(mfile) as typeof import('../src/main/worlds/store')).WorldStore, mfile); } catch (e) { msg = (e as Error).message; }
+        finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+        assert.ok(msg.startsWith(m.says), `mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'}; wanted: ${m.says})`);
+        console.log(`  FR-520 mutant killed (${text === js ? 'LF' : 'CRLF'}): ${m.name}: ${msg.split('\n')[0]}`);
+        if (text === js) killed++;
+      }
+    }
+    assert.throws(() => { const t = 'abc'; if (t.replace(/zzz/, 'y') === t) throw new Error('mutation did not apply: no-op'); }, /mutation did not apply: no-op/);
+    assert.strictEqual(killed, win ? 8 : 9, 'FR-520: the exact mutant count, every one died');
+  }
+
   // ---- 14. pack text and the network stay out ----
   {
     const strip = (s: string): string => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|\s)\/\/.*$/gm, '$1');
@@ -1276,6 +1325,117 @@ try {
 }
 
 // ---- helpers used above ----
+/**
+ * Spec 060 FR-520 pins, on any copy of the module (the real one, then each mutant): returns the number of asserts that ran. Every message starts with
+ * `FR-520 worldstore: ` and its own text, and carries no path. Renames are logged by short name (`.tmp`, `.old-<key>`, `<key>`); a rule refuses a matching rename with the next code in its list.
+ */
+function storePins(WS: typeof WorldStore, modFile: string): number {
+  const S = 'FR-520 worldstore: ';
+  let n = 0;
+  const pin = (cond: boolean, text: string, detail = ''): void => { n++; assert.ok(cond, S + text + (detail ? ' (' + detail + ')' : '')); };
+  const short = (p: string): string => { const b = path.basename(p); return b.startsWith('.tmp-') ? '.tmp' : b; };
+  type Rule = { from: string; to: string; codes: string[] };
+  const rig = (platform: NodeJS.Platform, rules: Rule[] = []) => {
+    const root = env().root;
+    const renames: string[] = [], pauses: number[] = [];
+    const fsx = { ...fs, constants: fs.constants, renameSync: (a: fs.PathLike, b: fs.PathLike) => {
+      const r = rules.find((x) => x.from === short(String(a)) && x.to === short(String(b)) && x.codes.length);
+      renames.push(short(String(a)) + '>' + short(String(b)));
+      if (r) { const code = r.codes.shift() as string; throw Object.assign(new Error('injected ' + code), { code }); }
+      return fs.renameSync(a, b);
+    } } as unknown as FsLike;
+    return { root, renames, pauses, store: new WS(root, fsx, undefined, undefined, undefined, platform, (ms: number) => { pauses.push(ms); }) };
+  };
+  const K = 'p--test-world', OLD = '.old-' + K;
+  const v1 = (root: string): void => { saved(new WS(root).save(goodInput({}, 1))); };
+  const version = (root: string): number => { const l = new WS(root).list(); return l.length === 1 && l[0].state === 'ok' ? l[0].version : -1; };
+  const ls = (root: string): string => (fs.existsSync(root) ? fs.readdirSync(root).sort().join(',') : '');
+
+  // a fresh save: the temp folder's rename refused once (EBUSY) on Windows
+  {
+    const t = rig('win32', [{ from: '.tmp', to: K, codes: ['EBUSY'] }]);
+    const r = t.store.save(goodInput({}, 1));
+    pin(r.ok && t.renames.join() === `.tmp>${K},.tmp>${K}` && t.pauses.join() === '200', 'save: a busy folder rename is tried once more on Windows', `renames ${t.renames.length}, pauses ${t.pauses.join('+')}`);
+    pin(ls(t.root) === K && version(t.root) === 1, 'save: no temp folder left after the retry');
+  }
+  // a replace: moving the old folder aside refused once (EPERM)
+  {
+    const t = rig('win32', [{ from: K, to: OLD, codes: ['EPERM'] }]);
+    v1(t.root);
+    const r = t.store.save(goodInput({}, 2), { replace: true });
+    pin(r.ok && t.renames.join() === `${K}>${OLD},${K}>${OLD},.tmp>${K}` && t.pauses.join() === '200' && ls(t.root) === K && version(t.root) === 2, 'replace: a busy rename of the old folder aside is tried once more on Windows', `renames ${t.renames.length}`);
+  }
+  // a replace: moving the new folder in refused once (EACCES): retried, no rollback
+  {
+    const t = rig('win32', [{ from: '.tmp', to: K, codes: ['EACCES'] }]);
+    v1(t.root);
+    const r = t.store.save(goodInput({}, 2), { replace: true });
+    pin(r.ok && t.renames.join() === `${K}>${OLD},.tmp>${K},.tmp>${K}` && t.pauses.join() === '200' && ls(t.root) === K && version(t.root) === 2, 'replace: a busy rename of the new folder in is tried once more on Windows', `renames ${t.renames.length}`);
+  }
+  // a replace: the new folder refused twice: failed, the old one put back, nothing left
+  {
+    const t = rig('win32', [{ from: '.tmp', to: K, codes: ['EBUSY', 'EBUSY'] }]);
+    v1(t.root);
+    const r = t.store.save(goodInput({}, 2), { replace: true });
+    pin(!r.ok && r.code === 'failed' && t.renames.filter((x) => x === `.tmp>${K}`).length === 2 && t.pauses.join() === '200', "replace: busy twice fails with 'failed' after exactly two tries", `renames ${t.renames.length}`);
+    pin(t.renames.join() === `${K}>${OLD},.tmp>${K},.tmp>${K},${OLD}>${K}` && version(t.root) === 1 && new WS(t.root).verify(K), 'replace: a failed replace puts the old version back', `renames ${t.renames.length}`);
+    pin(ls(t.root) === K, 'replace: a failed replace leaves no temp or old folder');
+  }
+  // the rollback: the new folder refused for good (EIO, never retried), the rename back refused once (EBUSY)
+  {
+    const t = rig('win32', [{ from: '.tmp', to: K, codes: ['EIO'] }, { from: OLD, to: K, codes: ['EBUSY'] }]);
+    v1(t.root);
+    const r = t.store.save(goodInput({}, 2), { replace: true });
+    pin(!r.ok && r.code === 'failed' && t.renames.join() === `${K}>${OLD},.tmp>${K},${OLD}>${K},${OLD}>${K}` && t.pauses.join() === '200' && ls(t.root) === K && version(t.root) === 1, 'rollback: a busy rename back is tried once more on Windows', `renames ${t.renames.length}`);
+  }
+  // repair at start: a complete `.old-<key>` with no live folder, the rename back refused once
+  {
+    const t = rig('win32', [{ from: OLD, to: K, codes: ['EBUSY'] }]);
+    v1(t.root);
+    fs.renameSync(path.join(t.root, K), path.join(t.root, OLD));
+    t.store.repair();
+    pin(t.renames.join() === `${OLD}>${K},${OLD}>${K}` && t.pauses.join() === '200' && ls(t.root) === K && version(t.root) === 1, 'repair: a busy rename back is tried once more on Windows', `renames ${t.renames.length}`);
+  }
+  // off Windows: no retry, no pause; the temp folder is removed
+  {
+    const t = rig('linux', [{ from: '.tmp', to: K, codes: ['EBUSY'] }]);
+    const r = t.store.save(goodInput({}, 1));
+    pin(!r.ok && r.code === 'failed' && t.renames.length === 1 && t.pauses.length === 0, 'no retry off Windows', `renames ${t.renames.length}, pauses ${t.pauses.length}`);
+    pin(ls(t.root) === '', 'a refused rename leaves no temp folder');
+  }
+  // on Windows only EPERM, EBUSY and EACCES are retried
+  {
+    const t = rig('win32', [{ from: '.tmp', to: K, codes: ['EIO'] }]);
+    const r = t.store.save(goodInput({}, 1));
+    pin(!r.ok && r.code === 'failed' && t.renames.length === 1 && t.pauses.length === 0 && ls(t.root) === '', 'only EPERM, EBUSY and EACCES are retried');
+  }
+  // FR-519 through the store: the store folder swapped for a FIFO right after the rename; a child process with a time limit, so a blocking open cannot hang this run
+  if (canFifo) {
+    const root = env().root;
+    const input = tiny(1);
+    const inFile = path.join(base, `fifo-input-${n}-${fresh}.json`);
+    fs.writeFileSync(inFile, JSON.stringify({ ...input, files: input.files.map((f) => ({ name: f.name, data: Buffer.from(f.data).toString('base64') })) }));
+    const child = `const fs = require('fs'), cp = require('child_process'); const { WorldStore } = require(${JSON.stringify(modFile)});
+const inp = JSON.parse(fs.readFileSync(${JSON.stringify(inFile)}, 'utf8')); inp.files = inp.files.map((f) => ({ name: f.name, data: Buffer.from(f.data, 'base64') }));
+const root = ${JSON.stringify(root)}; let swapped = false;
+const fsx = { ...fs, constants: fs.constants, openSync: (p, ...r) => { if (!swapped && p === root) { swapped = true; fs.renameSync(root, root + '-moved'); if (cp.spawnSync('mkfifo', [root]).status !== 0) process.exit(3); } return fs.openSync(p, ...r); } };
+const r = new WorldStore(root, fsx).save(inp); process.stdout.write(swapped && r.ok ? 'done' : 'not done');`;
+    const c = require('child_process').spawnSync(process.execPath, ['-e', child], { timeout: 5000, encoding: 'utf8' });
+    pin(c.status === 0 && c.stdout === 'done', 'a store folder swapped for a FIFO after the rename does not block the save', `child status ${c.status}, signal ${c.signal}, said ${String(c.stdout).slice(0, 20)}`);
+  }
+  // the folder opens: exactly two (the temp folder before its rename, the store folder after it), each non-blocking, no link followed, folders only (where the OS has the flags)
+  {
+    const root = env().root;
+    const k = fs.constants;
+    const want = k.O_RDONLY | (k.O_NONBLOCK ?? 0) | (k.O_NOFOLLOW ?? 0) | (k.O_DIRECTORY ?? 0);
+    const dirOpens: unknown[] = [];
+    const fsx = { ...fs, constants: fs.constants, openSync: (p: fs.PathLike, ...r: unknown[]) => { try { if (fs.lstatSync(p).isDirectory()) dirOpens.push(r[0]); } catch { /* not there */ } return (fs.openSync as (...a: unknown[]) => number)(p, ...r); } } as unknown as FsLike;
+    const r = new WS(root, fsx).save(goodInput({}, 1));
+    pin(r.ok && dirOpens.length === 2 && dirOpens.every((f) => f === want), 'the folder flushes open non-blocking, no link followed', `opens ${dirOpens.length}, flags ${dirOpens.join('+')}, want ${want}`);
+  }
+  return n;
+}
+
 function readdirNoDots(d: string): string[] { return fs.readdirSync(d).filter((n) => !n.startsWith('.')); }
 /** A store over `root` whose mutating calls fail from the nth one (counted from this store's own first call), for good. */
 function failingFrom(root: string, nth: number): { store: WorldStore } {

@@ -1,0 +1,2 @@
+- **Pre-review bot checks its sandbox before it sends anything** (spec 103 FR-522, team tooling under `scripts/`, no app change): the bot now confirms the key source, the agents, and that no plugin or MCP server is loaded before the review prompt goes to the model; a run that fails the check is refused with nothing sent. Before, the same check came only after the first prompt. Checked with `npm run test:prereview`, including the real SDK binary against a local mock (no credits): a refused run makes no model request.
+  Security: yes

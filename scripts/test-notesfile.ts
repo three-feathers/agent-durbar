@@ -9,7 +9,7 @@ import * as nodeFs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
 import { createHash } from 'crypto';
-import { execFileSync } from 'child_process';
+import { execFileSync, spawnSync } from 'child_process';
 import type { AgentInfo } from '../src/shared/api';
 import { CUT_LINE, NOTES_LIMITS, type Note } from '../src/shared/notes';
 import { NOTES_MD_UNREADABLE, parseNotesMd, writeNotesMd } from '../src/shared/notesmd';
@@ -48,6 +48,7 @@ function countingFs(): { fs: NotesFileFs; calls: { m: Method; p: string; a: unkn
 const canLink = ((): boolean => { try { const t = path.join(root, 'probe'); nodeFs.symlinkSync(root, t, 'dir'); nodeFs.unlinkSync(t); return true; } catch { return false; } })();
 /** One clock for every store and file here: each call is one second later, so no two times tie (never the wall clock's milliseconds). */
 let tick = Date.parse('2026-10-31T09:00:00.000Z');
+const canFifo = process.platform !== 'win32' && spawnSync('mkfifo', ['--help']).error === undefined;
 const tickClock = (): Date => new Date(tick += 1000);
 const skip = (why: string): void => console.log(`  (skipped: ${why})`);
 
@@ -67,6 +68,170 @@ function rig(opts: { file?: ConstructorParameters<typeof NotesFile>[0]; now?: ()
 const cycle = (r: { store: NotesStore; file: NotesFile; folder: string; key: string }, values: string[] = []): ReturnType<typeof syncNotesFile> =>
   syncNotesFile({ file: r.file, store: r.store, folderKey: r.key, folderName: 'proj', folderPath: r.folder, values, now: tickClock, create: true });
 const notesOf = async (s: NotesStore, key: string): Promise<Note[]> => { const v = await s.list(key); assert.ok(v.ok); return (v as Extract<typeof v, { ok: true }>).notes; };
+
+/**
+ * Spec 060 FR-518 pins for `NotesFile.syncOut` on the shared atomic helper. Each `says` text is a pin's own: a mutant must throw with it
+ * (a crash or another text is not a kill). Real temp folders; `fs` wrappers only count or fail calls. Returns the number of asserts.
+ */
+async function filePins(NF: typeof NotesFile, modFile: string): Promise<number> {
+  let n = 0;
+  const pin = (cond: unknown, says: string, detail = ''): void => { n++; if (!cond) throw new Error(`${says}${detail ? ` (${detail})` : ''}`); };
+  const S = 'FR-518 notesfile: ';
+  const dirOf = (folder: string): string => path.join(folder, '.durbar', 'notes');
+  const temps = (folder: string): string[] => nodeFs.readdirSync(dirOf(folder)).filter((f) => f.endsWith('.tmp'));
+  const W = (why: string): string => `Could not write .durbar/notes/notes.md: ${why}`;
+  const CHANGED = W('it changed while Durbar was writing it; the change is read first');
+  /** A folder whose notes.md Durbar already wrote (`old`), and its hash. */
+  const start = async (name: string): Promise<{ folder: string; old: string; h: string }> => {
+    const folder = fresh(name);
+    const w = await new NF({ now: tickClock }).syncOut(folder, 'old text\n', null);
+    if (!w.ok) throw new Error(`setup failed: ${JSON.stringify(w)}`);
+    return { folder, old: 'old text\n', h: sha('old text\n') };
+  };
+  const busy = (code: string, times: number, renames: string[], extra: Partial<Record<string, unknown>> = {}): NotesFileFs =>
+    ({ ...nodeFs, ...extra, renameSync: (a: string, b: string) => { renames.push(b); if (renames.length <= times) throw Object.assign(new Error('busy'), { code }); nodeFs.renameSync(a, b); } }) as unknown as NotesFileFs;
+  // 1. a failed rename (EXDEV, any OS) and a failed write (ENOSPC): refused with the code, the old file whole, the temp removed by the helper
+  {
+    const { folder, old, h } = await start('fp-xdev');
+    const fs = { ...nodeFs, renameSync: () => { throw Object.assign(new Error('cross-device'), { code: 'EXDEV' }); } } as unknown as NotesFileFs;
+    const w = await new NF({ fs, now: tickClock }).syncOut(folder, 'new\n', h);
+    pin(!w.ok && w.code === 'write' && w.error === W('EXDEV'), `${S}a failed rename is refused with its code`, JSON.stringify(w));
+    pin(nodeFs.readFileSync(md(folder), 'utf8') === old, `${S}a failed rename leaves the old file whole`);
+    pin(temps(folder).length === 0, `${S}a failed rename leaves no temp file`, temps(folder).join());
+    const fs2 = { ...nodeFs, writeSync: () => { throw Object.assign(new Error('full'), { code: 'ENOSPC' }); } } as unknown as NotesFileFs;
+    const w2 = await new NF({ fs: fs2, now: tickClock }).syncOut(folder, 'new\n', h);
+    pin(!w2.ok && w2.error === W('ENOSPC'), `${S}a failed write is refused with its code`, JSON.stringify(w2));
+    pin(nodeFs.readFileSync(md(folder), 'utf8') === old && temps(folder).length === 0, `${S}a failed write leaves the old file whole and no temp`, temps(folder).join());
+  }
+  // 2. the hash re-check runs after the temp is written and BEFORE the rename: an outside edit then refuses (fail-closed, its own reason),
+  //    renames nothing, keeps the edit, and leaves no temp file
+  {
+    const { folder, old, h } = await start('fp-hash');
+    let tmpFd = -1;
+    const renames: string[] = [];
+    const fs = { ...nodeFs,
+      openSync: (p: string, ...a: unknown[]) => { const fd = (nodeFs.openSync as (...x: unknown[]) => number)(p, ...a); if (p.endsWith('.tmp')) tmpFd = fd; return fd; },
+      closeSync: (fd: number) => { nodeFs.closeSync(fd); if (fd === tmpFd) { tmpFd = -1; nodeFs.appendFileSync(md(folder), 'outside edit\n'); } },
+      renameSync: (a: string, b: string) => { renames.push(b); nodeFs.renameSync(a, b); },
+    } as unknown as NotesFileFs;
+    const w = await new NF({ fs, now: tickClock }).syncOut(folder, 'new\n', h);
+    pin(!w.ok, `${S}a changed hash before the rename refuses the write`, JSON.stringify(w));
+    pin(!w.ok && w.code === 'changed' && w.error === CHANGED, `${S}the refusal is the re-check's own reason`, JSON.stringify(w));
+    pin(renames.length === 0 && nodeFs.readFileSync(md(folder), 'utf8') === old + 'outside edit\n', `${S}a refused check renames nothing and keeps the outside edit`, renames.join());
+    pin(temps(folder).length === 0, `${S}a refused check leaves no temp file`, temps(folder).join());
+    pin(nodeFs.readdirSync(dirOf(folder)).sort().join() === '.gitignore,notes.md', `${S}a refused check leaves exactly .gitignore and notes.md`, nodeFs.readdirSync(dirOf(folder)).join());
+  }
+  // 3. the temp name is this module's (hidden, `.notes.md.<pid>.<random>.tmp`), not the helper's visible default
+  {
+    const folder = fresh('fp-name');
+    const opened: string[] = [];
+    const fs = { ...nodeFs, openSync: (p: string, ...a: unknown[]) => { if (p.endsWith('.tmp')) opened.push(p); return (nodeFs.openSync as (...x: unknown[]) => number)(p, ...a); } } as unknown as NotesFileFs;
+    const w = await new NF({ fs, now: tickClock, pid: 4242, rand: () => 36 ** 5 }).syncOut(folder, 'new\n', null);
+    pin(w.ok && opened.join() === path.join(dirOf(folder), '.notes.md.4242.100000.tmp'), `${S}the temp name is hidden and its own`, opened.join());
+  }
+  // 4. a link already at the temp name (planted in the project) is never written through: the target outside keeps its bytes (POSIX links)
+  if (posix && canLink) {
+    const { folder, h } = await start('fp-link');
+    const victim = path.join(fresh('fp-victim'), 'v.md');
+    nodeFs.writeFileSync(victim, 'keep me');
+    nodeFs.symlinkSync(victim, path.join(dirOf(folder), '.notes.md.4242.100000.tmp'));
+    const w = await new NF({ now: tickClock, pid: 4242, rand: () => 36 ** 5 }).syncOut(folder, 'new\n', h);
+    pin(w.ok && nodeFs.readFileSync(md(folder), 'utf8') === 'new\n', `${S}a planted link at the temp name does not stop the write`, JSON.stringify(w));
+    pin(nodeFs.readFileSync(victim, 'utf8') === 'keep me' && !nodeFs.lstatSync(md(folder)).isSymbolicLink(), `${S}a planted link at the temp name is not followed`, nodeFs.readFileSync(victim, 'utf8'));
+    pin(temps(folder).length === 0, `${S}the planted temp is gone`, temps(folder).join());
+  }
+  // 5. a folder at the temp name: refused, the folder and its content kept (never emptied), the old file whole
+  {
+    const { folder, old, h } = await start('fp-dir');
+    const planted = path.join(dirOf(folder), '.notes.md.4242.100000.tmp');
+    nodeFs.mkdirSync(planted);
+    nodeFs.writeFileSync(path.join(planted, 'inside.txt'), 'x');
+    const w = await new NF({ now: tickClock, pid: 4242, rand: () => 36 ** 5 }).syncOut(folder, 'new\n', h);
+    pin(!w.ok && w.code === 'write', `${S}a planted folder at the temp name refuses the write`, JSON.stringify(w));
+    pin(nodeFs.readFileSync(path.join(planted, 'inside.txt'), 'utf8') === 'x' && nodeFs.readFileSync(md(folder), 'utf8') === old, `${S}a planted folder keeps its content and the old file`);
+  }
+  // 6. the temp open: O_CREAT | O_EXCL | O_WRONLY, O_NOFOLLOW where the OS has it, mode 0600
+  {
+    const folder = fresh('fp-flags');
+    const opens: unknown[][] = [];
+    const fs = { ...nodeFs, openSync: (p: string, ...a: unknown[]) => { if (p.endsWith('.tmp')) opens.push(a); return (nodeFs.openSync as (...x: unknown[]) => number)(p, ...a); } } as unknown as NotesFileFs;
+    const w = await new NF({ fs, now: tickClock }).syncOut(folder, 'new\n', null);
+    const k = nodeFs.constants, f = Number(opens[0]?.[0]);
+    const want = k.O_CREAT | k.O_EXCL | k.O_WRONLY | (k.O_NOFOLLOW ?? 0);
+    pin(w.ok && opens.length === 1 && (f & want) === want, `${S}the temp is opened O_CREAT, O_EXCL, O_WRONLY and O_NOFOLLOW`, JSON.stringify(opens));
+    pin(opens[0]?.[1] === 0o600, `${S}the temp is created 0600`, String(opens[0]?.[1]));
+  }
+  // 7. the mirror carries the inode Durbar wrote (from the temp's own handle), where the drive gives one
+  {
+    const folder = fresh('fp-id');
+    const w = await new NF({ now: tickClock }).syncOut(folder, 'new\n', null);
+    const st = nodeFs.lstatSync(md(folder), { bigint: true });
+    const want = st.ino > 0n ? `${st.dev}:${st.ino}` : undefined;
+    pin(w.ok && w.mirror.id === want && w.mirror.sha256 === sha('new\n'), `${S}the mirror records the inode Durbar wrote`, `${JSON.stringify(w)} want ${want}`);
+  }
+  // 8. mode 0600 under umask 0 (POSIX file modes; on Windows the folder's ACL applies)
+  if (posix) {
+    const { folder, h } = await start('fp-mode');
+    nodeFs.chmodSync(md(folder), 0o644);
+    const prev = process.umask(0);
+    let w: Awaited<ReturnType<NotesFile['syncOut']>>;
+    try { w = await new NF({ now: tickClock }).syncOut(folder, 'new\n', h); } finally { process.umask(prev); }
+    const mode = nodeFs.statSync(md(folder)).mode & 0o777;
+    pin(w.ok && mode === 0o600, `${S}notes.md is 0600`, mode.toString(8));
+  }
+  // 9. Windows (forced): a busy rename is tried once more after one 200 ms pause
+  {
+    const { folder, h } = await start('fp-win');
+    const renames: string[] = [], paused: number[] = [];
+    const w = await new NF({ fs: busy('EBUSY', 1, renames), now: tickClock, platform: 'win32', pause: (ms) => { paused.push(ms); } }).syncOut(folder, 'new\n', h);
+    pin(w.ok && renames.length === 2, `${S}a busy rename is tried once more on Windows`, `${JSON.stringify(w)} renames=${renames.length}`);
+    pin(paused.join() === '200', `${S}one pause of 200 ms before the retry`, paused.join());
+    pin(nodeFs.readFileSync(md(folder), 'utf8') === 'new\n' && temps(folder).length === 0, `${S}the retried rename writes notes.md`);
+  }
+  // 10. the hash re-check runs again after the pause, right before the retry: an outside edit during the wait is kept
+  {
+    const { folder, old, h } = await start('fp-win-hash');
+    const renames: string[] = [];
+    const w = await new NF({ fs: busy('EPERM', 1, renames), now: tickClock, platform: 'win32', pause: () => { nodeFs.appendFileSync(md(folder), 'while waiting\n'); } }).syncOut(folder, 'new\n', h);
+    pin(!w.ok && w.code === 'changed' && w.error === CHANGED && renames.length === 1, `${S}the hash re-check runs again before the Windows retry`, `${JSON.stringify(w)} renames=${renames.length}`);
+    pin(nodeFs.readFileSync(md(folder), 'utf8') === old + 'while waiting\n' && temps(folder).length === 0, `${S}a refused retry keeps the outside edit and leaves no temp`, temps(folder).join());
+  }
+  // 11. the .gitignore check runs again before the retry too
+  {
+    const { folder, h } = await start('fp-win-ignore');
+    const renames: string[] = [];
+    const w = await new NF({ fs: busy('EACCES', 1, renames), now: tickClock, platform: 'win32', pause: () => { nodeFs.writeFileSync(path.join(dirOf(folder), '.gitignore'), '!notes.md\n'); } }).syncOut(folder, 'new\n', h);
+    pin(!w.ok && w.code === 'refused' && w.error === W('.gitignore in .durbar/notes is not "*"') && renames.length === 1, `${S}the .gitignore check runs again before the Windows retry`, `${JSON.stringify(w)} renames=${renames.length}`);
+  }
+  // 12. busy twice: refused with the code after exactly two renames (no loop), the old file whole, no temp
+  {
+    const { folder, old, h } = await start('fp-win-twice');
+    const renames: string[] = [];
+    const w = await new NF({ fs: busy('EBUSY', 9, renames), now: tickClock, platform: 'win32', pause: () => undefined }).syncOut(folder, 'new\n', h);
+    pin(!w.ok && w.error === W('EBUSY') && renames.length === 2 && nodeFs.readFileSync(md(folder), 'utf8') === old && temps(folder).length === 0, `${S}busy twice is refused after two renames, old file whole, no temp`, `${JSON.stringify(w)} renames=${renames.length}`);
+  }
+  // 13. not Windows: no retry, no pause
+  {
+    const { folder, h } = await start('fp-linux');
+    const renames: string[] = [], paused: number[] = [];
+    const w = await new NF({ fs: busy('EPERM', 1, renames), now: tickClock, platform: 'linux', pause: (ms) => { paused.push(ms); } }).syncOut(folder, 'new\n', h);
+    pin(!w.ok && w.error === W('EPERM') && renames.length === 1 && paused.length === 0, `${S}no retry off Windows`, `${JSON.stringify(w)} renames=${renames.length} paused=${paused.join()}`);
+  }
+  // 14. (FR-519) the folder swapped for a FIFO right after the rename: the folder flush must not block; run in a child process with a time limit
+  if (posix && canFifo) {
+    const { folder, h } = await start('fp-fifo');
+    const away = path.join(folder, '.durbar', 'notes-away');
+    const script = `
+      const fs = require('fs'); const cp = require('child_process'); const path = require('path');
+      const { NotesFile } = require(${JSON.stringify(modFile)});
+      const dir = ${JSON.stringify(dirOf(folder))}, away = ${JSON.stringify(away)};
+      const wrapped = Object.assign({}, fs, { renameSync: (a, b) => { fs.renameSync(a, b); fs.renameSync(dir, away); cp.execFileSync('mkfifo', [dir]); } });
+      new NotesFile({ fs: wrapped }).syncOut(${JSON.stringify(folder)}, 'new\\n', ${JSON.stringify(h)}).then((w) => process.stdout.write(JSON.stringify([w.ok])));`;
+    const r = spawnSync(process.execPath, ['-e', script], { timeout: 5000, encoding: 'utf8' });
+    pin(r.status === 0 && r.stdout === '[true]', `${S}a folder swapped for a FIFO after the rename does not block the write`, `status ${r.status} signal ${r.signal} out ${r.stdout} err ${(r.stderr ?? '').slice(0, 200)}`);
+  }
+  return n;
+}
 
 async function main(): Promise<void> {
   await test('AC5: no process, no shell, no write outside .durbar/notes, no logging in the module', () => {
@@ -345,7 +510,7 @@ async function main(): Promise<void> {
     assert.strictEqual((await notesOf(r.store, r.key)).length, 3);
     // an import whose write-back failed: the next cycle does not add the same new notes again
     {
-      const w = rig({ file: { platform: 'win32', sleep: async () => undefined } });
+      const w = rig({ file: { platform: 'win32', pause: () => undefined } });
       nodeFs.mkdirSync(path.join(w.folder, '.durbar', 'notes'), { recursive: true });
       nodeFs.writeFileSync(md(w.folder), '<!-- durbar-note -->\n## bare one\n\nx\n\n## not a note\n');
       w.c.hook.renameSync = () => { throw Object.assign(new Error('busy'), { code: 'EPERM' }); };
@@ -813,7 +978,7 @@ async function main(): Promise<void> {
   await test('AC4: Windows rename retry: EPERM once succeeds after 200 ms, twice gives the FR-053 message, the store is untouched', async () => {
     for (const times of [1, 2]) {
       const sleeps: number[] = [];
-      const r = rig({ file: { platform: 'win32', sleep: async (ms) => { sleeps.push(ms); } } });
+      const r = rig({ file: { platform: 'win32', pause: (ms) => { sleeps.push(ms); } } });
       must(await r.store.add(r.key, 'proj', { text: 'hello' }));
       const storeFile = nodeFs.readdirSync(path.join(r.folder, '..', 'userdata', 'notes')).find((f) => f.endsWith('.json'))!;
       const storeBefore = nodeFs.readFileSync(path.join(r.folder, '..', 'userdata', 'notes', storeFile));
@@ -832,7 +997,7 @@ async function main(): Promise<void> {
     }
     // a change during the 200 ms wait is caught before the second rename
     {
-      const r = rig({ file: { platform: 'win32', sleep: async () => { nodeFs.appendFileSync(md(r.folder), '\n<!-- durbar-note -->\n## while waiting\n\nx\n'); } } });
+      const r = rig({ file: { platform: 'win32', pause: () => { nodeFs.appendFileSync(md(r.folder), '\n<!-- durbar-note -->\n## while waiting\n\nx\n'); } } });
       must(await r.store.add(r.key, 'proj', { text: 'hello' }));
       await cycle(r);
       must(await r.store.add(r.key, 'proj', { text: 'again' }));
@@ -843,7 +1008,7 @@ async function main(): Promise<void> {
       assert.ok(nodeFs.readFileSync(md(r.folder), 'utf8').includes('while waiting'), 'the outside edit is not overwritten');
     }
     // not Windows: no retry
-    const r = rig({ file: { platform: 'linux', sleep: async () => { throw new Error('no sleep expected'); } } });
+    const r = rig({ file: { platform: 'linux', pause: () => { throw new Error('no pause expected'); } } });
     must(await r.store.add(r.key, 'proj', { text: 'hello' }));
     r.c.hook.renameSync = () => { throw Object.assign(new Error('x'), { code: 'EPERM' }); };
     const st = await cycle(r);
@@ -1202,6 +1367,56 @@ async function main(): Promise<void> {
     assert.strictEqual(st.state.info, '1 line of text outside notes in notes.md was removed.', 'loud, not silent');
     assert.strictEqual((await cycle(r)).state.info, undefined, 'the file written back has no stray text');
   });
+  // ---- spec 060 FR-518 (#1620): notes.md writes through the shared atomic helper; pins run on the real module, then on mutant copies ----
+  await test('FR-518: the hash re-check runs before the rename and before the Windows retry; a failed write leaves the old file whole and no temp; pins and mutants', async () => {
+    const pins = await filePins(NotesFile, path.join(__dirname, '..', 'src', 'main', 'notesfile.js'));
+    console.log(`  FR-518 pins: ${pins} asserts on the real module`);
+    assert.strictEqual(pins, (posix && canLink ? 28 : posix ? 25 : 24) + (canFifo ? 1 : 0), 'FR-518 pins: the exact assert count (a deleted or skipped pin shows here)');
+    const compiled = path.join(__dirname, '..', 'src', 'main', 'notesfile.js');
+    const js = nodeFs.readFileSync(compiled, 'utf8');
+    const IO = /\(0, atomicwrite_1\.nodeAtomicIo\)\(this\.fs, this\.platform, this\.pause\)/;
+    const CALL = /\(0, atomicwrite_1\.atomicWriteSync\)\(p\.notes, bytes, io, \{ mode: 0o600, tmp, beforeRename: \(\) => \{ late = check\(\); if \(late\)\r?\n\s*throw refused; \} \}\);/;
+    const MUT: { name: string; from: RegExp; to: string; says: string; posixOnly?: true; linkOnly?: true; fifoOnly?: true }[] = [
+      { name: 'no re-check before the rename', from: /beforeRename: \(\) => \{ late = check\(\); if \(late\)\r?\n\s*throw refused; \}/, to: 'beforeRename: () => { }', says: 'FR-518 notesfile: a changed hash before the rename refuses the write' },
+      { name: 'the re-check reason lost', from: /if \(e === refused && late\)\r?\n\s*return late;/, to: '', says: 'FR-518 notesfile: the refusal is the re-check\'s own reason' },
+      { name: 'the re-check only once (not before the retry)', from: /beforeRename: \(\) => \{ late = check\(\); if \(late\)\r?\n\s*throw refused; \}/, to: 'beforeRename: ((once) => () => { if (once) return; once = true; late = check(); if (late) throw refused; })(false)', says: 'FR-518 notesfile: the hash re-check runs again before the Windows retry' },
+      { name: 'only the hash, not .gitignore, before the retry', from: /beforeRename: \(\) => \{ late = check\(\); if \(late\)\r?\n\s*throw refused; \}/, to: 'beforeRename: ((k) => () => { late = k++ ? this.recheck(p, expect) : check(); if (late) throw refused; })(0)', says: 'FR-518 notesfile: the .gitignore check runs again before the Windows retry' },
+      { name: 'hand-rolled write, no cleanup after a failed write', from: CALL, to: '{ io.writeNew(tmp, bytes, 0o600); late = check(); if (late) throw refused; try { this.fs.renameSync(tmp, p.notes); } catch (e2) { this.fs.unlinkSync(tmp); throw e2; } }', says: 'FR-518 notesfile: a failed write leaves the old file whole and no temp' },
+      { name: 'hand-rolled write, no cleanup after a refused check', from: CALL, to: '{ try { io.writeNew(tmp, bytes, 0o600); } catch (e2) { this.fs.unlinkSync(tmp); throw e2; } late = check(); if (late) throw refused; try { this.fs.renameSync(tmp, p.notes); } catch (e2) { this.fs.unlinkSync(tmp); throw e2; } }', says: 'FR-518 notesfile: a refused check leaves no temp file' },
+      { name: 'hand-rolled write through a planted link', from: CALL, to: "{ try { const fd = this.fs.openSync(tmp, 'w', 0o600); this.fs.writeSync(fd, bytes); id = this.fdId(fd); this.fs.closeSync(fd); late = check(); if (late) throw refused; this.fs.renameSync(tmp, p.notes); } catch (e2) { try { this.fs.unlinkSync(tmp); } catch { } throw e2; } }", says: 'FR-518 notesfile: a planted link at the temp name is not followed', posixOnly: true, linkOnly: true },
+      { name: 'temp left after a failed rename', from: IO, to: '{ ...(0, atomicwrite_1.nodeAtomicIo)(this.fs, this.platform, this.pause), rmSync: () => { } }', says: 'FR-518 notesfile: a failed rename leaves no temp file' },
+      { name: 'a folder at the temp name emptied', from: IO, to: '{ ...(0, atomicwrite_1.nodeAtomicIo)(this.fs, this.platform, this.pause), rmSync: (x) => this.fs.rmSync(x, { recursive: true, force: true }) }', says: 'FR-518 notesfile: a planted folder at the temp name refuses the write' },
+      { name: 'no O_EXCL and no O_NOFOLLOW on the temp', from: /this\.k\.O_CREAT \| this\.k\.O_EXCL \| this\.k\.O_WRONLY \| \(this\.k\.O_NOFOLLOW \?\? 0\), mode\)/, to: 'this.k.O_CREAT | this.k.O_WRONLY, mode)', says: 'FR-518 notesfile: the temp is opened O_CREAT, O_EXCL, O_WRONLY and O_NOFOLLOW' },
+      { name: "the helper's visible default temp name", from: /\{ mode: 0o600, tmp, beforeRename/, to: '{ mode: 0o600, beforeRename', says: 'FR-518 notesfile: the temp name is hidden and its own' },
+      { name: 'the inode not recorded', from: /\r?\n\s*id = this\.fdId\(fd\);/, to: '', says: 'FR-518 notesfile: the mirror records the inode Durbar wrote' },
+      { name: 'mode 0644 asked of the helper', from: /\{ mode: 0o600, tmp,/, to: '{ mode: 0o644, tmp,', says: 'FR-518 notesfile: the temp is created 0600' },
+      { name: 'the temp widened to 0644 after the open', from: /(\r?\n\s*)id = this\.fdId\(fd\);/, to: "$1require('fs').fchmodSync(fd, 0o644); id = this.fdId(fd);", says: 'FR-518 notesfile: notes.md is 0600', posixOnly: true },
+      { name: 'no Windows retry', from: IO, to: "(0, atomicwrite_1.nodeAtomicIo)(this.fs, 'linux', this.pause)", says: 'FR-518 notesfile: a busy rename is tried once more on Windows' },
+      { name: 'the retry on every OS', from: IO, to: "(0, atomicwrite_1.nodeAtomicIo)(this.fs, 'win32', this.pause)", says: 'FR-518 notesfile: no retry off Windows' },
+      { name: 'folder flush opens blocking again (FR-519)', from: IO, to: "{ ...(0, atomicwrite_1.nodeAtomicIo)(this.fs, this.platform, this.pause), flushDir: (d) => { const fd = this.fs.openSync(d, 'r'); try { this.fs.fsyncSync(fd); } finally { this.fs.closeSync(fd); } } }", says: 'FR-518 notesfile: a folder swapped for a FIFO after the rename does not block the write', posixOnly: true, fifoOnly: true },
+    ];
+    const runs = (m: typeof MUT[number]): boolean => (posix || !m.posixOnly) && (canLink || !m.linkOnly) && (canFifo || !m.fifoOnly);
+    let killed = 0;
+    for (const m of MUT) {
+      if (!runs(m)) { console.log(`  FR-518 mutant SKIPPED (${m.fifoOnly ? 'mkfifo' : m.linkOnly ? 'POSIX links' : 'POSIX file modes'}): ${m.name}`); continue; }
+      for (const text of [js, js.replace(/\r?\n/g, '\r\n')]) { // a CRLF copy too: the anchors match either line end
+        const mutated = text.replace(m.from, m.to);
+        if (mutated === text) throw new Error(`mutation did not apply: ${m.name}`);
+        const mfile = path.join(path.dirname(compiled), `notesfile.mutant-${process.pid}.js`); // pid-named: a parallel suite never loads this copy
+        nodeFs.writeFileSync(mfile, mutated);
+        delete require.cache[mfile];
+        let msg = '';
+        try { await filePins((require(mfile) as typeof import('../src/main/notesfile')).NotesFile, mfile); } catch (e) { msg = (e as Error).message; }
+        finally { nodeFs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
+        assert.ok(msg.startsWith(m.says), `mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'}; wanted: ${m.says})`);
+        console.log(`  FR-518 mutant killed (${text === js ? 'LF' : 'CRLF'}): ${m.name}: ${msg.split('\n')[0]}`);
+        if (text === js) killed++;
+      }
+    }
+    assert.strictEqual(killed, MUT.filter(runs).length, 'every FR-518 mutant ran and died');
+    assert.strictEqual(killed, (posix && canLink ? 16 : posix ? 15 : 14) + (canFifo ? 1 : 0), 'FR-518: the exact mutant count');
+  });
+
 }
 
 main().then(() => {

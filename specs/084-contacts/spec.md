@@ -331,6 +331,10 @@ Paco's notes say "short, in English, no greetings". I type "tell paco 669 is rea
 
 ## Changes
 
+### 2026-12-21: FR-033's send check is moot (spec 120 T561, FR-448)
+
+Spec 120 FR-448 (the three owners' option C, spec 120 `## Changes` 2026-12-01): text the person sends is not masked or blocked, so FR-033's secret check of a message to a contact has nothing to do. None of it is built: `contacts:preview`'s `maskOutgoing` run and its list of changes (T014 AC2, T488), `contacts:open`'s `secret-unconfirmed` refusal and the `anyway` box, the preview's warning with *Use the masked text* and *Send anyway* (T023 AC2), option A's refusal in `contacts:sendMcp` (T033 AC1), and Q34; none of them is built from now on. `maskOutgoing` (T012) stays in `src/shared/redact.ts` for its other callers until spec 120's stage 4 (T564). The full delta of this spec's FRs, SC-002 and tasks is spec 120's stage 5 (T566).
+
 ### 2026-11-23: a secret in a message warns, with "Send anyway"; it no longer blocks (owner decision)
 
 *Decided by:* the owner (Vikram), issue #2060 item 12 ("ok on all 12", 2026-11-23; Paco and Ruben informed the same day, the change does not wait for them), applying the owner rule of 2026-10-31 "warn, do not limit", recorded in spec 072 *Changes* (2026-11-01) and reused by spec 110 FR-036. Security must not make the app unusable: a limit on the user's own choice is a warning with an override. Before this, a message the mask changed could not be sent at all, and the only way out (*Use the masked text*) also broke harmless text the mask changes, such as a link with a filter word. This changes Ruben's fixed rule FX2 (a dated note on FX2 says so).

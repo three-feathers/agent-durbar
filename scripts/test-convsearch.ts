@@ -61,8 +61,9 @@ function harness(items: Record<string, readonly HistoryItem[] | ReadOutcome>, o:
   const base = o.shown ?? SHOWN;
   // the fake clock: showing a text costs `cost` ms per 1 000 characters, a message 0.2 ms
   const shown: Shown = {
-    text: (raw, v, b) => { work.masks++; clock.t += (cost * raw.length) / 1000; return base.text(raw, v, b); },
+    text: (raw, v, b, c, m) => { work.masks++; clock.t += (cost * raw.length) / 1000; return base.text(raw, v, b, c, m); },
     last: (t, v, then, cut) => base.last(t, v, then, cut),
+    lastFor: (v, then, m) => base.lastFor(v, then, m),
   };
   const deps: ScanDeps = {
     now: () => (clock.t += 0.2),
@@ -321,7 +322,7 @@ async function main(): Promise<void> {
     const h1b = harness({});
     await run(h1b, [sess({ sessionId: 't4', title: `deploy ${GHP}`, content: 'title' })], 'zx9yw8vu7');
     assert.deepStrictEqual(hitsOf(h1b).map((x) => x.sessionId), ['t4'], 'a title is found by a word inside a token that is not held');
-    const throwing: Shown = { text: () => { throw new Error('shown'); }, last: () => { throw new Error('shown'); } };
+    const throwing: Shown = { text: () => { throw new Error('shown'); }, last: () => { throw new Error('shown'); }, lastFor: () => { throw new Error('shown'); } };
     const h2 = harness({ m: [u('deploy now')] }, { shown: throwing });
     await run(h2, [sess({ sessionId: 't3', title: 'deploy', content: 'title' }), sess({ sessionId: 'm', title: 'deploy' })], 'deploy');
     assert.deepStrictEqual(hitsOf(h2), [], 'fail closed: no title hit and no message hit when showing throws');

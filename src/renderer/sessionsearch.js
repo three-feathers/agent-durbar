@@ -18,7 +18,9 @@
     if(!/[^\x00-\x7f]/.test(s))return {f:s.toLowerCase(),st:null,en:null};
     let f='';const st=[],en=[],re=/\s+|\S+/g;let m;
     while((m=re.exec(s))){
-      const c=m[0],o=m.index,whole=fold(c);
+      const c=m[0],o=m.index;
+      if(!/[^\x00-\x7f]/.test(c)){f+=c.toLowerCase();for(let k=0;k<c.length;k++){st.push(o+k);en.push(o+k+1);}continue;} /* an ASCII run folds to its lower case, one unit per character, as the whole ASCII text does (spec 120 review of PR 2392: one `••••••` no longer makes every run of a long text fold one code point at a time) */
+      const whole=fold(c);
       let per='',i=0,prev=-1;const ps=[],pe=[];
       for(const cp of c){const u=fold(cp);
         if(u){prev=ps.length;for(let k=0;k<u.length;k++){ps.push(o+i);pe.push(o+i+cp.length);}per+=u;}

@@ -63,6 +63,7 @@ test:toolargs-mask
 test:toolargcopy
 test:toolusage
 test:usagestore
+test:usage-names-as-sent
 test:about
 test:contacts
 test:usagetotals
@@ -173,6 +174,7 @@ test:window-as-sent
 test:lookalike
 test:skeleton
 test:teamtemplate
+test:brief-as-written
 test:teamstore
 test:teamstore-fs
 test:unlinksites
@@ -206,6 +208,7 @@ test:profileeditor
 test:profilegen
 test:mcpglobal
 test:mcpservertools
+test:mcptools-as-sent
 test:navigator
 test:crew
 test:characters

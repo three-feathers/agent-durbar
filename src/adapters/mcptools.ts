@@ -1,7 +1,8 @@
 /**
  * Spec 069 FR-031: one server's tools as the agent apps report them, normalized to `{ name, description? }`. Pure (no vendor types):
  * Copilot gives an array (`rpc.mcp.listTools`), Claude Code an array in `mcp_status`, Codex a map by name (`mcpServerStatus/list`).
- * Main masks and cuts the text before the window gets it (spec 069 FR-032); this only keeps strings and caps the count.
+ * Main marks hidden characters, hides held values and cuts the text before the window gets it (spec 069 FR-032, spec 120 T560 slice 4: no mask);
+ * this only keeps strings and caps the count.
  */
 import type { McpToolInfo } from './types';
 

@@ -118,14 +118,27 @@ export const BOX_TOOLS = ['Read', 'Grep', 'Glob'] as const;
 /** What the SDK's `init` lists at the pinned version: the box plus `StructuredOutput`, the tool it adds itself for `outputFormat: json_schema` (its input is our answer, checked by validateAnswer). */
 export const INIT_TOOLS = [...BOX_TOOLS, 'StructuredOutput'] as const;
 /**
- * `[KNOWN GAP]`, pinned: the SDK 0.3.310 binary loads these built-in plugins and agents and no option or environment variable switches
- * them off (read: sdk.d.ts; run: the real `init`, with skills: [] and the DISABLE_* variables of minimalEnv). They are harmless here because
- * the only tools are the four above (no Task, Agent or Skill tool exists in the session, and the hook denies every other name). The check
- * allows exactly these names and nothing else: a new SDK version that adds one fails closed until a person reads what it is.
+ * FR-521 (spec 103, 2026-12-19): the built-in plugins the pinned SDK 0.3.346 binary loads in this box (run: the real `init`), each switched off
+ * through the SDK's `settings` option (`enabledPlugins: { '<name>@builtin': false }`, see boxOptions). The binary is compiled, so what a
+ * plugin does cannot be read from the package: none is trusted, and `init` must list no plugin at all (FR-010 as first written). A new SDK
+ * version that loads another one fails closed and names it until a person adds it here (switched off, never allowed).
  */
-export const BUILTIN_PLUGINS = ['cc-plugin-agents-md', 'cc-plugin-plugin-authoring'] as const;
+export const DISABLED_BUILTIN_PLUGINS = ['cc-plugin-agents-md', 'cc-plugin-plugin-authoring', 'cc-plugin-privacy', 'cc-plugin-verbs'] as const;
+/** The settings value that switches each of them off. */
+export function pluginsOff(): Record<string, false> {
+  return Object.fromEntries(DISABLED_BUILTIN_PLUGINS.map((n) => [`${n}@builtin`, false] as const));
+}
+/**
+ * `[KNOWN GAP]`, pinned: these built-in agents and skills stay (run: the real `init`, with skills: [] and the DISABLE_* variables of minimalEnv);
+ * harmless here because the only tools are the four above (no Task, Agent or Skill tool exists in the session, and the hook denies every other name).
+ */
 export const BUILTIN_AGENTS = ['claude', 'general-purpose', 'statusline-setup'] as const;
-export const BUILTIN_SKILLS = ['doctor', 'plugin-authoring'] as const;
+export const BUILTIN_SKILLS = ['doctor'] as const;
+/** Plugin names as the problem text shows them: name characters only, short, at most four. The text comes from the binary. */
+function pluginNames(plugins: unknown[]): string {
+  const names = plugins.slice(0, 4).map((p: any) => String(p && typeof p === 'object' ? p.name : p).replace(/[^\w@.-]/g, '').slice(0, 40) || '(unnamed)');
+  return names.join(', ') + (plugins.length > 4 ? ` and ${plugins.length - 4} more` : '');
+}
 export type Verdict = { allow: true } | { allow: false; reason: string };
 
 /**
@@ -193,11 +206,32 @@ export function initProblems(init: any, worktree: string, realpath: (p: string) 
   const tools = Array.isArray(init.tools) ? [...init.tools].map(String).sort() : null;
   if (!tools || tools.join(',') !== [...INIT_TOOLS].sort().join(',')) out.push('tools are not exactly Read, Grep, Glob and StructuredOutput');
   if (!Array.isArray(init.mcp_servers) || init.mcp_servers.length !== 0) out.push('an MCP server is present');
-  if (!Array.isArray(init.plugins) || init.plugins.some((p: any) => !p || p.path !== 'builtin' || !(BUILTIN_PLUGINS as readonly string[]).includes(p.name))) out.push('a plugin other than the pinned built-in ones is present');
+  if (!Array.isArray(init.plugins)) out.push('the plugin list is missing');
+  else if (init.plugins.length !== 0) out.push(`a plugin is present: ${pluginNames(init.plugins)}`);
   if (init.permissionMode !== 'dontAsk') out.push(`permissionMode is ${String(init.permissionMode).slice(0, 20)}, not dontAsk`);
   try { if (typeof init.cwd !== 'string' || realpath(init.cwd) !== realpath(worktree)) out.push('cwd is not the worktree'); } catch { out.push('cwd is not the worktree'); }
   if (!Array.isArray(init.agents) || init.agents.some((a: unknown) => !(BUILTIN_AGENTS as readonly string[]).includes(String(a)))) out.push('an agent other than the pinned built-in ones is present');
   if (Array.isArray(init.skills) && init.skills.some((a: unknown) => !(BUILTIN_SKILLS as readonly string[]).includes(String(a)))) out.push('a skill other than the pinned built-in ones is present');
+  return out;
+}
+
+/** FR-522: the pre-prompt calls answer within a few seconds on the real binary; a hang is refused after this, not after the whole pass budget. */
+export const PRE_PROMPT_TIMEOUT_MS = 60_000;
+/**
+ * FR-522: what the SDK tells BEFORE the prompt is sent (the real binary sends `init` only after it): `initializationResult()` and
+ * `reloadPlugins()`. Returns the problems (empty = the prompt may go). Every field must be there and right; anything else refuses.
+ */
+export function prePromptProblems(init: any, reload: any): string[] {
+  const out: string[] = [];
+  const acct = init && typeof init === 'object' ? init.account : undefined;
+  if (!acct || acct.apiKeySource !== 'ANTHROPIC_API_KEY') out.push(`apiKeySource is ${String(acct && acct.apiKeySource).slice(0, 30)}, not ANTHROPIC_API_KEY`);
+  if (!acct || acct.apiProvider !== 'firstParty') out.push(`apiProvider is ${String(acct && acct.apiProvider).slice(0, 20).replace(/[^\w-]/g, '')}, not firstParty`);
+  if (!init || init.settings_applied !== true) out.push('the settings were not confirmed');
+  const agentOk = (list: unknown): boolean => Array.isArray(list) && list.every((a: any) => a && typeof a === 'object' && (BUILTIN_AGENTS as readonly string[]).includes(String(a.name)));
+  if (!init || !agentOk(init.agents) || !reload || !agentOk(reload.agents)) out.push('an agent other than the pinned built-in ones is present');
+  if (!reload || !Array.isArray(reload.plugins)) out.push('the plugin list is missing');
+  else if (reload.plugins.length !== 0) out.push(`a plugin is present: ${pluginNames(reload.plugins)}`);
+  if (!reload || !Array.isArray(reload.mcpServers) || reload.mcpServers.length !== 0) out.push('an MCP server is present');
   return out;
 }
 

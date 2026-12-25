@@ -98,8 +98,9 @@ function harness(base: number, onYield?: (n: number) => void): Run {
   let yields = 0;
   const sample = (): void => { gc(); r.peak = Math.max(r.peak, process.memoryUsage().heapUsed - base); };
   const shown: Shown = {
-    text: (raw, v, b) => { clock.t += raw.length / 1000; return SHOWN.text(raw, v, b); },
+    text: (raw, v, b, c, m) => { clock.t += raw.length / 1000; return SHOWN.text(raw, v, b, c, m); },
     last: (t, v, then, cut) => SHOWN.last(t, v, then, cut),
+    lastFor: (v, then, m) => SHOWN.lastFor(v, then, m),
   };
   r.deps = {
     now: () => (clock.t += 0.2),

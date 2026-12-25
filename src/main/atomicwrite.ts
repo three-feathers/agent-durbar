@@ -31,7 +31,7 @@ export interface AtomicOptions {
   mode?: number;
   /** A fixed temp name, for a store that removes a dead process's leftovers by name. Default: `<file>.<pid>.<random hex>.tmp`. */
   tmp?: string;
-  /** Runs after the temp file is written and before the rename; a throw stops the write, removes the temp file and is rethrown. */
+  /** Runs after the temp file is written and before the rename, and again before the Windows retry (FR-516); a throw stops the write, removes the temp file and is rethrown. */
   beforeRename?: () => void;
 }
 
@@ -98,21 +98,35 @@ export function nodeAtomicIo(fs: AtomicFs = nodeFs, platform: NodeJS.Platform = 
         fs.closeSync(fd);
       }
     },
-    flushDir: platform === 'win32' ? undefined : (dir) => {
-      const fd = fs.openSync(dir, 'r');
-      try { fs.fsyncSync(fd); } finally { fs.closeSync(fd); }
-    },
+    flushDir: platform === 'win32' ? undefined : (dir) => flushDirSync(fs, dir),
   };
 }
 
-/** Windows: a rename that fails with EPERM, EBUSY or EACCES is tried once more after 200 ms; any other failure, or any other OS, throws at once. */
-export function renameRetrying(io: Pick<AtomicIo, 'renameSync' | 'platform' | 'pause'>, from: string, to: string): void {
+/**
+ * FR-519: flushes a folder, never blocking. The folder can be swapped for a FIFO (or a link) between the rename and here; a plain read open of a FIFO waits for a writer and would freeze the main process.
+ * O_NONBLOCK returns at once, O_NOFOLLOW refuses a link, O_DIRECTORY (where defined) refuses a non-folder with ENOTDIR; every error is swallowed (best effort, as the flush always was).
+ * The one copy: `nodeAtomicIo().flushDir` and the world store's folder flushes (FR-520) call it. Where the OS defines none of the three flags (Windows) the open is a plain O_RDONLY.
+ */
+export function flushDirSync(fs: Pick<typeof nodeFs, 'openSync' | 'fsyncSync' | 'closeSync'>, dir: string): void {
+  const k = nodeFs.constants;
+  let fd = -1;
+  try {
+    fd = fs.openSync(dir, k.O_RDONLY | (k.O_NONBLOCK ?? 0) | (k.O_NOFOLLOW ?? 0) | (k.O_DIRECTORY ?? 0));
+    try { fs.fsyncSync(fd); } catch { /* best effort: EINVAL on a FIFO or a file system without folder fsync */ }
+  } catch { /* best effort: a missing, swapped or unreadable folder */ } finally {
+    if (fd >= 0) { try { fs.closeSync(fd); } catch { /* best effort */ } }
+  }
+}
+
+/** Windows: a rename that fails with EPERM, EBUSY or EACCES is tried once more after 200 ms; any other failure, or any other OS, throws at once. `before` (the caller's pre-rename check) runs again after the pause, right before the retry (FR-516): a throw there stops it. */
+export function renameRetrying(io: Pick<AtomicIo, 'renameSync' | 'platform' | 'pause'>, from: string, to: string, before?: () => void): void {
   try {
     io.renameSync(from, to);
   } catch (e) {
     const code = (e as { code?: string } | null)?.code ?? '';
     if (io.platform === 'win32' && ['EPERM', 'EBUSY', 'EACCES'].includes(code)) {
       io.pause(200);
+      before?.();
       io.renameSync(from, to);
     } else throw e;
   }
@@ -150,7 +164,7 @@ export function atomicWriteSync(file: string, data: string | Buffer, io: AtomicI
     if (opts.tmp !== undefined) io.rmSync(tmp, { force: true }); // a leftover keeps its own mode (or is a link): always create a new one
     io.writeNew(tmp, data, opts.mode ?? 0o600);
     opts.beforeRename?.();
-    renameRetrying(io, tmp, file);
+    renameRetrying(io, tmp, file, opts.beforeRename);
   } catch (e) {
     try { io.rmSync(tmp, { force: true }); } catch { /* nothing to clean */ }
     throw e;

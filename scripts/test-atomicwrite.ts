@@ -6,6 +6,7 @@
 import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
+import { spawnSync } from 'child_process';
 import { atomicWriteSync, nodeAtomicIo, renameRetrying, tempNameFor, type AtomicIo } from '../src/main/atomicwrite';
 import { tmpDir } from './test-tmp';
 
@@ -98,7 +99,8 @@ for (const platform of ['win32', 'linux', 'darwin'] as NodeJS.Platform[]) {
 // helper pins, run on the real module and on mutant copies of its compiled file. A mutant must fail with the pin's own text: a throw from the
 // helper is turned into that text (a kill by an uncaught crash is not a kill).
 type Api = typeof import('../src/main/atomicwrite');
-const pins = (api: Api, dir: string): void => {
+const FLUSH_FIFO = 'a folder swapped for a FIFO is flushed without blocking (flushDir opens non-blocking; child process with a time limit)';
+const pins = (api: Api, dir: string, modFile: string): void => {
   const f = (name: string): string => path.join(dir, name);
   const real = nodeAtomicIo();
   // exclusive create: an existing file, or a planted link, is refused, never written through
@@ -125,9 +127,37 @@ const pins = (api: Api, dir: string): void => {
     if (platform === 'win32') { must('win32: an EPERM rename is retried once', () => api.atomicWriteSync(t, 'x', io)); assert.strictEqual(tries, 2, 'win32: the rename ran twice'); }
     else { assert.throws(() => api.atomicWriteSync(t, 'x', io), /EPERM/, 'linux: an EPERM rename is not retried'); assert.strictEqual(tries, 1, 'linux: one rename only'); }
   }
+  // FR-516: beforeRename runs again after the Windows pause, before the retry; a throw there stops it (temp removed, old file whole)
+  {
+    const t = f('recheck-retry.json'); fs.writeFileSync(t, 'old');
+    let tries = 0, checks = 0; const stopped = new Error('changed'); const events: string[] = [];
+    const io = { ...real, platform: 'win32' as NodeJS.Platform, flushDir: undefined, pause: () => { events.push('pause'); }, renameSync: (a: string, b: string) => { events.push('rename'); if (++tries === 1) throw fail('EBUSY'); fs.renameSync(a, b); } };
+    must('win32: the pre-rename check runs again before the retry', () => api.atomicWriteSync(t, 'new', io, { beforeRename: () => { checks++; events.push('check'); } }));
+    assert.strictEqual(checks, 2, 'win32: the pre-rename check runs again before the retry (twice in all)');
+    assert.deepStrictEqual(events, ['check', 'rename', 'pause', 'check', 'rename'], 'win32: the check runs after the pause, right before the retry (order)');
+    tries = 0; checks = 0; let threw: unknown;
+    try { api.atomicWriteSync(t, 'newer', io, { beforeRename: () => { if (++checks === 2) throw stopped; } }); } catch (e) { threw = e; }
+    assert.strictEqual(threw, stopped, 'win32: a failed check before the retry stops the write');
+    assert.strictEqual(tries, 1, 'win32: a failed check before the retry stops the write (one rename only)');
+    assert.strictEqual(fs.readFileSync(t, 'utf8'), 'new', 'win32: a failed check before the retry keeps the old file whole');
+    assert.deepStrictEqual(fs.readdirSync(dir).filter((x) => x.startsWith('recheck-retry.json.')), [], 'win32: a failed check before the retry leaves no temp');
+  }
   // a failing folder flush does not fail the write
   must('a failing folder flush does not fail the write', () => api.atomicWriteSync(f('flush.json'), 'x', { ...real, flushDir: () => { throw fail('EINVAL'); } }));
   assert.ok(fs.existsSync(f('flush.json')), 'a failing folder flush: the file is written');
+  // FR-519: the folder flush never blocks. A FIFO at the folder path (swapped in after the rename) must not freeze the caller: run in a child process with a time limit.
+  if (!posix) console.log('  skip: the folder flush does not exist on Windows (FIFO pin)');
+  else {
+    const fifo = f('flush-fifo');
+    const mk = spawnSync('mkfifo', [fifo]);
+    if (mk.status !== 0) console.log('  skip: mkfifo is not available here (FIFO pin)');
+    else {
+      const r = spawnSync(process.execPath, ['-e', `const a = require(${JSON.stringify(modFile)}); a.nodeAtomicIo().flushDir(${JSON.stringify(fifo)}); process.stdout.write('done');`], { timeout: 4000, encoding: 'utf8' });
+      assert.ok(r.status === 0 && r.stdout === 'done', `${FLUSH_FIFO}: the child did not return in time (status ${r.status}, signal ${r.signal})`);
+      fs.writeFileSync(f('flush-file'), 'x'); fs.symlinkSync(dir, f('flush-link'));
+      for (const target of [dir, f('flush-file'), f('flush-link'), f('flush-missing')]) must('a flush of a folder, file, link or missing path never throws', () => api.nodeAtomicIo().flushDir!(target));
+    }
+  }
   // the stale-temp sweep: only `<name>.<dead pid>.<12 hex>.tmp`, never a live or own pid, never another shape or another file's
   const target = f('sweep.json'); const mk = (n: string): string => { fs.writeFileSync(f(n), 'brief'); return n; };
   const deadT = mk('sweep.json.90000001.aaaaaaaaaaaa.tmp'), liveT = mk('sweep.json.90000002.bbbbbbbbbbbb.tmp'), ownT = mk('sweep.json.4242.cccccccccccc.tmp');
@@ -205,13 +235,15 @@ const pins = (api: Api, dir: string): void => {
 };
 {
   const pd = path.join(root, 'pins'); fs.mkdirSync(pd);
-  pins(require('../src/main/atomicwrite') as Api, pd); n++;
+  pins(require('../src/main/atomicwrite') as Api, pd, require.resolve('../src/main/atomicwrite')); n++;
   const srcJs = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'atomicwrite.js'), 'utf8');
   const mfile = path.join(__dirname, '..', 'src', 'main', 'atomicwrite.mutant.js');
   const HM: { name: string; from: RegExp; to: string; says: string }[] = [
     { name: 'exclusive create dropped', from: /openSync\(tmp, 'wx', mode\)/, to: "openSync(tmp, 'w', mode)", says: 'exclusive create: an existing temp file is refused' },
     { name: 'fchmod error thrown', from: /catch \{ \/\* best effort: FAT[^\r\n]*?\*\/ \}/, to: 'catch (e) { throw e; }', says: 'a failing fchmod does not fail the write' },
     { name: 'no Windows retry', from: /io\.platform === 'win32' &&/, to: 'false &&', says: 'win32: an EPERM rename is retried once' },
+    { name: 'no re-check before the Windows retry (FR-516)', from: /io\.pause\(200\);\r?\n\s*before\?\.\(\);/, to: 'io.pause(200);', says: 'win32: the pre-rename check runs again before the retry' },
+    { name: 'the retry check runs before the pause (FR-516)', from: /io\.pause\(200\);(\r?\n)(\s*)before\?\.\(\);/, to: 'before?.();$1$2io.pause(200);', says: 'win32: the check runs after the pause, right before the retry (order)' },
     { name: 'Windows retry everywhere', from: /io\.platform === 'win32' &&/, to: '', says: 'linux: an EPERM rename is not retried' },
     { name: 'folder flush error thrown', from: /catch \{ \/\* best effort: the file is renamed[^\r\n]*?\*\/ \}/, to: 'catch (e) { throw e; }', says: 'a failing folder flush does not fail the write' },
     { name: 'name pattern loosened (any hex length)', from: /\[0-9a-f\]\{12\}\$\//, to: '[0-9a-f]+$/', says: 'the sweep keeps a near-miss name' },
@@ -244,15 +276,40 @@ const pins = (api: Api, dir: string): void => {
       delete require.cache[mfile];
       const md = path.join(root, 'pins-' + HM.indexOf(m)); fs.mkdirSync(md);
       let msg = '';
-      try { pins(require(mfile) as Api, md); } catch (e) { msg = (e as Error).message; }
+      try { pins(require(mfile) as Api, md, mfile); } catch (e) { msg = (e as Error).message; }
       assert.ok(msg.includes(m.says), `mutant NOT killed by its pin text: ${m.name} (got: ${msg || 'no failure'})`);
+      console.log(`  mutant killed: ${m.name}: ${msg.split('\n')[0]}`);
       n++;
     } finally { fs.rmSync(mfile, { force: true }); delete require.cache[mfile]; }
   }
 }
 
+// FR-519: the blocking folder open comes back (as before the fix); the FIFO pin must die at its own text, on an LF copy and a CRLF copy of the compiled file. Exactly 2 kills.
+{
+  const BLOCK = { name: 'folder flush opens blocking again (FR-519)', from: /fd = fs\.openSync\(dir, k\.O_RDONLY[^\r\n]*?\);/, to: "fd = fs.openSync(dir, 'r');" };
+  let killed = 0;
+  if (!posix) console.log('  skip: FIFO flush mutants (Windows has no folder flush)');
+  else for (const eol of ['LF', 'CRLF']) {
+    const base = fs.readFileSync(path.join(__dirname, '..', 'src', 'main', 'atomicwrite.js'), 'utf8').replace(/\r\n/g, '\n');
+    const text = eol === 'CRLF' ? base.replace(/\n/g, '\r\n') : base;
+    const mutated = text.replace(BLOCK.from, BLOCK.to);
+    if (mutated === text) throw new Error(`mutation did not apply: ${BLOCK.name} (${eol})`);
+    const mf = path.join(__dirname, '..', 'src', 'main', 'atomicwrite.flushmutant.js');
+    fs.writeFileSync(mf, mutated);
+    try {
+      delete require.cache[mf];
+      const md = path.join(root, 'flushmut-' + eol); fs.mkdirSync(md);
+      let msg = '';
+      try { pins(require(mf) as Api, md, mf); } catch (e) { msg = (e as Error).message; }
+      assert.ok(msg.includes(FLUSH_FIFO), `mutant NOT killed by its pin text: ${BLOCK.name} (${eol}) (got: ${msg || 'no failure'})`);
+      console.log(`  mutant killed: ${BLOCK.name} (${eol}): ${msg.split('\n')[0]}`);
+      killed++; n++;
+    } finally { fs.rmSync(mf, { force: true }); delete require.cache[mf]; }
+  }
+  assert.strictEqual(killed, posix ? 2 : 0, 'the FIFO flush mutant is killed on both copies');
+}
 // source mutants: each store must write through the helper. `usesHelper` is the check; the mutant stops using it and must be caught with the intended text.
-const STORES: string[] = ['schedules', 'teamstore', 'mcpglobalio', 'mcpstore', 'foldersetupstore', 'activitystore', 'crashmarker']; // grows with each store moved (T627-T631)
+const STORES: string[] = ['schedules', 'teamstore', 'mcpglobalio', 'mcpstore', 'foldersetupstore', 'activitystore', 'crashmarker', 'notesexport', 'notesstore', 'notesfile']; // grows with each store moved (T627-T631)
 const usesHelper = (name: string, src: string): void => {
   assert.ok(/from '\.\/atomicwrite'/.test(src) && /\batomicWriteSync\(/.test(src), `${name} no longer writes through atomicWriteSync`);
   assert.ok(!/\brenameSync\(\s*tmp\b/.test(src), `${name} still renames its own temp file`);

@@ -20,6 +20,7 @@
  * The agent app that starts a server gets its values in the session's MCP config: that is what the values are for (spec 019), not a
  * sink. The adapters' debug lines with held values are in test:marker-adapters (the Copilot `mcp:` line).
  */
+import './safetext-shared'; // agents:mcpTools marks hidden characters with the source tree's mdplain.js (spec 120 T560 slice 4)
 import * as assert from 'assert';
 import { randomInt } from 'crypto';
 import * as fs from 'fs';
@@ -215,6 +216,7 @@ async function windowSink(mods: { store: StoreMod; ipc: IpcMod; gipc: GlobalIpcM
     store.load();
     const mcp = mods.ipc.registerMcpIpc({
       store: () => store, agents, router: router as never, dev: { DURBAR_COPILOT_DIR: copilotDir } as never, appOf: () => 'copilot',
+      rendererBase: path.join(__dirname, '..', '..', 'src', 'main'),
       globalNames: () => Object.fromEntries(lists.state(() => []).apps.map((x) => [x.app, x.servers.map((v) => v.name)])),
       log: (_a, line) => { activity.push(line); }, // the activity rows (`mcp-restart`) main would save and show: recorded, then checked
       pushContext: (id, view) => { pushes.push([id, view]); }, // spec 100: sent to the window, recorded and checked (F2)
@@ -282,7 +284,7 @@ async function windowSink(mods: { store: StoreMod; ipc: IpcMod; gipc: GlobalIpcM
   assert.ok(!fs.readFileSync(storeFile, 'utf8').includes(MARKER), 'the store file holds the values encrypted only');
   assert.ok(handlers.size > 0 && [...handlers.keys()].every((ch) => replies.some(([c]) => c === ch)), `window: every registered MCP handler was driven (not driven: ${[...handlers.keys()].filter((ch) => !replies.some(([c]) => c === ch)).join(', ')})`);
   const reply = (ch: string): any => [...replies].reverse().find(([c, r]) => c === ch && typeof r === 'object')?.[1];
-  for (const ch of ['agents:mcpRefresh', 'agents:mcpContext', 'mcp:costs', 'agents:mcpSignIn', 'agents:mcpOpenSignIn', 'agents:mcpRestartSession']) assert.ok(reply(ch)?.ok === true, `window: ${ch} reached its success path (got ${JSON.stringify(reply(ch))})`);
+  for (const ch of ['agents:mcpRefresh', 'agents:mcpTools', 'agents:mcpContext', 'mcp:costs', 'agents:mcpSignIn', 'agents:mcpOpenSignIn', 'agents:mcpRestartSession']) assert.ok(reply(ch)?.ok === true, `window: ${ch} reached its success path (got ${JSON.stringify(reply(ch))})`);
   return { replies: JSON.stringify(replies), pushes: JSON.stringify(pushes), nPush: pushes.length, lines, activity, env: fst.servers.find((x: { name: string }) => x.name === 'srv').env };
 }
 

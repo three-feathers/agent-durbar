@@ -2,7 +2,7 @@
 import * as assert from 'assert';
 import { cpuMs } from './redact-growth-lib';
 import * as path from 'path';
-import { HIDDEN_SERVER, HIDDEN_TOOL, MAX_AGENTS, MAX_TOOLS, agentLabel, emptyDoc, nameCacheStats, recordEvent, sanitizeDoc, toolKey } from '../src/shared/toolusage';
+import { HIDDEN_SERVER, HIDDEN_TOOL, MAX_AGENTS, MAX_TOOLS, agentLabel, emptyDoc, recordEvent, sanitizeDoc, toolKey } from '../src/shared/toolusage';
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const S = require(path.join(__dirname, '..', '..', 'src', 'renderer', 'toolstats.js')) as { toolKey: (e: unknown) => unknown };
 
@@ -80,21 +80,32 @@ assert.strictEqual(agentLabel('Ada', 'C:\\Users\\v\\proj\\'), 'Ada · proj');
 assert.strictEqual(agentLabel('Ada', ''), 'Ada');
 assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), 'no path, only the base name');
 
-// spec 020 FR-033 (issue #1291): a name that looks like a secret is never stored; it is counted under one fixed placeholder
+// spec 020 FR-033 (issue #1291) as changed by spec 120: a name outside the activity log's shape is counted under one fixed word, `other`;
+// a token-shaped name inside the shape is kept as sent (spec 120 T560 slice 3: no mask; `test:usage-names-as-sent` has the mutants)
 {
   const TK = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4', AW = 'AKIA' + 'Z7Q2W9X4C6V8B1N3', SK = 'sk-' + 'proj-A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
   const split = (t: string, mid: string) => t.slice(0, 12) + mid + t.slice(12);
   const PARTS = /ghp_|A1b2C3d4|E5f6G7h8|f6G7h8|K1l2M3n4|sk-proj|AKIAZ7|Z7Q2W9|X4C6V8|[\u0000-\u001f‪-‮]/;
   const shapes: Record<string, string> = {
-    plain: TK, aws: AW, sk: SK, ansi: split(TK, '\u001b[0m'), osc: split(TK, '\u001b]0;t\u0007'), bidi: split(TK, '‮'), zwsp: split(TK, '​'),
+    ansi: split(TK, '\u001b[0m'), osc: split(TK, '\u001b]0;t\u0007'), bidi: split(TK, '‮'), zwsp: split(TK, '​'),
     md: split(TK, '`'), intro: 'gh' + '\u001b[' + TK.slice(2), awsAnsi: split(AW, '\u001b[31m'), skBidi: split(SK, '‮'), padded: 'x'.repeat(130) + ' ' + TK,
   };
+  // spec 120 T560 slice 3: a token-shaped name of name characters is kept as sent, live and on load, and the file is not reported for a rewrite
+  for (const tok of [TK, AW, SK]) {
+    assert.strictEqual(toolKey(start(tok)).key, 'builtin:' + tok, 'kept as sent: a tool');
+    assert.strictEqual(toolKey({ tool: 'x', mcpServer: tok, mcpTool: tok }).key, `mcp:${tok}/${tok}`, 'kept as sent: a server and an MCP tool');
+    const rep = { masked: 0 };
+    const ld = sanitizeDoc({ tools: { ['builtin:' + tok]: { name: tok, calls: 2 } }, servers: { [tok]: { calls: 1 } } }, new Date(), rep);
+    assert.strictEqual(ld.tools['builtin:' + tok].calls, 2, 'kept as sent on load: a tool');
+    assert.strictEqual(ld.servers[tok].calls, 1, 'kept as sent on load: a server');
+    assert.strictEqual(rep.masked, 0, 'kept as sent on load: no rewrite');
+  }
   const doc = emptyDoc();
   for (const [what, tok] of Object.entries(shapes)) {
     assert.ok(recordEvent(doc, 'Ada · app', start(tok)), what + ': counted');
     assert.ok(recordEvent(doc, 'Ada · app', start(tok, { phase: 'failed' })), what + ': failed counted');
     assert.ok(recordEvent(doc, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: 'srv', mcpTool: tok }), what + ': MCP counted');
-    assert.ok(recordEvent(doc, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: tok, mcpTool: 'list' }), what + ': a secret-shaped server name');
+    assert.ok(recordEvent(doc, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: tok, mcpTool: 'list' }), what + ': a server name outside the shape');
     assert.strictEqual(toolKey(start(tok)).key, 'builtin:' + HIDDEN_TOOL, what + ': one stable key');
     assert.strictEqual(toolKey({ tool: 'x', mcpServer: 'srv', mcpTool: tok }).key, 'mcp:srv/' + HIDDEN_TOOL, what + ': one stable MCP key');
   }
@@ -105,7 +116,7 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
   assert.strictEqual(doc.tools['mcp:srv/' + HIDDEN_TOOL].calls, n, 'MCP counts add up');
   assert.strictEqual(doc.servers[HIDDEN_SERVER].calls, n, 'server counts add up under the placeholder');
   assert.strictEqual(doc.agents['Ada · app'].tools['builtin:' + HIDDEN_TOOL].calls, n, 'the agent counts too');
-  assert.deepStrictEqual(Object.keys(doc.tools).sort(), ['builtin:' + HIDDEN_TOOL, 'mcp:' + HIDDEN_SERVER + '/list', 'mcp:srv/' + HIDDEN_TOOL].sort(), 'a bounded set of keys, however many secret-shaped names');
+  assert.deepStrictEqual(Object.keys(doc.tools).sort(), ['builtin:' + HIDDEN_TOOL, 'mcp:' + HIDDEN_SERVER + '/list', 'mcp:srv/' + HIDDEN_TOOL].sort(), 'a bounded set of keys, however many names outside the shape');
   // clean names are kept as before
   for (const ok of ['bash', 'read_file', 'mcp__github__create_issue', 'search-issues', 'a.b-c_9', 'x'.repeat(64)]) assert.strictEqual(toolKey(start(ok)).name, ok, 'a clean name stays: ' + ok);
   // spec 120 T550 (2026-12-07): a name outside the activity log's shape (name characters, at most 64) is counted under the one word `other`
@@ -141,18 +152,19 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
   }
   assert.strictEqual(toolKey(start(HIDDEN_TOOL)).name, HIDDEN_TOOL, 'the placeholder is itself clean: stored once, not changed again');
 
-  // an existing file: stored names that look like secrets are replaced on load; counts and the agents' counts move to the placeholder, none is lost
+  // an existing file: stored names outside the shape are replaced on load; counts and the agents' counts move to the placeholder, none is lost
+  const T1 = 'git ' + TK, A1 = AW + '\u0007', S1 = SK + ' ';
   const old = {
     version: 1, since: '2026-10-01T00:00:00.000Z',
     tools: {
-      ['builtin:' + TK]: { source: 'builtin', server: '', name: TK, calls: 3, failed: 1 },
+      ['builtin:' + T1]: { source: 'builtin', server: '', name: T1, calls: 3, failed: 1 },
       ['builtin:' + split(TK, '‮')]: { source: 'builtin', server: '', name: split(TK, '‮'), calls: 2, failed: 0 },
       'builtin:bash': { source: 'builtin', server: '', name: 'bash', calls: 5, failed: 0 },
-      ['mcp:srv/' + AW]: { source: 'mcp', server: 'srv', name: AW, calls: 4, failed: 2 },
-      ['mcp:' + SK + '/t']: { source: 'mcp', server: SK, name: 't', calls: 1, failed: 0 },
+      ['mcp:srv/' + A1]: { source: 'mcp', server: 'srv', name: A1, calls: 4, failed: 2 },
+      ['mcp:' + S1 + '/t']: { source: 'mcp', server: S1, name: 't', calls: 1, failed: 0 },
     },
-    servers: { srv: { calls: 4, failed: 2 }, [SK]: { calls: 1, failed: 0 } },
-    agents: { 'Ada · app': { calls: 15, failed: 3, tools: { ['builtin:' + TK]: { calls: 3, failed: 1 }, ['builtin:' + split(TK, '‮')]: { calls: 2, failed: 0 }, 'builtin:bash': { calls: 5, failed: 0 }, ['mcp:srv/' + AW]: { calls: 4, failed: 2 } } } },
+    servers: { srv: { calls: 4, failed: 2 }, [S1]: { calls: 1, failed: 0 } },
+    agents: { 'Ada · app': { calls: 15, failed: 3, tools: { ['builtin:' + T1]: { calls: 3, failed: 1 }, ['builtin:' + split(TK, '‮')]: { calls: 2, failed: 0 }, 'builtin:bash': { calls: 5, failed: 0 }, ['mcp:srv/' + A1]: { calls: 4, failed: 2 } } } },
   };
   const rep = { masked: 0 };
   const m = sanitizeDoc(JSON.parse(JSON.stringify(old)), new Date(), rep);
@@ -174,19 +186,19 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
   assert.strictEqual(clean.masked, 0, 'no replacement in a clean file');
 }
 
-// review of #1294 (security): cache bound, whitespace splits, prototype keys, merge of servers, the 4096 cap, a throwing mask
+// review of #1294 (security): whitespace splits, prototype keys, merge of servers, a long name (the verdict cache and the throwing mask went with the mask, spec 120 T560 slice 3)
 {
   const TK = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4', SK = 'sk-' + 'proj-A1b2C3d4E5f6G7h8I9j0K1l2M3n4', SK2 = 'sk-' + 'proj-Z9y8X7w6V5u4T3s2R1q0P9o8N7m6';
   const PARTS = /ghp_|A1b2C3d4|E5f6G7h8|K1l2M3n4|Z9y8X7w6|sk-proj/;
   const split = (t: string, mid: string) => t.slice(0, 12) + mid + t.slice(12);
 
-  // 2: a token split by a tab, CR, LF, another control code or a space is a token
+  // 2: a token split by a tab, CR, LF, another control code or a space is outside the shape
   for (const [what, mid] of [['tab', '\t'], ['cr', '\r'], ['lf', '\n'], ['space', ' '], ['mixed', ' \t\r\n '], ['vt', '\u000b']] as const) {
     const dd = emptyDoc();
     assert.ok(recordEvent(dd, 'Ada · app', start(split(TK, mid))), 'whitespace ' + what + ': counted');
     assert.ok(recordEvent(dd, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: split(SK, mid), mcpTool: split(TK, mid) }));
     assert.ok(!PARTS.test(JSON.stringify(dd)), 'whitespace ' + what + ': no part of the token is stored');
-    assert.strictEqual(toolKey(start(split(TK, mid))).key, 'builtin:' + HIDDEN_TOOL, 'whitespace ' + what + ': hidden');
+    assert.strictEqual(toolKey(start(split(TK, mid))).key, 'builtin:' + HIDDEN_TOOL, 'whitespace ' + what + ': other');
   }
 
   // 3: prototype keys do no harm, as a tool or a server, when counting and on load
@@ -211,66 +223,35 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
   }
   assert.strictEqual(Object.getPrototypeOf(emptyDoc().servers), null, 'the maps have no prototype');
 
-  // 4 (M6): two stored secret-shaped servers merge by adding, not by overwriting
-  const two = sanitizeDoc({ servers: { [SK]: { calls: 1, failed: 0 }, [SK2]: { calls: 2, failed: 1 }, [split(SK, '\t')]: { calls: 4, failed: 2 }, srv: { calls: 1 } } });
-  assert.deepStrictEqual({ ...two.servers[HIDDEN_SERVER] }, { calls: 7, failed: 3 }, 'M6: stored secret-shaped servers are summed on load');
+  // 4 (M6): stored servers outside the shape merge by adding, not by overwriting
+  const two = sanitizeDoc({ servers: { [SK + ' ']: { calls: 1, failed: 0 }, [SK2 + '\t']: { calls: 2, failed: 1 }, [split(SK, '\t')]: { calls: 4, failed: 2 }, srv: { calls: 1 } } });
+  assert.deepStrictEqual({ ...two.servers[HIDDEN_SERVER] }, { calls: 7, failed: 3 }, 'M6: stored servers outside the shape are summed on load');
   assert.deepStrictEqual(Object.keys(two.servers).sort(), [HIDDEN_SERVER, 'srv'].sort(), 'M6: and share one key');
 
-  // 4 (M9): only the first 4096 characters are judged; a long name is cheap and a token past the cap is not in the 120 stored
+  // 4 (M9): a long name is cheap (the shape check stops at its 65th character) and is never kept in part
   {
     const long = 'x'.repeat(1_000_000) + ' ' + TK;
     let k!: ReturnType<typeof toolKey>;
     const cpu = cpuMs(() => { k = toolKey(start(long)); }, 5000);
     assert.ok(cpu < 5000, `M9: a 1M-character name is judged quickly (${cpu.toFixed(0)} ms of CPU time)`);
     assert.strictEqual(k.name, HIDDEN_TOOL, 'M9: a 1M-character name is over the 64 of the activity log: counted under the one word');
-    assert.strictEqual(toolKey(start('y'.repeat(4000) + ' ' + TK)).name, HIDDEN_TOOL, 'M9: a token inside the first 4096 characters hides the name');
-    assert.strictEqual(toolKey(start('z'.repeat(4096) + ' ' + TK)).name, HIDDEN_TOOL, 'M9: past the 4096 cap the name is long: the one word, never its first characters');
+    assert.strictEqual(toolKey(start('y'.repeat(4000) + ' ' + TK)).name, HIDDEN_TOOL, 'M9: a token after 4000 characters and a space: the one word');
+    assert.strictEqual(toolKey(start('z'.repeat(4096) + ' ' + TK)).name, HIDDEN_TOOL, 'M9: after 4096 characters: the one word, never its first characters');
   }
 
-  // 1: the verdict cache is keyed by the judged slice, is bounded, and holds no raw name or secret
-  {
-    const calls = { n: 0 };
-    const orig = REDACT.maskNoteText;
-    REDACT.maskNoteText = (t: string) => { calls.n++; return orig(t); };
-    try {
-      toolKey(start('cache-base-name'));
-      const n1 = calls.n;
-      assert.ok(n1 > 0, 'cache: the mask ran');
-      toolKey(start('cache-base-name'));
-      assert.strictEqual(calls.n, n1, 'cache: equal names share one verdict');
-      toolKey(start('plain-cache-name-1'));
-      const n2 = calls.n;
-      toolKey(start('plain-cache-name-1'));
-      assert.strictEqual(calls.n, n2, 'cache: a clean verdict is cached');
-      toolKey(start(TK + '1'));
-      const n3 = calls.n;
-      toolKey(start(TK + '1'));
-      assert.strictEqual(calls.n, n3, 'cache: a repeated secret-shaped name is judged once');
-      const st0 = nameCacheStats();
-      assert.ok(st0.maxKeyLength === 64, 'cache: keys are SHA-256 hex, not name text, got length ' + st0.maxKeyLength);
-      assert.ok(st0.allHashes, 'cache: no key holds name text (every key is 64 hex characters)');
-      assert.strictEqual(toolKey(start(TK + '1')).name, HIDDEN_TOOL, 'cache: the cached secret verdict still hides the name');
-      for (let i = 0; i < 700; i++) toolKey(start(`n${i}-` + 'q'.repeat(40)));
-      const st = nameCacheStats();
-      assert.ok(st.size <= 500, 'cache: bounded at 500 entries, got ' + st.size);
-      assert.ok(st.allHashes && st.maxKeyLength <= 64, 'cache: every key is a 64-character hash, got ' + st.maxKeyLength);
-    } finally { REDACT.maskNoteText = orig; }
-  }
-
-  // 4 (M14): a mask that throws hides the name, and the verdict is not cached
+  // spec 120 T560 slice 3: no mask is called; a `maskNoteText` that throws changes nothing (before, it hid every name: M14)
   {
     const orig = REDACT.maskNoteText;
     REDACT.maskNoteText = () => { throw new Error('boom'); };
     try {
-      assert.strictEqual(toolKey(start('throwing-tool-name')).name, HIDDEN_TOOL, 'M14: a throwing mask hides a tool name');
-      assert.strictEqual(toolKey({ tool: 'x', mcpServer: 'throwing-server', mcpTool: 't' }).server, HIDDEN_SERVER, 'M14: and a server name');
-      assert.strictEqual(sanitizeDoc({ tools: { 'builtin:t': { name: 'throwing-tool-name', calls: 1 } } }).tools['builtin:' + HIDDEN_TOOL].calls, 1, 'M14: and a stored name on load');
+      assert.strictEqual(toolKey(start('throwing-tool-name')).name, 'throwing-tool-name', 'no mask: a tool name is kept');
+      assert.strictEqual(toolKey({ tool: 'x', mcpServer: 'throwing-server', mcpTool: 't' }).server, 'throwing-server', 'no mask: a server name is kept');
+      assert.strictEqual(sanitizeDoc({ tools: { 'builtin:t': { name: 'throwing-tool-name', calls: 1 } } }).tools['builtin:throwing-tool-name'].calls, 1, 'no mask: a stored name on load');
     } finally { REDACT.maskNoteText = orig; }
-    assert.strictEqual(toolKey(start('throwing-tool-name')).name, 'throwing-tool-name', 'M14: a throw is not cached: the name is clean once the mask works');
   }
 }
 
-// review of #1294, round 2: a token behind thousands of padding characters is judged and not stored
+// review of #1294, round 2: a token behind thousands of padding characters is outside the shape and not stored
 {
   const TK = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4';
   const PARTS = /ghp_|A1b2C3d4|E5f6G7h8|K1l2M3n4/;
@@ -281,13 +262,13 @@ assert.ok(!agentLabel('Ada', '/home/v/secret-dir/app').includes('secret-dir'), '
     assert.ok(recordEvent(dd, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: padded, mcpTool: 't' }), 'padding ' + what + ': server counted');
     assert.ok(recordEvent(dd, 'Ada · app', { type: 'toolCall', phase: 'start', tool: 'x', mcpServer: 'srv', mcpTool: padded }), 'padding ' + what + ': MCP tool counted');
     assert.ok(!PARTS.test(JSON.stringify(dd)), 'padding ' + what + ' (live): the document holds no part of the token');
-    assert.strictEqual(toolKey(start(padded)).name, HIDDEN_TOOL, 'padding ' + what + ' (live tool): hidden');
-    assert.strictEqual(toolKey({ tool: 'x', mcpServer: padded, mcpTool: 't' }).server, HIDDEN_SERVER, 'padding ' + what + ' (live server): hidden');
+    assert.strictEqual(toolKey(start(padded)).name, HIDDEN_TOOL, 'padding ' + what + ' (live tool): other');
+    assert.strictEqual(toolKey({ tool: 'x', mcpServer: padded, mcpTool: 't' }).server, HIDDEN_SERVER, 'padding ' + what + ' (live server): other');
     const ld = sanitizeDoc({ tools: { 'builtin:a': { name: padded, calls: 1 }, 'mcp:b': { source: 'mcp', server: padded, name: 't', calls: 1 } }, servers: { [padded]: { calls: 2 } } });
     assert.ok(!PARTS.test(JSON.stringify(ld)), 'padding ' + what + ' (load): the loaded document holds no part of the token');
-    assert.strictEqual(ld.servers[HIDDEN_SERVER].calls, 2, 'padding ' + what + ' (load): the stored server is hidden');
+    assert.strictEqual(ld.servers[HIDDEN_SERVER].calls, 2, 'padding ' + what + ' (load): the stored server is other');
   }
-  // padding and then an escape sequence inside the token: only the padding-trimmed text, read through its escapes, is whole
+  // padding and then an escape sequence inside the token: outside the shape too
   for (const [what, mid] of [['ansi', '\u001b[0m'], ['osc', '\u001b]0;t\u0007']] as const) {
     const p2 = ' '.repeat(5000) + TK.slice(0, 7) + mid + TK.slice(7);
     const dd = emptyDoc();

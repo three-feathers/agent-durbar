@@ -5,6 +5,7 @@
  * Electron and cannot run here: the lines that hand each dependency to its registration are pinned by their text.
  * Fixtures and fakes only (no agent app, no credits). `npm run test:orgwiring`.
  */
+import './safetext-shared'; // agents:mcpTools marks hidden characters with the source tree's mdplain.js (spec 120 T560 slice 4)
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -79,6 +80,7 @@ async function main(): Promise<void> {
       orgMcp: async (_id, s) => (orgCall.mcp++, mcpVerdict(polC, s)),
       orgMcpNow: (_id, s) => (orgCall.mcpNow++, mcpVerdict(polC, s)),
       orgTool: async (_id, s, t) => (orgCall.tool++, toolVerdict(polC, s, t)),
+      rendererBase: path.join(__dirname, '..', '..', 'src', 'main'),
     });
     assert.deepStrictEqual(await call('agents:setMcp', sid, 'bad', true), { ok: false, error: `${orgBlockedText(C)}: it cannot be switched on.` }, 'h: agents:setMcp refuses a blocked server through the channel');
     assert.strictEqual(mcpSwitched, 0, 'h: and does not switch it');

@@ -226,12 +226,16 @@ function marksOf(search: SessionSearchApi, text: string, query: string): Cut {
   return { text, marks, terms, tiers };
 }
 
-/** What the excerpt's last hide needs (step 4 of `convshown.ts`): the held values, the cut decided on the text as sent, and the one-line step. */
-interface Last { hide(text: string, atEnd: boolean): string }
+/**
+ * The excerpt's last hide (step 4 of `convshown.ts`). The excerpt is cut from text whose held values are hidden already (blanks of any kind are one blank there, and the
+ * end of a cut message was hidden as a cut end), so what it guards is what the excerpt adds: the `…` where it was cut. It is never a cut end: the end of a window in the
+ * middle of a message is ours, and the message's own end was read as one before the cut.
+ */
+interface Last { hide(text: string): string }
 
 /** The excerpt text with its marks, from the shown text only. Runs of blanks are one space, then the last hide (a value spaced differently shows the same). */
 function excerptOf(search: SessionSearchApi, m: string, s: number, e: number, query: string, last: Last): Cut {
-  const text = last.hide((s > 0 ? '…' : '') + m.slice(s, e).replace(/\s+/g, ' ') + (e < m.length ? '…' : ''), e >= m.length);
+  const text = last.hide((s > 0 ? '…' : '') + m.slice(s, e).replace(/\s+/g, ' ') + (e < m.length ? '…' : ''));
   return marksOf(search, text, query);
 }
 
@@ -246,6 +250,9 @@ function cutIn(search: SessionSearchApi, m: string, r: { start: number; end: num
   }
   return excerptOf(search, m, s, e, query, last);
 }
+
+/** An excerpt's one-line step (each run of blanks one space), one function so the shown forms built for it are kept (`createShown`). */
+const ONE_LINE = (x: string): string => x.replace(/\s+/g, ' ');
 
 /** What the scan keeps beside an excerpt (never sent): the words it holds, the best place of each in its word, and the word it was built for. */
 type Ranked = { terms: Set<number>; tiers: Map<number, number>; tier: number; forTerm: number };
@@ -263,7 +270,7 @@ function headOf(search: SessionSearchApi, shown: string, values: readonly string
   let len = Math.max(1024, need);
   let key = search.anchorKey(shown.slice(0, len));
   while (key.length < need && len < shown.length) { len *= 4; key = search.anchorKey(shown.slice(0, len)); }
-  // `atEnd`: the key read reaches the end of the text, so the end of a cut text is in it (its last hide treats a value's start there as cut, as an excerpt's does);
+  // `atEnd`: the key read reaches the end of the text, so the end of a cut text is in it (its last hide treats a value's start there as cut: `anchorKey` can assemble one the text did not show);
   // a read that stops earlier is not the text's end, and must not be hidden as one: the cut end walks back over trailing marks (`⟦U+200B⟧`), so it can reach
   // into the head and hide an ordinary word there (`headAtEnd` in test-convshown)
   const cps = [...last(key.slice(0, need), len >= shown.length && key.length <= need)];
@@ -276,7 +283,7 @@ function headOf(search: SessionSearchApi, shown: string, values: readonly string
 /**
  * T014: the excerpts of one message for `query`, from the text as shown only (`convshown.ts`). The raw text only decides whether a word may be there
  * at all; each word is then confirmed in the shown text (A2) or not at all, so a word inside a held value is not found. The excerpts and the head are cut from
- * the whole shown message and go through the last hide again (a run of blanks made one space can show a held value the text did not hold). Undefined when no
+ * the whole shown message and go through the last hide again (the `…` an excerpt adds; the head's key, which `anchorKey` makes, can assemble a value); all of it is spent on one message budget (`Meter`). Undefined when no
  * word is in the raw text. Throws when showing the message fails, and `ShownBudgetError` when it would cost more than `messageWork`: the caller then drops the whole
  * message (fail closed).
  */
@@ -293,8 +300,10 @@ export function messageExcerpts(
   const out: Array<Excerpt & Ranked> = [];
   const tries = new Map<number, number>();
   const cut = o.cutEnd === true || looksCut(raw); // decided on the text as sent, once; `cutEnd`: the scan cut it back to a blank at its cap (short or not)
-  const text = o.shown.text(raw, o.values, BUDGET.messageWork, cut);
-  const last: Last = { hide: (t, atEnd) => o.shown.last(t, o.values, (x) => x.replace(/\s+/g, ' '), cut && atEnd) };
+  const meter = { work: 0, budget: BUDGET.messageWork }; // the message's one budget: the text, then each excerpt's and the head's last hide (review of PR 2392)
+  const text = o.shown.text(raw, o.values, BUDGET.messageWork, cut, meter);
+  let excerptHide: ((t: string, cut: boolean) => string) | undefined;
+  const last: Last = { hide: (t) => (excerptHide ??= o.shown.lastFor(o.values, ONE_LINE, meter))(t, false) };
   let head: string | undefined;
   for (const r of search.locateRanked(text, query, 64)) { // once for the whole message; issue 1904: each word's best occurrence first, so the excerpt is the whole word before the in-word hit
     if (confirmed.has(r.term)) continue;
@@ -305,7 +314,7 @@ export function messageExcerpts(
     // cutIn picked an occurrence of this word in the shown text, so `terms` holds it; the check stays as the A2 rule in one line (the excerpt's own marks must show the word)
     if (!ex.terms.has(r.term)) continue; // the last hide removed this occurrence (A2)
     // the head: the first 60 characters of the shown message's key, hidden once more through the key's own transform
-    head ??= headOf(search, text, o.values, (key, atEnd) => o.shown.last(key, o.values, (x) => search.anchorKey(x), cut && atEnd));
+    head ??= headOf(search, text, o.values, (key, atEnd) => o.shown.lastFor(o.values, search.anchorKey, meter)(key, cut && atEnd));
     for (const x of ex.terms) confirmed.add(x);
     out.push({ text: ex.text, marks: ex.marks, speaker: o.speaker, anchor: { n: o.n, head }, terms: ex.terms, tiers: ex.tiers, tier: ex.tiers.get(r.term) ?? r.tier, forTerm: r.term });
   }
