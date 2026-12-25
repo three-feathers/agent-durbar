@@ -39,6 +39,17 @@ const checks: [string, (m: Mask) => void][] = [
     const v = m.mcpSecretValues({ s: { headers: { A: 'Bearer ${GITHUB_TOKEN}', B: 'Token $API_KEY' } } } as never);
     assert.ok(!v.includes('${GITHUB_TOKEN}') && !v.includes('$API_KEY') && v.includes('Bearer ${GITHUB_TOKEN}') && hidden(v, 'Set ${GITHUB_TOKEN} in .env') === 'Set ${GITHUB_TOKEN} in .env', 'credRefSkipped');
   }],
+  // Paco's round-3 verdict: a credential of one plain word or under 8 characters is not held alone (it would hide inside other words); the whole value still is
+  ['credShape', (m) => {
+    const v = m.mcpSecretValues({ s: { headers: { A: 'Basic auth', B: 'Bearer Password', C: 'Bearer tk12' } } } as never);
+    assert.ok(!v.includes('auth') && !v.includes('Password') && !v.includes('tk12') && v.includes('Basic auth') && hidden(v, 'Use OAuth authentication') === 'Use OAuth authentication', 'credShape');
+  }],
+  // a value that is only a scheme word, or one with a credential under 4 characters, is not held at all (the word Bearer is never held)
+  ['schemeOnlyNotHeld', (m) => {
+    const a = m.mcpSecretValues({ s: { headers: { A: 'Bearer', B: 'Bearer ', C: 'Bearer ab', D: 'token: x' } } } as never);
+    const b = m.copilotListValues([{ headers: { Authorization: 'Bearer ab' } }]);
+    assert.deepStrictEqual([a, b], [[], []], 'schemeOnlyNotHeld');
+  }],
   // any case
   ['credCaseless', (m) => assert.ok(m.mcpSecretValues({ s: { headers: { Authorization: 'BASIC ' + T } } } as never).includes(T), 'credCaseless')],
   // a colon after the scheme as configured
@@ -49,9 +60,12 @@ const FILE = path.join(__dirname, '..', 'src', 'main', 'mcpmask.js');
 const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'credDropped', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: 'out.add(v);', dies: 'credHeld' },
   { name: 'credCopilotDropped', from: 'if (c)\n                out.add(c);', to: 'if (false)\n                out.add(c);', dies: 'credCopilotHeld' },
-  { name: 'credNotHeld', from: "return c && c.length >= 4 && !heldvalues_1.NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
+  { name: 'credNotHeld', from: "return c && c.length >= 8 && !PLAIN_LETTERS.test(c) && !heldvalues_1.NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
   { name: 'schemeHidden', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: "out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c), out.add(v.slice(0, v.length - c.length).replace(/[\\s:]+$/, ''));", dies: 'schemeReadable' },
   { name: 'refHeld', from: ' && !REFERENCE.test(c) ? c : undefined;', to: ' ? c : undefined;', dies: 'credRefSkipped' },
+  { name: 'shapeDropped', from: 'c.length >= 8 && !PLAIN_LETTERS.test(c) && ', to: 'c.length >= 4 && ', dies: 'credShape' },
+  { name: 'schemeOnlyHeld', from: "v.length >= 4 && !schemeOnly(v)) {", to: 'v.length >= 4) {', dies: 'schemeOnlyNotHeld' },
+  { name: 'schemeOnlyHeldCopilot', from: '&& schemeOnly(v))\n                continue;', to: '&& false)\n                continue;', dies: 'schemeOnlyNotHeld' },
   { name: 'caseSensitive', from: ')(\\S[\\s\\S]*?)\\s*$/i;', to: ')(\\S[\\s\\S]*?)\\s*$/;', dies: 'credCaseless' },
   { name: 'noColon', from: '(?:\\s*:\\s*|\\s+)', to: '(?:\\s+)', dies: 'credColon' },
 ];
@@ -86,6 +100,6 @@ for (const m of mutants) {
     killed++;
   } finally { fs.rmSync(file, { force: true }); delete require.cache[file]; }
 }
-assert.strictEqual(checks.length, 7);
-assert.strictEqual(killed, 7);
+assert.strictEqual(checks.length, 9);
+assert.strictEqual(killed, 10);
 console.log(`test-held-credential: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);

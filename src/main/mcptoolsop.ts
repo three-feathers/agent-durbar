@@ -55,11 +55,13 @@ const ODD_CHARS = '\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3
 const ODD_ONE = new RegExp(`[${ODD_CHARS}]|\\p{M}`, 'uy');
 /** any character a junk token starts with: a text with none needs no split search */
 const JUNK_ANY = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M}`, 'u');
-/** the places a match's first junk or blank can be at (with the first character of an encoded blank: `+`, `%`, a backslash) */
-const ANCHOR = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\s\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}+%\\\\]|\\p{M}`, 'gu');
+/** the places a match's first junk or blank can be at (an encoded blank is one too, through `ENC_ANY`, for a value's blank only) */
+const ANCHOR = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\s\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M}`, 'gu');
 /** Review of PR 2419 (Paco 1): a blank as a URL or JSON echo spells it (`+`, `%20`, `%09`, `%C2%A0`, `\t`, `\u0009`, one or two backslashes); in a split word it is a blank */
 const ENC_BLANK = '\\+|%(?:20|09|0[aAdD]|[cC]2%[aA]0|[eE]2%80%8[0-9aA]|[eE]3%80%80)|\\\\{1,2}(?:[tnr]|u(?:00(?:20|09|0[aAdD]|[aA]0)|200[0-9aA]|3000))';
 const ENC_ONE = new RegExp(ENC_BLANK, 'y');
+/** every whole encoded blank of a text (Paco's review of PR 2419, round 3: `+`, `%` or a backslash alone is no anchor, or encoded prose used up the budget) */
+const ENC_ANY = new RegExp(ENC_BLANK, 'g');
 /** Durbar's own mark (`⟦ESC⟧`, `⟦U+202E⟧`) cut before its end: dropped whole; any other `⟦` is the server's text (Ruben's review of PR 2415) */
 const TRUNCATED_END = /⟦(?:E(?:SC?)?|L(?:F)?|C(?:R)?|T(?:AB?)?|U(?:\+[0-9A-F]{0,6})?)?(?= \[truncated\]$)/;
 /** The work the split searches of ONE call (a whole tool list, or one error) may do together (steps, shared by every name and description); once it is spent, every
@@ -129,7 +131,8 @@ function junkAt(t: string, i: number, term: RegExp): number[] {
  * `\x9d` or `\x9b` sequence at the end is junk up to the end.
  */
 export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: SplitBudget, cutEnd = false): boolean {
-  if (!JUNK_ANY.test(t) && !/[+%\\]/.test(t)) return false; // no junk and no encoded blank at all: the exact hides already ran
+  ENC_ANY.lastIndex = 0;
+  if (!JUNK_ANY.test(t) && !ENC_ANY.test(t)) return false; // no junk and no encoded blank at all: the exact hides already ran
   if (budget.left <= 0) return true; // the call's budget is spent: hidden whole
   const term = new RegExp(terminal.source, 'y');
   const spend = (k: number): boolean => { splitWork.steps += k; budget.left -= k; return budget.left < 0; };
@@ -205,28 +208,35 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
     }
     return states.size > 0;
   };
+  /** the searches that start at `at`, with the value's first characters just before it (`map`: by the last one or two of them) */
+  const tryAt = (at: number, map: Map<string, Array<[number, number]>>): boolean => {
+    if (at === 0) return false;
+    for (const key of [t[at - 1], at > 1 ? t.slice(at - 2, at) : undefined]) {
+      const list = key === undefined ? undefined : map.get(key);
+      if (!list) continue;
+      for (const [wi, k] of list) {
+        if (spend(1)) return true;
+        const w = words[wi];
+        if (at - k < 0 || !t.startsWith(w.slice(0, k), at - k)) continue;
+        if (spend(k) || from(w, at, k)) return true;
+      }
+    }
+    return false;
+  };
   ANCHOR.lastIndex = 0;
   for (let m = ANCHOR.exec(t); m; m = ANCHOR.exec(t)) {
     const q = m.index;
-    if (q === 0) continue;
     const space = t[q] === ' ';
     // an ordinary space alone is only a blank of the value; before a junk place it may start a run with junk (Paco 2): a search starts at the first space too
     let q0 = q;
     if (!space) while (q0 > 0 && t[q0 - 1] === ' ') q0--;
-    for (const at of q0 < q ? [q, q0] : [q]) {
-      if (at === 0) continue;
-      const map = space ? sw.blankStarts : sw.starts;
-      for (const key of [t[at - 1], at > 1 ? t.slice(at - 2, at) : undefined]) {
-        const list = key === undefined ? undefined : map.get(key);
-        if (!list) continue;
-        for (const [wi, k] of list) {
-          if (spend(1)) return true;
-          const w = words[wi];
-          if (at - k < 0 || !t.startsWith(w.slice(0, k), at - k)) continue;
-          if (spend(k) || from(w, at, k)) return true;
-        }
-      }
-    }
+    const map = space ? sw.blankStarts : sw.starts;
+    if (tryAt(q, map) || (q0 < q && tryAt(q0, sw.starts))) return true;
+  }
+  // an encoded blank is a place for a value's blank only (`blankStarts`), as an ordinary space
+  ENC_ANY.lastIndex = 0;
+  for (let m = ENC_ANY.exec(t); m; m = ENC_ANY.exec(t)) {
+    if (tryAt(m.index, sw.blankStarts)) return true;
   }
   return false;
 }

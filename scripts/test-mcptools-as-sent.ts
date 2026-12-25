@@ -275,8 +275,8 @@ const checks: [string, (op: Op) => Promise<void>][] = [
   ['errorPathExactHidden', async (op) => assert.strictEqual((await list(op, [], 'cannot read ' + HELD_PATH + ' now')).error, 'cannot read ' + HELD_MARK + ' now', 'errorPathExactHidden')],
   // review of PR 2419 (Paco 1): a held `Bearer <token>` with its blank encoded (`+`, `%09`, `%20%20`, `%C2%A0`, a JSON `\t` or `\u0009` as text): hidden
   ['encBlankHidden', async (op) => {
-    const got = await Promise.all(['+', '%09', '%20%20', '%C2%A0', '\\t', '\\u0009', '\\\\t', '%E3%80%80', '\\u3000'].map((b) => one(op, { name: 'eb', description: 'auth=Bearer' + b + SLASH_TOK + '&x=1' })));
-    assert.deepStrictEqual(got.map((t) => t.description), Array(9).fill(HELD_MARK), 'encBlankHidden');
+    const got = await Promise.all(['+', '%09', '%20%20', '%C2%A0', '\\t', '\\u0009', '\\\\t', '%E3%80%80', '\\u3000', '%E2%80%83', '\\u00a0'].map((b) => one(op, { name: 'eb', description: 'auth=Bearer' + b + SLASH_TOK + '&x=1' })));
+    assert.deepStrictEqual(got.map((t) => t.description), Array(11).fill(HELD_MARK), 'encBlankHidden');
   }],
   // the same in a URL-encoded echo, whose other characters are encoded too (`/` as `%2F`): the URL form's blank is a blank
   ['encFormBlankHidden', async (op) => assert.strictEqual((await one(op, { name: 'ef', description: 'q=Bearer%09' + encodeURIComponent(SLASH_TOK) })).description, HELD_MARK, 'encFormBlankHidden')],
@@ -300,6 +300,14 @@ const checks: [string, (op: Op) => Promise<void>][] = [
     const d = PAD + 'xy' + 'alph' + '\u200b' + 'a9 bravo7';
     assert.strictEqual(d.length, MCP_DESC_READ, 'blankCutOpenHidden: fixture');
     assert.strictEqual((await one(op, { name: 'bk', description: d + ' charlie5 and more' })).description, HELD_MARK, 'blankCutOpenHidden');
+  }],
+  // Paco's round-3 verdict (FR-441): ordinary prose joined by encoded blanks (`+`, `%20`, a JSON `\t`), with 20 held values, keeps every description, for little work
+  ['encodedProseShown', async (op) => {
+    op.splitWork.steps = 0;
+    const seps = ['+', '%20', '\\t', ' '];
+    const r = await list(op, Array.from({ length: 100 }, (_x, i) => ({ name: 't' + i, description: prose(i + 1).split(' ').map((w, k) => w + seps[(k + i) % seps.length]).join('') })), undefined, BASE, LETTERS);
+    const hidden = (r.tools ?? []).filter((t) => t.description === HELD_MARK).length;
+    assert.ok(hidden === 0 && op.splitWork.steps <= 150_000, `encodedProseShown: ${hidden} hidden, ${op.splitWork.steps} steps`);
   }],
 ];
 
@@ -446,6 +454,12 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'encNoIdeoUrl', from: '|[eE]3%80%80)', to: ')', dies: 'encBlankHidden' },
   // `\\u3000` not an encoded blank
   { name: 'encNoIdeoJson', from: '|200[0-9aA]|3000))', to: '|200[0-9aA]))', dies: 'encBlankHidden' },
+  // `%E2%80%80`-`%E2%80%8A` (U+2000-U+200A URL-encoded) not encoded blanks
+  { name: 'encNoSpacesUrl', from: '|[eE]2%80%8[0-9aA]', to: '', dies: 'encBlankHidden' },
+  // `\\u00a0` not an encoded blank
+  { name: 'encNoNbspJson', from: '0[aAdD]|[aA]0)|200', to: '0[aAdD])|200', dies: 'encBlankHidden' },
+  // an encoded blank a place for every value, not only a value's blank
+  { name: 'encAnchorsAll', from: 'if (tryAt(m.index, sw.blankStarts))', to: 'if (tryAt(m.index, sw.starts))', dies: 'encodedProseShown' },
   // the shown form made before the split check
   { name: 'viewFirst', from: 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;\n    exports.splitWork.views++;\n    const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });', to: 'exports.splitWork.views++;\n    const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });\n    if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;', dies: 'hiddenNoView' },
   // a mask called on every name and its result dropped: no verdict changes while it works, the list fails when it throws
@@ -480,9 +494,9 @@ async function main(): Promise<void> {
       delete require.cache[file];
     }
   }
-  assert.strictEqual(killed, 58);
+  assert.strictEqual(killed, 61);
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 55);
+  assert.strictEqual(checks.length, 56);
   fs.rmSync(BARE_TREE, { recursive: true, force: true });
   console.log(`test-mcptools-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }
