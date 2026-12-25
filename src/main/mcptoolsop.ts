@@ -189,7 +189,8 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
   const from = (w: string, q: number, k: number): boolean => {
     let states: Set<number> | undefined = new Set<number>([q]);
     for (let j = k; j < w.length && states.size; j++) {
-      if (w[j] === ' ') { // a blank of the value: one or more blanks or junk tokens (a cut read's end right before it is found by the value's URL form, `%20`, a word too)
+      if (w[j] === ' ') { // a blank of the value: one or more blanks, junk tokens or encoded blanks
+        if (cutEnd && j >= 4 && states.has(t.length)) return true; // the value runs past the cut read right before its blank (Ruben's review of PR 2419, round 3)
         states = blankRun(states);
         if (!states) return true;
         continue;

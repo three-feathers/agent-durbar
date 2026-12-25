@@ -34,6 +34,11 @@ const checks: [string, (m: Mask) => void][] = [
     const v = m.mcpSecretValues({ s: { headers: { Authorization: 'Bearer ' + T } } } as never);
     assert.deepStrictEqual(['got ' + T, 'Bearer' + T, 'Bearer: ' + T].map((t) => hidden(v, t)), ['got ' + HELD_MARK, 'Bearer' + HELD_MARK, 'Bearer: ' + HELD_MARK], 'credEchoHidden');
   }],
+  // round 3 (Ruben): a reference (`${NAME}`, `$NAME`) is not a credential: not held, and the name stays readable elsewhere
+  ['credRefSkipped', (m) => {
+    const v = m.mcpSecretValues({ s: { headers: { A: 'Bearer ${GITHUB_TOKEN}', B: 'Token $API_KEY' } } } as never);
+    assert.ok(!v.includes('${GITHUB_TOKEN}') && !v.includes('$API_KEY') && v.includes('Bearer ${GITHUB_TOKEN}') && hidden(v, 'Set ${GITHUB_TOKEN} in .env') === 'Set ${GITHUB_TOKEN} in .env', 'credRefSkipped');
+  }],
   // any case
   ['credCaseless', (m) => assert.ok(m.mcpSecretValues({ s: { headers: { Authorization: 'BASIC ' + T } } } as never).includes(T), 'credCaseless')],
   // a colon after the scheme as configured
@@ -44,8 +49,9 @@ const FILE = path.join(__dirname, '..', 'src', 'main', 'mcpmask.js');
 const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'credDropped', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: 'out.add(v);', dies: 'credHeld' },
   { name: 'credCopilotDropped', from: 'if (c)\n                out.add(c);', to: 'if (false)\n                out.add(c);', dies: 'credCopilotHeld' },
-  { name: 'credNotHeld', from: "return c && c.length >= 4 && !heldvalues_1.NEVER_SECRET.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
+  { name: 'credNotHeld', from: "return c && c.length >= 4 && !heldvalues_1.NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
   { name: 'schemeHidden', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: "out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c), out.add(v.slice(0, v.length - c.length).replace(/[\\s:]+$/, ''));", dies: 'schemeReadable' },
+  { name: 'refHeld', from: ' && !REFERENCE.test(c) ? c : undefined;', to: ' ? c : undefined;', dies: 'credRefSkipped' },
   { name: 'caseSensitive', from: ')(\\S[\\s\\S]*?)\\s*$/i;', to: ')(\\S[\\s\\S]*?)\\s*$/;', dies: 'credCaseless' },
   { name: 'noColon', from: '(?:\\s*:\\s*|\\s+)', to: '(?:\\s+)', dies: 'credColon' },
 ];
@@ -80,6 +86,6 @@ for (const m of mutants) {
     killed++;
   } finally { fs.rmSync(file, { force: true }); delete require.cache[file]; }
 }
-assert.strictEqual(checks.length, 6);
-assert.strictEqual(killed, 6);
+assert.strictEqual(checks.length, 7);
+assert.strictEqual(killed, 7);
 console.log(`test-held-credential: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);

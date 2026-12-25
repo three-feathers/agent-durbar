@@ -26,13 +26,16 @@ export function mcpSecretValues(...lists: (Readonly<Record<string, McpServerSpec
 /**
  * Spec 120 (review of PR 2419, round 2, agreed by Ruben and Paco, FR-030): the credential of a header value that is a known scheme and a credential (`Bearer`, `Basic`,
  * `Token`, any case; then blanks or a colon; then the credential, 4+ characters, not a never-secret word), held next to the whole value: the token is hidden also when
- * echoed alone, glued to the scheme or after a colon, and the scheme word stays readable (it is never held). Undefined for any other value.
+ * echoed alone, glued to the scheme or after a colon, and the scheme word stays readable (it is never held). Undefined for any other value, and for a reference
+ * (`Bearer ${GITHUB_TOKEN}`: the name is not a secret).
  */
+/** `${NAME}` or `$NAME`: a reference to a value, not a credential (Ruben's review of PR 2419, round 3; `refValue` in `mcpglobal.ts` says the same) */
+const REFERENCE = /^\$(?:\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)$/;
 const SCHEME_CREDENTIAL = /^(?:Bearer|Basic|Token)(?:\s*:\s*|\s+)(\S[\s\S]*?)\s*$/i;
 export function credentialPart(v: string): string | undefined {
   const m = SCHEME_CREDENTIAL.exec(v);
   const c = m?.[1];
-  return c && c.length >= 4 && !NEVER_SECRET.test(c) ? c : undefined;
+  return c && c.length >= 4 && !NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;
 }
 
 /** Spec 069 FR-070: words that cannot be a secret, left out under any name (`AUTH_ENABLED: true` stays readable). */

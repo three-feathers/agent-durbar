@@ -52,7 +52,9 @@ const HELD_PATH = '/' + 'home' + '/' + 'bob' + hex(2) + '/' + 'tok' + hex(7);
 /** review of PR 2419 (Paco 1): a held `Bearer <token>` whose token has a character a URL echo encodes (`/`) */
 const SLASH_TOK = 'tk/' + hex(8);
 const HELD_BEARER_SLASH = 'Bearer ' + SLASH_TOK;
-const SECRETS = [HELD, HELD_WORDS, HELD_DIGITS, HELD_CTRL, HELD_SOFT, HELD_BEARER, HELD_SHORT, HELD_URLISH, HELD_PATH, HELD_BEARER_SLASH];
+/** round 3 (Ruben's repro): a held value of words */
+const HELD_PHRASE = 'alpha9 bravo7 charlie5';
+const SECRETS = [HELD, HELD_WORDS, HELD_DIGITS, HELD_CTRL, HELD_SOFT, HELD_BEARER, HELD_SHORT, HELD_URLISH, HELD_PATH, HELD_BEARER_SLASH, HELD_PHRASE];
 /** 20 held values that start with a run of `a` (Paco's cost probe): a text of `a`s and TABs makes every start a long search */
 const MANY = Array.from({ length: 20 }, (_x, i) => 'a'.repeat(30) + 'b' + i);
 /** a text that costs the split search about 500,000 steps with MANY */
@@ -273,8 +275,8 @@ const checks: [string, (op: Op) => Promise<void>][] = [
   ['errorPathExactHidden', async (op) => assert.strictEqual((await list(op, [], 'cannot read ' + HELD_PATH + ' now')).error, 'cannot read ' + HELD_MARK + ' now', 'errorPathExactHidden')],
   // review of PR 2419 (Paco 1): a held `Bearer <token>` with its blank encoded (`+`, `%09`, `%20%20`, `%C2%A0`, a JSON `\t` or `\u0009` as text): hidden
   ['encBlankHidden', async (op) => {
-    const got = await Promise.all(['+', '%09', '%20%20', '%C2%A0', '\\t', '\\u0009', '\\\\t'].map((b) => one(op, { name: 'eb', description: 'auth=Bearer' + b + SLASH_TOK + '&x=1' })));
-    assert.deepStrictEqual(got.map((t) => t.description), Array(7).fill(HELD_MARK), 'encBlankHidden');
+    const got = await Promise.all(['+', '%09', '%20%20', '%C2%A0', '\\t', '\\u0009', '\\\\t', '%E3%80%80', '\\u3000'].map((b) => one(op, { name: 'eb', description: 'auth=Bearer' + b + SLASH_TOK + '&x=1' })));
+    assert.deepStrictEqual(got.map((t) => t.description), Array(9).fill(HELD_MARK), 'encBlankHidden');
   }],
   // the same in a URL-encoded echo, whose other characters are encoded too (`/` as `%2F`): the URL form's blank is a blank
   ['encFormBlankHidden', async (op) => assert.strictEqual((await one(op, { name: 'ef', description: 'q=Bearer%09' + encodeURIComponent(SLASH_TOK) })).description, HELD_MARK, 'encFormBlankHidden')],
@@ -292,6 +294,12 @@ const checks: [string, (op: Op) => Promise<void>][] = [
     op.splitWork.views = 0;
     await list(op, Array.from({ length: 100 }, (_x, i) => ({ name: 't' + i, description: COSTLY })), undefined, BASE, MANY);
     assert.ok(op.splitWork.views <= 100 + 5, `hiddenNoView: ${op.splitWork.views} views`);
+  }],
+  // round 3 (Ruben): a cut read that ends right before a blank of a held value of words, with a zero-width character in its first word: hidden
+  ['blankCutOpenHidden', async (op) => {
+    const d = PAD + 'xy' + 'alph' + '\u200b' + 'a9 bravo7';
+    assert.strictEqual(d.length, MCP_DESC_READ, 'blankCutOpenHidden: fixture');
+    assert.strictEqual((await one(op, { name: 'bk', description: d + ' charlie5 and more' })).description, HELD_MARK, 'blankCutOpenHidden');
   }],
 ];
 
@@ -432,6 +440,12 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'noWholeWord', from: 'if (t.includes(w))\n            return true;', to: 'if (false)\n            return true;', dies: 'wholeWordHidden' },
   // an ESC at the read's end taken as a finished terminator
   { name: 'lastEscStops', from: "t.lastIndexOf('\\x1b', t.length - 2)", to: "t.lastIndexOf('\\x1b')", dies: 'descCutOpenC1Hidden' },
+  // the cut read's end before a value's blank not counted
+  { name: 'blankCutIgnored', from: "if (cutEnd && j >= 4 && states.has(t.length))\n                    return true; // the value runs past the cut read right before its blank (Ruben's review of PR 2419, round 3)", to: 'if (false) return true;', dies: 'blankCutOpenHidden' },
+  // `%E3%80%80` (U+3000 URL-encoded) not an encoded blank
+  { name: 'encNoIdeoUrl', from: '|[eE]3%80%80)', to: ')', dies: 'encBlankHidden' },
+  // `\\u3000` not an encoded blank
+  { name: 'encNoIdeoJson', from: '|200[0-9aA]|3000))', to: '|200[0-9aA]))', dies: 'encBlankHidden' },
   // the shown form made before the split check
   { name: 'viewFirst', from: 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;\n    exports.splitWork.views++;\n    const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });', to: 'exports.splitWork.views++;\n    const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });\n    if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;', dies: 'hiddenNoView' },
   // a mask called on every name and its result dropped: no verdict changes while it works, the list fails when it throws
@@ -466,9 +480,9 @@ async function main(): Promise<void> {
       delete require.cache[file];
     }
   }
-  assert.strictEqual(killed, 55);
+  assert.strictEqual(killed, 58);
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 54);
+  assert.strictEqual(checks.length, 55);
   fs.rmSync(BARE_TREE, { recursive: true, force: true });
   console.log(`test-mcptools-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }
