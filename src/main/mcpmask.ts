@@ -16,8 +16,33 @@ export const MCP_ERROR_MAX_CHARS = 300;
  */
 export function mcpSecretValues(...lists: (Readonly<Record<string, McpServerSpec | Pick<McpServerSpec, 'env' | 'headers'>>> | undefined)[]): string[] {
   const out = new Set<string>();
-  for (const s of lists.flatMap((l) => Object.values(l ?? {}))) for (const v of [...Object.values(s.env ?? {}), ...Object.values(s.headers ?? {})]) if (typeof v === 'string' && v.length >= 4) out.add(v);
+  for (const s of lists.flatMap((l) => Object.values(l ?? {}))) {
+    for (const v of Object.values(s.env ?? {})) if (typeof v === 'string' && v.length >= 4) out.add(v);
+    for (const v of Object.values(s.headers ?? {})) if (typeof v === 'string' && v.length >= 4 && !schemeOnly(v)) { out.add(v); const c = credentialPart(v); if (c) out.add(c); }
+  }
   return [...out].sort((a, b) => b.length - a.length);
+}
+
+/**
+ * Spec 120 (review of PR 2419, round 2, agreed by Ruben and Paco, FR-030): the credential of a header value that is a known scheme and a credential (`Bearer`, `Basic`,
+ * `Token`, any case; then blanks or a colon; then the credential: 8+ characters, not one plain word of letters, not a never-secret word, not a `${NAME}` reference), held next to the whole value: the token is hidden also when
+ * echoed alone, glued to the scheme or after a colon, and the scheme word stays readable (it is never held). Undefined for any other value, and for a reference
+ * (`Bearer ${GITHUB_TOKEN}`: the name is not a secret).
+ */
+/** `${NAME}` or `$NAME`: a reference to a value, not a credential (Ruben's review of PR 2419, round 3; `refValue` in `mcpglobal.ts` says the same) */
+const REFERENCE = /^\$(?:\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)$/;
+/** one plain word of letters (`auth`, `Password`, `TEST`): too common to hold alone, it would hide inside other words (Paco's review of PR 2419, round 3) */
+const PLAIN_LETTERS = /^(?:[A-Za-z][a-z]*|[A-Z]+)$/;
+/** a letters-only credential longer than this is held (Ruben's side, round 4: a real credential can be letters only) */
+const PLAIN_LETTERS_MAX = 20;
+/** a header value that is only a scheme word, or one with a credential under 4 characters (`Bearer`, `Bearer ` from an empty variable, `Bearer ab`): no credential, never held */
+const SCHEME_ONLY = /^\s*(?:Bearer|Basic|Token)(?:(?:\s*:\s*|\s+)\S{0,3})?\s*$/i;
+const schemeOnly = (v: string): boolean => SCHEME_ONLY.test(v);
+const SCHEME_CREDENTIAL = /^(?:Bearer|Basic|Token)(?:\s*:\s*|\s+)(\S[\s\S]*?)\s*$/i;
+export function credentialPart(v: string): string | undefined {
+  const m = SCHEME_CREDENTIAL.exec(v);
+  const c = m?.[1];
+  return c && c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && !NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;
 }
 
 /** Spec 069 FR-070: words that cannot be a secret, left out under any name (`AUTH_ENABLED: true` stays readable). */
@@ -97,8 +122,11 @@ export function copilotListValues(maps: readonly Pick<McpServerSpec, 'env' | 'he
   for (const m of maps) {
     for (const [k, v] of [...Object.entries(m.env ?? {}), ...Object.entries(m.headers ?? {})]) {
       if (typeof v !== 'string' || v.length < 4 || NEVER_SECRET.test(v)) continue;
+      if (m.headers && Object.prototype.hasOwnProperty.call(m.headers, k) && m.headers[k] === v && schemeOnly(v)) continue; // a scheme word alone holds no credential
       if (secretSettingName(k) || !plainSettingValue(v)) out.add(v);
     }
+    for (const v of Object.values(m.headers ?? {})) { const c = typeof v === 'string' && v.length >= 4 && out.has(v) ? credentialPart(v) : undefined; if (c) out.add(c); } // the credential of a held scheme header value
+
   }
   return [...out].sort((a, b) => b.length - a.length);
 }
