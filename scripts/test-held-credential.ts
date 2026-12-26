@@ -53,21 +53,54 @@ const checks: [string, (m: Mask) => void][] = [
   // any case
   ['credCaseless', (m) => assert.ok(m.mcpSecretValues({ s: { headers: { Authorization: 'BASIC ' + T } } } as never).includes(T), 'credCaseless')],
   // a colon after the scheme as configured
-  ['credColon', (m) => assert.ok(m.mcpSecretValues({ s: { headers: { Authorization: 'basic: ' + T } } } as never).includes(T), 'credColon')],
+  ['credColon', (m) => assert.ok(m.mcpSecretValues({ s: { headers: { Authorization: 'basic: ' + T } } } as never).includes(T), 'credColon')],  // Paco's round-4 verdict: a scheme and a credential of 3 characters is not held at all
+  ['schemeThreeNotHeld', (m) => assert.deepStrictEqual(m.mcpSecretValues({ s: { headers: { A: 'Bearer abc' } } } as never), [], 'schemeThreeNotHeld')],
+  // Paco's round-4 verdict: one plain word in capitals is not held alone
+  ['capsWordNotHeld', (m) => {
+    const v = m.mcpSecretValues({ s: { headers: { A: 'Bearer PASSWORDS' } } } as never);
+    assert.ok(!v.includes('PASSWORDS') && v.includes('Bearer PASSWORDS'), 'capsWordNotHeld');
+  }],
+  // round 4 (Ruben and Paco): a letters-only credential is one plain word up to 20 characters, and held alone from 21
+  ['lettersCap', (m) => {
+    const w = (n: number): string => 'abcdefghijklmnopqrstuvwxyz'.slice(0, n);
+    const v = m.mcpSecretValues({ s: { headers: { A: 'Bearer ' + w(19), B: 'Bearer ' + w(20), C: 'Bearer ' + w(21) } } } as never);
+    assert.deepStrictEqual([w(19), w(20), w(21)].map((c) => v.includes(c)), [false, false, true], 'lettersCap');
+  }],
+  // Ruben's round-4 delta: a value that only starts with a scheme word (no blank or colon after it) is held as on main, in both collectors
+  ['schemeWordStartHeld', (m) => {
+    const h = { A: 'token123', B: 'Token1', C: 'tokens', D: 'basic-1' };
+    const a = m.mcpSecretValues({ s: { headers: h } } as never);
+    const b = m.copilotListValues([{ headers: { 'X-Api-Key': 'token123', Authorization: 'Token1' } }]);
+    assert.ok(Object.values(h).every((x) => a.includes(x)) && b.includes('token123') && b.includes('Token1'), 'schemeWordStartHeld');
+  }],
+  // Ruben's round-4 delta: the credential is held alone from 8 characters
+  ['credEightHeld', (m) => {
+    const v = m.mcpSecretValues({ s: { headers: { A: 'Bearer Ab345678', B: 'Bearer Ab34567' } } } as never);
+    assert.deepStrictEqual([v.includes('Ab345678'), v.includes('Ab34567')], [true, false], 'credEightHeld');
+  }],
+  // Ruben's round-4 delta: the Copilot list skips a scheme word only for the header that holds it, not for an env value of the same name
+  ['copilotEnvKept', (m) => assert.ok(m.copilotListValues([{ env: { API_TOKEN: 'Basic' }, headers: { API_TOKEN: 'Bearer ' + T } }]).includes('Basic'), 'copilotEnvKept')],
 ];
 
 const FILE = path.join(__dirname, '..', 'src', 'main', 'mcpmask.js');
 const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'credDropped', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: 'out.add(v);', dies: 'credHeld' },
   { name: 'credCopilotDropped', from: 'if (c)\n                out.add(c);', to: 'if (false)\n                out.add(c);', dies: 'credCopilotHeld' },
-  { name: 'credNotHeld', from: "return c && c.length >= 8 && !PLAIN_LETTERS.test(c) && !heldvalues_1.NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
+  { name: 'credNotHeld', from: "return c && c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && !heldvalues_1.NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
   { name: 'schemeHidden', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: "out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c), out.add(v.slice(0, v.length - c.length).replace(/[\\s:]+$/, ''));", dies: 'schemeReadable' },
   { name: 'refHeld', from: ' && !REFERENCE.test(c) ? c : undefined;', to: ' ? c : undefined;', dies: 'credRefSkipped' },
-  { name: 'shapeDropped', from: 'c.length >= 8 && !PLAIN_LETTERS.test(c) && ', to: 'c.length >= 4 && ', dies: 'credShape' },
+  { name: 'shapeDropped', from: 'c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && ', to: 'c.length >= 4 && ', dies: 'credShape' },
   { name: 'schemeOnlyHeld', from: "v.length >= 4 && !schemeOnly(v)) {", to: 'v.length >= 4) {', dies: 'schemeOnlyNotHeld' },
   { name: 'schemeOnlyHeldCopilot', from: '&& schemeOnly(v))\n                continue;', to: '&& false)\n                continue;', dies: 'schemeOnlyNotHeld' },
   { name: 'caseSensitive', from: ')(\\S[\\s\\S]*?)\\s*$/i;', to: ')(\\S[\\s\\S]*?)\\s*$/;', dies: 'credCaseless' },
-  { name: 'noColon', from: '(?:\\s*:\\s*|\\s+)', to: '(?:\\s+)', dies: 'credColon' },
+  { name: 'noColon', from: '(?:\\s*:\\s*|\\s+)(\\S', to: '(?:\\s+)(\\S', dies: 'credColon' },
+  { name: 'schemeTwo', from: '\\S{0,3})?\\s*$/i;', to: '\\S{0,2})?\\s*$/i;', dies: 'schemeThreeNotHeld' },
+  { name: 'capsDropped', from: 'const PLAIN_LETTERS = /^(?:[A-Za-z][a-z]*|[A-Z]+)$/;', to: 'const PLAIN_LETTERS = /^(?:[A-Za-z][a-z]*)$/;', dies: 'capsWordNotHeld' },
+  { name: 'capBelow', from: 'c.length <= PLAIN_LETTERS_MAX', to: 'c.length < PLAIN_LETTERS_MAX', dies: 'lettersCap' },
+  { name: 'capDropped', from: '!(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX)', to: '!PLAIN_LETTERS.test(c)', dies: 'lettersCap' },
+  { name: 'schemeNoSeparator', from: '(?:(?:\\s*:\\s*|\\s+)\\S{0,3})?', to: '(?:\\s*:?\\s*\\S{0,3})?', dies: 'schemeWordStartHeld' },
+  { name: 'credTwelve', from: 'c.length >= 8 && !(', to: 'c.length >= 12 && !(', dies: 'credEightHeld' },
+  { name: 'copilotSameValueDropped', from: 'm.headers[k] === v && ', to: '', dies: 'copilotEnvKept' },
 ];
 
 function firstFailure(m: Mask): string | undefined {
@@ -100,6 +133,6 @@ for (const m of mutants) {
     killed++;
   } finally { fs.rmSync(file, { force: true }); delete require.cache[file]; }
 }
-assert.strictEqual(checks.length, 9);
-assert.strictEqual(killed, 10);
+assert.strictEqual(checks.length, 15);
+assert.strictEqual(killed, 17);
 console.log(`test-held-credential: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);

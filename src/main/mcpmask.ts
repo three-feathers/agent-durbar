@@ -33,14 +33,16 @@ export function mcpSecretValues(...lists: (Readonly<Record<string, McpServerSpec
 const REFERENCE = /^\$(?:\{[^}]*\}|[A-Za-z_][A-Za-z0-9_]*)$/;
 /** one plain word of letters (`auth`, `Password`, `TEST`): too common to hold alone, it would hide inside other words (Paco's review of PR 2419, round 3) */
 const PLAIN_LETTERS = /^(?:[A-Za-z][a-z]*|[A-Z]+)$/;
+/** a letters-only credential longer than this is held (Ruben's side, round 4: a real credential can be letters only) */
+const PLAIN_LETTERS_MAX = 20;
 /** a header value that is only a scheme word, or one with a credential under 4 characters (`Bearer`, `Bearer ` from an empty variable, `Bearer ab`): no credential, never held */
-const SCHEME_ONLY = /^\s*(?:Bearer|Basic|Token)(?:\s*:?\s*\S{0,3})?\s*$/i;
+const SCHEME_ONLY = /^\s*(?:Bearer|Basic|Token)(?:(?:\s*:\s*|\s+)\S{0,3})?\s*$/i;
 const schemeOnly = (v: string): boolean => SCHEME_ONLY.test(v);
 const SCHEME_CREDENTIAL = /^(?:Bearer|Basic|Token)(?:\s*:\s*|\s+)(\S[\s\S]*?)\s*$/i;
 export function credentialPart(v: string): string | undefined {
   const m = SCHEME_CREDENTIAL.exec(v);
   const c = m?.[1];
-  return c && c.length >= 8 && !PLAIN_LETTERS.test(c) && !NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;
+  return c && c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && !NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;
 }
 
 /** Spec 069 FR-070: words that cannot be a secret, left out under any name (`AUTH_ENABLED: true` stays readable). */

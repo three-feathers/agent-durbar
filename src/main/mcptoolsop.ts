@@ -170,23 +170,24 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
     return out;
   };
   /**
-   * The positions `from` reaches by zero or more junk tokens where the value has no blank; ordinary spaces may be in the run only when a junk token is too (review of
-   * PR 2419, Paco 2: `' \u200b'`, `'\t '`); a place reached by spaces alone is not an answer.
+   * The positions `from` reaches by zero or more junk tokens where the value has no blank. Ordinary spaces may be in the run only when a junk token other than a line
+   * end is in it too (review of PR 2419: Paco 2, `' \u200b'`, `'\t '`; round 4: an indented line, `'\n  '` or `' \n'`, is not a split, or indented descriptions used up
+   * the budget). States: 0 the start; 1 spaces; 2 a junk token other than a line end (answer); 3 line ends only (answer); 4 spaces and line ends (not an answer).
    */
+  const SPACE_NEXT = [1, 1, 2, 4, 4];
+  const LINE_NEXT = [3, 4, 2, 3, 4];
   const closure = (from: Set<number>): Set<number> | undefined => {
-    const seen0 = new Set<number>(from); // reached by ordinary spaces alone (or not moved): not junk yet
-    const seen1 = new Set<number>(); // reached by a run with a junk token in it
-    const stack: Array<[number, boolean]> = [...from].map((p) => [p, false]);
+    const seen = [new Set<number>(from), new Set<number>(), new Set<number>(), new Set<number>(), new Set<number>()];
+    const stack: Array<[number, number]> = [...from].map((p) => [p, 0]);
+    const go = (r: number, st: number): void => { if (!seen[st].has(r)) { seen[st].add(r); stack.push([r, st]); } };
     while (stack.length) {
-      const [p, junk] = stack.pop() as [number, boolean];
-      for (const k of tokensAt(p)) if (!seen1.has(p + k)) { seen1.add(p + k); stack.push([p + k, true]); }
-      if (t[p] === ' ') {
-        const seen = junk ? seen1 : seen0;
-        if (!seen.has(p + 1)) { seen.add(p + 1); stack.push([p + 1, junk]); }
-      }
+      const [p, st] = stack.pop() as [number, number];
+      const lineEnd = t[p] === '\n' || t[p] === '\r';
+      for (const k of tokensAt(p)) go(p + k, lineEnd ? LINE_NEXT[st] : 2);
+      if (t[p] === ' ') go(p + 1, SPACE_NEXT[st]);
       if (spend(1)) return undefined;
     }
-    return new Set<number>([...from, ...seen1]);
+    return new Set<number>([...from, ...seen[2], ...seen[3]]);
   };
   /** from `q`, the value's first `k` characters matched before it */
   const from = (w: string, q: number, k: number): boolean => {
@@ -208,15 +209,39 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
     }
     return states.size > 0;
   };
+  let ends: [Int32Array, Int32Array] | undefined;
+  /** the first place at or after `p` that is not a line end, and that is not an ordinary space or a line end (both tables made once per text, in linear work) */
+  const runEnds = (p: number): [number, number] => {
+    if (!ends) {
+      const line = new Int32Array(t.length + 1);
+      const blank = new Int32Array(t.length + 1);
+      line[t.length] = blank[t.length] = t.length;
+      for (let i = t.length - 1; i >= 0; i--) {
+        const lb = t[i] === '\n' || t[i] === '\r';
+        line[i] = lb ? line[i + 1] : i;
+        blank[i] = lb || t[i] === ' ' ? blank[i + 1] : i;
+      }
+      ends = [line, blank];
+    }
+    return [ends[0][p], ends[1][p]];
+  };
   /** the searches that start at `at`, with the value's first characters just before it (`map`: by the last one or two of them) */
   const tryAt = (at: number, map: Map<string, Array<[number, number]>>): boolean => {
     if (at === 0) return false;
+    // round 4 (indented multi-line descriptions used up the budget): at a line end whose run of spaces and line ends goes on with a plain character, the closure reaches
+    // only the places after the line ends (`e`), so only a value that goes on there with `t[e]` or a blank is tried; checked without a step
+    let nu: string | undefined;
+    if (t[at] === '\n' || t[at] === '\r') {
+      const [e, f] = runEnds(at);
+      if (f < t.length && !JUNK_ANY.test(String.fromCodePoint(t.codePointAt(f) as number))) nu = t[e];
+    }
     for (const key of [t[at - 1], at > 1 ? t.slice(at - 2, at) : undefined]) {
       const list = key === undefined ? undefined : map.get(key);
       if (!list) continue;
       for (const [wi, k] of list) {
-        if (spend(1)) return true;
         const w = words[wi];
+        if (nu !== undefined && w[k] !== ' ' && w[k] !== nu) continue; // checked without a step
+        if (spend(1)) return true;
         if (at - k < 0 || !t.startsWith(w.slice(0, k), at - k)) continue;
         if (spend(k) || from(w, at, k)) return true;
       }
@@ -229,7 +254,8 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
     const space = t[q] === ' ';
     // an ordinary space alone is only a blank of the value; before a junk place it may start a run with junk (Paco 2): a search starts at the first space too
     let q0 = q;
-    if (!space) while (q0 > 0 && t[q0 - 1] === ' ') q0--;
+    // back over spaces and line ends before a junk token other than a line end (round 4: a line end alone does not reach back, an indent or a trailing space is no split)
+    if (!space && t[q] !== '\n' && t[q] !== '\r') while (q0 > 0 && (t[q0 - 1] === ' ' || t[q0 - 1] === '\n' || t[q0 - 1] === '\r')) q0--;
     const map = space ? sw.blankStarts : sw.starts;
     if (tryAt(q, map) || (q0 < q && tryAt(q0, sw.starts))) return true;
   }
@@ -261,6 +287,21 @@ function callForms(md: MdPlainApi, values: readonly string[], budget: SplitBudge
  * keeps it hidden). Hide before the cut (a value across it leaves no head); a mark the cut splits is dropped whole. The forms are built once per call (`callForms`).
  * Throws when the marker has no shared list of hidden characters (the caller fails closed).
  */
+/** Every encoded blank `ENC_BLANK` knows, in lower case (one or two backslashes), for `encTail`. */
+const ENC_SPELLINGS: readonly string[] = (() => {
+  const hex = ['20', '09', '0a', '0d', 'c2%a0', ...Array.from({ length: 11 }, (_x, i) => 'e2%80%8' + i.toString(16)), 'e3%80%80'].map((h) => '%' + h);
+  const esc = ['t', 'n', 'r', ...['0020', '0009', '000a', '000d', '00a0', ...Array.from({ length: 11 }, (_x, i) => '200' + i.toString(16)), '3000'].map((h) => 'u' + h)];
+  return [...hex, ...esc.flatMap((e) => ['\\' + e, '\\\\' + e])];
+})();
+/** The length of an unfinished encoded blank at the end of `t` (`%2`, `\\`, `\\u00`), or 0 (Ruben's review of PR 2419, round 4: a cut inside one). */
+export function encTail(t: string): number {
+  for (let n = Math.min(11, t.length); n >= 1; n--) {
+    const s = t.slice(-n).toLowerCase();
+    if (ENC_SPELLINGS.some((e) => e.length > n && e.startsWith(s))) return n;
+  }
+  return 0;
+}
+
 export function shownText(md: MdPlainApi, text: string, values: readonly string[], max: number, read: number, budget: SplitBudget, keepTerminal = false): string {
   if (typeof md.hasShared === 'function' && !md.hasShared()) throw new Error('no shared hidden-character list');
   const view = (t: string): string => md.markHidden(keepTerminal ? t : md.stripTerminal(t));
@@ -275,6 +316,13 @@ export function shownText(md: MdPlainApi, text: string, values: readonly string[
   const asSent = hideForms(raw, forms.asSent);
   // the split check first: a text hidden whole needs no shown form (review of PR 2419, Ruben 4: hostile lists spent seconds on marks they then hid)
   if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail)) return HELD_MARK;
+  // a cut inside an encoded blank (`%2`, `\\`, `\\u00` at the end of a cut read): the text before it ends where the value's blank was, so it is checked as a cut read
+  // that ends there, by the split check and by the exact forms (Ruben's review of PR 2419, round 4)
+  const tail = cutRaw ? encTail(asSent) : 0;
+  if (tail) {
+    const head = asSent.slice(0, -tail);
+    if (splitHeld(head, forms.split, md.TERMINAL, budget, true) || hideForms(head, forms.asSent, { cut: true }) !== head) return HELD_MARK;
+  }
   splitWork.views++;
   const out = hideForms(view(asSent), last, { cut: cutRaw });
   return cut(out, max).replace(TRUNCATED_END, '');
