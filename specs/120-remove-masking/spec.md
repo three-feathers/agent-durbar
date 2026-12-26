@@ -818,3 +818,10 @@ Written before the code. No new FR, task or question number. Within FR-441, FR-4
 - `[KNOWN GAP]` a short held value such as `3000` (4 characters, a plain number) hides every `3000` in a card output, so a numeric output can be hidden whole of its digits; the minimum length of 4 is the owners' rule (FR-449).
 - `[KNOWN GAP]` not run with a real MCP server or in Electron; Windows and macOS not run (paths and the marker are platform-neutral; the tests ran on Linux).
 
+### 2026-12-26: `test:terminal-linear` proves each mutant is loaded (#2421)
+
+Fix of a test from T560 slice 4, with no behaviour change. On macOS the temp folder is behind a link (`/var` is `/private/var`). `require` caches a module under its real path, so `load()`'s cache delete by the linked path missed. Every mutant load then returned the original `mdplain.js`, and `dcsNoTerminator` "survived" on main's macOS shard; PRs do not run that shard. Now:
+- each load writes a new file in a temp folder named by its real path;
+- the file's last line sets a per-load mark, and `load` asserts the mark (a mutant must be proven loaded).
+
+`test:terminal-linear` keeps its 3 checks and 3 mutants. It passes with `TMPDIR` plain and with `TMPDIR` behind a link (the link was the reproduction on Linux), and the mark assert fails when it reads a wrong mark. No new FR, T or Q number.
