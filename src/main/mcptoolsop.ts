@@ -229,7 +229,7 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
   const tryAt = (at: number, map: Map<string, Array<[number, number]>>): boolean => {
     if (at === 0) return false;
     // round 4 (indented multi-line descriptions used up the budget): at a line end whose run of spaces and line ends goes on with a plain character, the closure reaches
-    // only the places after the line ends (`e`), so only a value that goes on there with `t[e]` or a blank is tried; checked without a step
+    // only the places after the line ends (`e`), so only a value that goes on there with `t[e]` or a blank is tried; each skip is one step
     let nu: string | undefined;
     if (t[at] === '\n' || t[at] === '\r') {
       const [e, f] = runEnds(at);
@@ -240,8 +240,8 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
       if (!list) continue;
       for (const [wi, k] of list) {
         const w = words[wi];
-        if (nu !== undefined && w[k] !== ' ' && w[k] !== nu) continue; // checked without a step
-        if (spend(1)) return true;
+        if (spend(1)) return true; // a skip costs a step too (Ruben's review of PR 2419, round 5: uncounted skips let a hostile list run for minutes)
+        if (nu !== undefined && w[k] !== ' ' && w[k] !== nu) continue;
         if (at - k < 0 || !t.startsWith(w.slice(0, k), at - k)) continue;
         if (spend(k) || from(w, at, k)) return true;
       }

@@ -314,7 +314,7 @@ const checks: [string, (op: Op) => Promise<void>][] = [
     const seps = ['\n  ', ' \n', '\r\n    ', ' \n  ', ' '];
     const r = await list(op, Array.from({ length: 100 }, (_x, i) => ({ name: 't' + i, description: prose(i + 1).split(/\s+/).map((w, k) => w + seps[(k + i) % seps.length]).join('') })), undefined, BASE, LETTERS);
     const hidden = (r.tools ?? []).filter((t) => t.description === HELD_MARK).length;
-    assert.ok(hidden === 0 && op.splitWork.steps <= 30_000, `indentedProseShown: ${hidden} hidden, ${op.splitWork.steps} steps`);
+    assert.ok(hidden === 0 && op.splitWork.steps <= 80_000, `indentedProseShown: ${hidden} hidden, ${op.splitWork.steps} steps`);
   }],
   // the same rule keeps a split by line ends next to other junk hidden, with spaces anywhere in the run (and a bare line end)
   ['lineJunkHidden', async (op) => {
@@ -343,7 +343,16 @@ const checks: [string, (op: Op) => Promise<void>][] = [
   ['lineRunBlankHidden', async (op) => {
     const r = await list(op, [{ name: 'lb', description: 'use abcdQ7\n\nef\u200bgh9Zx2' }], undefined, BASE, ['abcdQ7 efgh9Zx2']);
     assert.strictEqual(r.tools?.[0]?.description, HELD_MARK, 'lineRunBlankHidden');
+  }],  // Ruben's round-5 delta: a value skipped at a line end costs a step (counted work): two hostile descriptions of `aa\nX` with 20 held values spend the call's budget
+  ['lineSkipCharged', async (op) => {
+    op.splitWork.steps = 0;
+    const r = await list(op, Array.from({ length: 2 }, (_x, i) => ({ name: 'h' + i, description: 'aa\nX'.repeat(1024) })), undefined, BASE, MANY);
+    assert.ok(op.splitWork.steps > SPLIT_STEPS_MAX && r.tools?.[1]?.description === HELD_MARK, `lineSkipCharged: ${op.splitWork.steps} steps`);
   }],
+  // Ruben's round-5 delta: an unfinished encoded blank of up to 8 characters is found (`%E2%80%8`)
+  ['encTailLong', async (op) => assert.deepStrictEqual(['x%e2%80%8', 'x%e3%80%8', 'x\\\\u300'].map((t) => op.encTail(t)), [8, 8, 6], 'encTailLong')],
+  // Ruben's round-5 delta: in any case (`%C2%A`, `\\u00A`)
+  ['encTailCase', async (op) => assert.deepStrictEqual(['x%C2%A', 'x\\u00A', 'x%E'].map((t) => op.encTail(t)), [5, 5, 2], 'encTailCase')],
 ];
 
 async function firstFailure(op: Op): Promise<string | undefined> {
@@ -503,6 +512,12 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'lineSkipDropped', from: "if (nu !== undefined && w[k] !== ' ' && w[k] !== nu)", to: 'if (false)', dies: 'indentedProseShown' },
   // round 5: the line-end skip drops a value whose next character is its blank
   { name: 'lineSkipNoBlank', from: "if (nu !== undefined && w[k] !== ' ' && w[k] !== nu)", to: 'if (nu !== undefined && w[k] !== nu)', dies: 'lineRunBlankHidden' },
+  // round 5: a skip at a line end costs no step
+  { name: 'lineSkipFree', from: "if (spend(1))\n                    return true; // a skip costs a step too", to: "if (false)\n                    return true; // a skip costs a step too", dies: 'lineSkipCharged' },
+  // round 5: encTail looks at 5 characters only
+  { name: 'encTailFive', from: 'Math.min(11, t.length)', to: 'Math.min(5, t.length)', dies: 'encTailLong' },
+  // round 5: encTail in lower case only
+  { name: 'encTailCaseSensitive', from: 'const s = t.slice(-n).toLowerCase();', to: 'const s = t.slice(-n);', dies: 'encTailCase' },
   // round 4: the line-end skip made also where junk follows the spaces and line ends
   { name: 'lineSkipIgnoresJunk', from: 'if (f < t.length && !JUNK_ANY.test(String.fromCodePoint(t.codePointAt(f))))', to: 'if (f < t.length)', dies: 'lineJunkHidden' },
   // round 4: the back-off over spaces only, not over line ends
@@ -547,9 +562,9 @@ async function main(): Promise<void> {
       delete require.cache[file];
     }
   }
-  assert.strictEqual(killed, 70);
+  assert.strictEqual(killed, 73);
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 62);
+  assert.strictEqual(checks.length, 65);
   fs.rmSync(BARE_TREE, { recursive: true, force: true });
   console.log(`test-mcptools-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }
