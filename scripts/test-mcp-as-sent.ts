@@ -293,7 +293,7 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
   ['resumeUnlocks', (m) => {
     const r = rig(m);
     const o = r.mcp.optionsFor('', { agent: r.agent, sessionId: 's1' });
-    assert.deepStrictEqual(o.mcpServers, {}, 'resumeUnlocks: a resume passes no server');
+    assert.deepStrictEqual(Object.keys(o.mcpServers), ['echo'], 'resumeUnlocks: a resume passes the folder\'s extra (issue #2423)');
     r.agents.set('s1', r.agent);
     assert.strictEqual(r.store.noPrompt(), true, 'resumeUnlocks: the start unlocked the vault');
     const ev = outOf(m.shown.hideMcpEvent(card('echo ' + r.V), (id) => r.held.ofMcp(id)));
@@ -879,7 +879,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpLockedNotChecked', file: 'heldvalues', from: 'const ofMcp = (id) => { const e = entry(id); return open(e.v, e.locked); };', to: 'const ofMcp = (id) => entry(id).v;', dies: 'lockedNeutral' },
   { name: 'mcpHasLockedFalse', file: 'mcpstore', from: 'if (this.unlocked || !this.validKey(key))\n            return false;', to: 'return false;', dies: 'lockedNeutral' },
   // a resume start does not unlock the vault
-  { name: 'mcpResumeNoUnlock', file: 'mcpipc', from: 'openVault(start.agent, offNow, lastCliNames);', to: '', dies: 'resumeUnlocks' },
+  { name: 'mcpResumeNoUnlock', file: 'mcpipc', from: 'store().forSession(keyOf(a), offNow, c.servers.map((x) => x.name));', to: '!known && start?.sessionId ? { mcpServers: {}, disabledMcpServers: [...offNow], skipped: [] } : store().forSession(keyOf(a), offNow, c.servers.map((x) => x.name));', dies: 'resumeUnlocks' },
   // the cache not keyed on the store's revision, nor on the start epoch
   { name: 'mcpCacheNoRevision', file: 'heldvalues', from: "\\u0000${d.revision?.() ?? ''}", to: '', dies: 'cacheSaved' },
   { name: 'mcpCacheNoEpoch', file: 'heldvalues', from: "\\u0000${d.epochOf?.(id) ?? ''}", to: '', dies: 'cacheRestart' },
@@ -905,11 +905,11 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpLockedIgnoresEnabled', file: 'mcpstore', from: '!r.enabled || off.has(r.name)', to: 'off.has(r.name)', dies: 'lockedNotEnabled' },
   { name: 'mcpLockedIgnoresTrust', file: 'mcpstore', from: "return this.isTrusted(r) ? undefined : 'untrusted';", to: 'return undefined;', dies: 'lockedNotTrusted' },
   // R1: a new session's start reads nothing; the start ignores the names of the Copilot CLI list, or the switches saved for the resumed session; the switch reads nothing
-  { name: 'mcpNewSessionNoRead', file: 'mcpipc', from: 'if (start) {', to: 'if (start?.sessionId) {', dies: 'newSessionReads' },
-  { name: 'mcpStartIgnoresTaken', file: 'mcpipc', from: 'openVault(start.agent, offNow, lastCliNames);', to: 'openVault(start.agent, offNow, []);', dies: 'lockedTakenShown' },
-  { name: 'mcpStartIgnoresSavedOff', file: 'mcpipc', from: 'openVault(start.agent, offNow, lastCliNames);', to: 'openVault(start.agent, [], lastCliNames);', dies: 'resumeSavedOff' },
+  { name: 'mcpNewSessionNoRead', file: 'mcpipc', from: 'store().forSession(keyOf(a), offNow, c.servers.map((x) => x.name));', to: '!known && !start?.sessionId ? { mcpServers: {}, disabledMcpServers: [...offNow], skipped: [] } : store().forSession(keyOf(a), offNow, c.servers.map((x) => x.name));', dies: 'newSessionReads' },
+  { name: 'mcpStartIgnoresTaken', file: 'mcpipc', from: 'store().forSession(keyOf(a), offNow, c.servers.map((x) => x.name))', to: 'store().forSession(keyOf(a), offNow, [])', dies: 'lockedTakenShown' },
+  { name: 'mcpStartIgnoresSavedOff', file: 'mcpipc', from: 'store().forSession(keyOf(a), offNow, c.servers.map((x) => x.name))', to: 'store().forSession(keyOf(a), known ? offNow : [], c.servers.map((x) => x.name))', dies: 'resumeSavedOff' },
   { name: 'mcpSwitchNoRead', file: 'mcpipc', from: 'openVault(a, [...(offSet(id) ?? [])], lastCliNames);', to: ';', dies: 'switchOnReads' },
-  { name: 'mcpSwitchNoBump', file: 'mcpipc', from: 'bump(id);', to: '', dies: 'switchOffShown' },
+  { name: 'mcpSwitchNoBump', file: 'mcpipc', from: 'saveOff(id);\n            bump(id);', to: 'saveOff(id);', dies: 'switchOffShown' },
   // R2, R7: the values that need no vault are not asked while it is locked; Codex's entries are not read
   { name: 'mcpLockedNoAppValues', file: 'heldvalues', from: 'd.appValuesFor?.(id) ?? []', to: '[]', dies: 'codexOtherLocked' },
   { name: 'mcpCodexNotRead', file: 'mcpipc', from: '(deps.codexEntries?.() ?? [])', to: '[]', dies: 'codexOtherLocked' },
@@ -935,7 +935,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpOrdinaryEnvHeld', file: 'heldvalues', from: 'if (ordinaryEnv(name, key))', to: 'if (false)', dies: 'ordinaryEnv' },
   { name: 'mcpOrdinaryEnvCase', file: 'heldvalues', from: 'if (ordinaryEnv(name, key))', to: 'if (name === name.toUpperCase() && ordinaryEnv(name, key))', dies: 'ordinaryEnv' },
   // R4: the start of a new session reads the lists of no app
-  { name: 'mcpStartKeepsNothing', file: 'mcpipc', from: 'keepApp(agentId, start.agent, start.agent.adapterId, c).starts++;', to: 'keptFor(keyOf(start.agent), start.agent.adapterId).starts++;', dies: 'codexRotated' },
+  { name: 'mcpStartKeepsNothing', file: 'mcpipc', from: 'const keep = keepApp(agentId, a, app, c);', to: 'const keep = known ? keepApp(agentId, a, app, c) : keptFor(keyOf(a), app);', dies: 'codexRotated' },
   // R5: the minute counts from the last look at all, or a start in flight does not count
   { name: 'mcpDropAtOnce', file: 'mcpipc', from: 's.gone ??= now', to: 's.gone ?? 0', dies: 'keptFromLeaving' },
   { name: 'mcpStartNotCounted', file: 'mcpipc', from: 'if (ids.size || s.starts)', to: 'if (ids.size)', dies: 'keptSlowStart' },
