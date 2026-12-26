@@ -15,7 +15,7 @@ import type { McpCliValues } from './mcpfiles';
 import { envIsSet, tokenEntryOfExtra, tokenEntryOfSpec } from './mcptoken';
 import type { TokenEntry } from './mcptoken';
 import { applyFolderImport, MAX_IMPORT_FOLDERS, previewFolderImport } from './mcpimport';
-import { codexReferencedValues, copilotListValues, createHeldReader, mcpSecretValues, ownFolderPath } from './heldvalues';
+import { codexReferencedValues, copilotListValues, createHeldReader, mcpSecretValues } from './heldvalues';
 import { claudeOffKey, mergeSessionServers, offOf } from './mcpglobal';
 import { agentMcpReply, mcpRefreshOp, mcpRestartOp } from './mcpsession';
 import { McpCallTracker } from './mcpcall';
@@ -199,22 +199,23 @@ export function registerMcpIpc(deps: {
     kept.set(key, s);
     return s;
   };
-  /** Values taken by the list rule (`copilotListValues`), without the paths of the agent's own folder. */
-  const addListed = (to: Set<string>, values: readonly string[], a: AgentInfo): void => { for (const v of values) if (!ownFolderPath(v, [a.cwd, ...(a.folders ?? [])])) to.add(v); };
+  const addAll = (to: Set<string>, values: readonly string[]): void => { for (const v of values) to.add(v); };
+  /** The agent's own folders: their paths are no secrets (`ownFolderPath`). */
+  const ownDirs = (a: AgentInfo): string[] => [a.cwd, ...(a.folders ?? [])];
   /** The names of the last read of the Copilot CLI list, for `lockedFor` (asked right after the values, so it needs no read of its own). */
   let lastCliNames: string[] = [];
   type CliRead = ReturnType<typeof cliServersWithValues>;
   const readCli = (): CliRead => { const c = cliWithValues(); lastCliNames = c.servers.map((x) => x.name); return c; };
   const tryCli = (): CliRead | undefined => { try { return readCli(); } catch { return undefined; } }; // the values kept from earlier reads still count
   /** FR-070: the Copilot CLI list's values join only a Copilot agent's (an unknown app: too); the others' servers never got them. */
-  const keepCopilot = (s: Kept, a: AgentInfo, app: string | undefined, c: CliRead | undefined): void => { if (app === undefined || app === 'copilot') addListed(s.copilot, copilotListValues(c?.values ?? []), a); };
+  const keepCopilot = (s: Kept, a: AgentInfo, app: string | undefined, c: CliRead | undefined): void => { if (app === undefined || app === 'copilot') addAll(s.copilot, copilotListValues(c?.values ?? [], ownDirs(a))); };
   /** Reads the lists the agent app reads itself, keeps their values and gives all that is kept. Never the vault, never the folder store. */
   const keepApp = (id: string, a: AgentInfo, app: string | undefined, c: CliRead | undefined): Kept => {
     const s = keptFor(keyOf(a), app);
     keepCopilot(s, a, app, c);
     // Spec 069 FR-009: all of the user list, also one a folder extra shadows (hiding more is safe); a list that cannot be read now loses nothing that was kept
     try { for (const v of mcpSecretValues(deps.globalFor?.(id, app))) s.values.add(v); } catch { /* kept */ }
-    if (app === undefined || app === 'codex') try { addListed(s.values, (deps.codexEntries?.() ?? []).flatMap((x) => codexReferencedValues(x)), a); } catch { /* kept */ }
+    if (app === undefined || app === 'codex') try { addAll(s.values, (deps.codexEntries?.() ?? []).flatMap((x) => codexReferencedValues(x, process.env, ownDirs(a)))); } catch { /* kept */ }
     return s;
   };
   const longestFirst = (...sets: Iterable<string>[]): string[] => [...new Set(sets.flatMap((x) => [...x]))].sort((x, y) => y.length - x.length);
@@ -227,7 +228,7 @@ export function registerMcpIpc(deps: {
   };
   /** The folder's accepted `.mcp.json` servers (`folderSetupStart`), which a start sends too: a file of the project, so by the list rule. */
   const noteFolderSetup = (agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void =>
-    addListed(keptFor(keyOf(agent), app).values, copilotListValues(Object.values(servers ?? {})), agent);
+    addAll(keptFor(keyOf(agent), app).values, copilotListValues(Object.values(servers ?? {}), ownDirs(agent)));
   /** Reads the vault when an extra this start passes waits in it (once per run). Only a start or the person's switch asks, never a hide path. */
   const openVault = (a: AgentInfo, off: readonly string[], reserved: readonly string[]): void => {
     try { if (store().hasLockedFor(keyOf(a), off, reserved)) store().forSession(keyOf(a), off, reserved); } catch { /* the hide paths then fail closed (`lockedFor`) */ }

@@ -3,7 +3,7 @@
  * window, the log or saved state; in error text they become `••••••` and the rest stays as sent. Pure: no Electron.
  */
 import type { McpServerSpec } from '../shared/mcp';
-import { HIDDEN_CHARS, loneSurrogateCopies, lowerPercent, secretFlag } from '../shared/redact';
+import { envVarName, HIDDEN_CHARS, loneSurrogateCopies, lowerPercent, secretFlag } from '../shared/redact';
 import { TITLE_DROP_RE } from '../adapters/history';
 
 export const HELD_MARK = '••••••';
@@ -381,18 +381,23 @@ export function mcpSecretValues(...lists: (Readonly<Record<string, McpServerSpec
 const ENV_REF = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]{0,63})(?::-[^}]{0,2000})?\}|\$([A-Za-z_][A-Za-z0-9_]{0,63})/g;
 /**
  * Review round 2: variables of every desktop session, never a secret whatever refers to them: folders, the user and host name, the language, the shell (any case: Windows
- * reads `UserProfile` as `USERPROFILE`). Held, they would hide each path and name of ordinary code.
+ * reads `UserProfile` as `USERPROFILE`). Held, they would hide each path and name of ordinary code. Round 3: not under a secret-looking env or header name (`ordinaryEnv`).
  */
-const ORDINARY_ENV = /^(?:HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|USER|USERNAME|USERDOMAIN|LOGNAME|HOST|HOSTNAME|COMPUTERNAME|LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|COLORTERM|TERM_PROGRAM|SHELL|COMSPEC|PATH|PATHEXT|PWD|OLDPWD|TMPDIR|TEMP|TMP|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|ALLUSERSPROFILE|PUBLIC|SYSTEMROOT|SYSTEMDRIVE|WINDIR|OS|EDITOR|VISUAL|PAGER|DISPLAY|XDG_[A-Z_]+)$/i;
-/** A variable's value from Durbar's own environment (an own property only), if it is a string of 4+ characters that is not a never-secret word, of a variable that is not an ordinary one. */
+const ORDINARY_ENV = /^(?:HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|USER|USERNAME|USERDOMAIN|LOGNAME|HOST|HOSTNAME|COMPUTERNAME|LANG|LANGUAGE|TZ|TERM|COLORTERM|TERM_PROGRAM|SHELL|COMSPEC|PATH|PATHEXT|PWD|OLDPWD|TMPDIR|TEMP|TMP|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|ALLUSERSPROFILE|PUBLIC|SYSTEMROOT|SYSTEMDRIVE|WINDIR|OS|EDITOR|VISUAL|PAGER|DISPLAY|XDG_SESSION_(?:ID|TYPE|CLASS|DESKTOP|PATH))$/i;
+/** The open patterns: only a name that does not look secret (`XDG_API_KEY` is no desktop setting). */
+const ORDINARY_PREFIX = /^(?:LC|XDG)_[A-Z_]+$/i;
+/** A secret-looking env or header name; `PWD` reads as `password` to the word rule, but is the folder. */
+const secretKey = (key: string): boolean => secretSettingName(key) && !ORDINARY_ENV.test(key);
+const ordinaryEnv = (name: string, key: string): boolean => !secretKey(key) && (ORDINARY_ENV.test(name) || (ORDINARY_PREFIX.test(name) && !secretSettingName(name)));
+/** A variable's value from Durbar's own environment (an own property only), if it is a string of 4+ characters that is not a never-secret word. */
 const envValue = (env: Readonly<Record<string, string | undefined>>, name: string): string | undefined => {
-  if (ORDINARY_ENV.test(name)) return undefined;
   const v = Object.prototype.hasOwnProperty.call(env, name) ? env[name] : undefined;
   return typeof v === 'string' && v.length >= 4 && !NEVER_SECRET.test(v) ? v : undefined;
 };
-/** Like `copilotListValues`: a plain value is held only under a secret-looking name (the variable's, or `key`'s: the env, header or field it is written in). */
-const heldEnv = (name: string, key: string, v: string): string[] => {
-  if (!(secretSettingName(name) || secretSettingName(key) || !plainSettingValue(v))) return [];
+/** Like `copilotListValues`: a plain value is held only under a secret-looking name (the variable's, or `key`'s: the env, header or field it is written in), and so is a path of the agent's own folders (`dirs`); an ordinary variable never is under another. */
+const heldEnv = (name: string, key: string, v: string, dirs: readonly string[]): string[] => {
+  if (ordinaryEnv(name, key)) return [];
+  if (!(secretSettingName(name) || secretSettingName(key) || !(plainSettingValue(v) || ownFolderPath(v, dirs)))) return [];
   const c = credentialPart(v);
   return c ? [v, c] : [v];
 };
@@ -403,7 +408,7 @@ const heldEnv = (name: string, key: string, v: string): string[] => {
  * (`/home/someone`, `info`) is held only under a secret-looking name, the variable's or the env or header's own (`secretSettingName`), so `CACHE_DIR=${HOME}/.cache` never hides every
  * home path. Under 4 characters, a never-secret word and a missing variable hold nothing.
  */
-export function referencedValues(s: Pick<McpServerSpec, 'env' | 'headers'> & Partial<Pick<McpServerSpec, 'url' | 'command' | 'args'>>, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+export function referencedValues(s: Pick<McpServerSpec, 'env' | 'headers'> & Partial<Pick<McpServerSpec, 'url' | 'command' | 'args'>>, env: Readonly<Record<string, string | undefined>> = process.env, dirs: readonly string[] = []): string[] {
   const out = new Set<string>();
   const texts: Array<[string, unknown]> = [...Object.entries(s?.env ?? {}), ...Object.entries(s?.headers ?? {}), ['', s?.url], ['', s?.command], ...(Array.isArray(s?.args) ? s.args.map((a): [string, unknown] => ['', a]) : [])];
   for (const [k, text] of texts) {
@@ -411,7 +416,7 @@ export function referencedValues(s: Pick<McpServerSpec, 'env' | 'headers'> & Par
     for (const m of text.slice(0, 8192).matchAll(ENV_REF)) {
       const name = m[1] ?? m[2];
       const v = envValue(env, name);
-      if (v) for (const h of heldEnv(name, k, v)) out.add(h);
+      if (v) for (const h of heldEnv(name, k, v, dirs)) out.add(h);
     }
   }
   return [...out];
@@ -421,19 +426,19 @@ export function referencedValues(s: Pick<McpServerSpec, 'env' | 'headers'> & Par
  * Review round 1: the values of the variables Codex's own entry names (`bearer_token_env_var`, `env_http_headers` values, `env_vars`: Codex reads them from the environment it was
  * started with), and the literal `http_headers` and `env` of the entry (`tokenEntryOfCodex` reads the same fields). A bearer variable is a credential and always held.
  */
-export function codexReferencedValues(raw: Record<string, unknown> | undefined, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+export function codexReferencedValues(raw: Record<string, unknown> | undefined, env: Readonly<Record<string, string | undefined>> = process.env, dirs: readonly string[] = []): string[] {
   if (!raw || typeof raw !== 'object') return [];
   const out = new Set<string>();
   const strs = (v: unknown): Array<[string, string]> => (v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string') : []);
   const named = (key: string, name: unknown, always = false): void => {
     if (typeof name !== 'string') return;
     const v = envValue(env, name);
-    if (v) for (const h of always ? [v, ...(credentialPart(v) ? [credentialPart(v) as string] : [])] : heldEnv(name, key, v)) out.add(h);
+    if (v) for (const h of always ? [v, ...(credentialPart(v) ? [credentialPart(v) as string] : [])] : heldEnv(name, key, v, dirs)) out.add(h);
   };
   named('Authorization', raw.bearer_token_env_var, true);
   for (const [header, name] of strs(raw.env_http_headers)) named(header, name);
-  if (Array.isArray(raw.env_vars)) for (const n of raw.env_vars) named(String(n), n);
-  for (const v of copilotListValues([{ env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) }])) out.add(v); // round 2: a plain setting (`LOG_LEVEL=info`) only under a secret-looking name
+  if (Array.isArray(raw.env_vars)) for (const n of raw.env_vars) named('', n);
+  for (const v of copilotListValues([{ env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) }], dirs)) out.add(v); // round 2: a plain setting (`LOG_LEVEL=info`) only under a secret-looking name
   return [...out];
 }
 
@@ -513,15 +518,16 @@ export function plainSettingValue(v: string): boolean {
     || REGION.test(v);
 }
 
-/** Review round 2: a value that is only a `${NAME}` reference, or references and a plain rest (`${HOME}/.cache`, `Bearer ${TOKEN}`): the name is not a secret (`referencedValues` holds what it resolves to). `$NAME` alone is not taken for one: a password can start with `$`. */
-const BRACED_REF = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]{0,63}\}/g;
+/** Review round 2: a value that is only a `${NAME}` reference, or references and a plain rest (`${HOME}/.cache`, `Bearer ${TOKEN}`): the name is not a secret (`referencedValues` holds what it resolves to). `$NAME` alone is not taken for one: a password can start with `$`. Round 3: nor, under a secret-looking name, a `${name}` that is not set and not shaped like a variable (`${hunter2pass}`). */
+const BRACED_REF = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]{0,63})\}/g;
 function onlyReference(name: string, v: string): boolean {
   const rest = v.replace(BRACED_REF, '');
+  if (secretKey(name) && [...v.matchAll(BRACED_REF)].some((m) => !envVarName(m[1]) && process.env[m[1]] === undefined)) return false;
   return rest !== v && (rest === '' || schemeOnly(rest) || (!secretSettingName(name) && plainSettingValue(rest)));
 }
 
 const slashed = (p: string): string => p.replace(/\\/g, '/').replace(/(.)\/+$/, '$1');
-/** Review round 2: the agent's own folder (one of `dirs`), a parent of it, or a plain path inside it: shown everywhere, never a secret, though a folder name can look like a key. Windows: either slash, any case. */
+/** Review round 2: the agent's own folder (one of `dirs`), a parent of it, or a plain path inside it: shown everywhere, so not a secret under an ordinary name, though a folder name can look like a key. Windows: either slash, any case. */
 export function ownFolderPath(v: string, dirs: readonly string[]): boolean {
   if (!/^(?:[\\/]|[A-Za-z]:[\\/])/.test(v)) return false;
   const win = (p: string): string => (/^(?:[A-Za-z]:|\/\/)/.test(p) ? p.toLowerCase() : p);
@@ -549,19 +555,20 @@ export function secretSettingName(name: string): boolean {
 /**
  * Spec 069 FR-070: the mask values of the Copilot CLI list's env and header maps, longest first: 4+ characters (`mcpSecretValues`' rule),
  * never `true`/`false`/`none`/`null`, and a plain setting value only under a secret-looking name. Spec 120 review round 2: also the rule of the folder's `.mcp.json` servers and
- * of Codex's entries, and a text that is only a `${NAME}` reference is not held.
+ * of Codex's entries, and a text that is only a `${NAME}` reference is not held, nor a path of the agent's own folders (`dirs`) under a name that is not secret-looking.
  */
-export function copilotListValues(maps: readonly Pick<McpServerSpec, 'env' | 'headers'>[]): string[] {
+export function copilotListValues(maps: readonly Pick<McpServerSpec, 'env' | 'headers'>[], dirs: readonly string[] = []): string[] {
   const out = new Set<string>();
   for (const m of maps) {
     for (const [k, v] of [...Object.entries(m.env ?? {}), ...Object.entries(m.headers ?? {})]) {
       if (typeof v !== 'string' || v.length < 4 || NEVER_SECRET.test(v)) continue;
       if (m.headers && Object.prototype.hasOwnProperty.call(m.headers, k) && m.headers[k] === v && schemeOnly(v)) continue; // a scheme word alone holds no credential
       if (onlyReference(k, v)) continue;
+      if (!secretKey(k) && ownFolderPath(v, dirs)) continue;
       if (secretSettingName(k) || !plainSettingValue(v)) out.add(v);
     }
     for (const v of [...Object.values(m.env ?? {}), ...Object.values(m.headers ?? {})]) { const c = typeof v === 'string' && v.length >= 4 && out.has(v) ? credentialPart(v) : undefined; if (c) out.add(c); } // the credential of a held scheme value (header or env, T560 slice 5)
-    for (const v of referencedValues(m)) out.add(v);
+    for (const v of referencedValues(m, process.env, dirs)) out.add(v);
   }
   return [...out].sort((a, b) => b.length - a.length);
 }

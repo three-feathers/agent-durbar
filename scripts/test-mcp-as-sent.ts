@@ -465,22 +465,42 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
   // R3: the value of an ordinary environment name is never held, whatever refers to it, in any case; a like-named other variable is
   ['ordinaryEnv', (m) => {
     const v = 'Some One-' + hex(4);
-    for (const n of ['HOME', 'USERPROFILE', 'USER', 'USERNAME', 'LOGNAME', 'HOST', 'HOSTNAME', 'LANG', 'LC_ALL', 'lc_ctype', 'TERM', 'SHELL', 'PATH', 'Path', 'PWD', 'TMPDIR', 'TEMP', 'tmp', 'AppData', 'LOCALAPPDATA', 'UserProfile']) {
-      assert.deepStrictEqual(m.held.referencedValues({ env: { API_TOKEN: '${' + n + '}' } }, { [n]: v }), [], `ordinaryEnv: ${n}`);
-      assert.deepStrictEqual(m.held.codexReferencedValues({ env_vars: [n], bearer_token_env_var: n }, { [n]: v }), [], `ordinaryEnv: codex ${n}`);
+    for (const n of ['HOME', 'USERPROFILE', 'USER', 'USERNAME', 'LOGNAME', 'HOST', 'HOSTNAME', 'LANG', 'LC_ALL', 'lc_ctype', 'XDG_CONFIG_HOME', 'XDG_SESSION_TYPE', 'TERM', 'SHELL', 'PATH', 'Path', 'PWD', 'TMPDIR', 'TEMP', 'tmp', 'AppData', 'LOCALAPPDATA', 'UserProfile']) {
+      assert.deepStrictEqual(m.held.referencedValues({ env: { DIR: '${' + n + '}', PWD: '${' + n + '}' } }, { [n]: v }), [], `ordinaryEnv: ${n}`);
+      assert.deepStrictEqual(m.held.codexReferencedValues({ env_vars: [n] }, { [n]: v }), [], `ordinaryEnv: codex ${n}`);
     }
     assert.deepStrictEqual(m.held.referencedValues({ env: { A: '${HOME_TOKEN}' } }, { HOME_TOKEN: v }), [v], 'ordinaryEnv: HOME_TOKEN');
   }],
   // R3 (acceptance C): ordinary settings of `.mcp.json` and of Codex's entries hide nothing in an edit's path or diff; a secret beside them is still hidden
   ['ordinarySettings', (m) => {
     const r = rig(m, { app: 'codex', folder: 'app-2024-build-17' }); r.store.forSession(r.ws); r.agents.set('s1', r.agent);
-    const env = { LOG_LEVEL: 'info', NODE_ENV: 'test', PORT: '3000', PROJECT_DIR: r.ws, DATA_DIR: r.ws + '/data', CACHE_DIR: '${HOME}/.cache', ROOT: '${PWD}', API_TOKEN: r.T1 };
+    const env = { LOG_LEVEL: 'info', NODE_ENV: 'test', PORT: '3000', PROJECT_DIR: r.ws, DATA_DIR: r.ws + '/data', CACHE_DIR: '${HOME}/.cache', ROOT: '${PWD}', HERE: '${DURBAR_T_HERE}', API_TOKEN: r.T1 };
+    process.env.DURBAR_T_HERE = r.ws;
     r.mcp.noteFolderSetup(r.agent, 'codex', { fs: { type: 'stdio', command: 'node', args: ['--dir', '${PWD}'], env } });
     fs.writeFileSync(r.files.codex, ['[mcp_servers.a]', 'command = "node"', 'env_vars = ["HOME", "PATH"]', '[mcp_servers.a.env]', ...Object.entries({ ...env, API_TOKEN: r.T2 }).map(([k, v]) => `${k} = ${JSON.stringify(v)}`)].join('\n'));
     const text = `${r.ws}/data/info.test.ts const port = 3000; // ` + '${HOME}/.cache ${PWD} ' + `${process.env.HOME ?? ''} ${process.env.PATH ?? ''}`;
     const e = editOf(m, r, text);
     assert.deepStrictEqual([e.path, e.diff, e.movedTo], [text, text, text], 'ordinarySettings');
     assert.strictEqual(editOf(m, r, `k ${r.T1} ${r.T2}`).diff, `k ${HELD_MARK} ${HELD_MARK}`, 'ordinarySettings: the secrets');
+    delete process.env.DURBAR_T_HERE;
+  }],
+  // round 3: not under a secret-looking name, the variable's (of an open pattern) or the env or header's own; a bearer variable never
+  ['secretNameHeld', (m) => {
+    const v = 'Some One-' + hex(4);
+    for (const n of ['LC_TOKEN', 'XDG_TOKEN', 'xdg_api_key']) assert.deepStrictEqual([m.held.referencedValues({ env: { DIR: '${' + n + '}' } }, { [n]: v }), m.held.codexReferencedValues({ env_vars: [n] }, { [n]: v })], [[v], [v]], `secretNameHeld: ${n}`);
+    assert.deepStrictEqual(m.held.referencedValues({ env: { API_TOKEN: '${USER}' } }, { USER: v }), [v], 'secretNameHeld: env');
+    assert.deepStrictEqual(m.held.codexReferencedValues({ env_http_headers: { 'X-Api-Key': 'HOME' } }, { HOME: v }), [v], 'secretNameHeld: header');
+    assert.deepStrictEqual(m.held.codexReferencedValues({ bearer_token_env_var: 'USER' }, { USER: v }), [v], 'secretNameHeld: bearer');
+  }],
+  ['ownFolderSecret', (m) => {
+    const dir = '/home/me/App-2024-build-17';
+    for (const v of [dir + '/mypassphrase', dir]) assert.deepStrictEqual([m.held.copilotListValues([{ env: { API_PASSWORD: v } }], [dir]), m.held.copilotListValues([{ env: { DATA: v, PWD: v } }], [dir])], [[v], []], 'ownFolderSecret');
+  }],
+  ['literalBraces', (m) => {
+    const lit = '${' + 'hunter2pass' + '}';
+    assert.deepStrictEqual([m.held.copilotListValues([{ env: { DB_PASSWORD: lit } }]), m.held.copilotListValues([{ env: { DIR: lit, API_TOKEN: '${GITHUB_TOKEN_DURBAR_T}' } }])], [[lit], []], 'literalBraces');
+    process.env.hunter2pass = 'x'.repeat(3);
+    try { assert.deepStrictEqual(m.held.copilotListValues([{ env: { DB_PASSWORD: lit } }]), [], 'literalBraces: a variable that is set'); } finally { delete process.env.hunter2pass; }
   }],
   // R3: a text that is only a reference is not a value; one with more in it, or a password that starts with `$`, is
   ['referenceNotValue', (m) => {
@@ -558,6 +578,50 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const r = rig(m, { lock: 'other' }); r.agents.set('s1', r.agent);
     r.mcp.noteFolderSetup(r.agent, 'claude', { a: { type: 'stdio', command: 'node', env: { API_TOKEN: r.T1 } } });
     assert.deepStrictEqual([live(m, r, `x ${r.T1}`)[0], r.prompts.n], [`x ${HELD_MARK}`, 0], 'lockedKeepsSent');
+  }],
+  // ---- review round 3: its survivors
+  // a folder extra rotated, then removed, after the start that sent it: the running server's old value stays held (the store knows only the new one)
+  ['extraRotatedKept', (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1');
+    assert.ok(r.store.upsert(r.ws, { name: 'echo', transport: 'stdio', command: 'node', args: ['e.js'], env: [{ key: 'API_KEY', value: r.T2 }] }, 'echo').ok, 'extraRotatedKept: saved');
+    assert.deepStrictEqual(live(m, r, `${r.V} ${r.T2}`), Array(5).fill(`${HELD_MARK} ${HELD_MARK}`), 'extraRotatedKept');
+    r.store.remove(r.ws, 'echo');
+    assert.deepStrictEqual(live(m, r, `x ${r.V}`), Array(5).fill(`x ${HELD_MARK}`), 'extraRotatedKept: removed');
+  }],
+  // the keep is per folder: an agent of the same app in another folder was never sent the value
+  ['keptPerFolder', (m) => {
+    const r = rig(m); r.store.forSession(r.ws); r.agents.set('s1', r.agent); r.agents.set('s2', { ...r.agent, id: 's2', cwd: path.join(r.root, 'other') });
+    r.mcp.noteFolderSetup(r.agent, 'claude', { a: { type: 'stdio', command: 'node', env: { API_TOKEN: r.T1 } } });
+    assert.deepStrictEqual([r.held.of('s1').includes(r.T1), r.held.of('s2').includes(r.T1)], [true, false], 'keptPerFolder');
+  }],
+  // Codex's values go to a Codex agent (and one of an unknown app) only
+  ['codexOnly', (m) => {
+    const got = (['copilot', 'claude', 'codex', undefined] as const).map((app) => { const r = rig(m, { app: app ?? 'codex' }); r.store.forSession(r.ws); r.write('codex', r.T1); r.agents.set('s1', { ...r.agent, adapterId: app } as AgentInfo); return r.held.of('s1').includes(r.T1); });
+    assert.deepStrictEqual(got, [false, false, true, true], 'codexOnly');
+  }],
+  // whether a value is locked cannot be told: the MCP texts fail closed, the other hide paths keep their values
+  ['lockedUnknown', (m) => {
+    const h = m.held.createHeldReader({ agentIds: () => ['s1'], folderKeyOf: () => 'k', knownSecretValues: () => [HELD], noPrompt: () => false, secretValuesFor: () => [], lockedFor: () => { throw new Error('unreadable'); } });
+    const text = (f: () => readonly string[]): string => outOf(m.shown.hideMcpEvent(card('x ' + HELD), f));
+    assert.deepStrictEqual([text(() => h.ofMcp('s1')), text(() => h.ofHistory('s1')), text(() => h.of('s1'))], [HELD_UNCHECKED_NEUTRAL, HELD_UNCHECKED_NEUTRAL, 'x ' + HELD_MARK], 'lockedUnknown');
+  }],
+  // an agent that came back starts the minute again when it leaves the next time
+  ['goneResets', (m) => {
+    const r = rig(m); r.store.forSession(r.ws); r.agents.set('s1', r.agent);
+    r.mcp.noteFolderSetup(r.agent, 'claude', { a: { type: 'stdio', command: 'node', env: { API_TOKEN: r.T1 } } });
+    r.agents.delete('s1'); r.look(); r.clock.t += 30_000;
+    r.agents.set('s1', r.agent); r.look(); r.clock.t += 600_000;
+    r.agents.delete('s1'); r.look(); r.clock.t += 30_000; r.look();
+    r.agents.set('s1', r.agent);
+    assert.ok(r.held.of('s1').includes(r.T1), 'goneResets');
+  }],
+  // every folder of a workspace is the agent's own
+  ['workspaceFolders', (m) => {
+    const r = rig(m); r.store.forSession(r.ws);
+    const second = path.join(r.root, 'lib-2024-build-18');
+    r.agent.folders = [r.ws, second]; r.agents.set('s1', r.agent);
+    r.mcp.noteFolderSetup(r.agent, 'claude', { a: { type: 'stdio', command: 'node', env: { LIB_DIR: second } } });
+    assert.strictEqual(editOf(m, r, second + '/a.ts').path, second + '/a.ts', 'workspaceFolders');
   }],
   // acceptance B, D and E: every source, app, lock, switch and kind of start, before and after a rotation
   ['matrix', (m) => { const states = matrix(m); assert.strictEqual(states, 3 * 3 * 2 * 3, 'matrix: every state ran'); }],
@@ -808,7 +872,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // a `${NAME}` reference's value not held
   { name: 'mcpEnvRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(s))\n            out.add(v);', to: '', dies: 'envRefHeld' },
   // the same for the lists taken by the Copilot list's rule (`.mcp.json`)
-  { name: 'mcpListRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(m))\n            out.add(v);', to: '', dies: 'folderSetupSent' },
+  { name: 'mcpListRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(m, process.env, dirs))\n            out.add(v);', to: '', dies: 'folderSetupSent' },
   // the credential of an env value not held
   { name: 'mcpEnvCredentialDropped', file: 'heldvalues', from: 'for (const v of Object.values(s.env ?? {}))\n            if (typeof v === \'string\' && v.length >= 4) {\n                out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);\n            }', to: 'for (const v of Object.values(s.env ?? {}))\n            if (typeof v === \'string\' && v.length >= 4) out.add(v);', dies: 'envCredentialPart' },
   // review round 1: the vault is still locked and the MCP texts do not say so
@@ -829,7 +893,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // `knownSecretValues` without the references of a value the store holds
   { name: 'mcpKnownNoRefs', file: 'mcpstore', from: 'for (const v of (0, heldvalues_1.referencedValues)({ env: rec(r.env), headers: rec(r.headers), url: r.url, command: r.command, args: r.args }))\n                out.add(v);', to: '', dies: 'knownRefs' },
   // each reference form, and each rule for a plain value
-  { name: 'mcpRefEnvForm', file: 'heldvalues', from: '\\$\\{(?:env:)?(', to: '\\$\\{(', dies: 'refEnvForm' },
+  { name: 'mcpRefEnvForm', file: 'heldvalues', from: '\\$\\{(?:env:)?([A-Za-z_][A-Za-z0-9_]{0,63})(?:', to: '\\$\\{([A-Za-z_][A-Za-z0-9_]{0,63})(?:', dies: 'refEnvForm' },
   { name: 'mcpRefDefaultForm', file: 'heldvalues', from: '(?::-[^}]{0,2000})?\\}', to: '\\}', dies: 'refDefaultForm' },
   { name: 'mcpRefBareForm', file: 'heldvalues', from: '|\\$([A-Za-z_][A-Za-z0-9_]{0,63})/g', to: '/g', dies: 'refBareForm' },
   { name: 'mcpRefVarNameRule', file: 'heldvalues', from: 'secretSettingName(name) || ', to: '', dies: 'refSecretVarName' },
@@ -851,12 +915,25 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpCodexNotRead', file: 'mcpipc', from: '(deps.codexEntries?.() ?? [])', to: '[]', dies: 'codexOtherLocked' },
   { name: 'mcpOpenNoAppValues', file: 'mcpipc', from: '.mcpServers), s.copilot, s.values);', to: '.mcpServers));', dies: 'cacheRestart' },
   // R3: the list rule, the ordinary names, the reference text and the agent's own folder
-  { name: 'mcpFolderSetupAllHeld', file: 'mcpipc', from: '(0, heldvalues_1.copilotListValues)(Object.values(servers ?? {}))', to: '(0, heldvalues_1.mcpSecretValues)(servers)', dies: 'ordinarySettings' },
-  { name: 'mcpCodexAllHeld', file: 'heldvalues', from: 'for (const v of copilotListValues([{ env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) }]))', to: 'for (const v of mcpSecretValues({ x: { env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) } }))', dies: 'ordinarySettings' },
-  { name: 'mcpOwnFolderHeld', file: 'mcpipc', from: '!(0, heldvalues_1.ownFolderPath)(v, [a.cwd, ...(a.folders ?? [])])', to: 'true', dies: 'ordinarySettings' },
+  { name: 'mcpFolderSetupAllHeld', file: 'mcpipc', from: '(0, heldvalues_1.copilotListValues)(Object.values(servers ?? {}), ownDirs(agent))', to: '(0, heldvalues_1.mcpSecretValues)(servers)', dies: 'ordinarySettings' },
+  { name: 'mcpCodexAllHeld', file: 'heldvalues', from: 'for (const v of copilotListValues([{ env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) }], dirs))', to: 'for (const v of mcpSecretValues({ x: { env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) } }))', dies: 'ordinarySettings' },
+  { name: 'mcpOwnFolderHeld', file: 'heldvalues', from: 'if (!secretKey(k) && ownFolderPath(v, dirs))', to: 'if (false)', dies: 'ordinarySettings' },
+  { name: 'mcpOwnFolderRefHeld', file: 'heldvalues', from: ' || ownFolderPath(v, dirs)', to: '', dies: 'ordinarySettings' },
+  // round 3: the exemptions under a secret-looking name, and its survivors
+  { name: 'mcpOwnFolderAnyName', file: 'heldvalues', from: 'if (!secretKey(k) && ownFolderPath(v, dirs))', to: 'if (ownFolderPath(v, dirs))', dies: 'ownFolderSecret' },
+  { name: 'mcpOrdinaryAnyKey', file: 'heldvalues', from: '!secretKey(key) && (ORDINARY_ENV', to: '(ORDINARY_ENV', dies: 'secretNameHeld' },
+  { name: 'mcpOrdinaryPrefixAnyName', file: 'heldvalues', from: 'ORDINARY_PREFIX.test(name) && !secretSettingName(name)', to: 'ORDINARY_PREFIX.test(name)', dies: 'secretNameHeld' },
+  { name: 'mcpPwdSecret', file: 'heldvalues', from: 'secretSettingName(key) && !ORDINARY_ENV.test(key)', to: 'secretSettingName(key)', dies: 'ordinaryEnv' },
+  { name: 'mcpLiteralBracesShown', file: 'heldvalues', from: '!(0, redact_1.envVarName)(m[1]) && process.env[m[1]] === undefined', to: 'false', dies: 'literalBraces' },
+  { name: 'mcpExtraNotKept', file: 'mcpipc', from: 'for (const v of (0, heldvalues_1.mcpSecretValues)(passed))', to: 'for (const v of [])', dies: 'extraRotatedKept' },
+  { name: 'mcpKeptNoFolder', file: 'mcpipc', from: '`${folderKey}\\u0000${app ?? \'\'}`', to: '`${app ?? \'\'}`', dies: 'keptPerFolder' },
+  { name: 'mcpCodexForAll', file: 'mcpipc', from: "app === undefined || app === 'codex'", to: 'true', dies: 'codexOnly' },
+  { name: 'mcpLockedErrOpen', file: 'heldvalues', from: 'return d.lockedFor?.(id, strict) === true;\n    }\n    catch {\n        return true;', to: 'return d.lockedFor?.(id, strict) === true;\n    }\n    catch {\n        return false;', dies: 'lockedUnknown' },
+  { name: 'mcpGoneNotReset', file: 'mcpipc', from: 's.gone = undefined;', to: ';', dies: 'goneResets' },
+  { name: 'mcpOwnFolderCwdOnly', file: 'mcpipc', from: '[a.cwd, ...(a.folders ?? [])]', to: '[a.cwd]', dies: 'workspaceFolders' },
   { name: 'mcpReferenceHeld', file: 'heldvalues', from: 'if (onlyReference(k, v))', to: 'if (false)', dies: 'ordinarySettings' },
-  { name: 'mcpOrdinaryEnvHeld', file: 'heldvalues', from: 'if (ORDINARY_ENV.test(name))', to: 'if (false)', dies: 'ordinaryEnv' },
-  { name: 'mcpOrdinaryEnvCase', file: 'heldvalues', from: 'if (ORDINARY_ENV.test(name))', to: 'if (name === name.toUpperCase() && ORDINARY_ENV.test(name))', dies: 'ordinaryEnv' },
+  { name: 'mcpOrdinaryEnvHeld', file: 'heldvalues', from: 'if (ordinaryEnv(name, key))', to: 'if (false)', dies: 'ordinaryEnv' },
+  { name: 'mcpOrdinaryEnvCase', file: 'heldvalues', from: 'if (ordinaryEnv(name, key))', to: 'if (name === name.toUpperCase() && ordinaryEnv(name, key))', dies: 'ordinaryEnv' },
   // R4: the start of a new session reads the lists of no app
   { name: 'mcpStartKeepsNothing', file: 'mcpipc', from: 'keepApp(agentId, start.agent, start.agent.adapterId, c).starts++;', to: 'keptFor(keyOf(start.agent), start.agent.adapterId).starts++;', dies: 'codexRotated' },
   // R5: the minute counts from the last look at all, or a start in flight does not count
@@ -865,10 +942,10 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // R6: the masks that must not lose an event fall back to nothing
   { name: 'mcpMaskFallbackEmpty', file: 'mcpipc', from: 'return appValuesFor(agentId);', to: 'return [];', dies: 'maskWithoutStore' },
   // R7: the survivors of round 2
-  { name: 'mcpBearerPlainRule', file: 'heldvalues', from: "named('Authorization', raw.bearer_token_env_var, true);", to: "named('X', raw.bearer_token_env_var);", dies: 'bearerAlwaysHeld' },
+  { name: 'mcpBearerPlainRule', file: 'heldvalues', from: "named('Authorization', raw.bearer_token_env_var, true);", to: "named('X', raw.bearer_token_env_var);", dies: 'secretNameHeld' },
   { name: 'mcpVarsCatchOpen', file: 'mcpsession', from: 'return (0, mcptoken_1.unsetVars)(e, i.envSet, secrets());\n    }\n    catch {\n        return [];', to: 'return (0, mcptoken_1.unsetVars)(e, i.envSet, secrets());\n    }\n    catch {\n        return (0, mcptoken_1.unsetVars)(e, i.envSet, []);', dies: 'varsUnreadable' },
   { name: 'mcpReportReadsAgain', file: 'mcpcontextop', from: 'got = { err: true };', to: 'throw new Error();', dies: 'reportReadOnce' },
-  { name: 'mcpFolderSetupNotKept', file: 'mcpipc', from: 'const noteFolderSetup = (agent, app, servers) => addListed(', to: 'const noteFolderSetup = (agent, app, servers) => void (', dies: 'folderSetupSent' },
+  { name: 'mcpFolderSetupNotKept', file: 'mcpipc', from: 'const noteFolderSetup = (agent, app, servers) => addAll(', to: 'const noteFolderSetup = (agent, app, servers) => void (', dies: 'folderSetupSent' },
   // the two suffixes an earlier cut writes
   { name: 'mcpCutSuffixIgnored', file: 'heldvalues', from: 'const t = CUT_SUFFIX.exec(text.slice(Math.max(0, end - 48), end));', to: 'const t = null;', dies: 'cutSuffixHidden' },
   // the cut before the hide (a value across the 300 cut leaves its head)

@@ -17,7 +17,7 @@ import assert from 'assert';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import * as realOp from '../src/main/mcptoolsop';
 import { MCP_DESC_READ, MCP_NAME_READ, SPLIT_STEPS_MAX } from '../src/main/mcptoolsop';
 import { HELD_MARK, HELD_UNCHECKED_NEUTRAL } from '../src/main/heldvalues';
@@ -64,7 +64,8 @@ const PAD = '\x1b[0m'.repeat(1020);
 /** Ruben's review of PR 2415 (FR-441): ordinary multi-line prose, about 4,000 characters, and 20 held values that start with common letters */
 const PROSE_WORDS = 'the tool reads files and lists issues for a repository with care each line ends here'.split(' ');
 const prose = (seed: number): string => { let o = ''; let x = seed; while (o.length < 4000) { x = (x * 1103515245 + 12345) & 0x7fffffff; o += PROSE_WORDS[x % PROSE_WORDS.length] + ((x >> 8) % 12 === 0 ? '.\n' : (x >> 8) % 12 === 1 ? '\n' : ' '); } return o; };
-const LETTERS = Array.from({ length: 20 }, (_x, i) => 'etaoinsrhl'[i % 10] + hex(11));
+/** the same on every run (a digest, not a random value): the step counts of the prose checks depend on their first characters */
+const LETTERS = Array.from({ length: 20 }, (_x, i) => 'etaoinsrhl'[i % 10] + createHash('sha256').update('letters-' + i).digest('hex').slice(0, 22));
 
 /** One agent whose live session lists `tools`, or fails with `fail` (a ShownError, the adapters' kind). */
 /** rendererScript reads <BASE>/../renderer/mdplain.js: the source tree */
