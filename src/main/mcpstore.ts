@@ -18,7 +18,7 @@ import * as fs from 'fs';
 import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { redact } from '../shared/redact';
-import { credentialPart, referencedValues } from './heldvalues';
+import { credentialPart, namedSchemeParts, referencedValues } from './heldvalues';
 import { hasOwn } from '../shared/guards';
 import { MAX_SERVERS, MCP_TOOL_OFF_RE, NAME_RE, trustHash, validateInput } from '../shared/mcp';
 import type { McpSecretKey, McpServerInput, McpServerSpec, McpServerView, McpTransport, McpTrustInfo } from '../shared/mcp';
@@ -37,6 +37,8 @@ interface SecretEntry {
   ref?: string;
   /** Older file format: this value's own encrypted blob, decrypted on the first unlock and then moved into the vault. */
   legacyEnc?: string;
+  /** Review of PR 2424: a stored value that could not be decrypted (a refused keychain, a damaged vault). Kept in the file too, so it is known after the vault was written without it. */
+  unread?: boolean;
 }
 
 interface Rec {
@@ -141,7 +143,7 @@ export class McpStore {
     const waiting = entries.filter((s) => McpStore.pending(s));
     if (!waiting.length) return;
     if (!this.secretsPersist) {
-      for (const s of waiting) s.legacyEnc = undefined;
+      for (const s of waiting) { s.legacyEnc = undefined; s.unread = true; }
       return;
     }
     const codec = this.codec as SecretCodec;
@@ -161,6 +163,7 @@ export class McpStore {
       } else if (s.ref !== undefined && Object.prototype.hasOwnProperty.call(map, s.ref) && typeof map[s.ref] === 'string') {
         s.value = map[s.ref] as string;
       }
+      s.unread = s.value === undefined ? true : undefined;
     }
     if (migrated && persistMigration) {
       this.vaultDirty = true;
@@ -182,6 +185,7 @@ export class McpStore {
               key: s.key,
               ref: typeof s.ref === 'string' && s.ref.length <= 64 ? s.ref : undefined,
               legacyEnc: typeof s.enc === 'string' && typeof s.ref !== 'string' ? s.enc : undefined,
+              ...((s as { unread?: unknown }).unread === true ? { unread: true } : {}),
             }))
         : [];
     const x = v.value;
@@ -297,10 +301,10 @@ export class McpStore {
       this.vaultBlob = vault;
       this.vaultDirty = false;
     }
-    const enc = (s: SecretEntry): { key: string; ref?: string; enc?: string } => {
+    const enc = (s: SecretEntry): { key: string; ref?: string; enc?: string; unread?: true } => {
       if (vault !== undefined && s.ref !== undefined) return { key: s.key, ref: s.ref };
       if (s.legacyEnc !== undefined && s.value === undefined) return { key: s.key, enc: s.legacyEnc }; // not unlocked yet: kept as it was
-      return { key: s.key };
+      return s.unread && s.value === undefined ? { key: s.key, unread: true } : { key: s.key };
     };
     const ser = (r: Rec) => ({
       name: r.name,
@@ -376,20 +380,21 @@ export class McpStore {
     for (const r of this.recsOf(key)) {
       for (const v of [...r.env, ...r.headers]) if (typeof v.value === 'string' && v.value.length >= 4) { out.add(v.value); const c = credentialPart(v.value); if (c) out.add(c); } // T560 slice 5: also the credential of `Bearer <token>`
       const rec = (l: SecretEntry[]): Record<string, string> => Object.fromEntries(l.flatMap((e) => (typeof e.key === 'string' && typeof e.value === 'string' ? [[e.key, e.value]] : [])));
+      for (const v of namedSchemeParts({ env: rec(r.env), headers: rec(r.headers) })) out.add(v); // and of `ApiKey <credential>` under a credential-like name
       for (const v of referencedValues({ env: rec(r.env), headers: rec(r.headers), url: r.url, command: r.command, args: r.args })) out.add(v); // the values of the `${NAME}` references of a value main already holds
     }
     return [...out].sort((a, b) => b.length - a.length);
   }
 
   /**
-   * Spec 120 T560 slice 5 (review rounds 1 and 2): an extra that a start would pass still has a value waiting in the vault: the vault was not unlocked in this run, so main does
-   * not know that value yet. Never decrypts. With `off` and `reserved` (as `forSession` takes them) the start of one chat; without them any enabled, trusted extra of the folder
+   * Spec 120 T560 slice 5 (review rounds 1 and 2): an extra that a start would pass has a value main does not know: it waits in the vault (not unlocked in this run), or it could
+   * not be decrypted (`unread`, review of PR 2424: until the person enters it again, removes the server or switches it off). Never decrypts. With `off` and `reserved` (as `forSession` takes them) the start of one chat; without them any enabled, trusted extra of the folder
    * (history: an earlier run could have passed it). The MCP texts give the neutral sentence while it is true.
    */
   hasLockedFor(key: string, off: Iterable<string> = [], reserved: Iterable<string> = []): boolean {
-    if (this.unlocked || !this.validKey(key)) return false;
+    if (!this.validKey(key)) return false;
     const [o, taken] = [new Set(off), new Set([...reserved].map(lc))];
-    return this.recsOf(key).some((r) => !this.startSkips(r, o, taken) && [...r.env, ...r.headers].some((s) => McpStore.pending(s)));
+    return this.recsOf(key).some((r) => !this.startSkips(r, o, taken) && [...r.env, ...r.headers].some((s) => s.value === undefined && (s.unread === true || (!this.unlocked && McpStore.pending(s)))));
   }
 
   /** The one rule for "a start does not pass this extra", before its values are looked at (`forSession`, `hasLockedFor`): switched off (in the folder or for this chat), a name of the Copilot CLI list, not trusted. */
@@ -452,7 +457,7 @@ export class McpStore {
       incoming.map((s) => {
         if (s.value !== undefined) return { key: s.key, value: s.value };
         const o = old.find((x) => lc(x.key) === lc(s.key));
-        return { key: s.key, value: o?.value, ref: o?.ref, legacyEnc: o?.legacyEnc };
+        return { key: s.key, value: o?.value, ref: o?.ref, legacyEnc: o?.legacyEnc, ...(o?.unread ? { unread: true } : {}) };
       });
     const next: Rec = {
       name: x.name,

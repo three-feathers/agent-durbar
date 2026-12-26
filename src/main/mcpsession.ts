@@ -11,7 +11,7 @@ import { validSignInEnd } from '../adapters/eventguard';
 import type { AdapterRouter } from '../adapters/router';
 import type { AgentAdapter, McpServerStatus } from '../adapters/types';
 import type { AgentInfo, AgentMcpEntry, AgentMcpReply, GlobalApp, McpRefreshResult, McpRestartReason, McpRestartResult, McpRestartSessionResult } from '../shared/api';
-import { newSplitBudget, shownError } from './mcpshown';
+import { newSplitBudget, shownError, shownOpError } from './mcpshown';
 import { sourcesFor } from './mcpglobal';
 import { BUILTIN_SERVERS } from './mcpfiles';
 import { isRemoteTransport, stepsHaveCommand } from '../shared/mcp';
@@ -243,7 +243,7 @@ export function mcpRestartOp(d: RestartDeps, running: Map<string, Promise<McpRes
       if (opts.auto !== true) d.log?.(a, `MCP server ${name} restarted`);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: shownError(failText(err, 'mcp session'), () => d.secrets(a.id)) ?? 'Could not restart it.' };
+      return { ok: false, error: shownOpError(failText(err, 'mcp session'), () => d.secrets(a.id), 'Could not restart it.') };
     }
   })();
   running.set(key, p);
@@ -335,13 +335,13 @@ export async function mcpRestartSessionOp(d: RestartSessionDeps, running: Set<st
     try {
       await d.endSession(a.id);
     } catch (err) {
-      return { ok: false, error: shownError(failText(err, 'mcp session'), () => d.secrets(a.id)) ?? 'Could not end the session.' };
+      return { ok: false, error: shownOpError(failText(err, 'mcp session'), () => d.secrets(a.id), 'Could not end the session.') };
     }
     try {
       await d.resume(a);
     } catch (err) {
       const auth = isAuthError(err); // the window shows spec 012 FR-157's sign-in card and marks the app signed out
-      return { ok: false, ended: true, error: shownError(failText(err, 'mcp session'), () => d.secrets(a.id)) ?? 'Could not resume the session.', ...(auth ? { errorKind: 'auth' as const } : {}) };
+      return { ok: false, ended: true, error: shownOpError(failText(err, 'mcp session'), () => d.secrets(a.id), 'Could not resume the session.'), ...(auth ? { errorKind: 'auth' as const } : {}) };
     }
     d.log?.(a, why === 'sandbox' ? 'Session restarted without the OS sandbox' : 'Session restarted with the current MCP servers');
     return { ok: true };

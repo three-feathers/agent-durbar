@@ -57,7 +57,7 @@ assert.strictEqual(shownError(undefined, []), undefined);
 // FR-022 wiring: both outward paths in main.ts send the hidden copy, never the raw event (spec 087: `toWindowEvent(e, outward)` applies outward() first)
 {
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
-  const sends = main.split('\n').filter((l) => l.includes('router.onEvent') && l.includes("'agent:event'"));
+  const sends = main.split(/\r?\n/).filter((l) => l.includes('router.onEvent') && l.includes("'agent:event'"));
   assert.ok(sends.length >= 1 && sends.every((x) => x.includes('outward(') || x.includes('toWindowEvent(e, outward)')), `agent:event to the window goes through outward(): ${sends.join(' | ')}`);
   const sink = main.match(/\blog\.event\([^\n]*/g) ?? [];
   assert.ok(sink.length === 1 && sink[0].startsWith('log.event(outward('), `the DURBAR_LOG sink writes outward(e): ${sink.join(' | ')}`);
@@ -110,11 +110,11 @@ assert.strictEqual(shownError(undefined, []), undefined);
   }
   // wiring: outward() composes the arguments' step, then the MCP step with the held reader (never the vault: no prompt), then the status and subagent step
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
-  const line = main.split('\n').find((l) => l.startsWith('const outward = ')) ?? '';
+  const line = main.split(/\r?\n/).find((l) => l.startsWith('const outward = ')) ?? '';
   assert.ok(line.includes('hideMcpEvent(maskEventArgs(e,') && line.includes('e.args !== undefined ? mcp.maskValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.ofMcp(id)), (id) => held.of(id))'), `outward() composes the args step, hideMcpEvent and hideHeldInEvent: ${line}`);
   assert.ok(/^const toolArgsMasker = createToolArgsMasker\(\);$/m.test(main), "outward() masks arguments with main's one cached masker");
   // review round 1: the reader gets the values the starts sent, the store's revision, the start epoch and the lock check; a start notes what the folder's `.mcp.json` sends
-  const heldLine = main.split('\n').find((l) => l.startsWith('const held = ')) ?? '';
+  const heldLine = main.split(/\r?\n/).find((l) => l.startsWith('const held = ')) ?? '';
   assert.strictEqual(heldLine, 'const held = heldReaderFor({ agents, store: () => mcpStore, mcp });', 'main builds the held reader with the function test:mcp-as-sent drives');
   assert.ok(main.includes("  codexEntries: () => globalLists.allEntryValues('codex'),"), "main gives Codex's own entries to the held values");
   assert.ok(main.includes('globalFor: (id, app) => (mcpStore ? sessionGlobalFor(app ?? appIdOf(id),'), "a new session's start reads its app's user list too");

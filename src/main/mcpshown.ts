@@ -335,6 +335,12 @@ export function shownError(text: unknown, values: readonly string[] | (() => rea
   return text === undefined || text === null ? undefined : shownMcp(text, values, MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, budget, baseDir);
 }
 
+/** An op's error (restart, end, resume, sign in): as `shownError`, but the op's own sentence when there is no text or the values could not be read: it says more than the neutral one. */
+export function shownOpError(text: unknown, values: readonly string[] | (() => readonly string[]), own: string): string {
+  const t = shownError(text, values)?.trim();
+  return !t || t === HELD_UNCHECKED_NEUTRAL ? own : t;
+}
+
 /** A file edit's paths and diffs, each shown (`shownText`), the held values hidden; the same object when there are no values (the adapter's own `redact()` already ran). */
 export function shownEdit(edit: EditInfo, values: readonly string[] | (() => readonly string[]), budget: SplitBudget = newSplitBudget(), baseDir?: string): EditInfo {
   if (!edit || !Array.isArray(edit.files)) return edit;

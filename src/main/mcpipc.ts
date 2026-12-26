@@ -15,7 +15,7 @@ import type { McpCliValues } from './mcpfiles';
 import { envIsSet, tokenEntryOfExtra, tokenEntryOfSpec } from './mcptoken';
 import type { TokenEntry } from './mcptoken';
 import { applyFolderImport, MAX_IMPORT_FOLDERS, previewFolderImport } from './mcpimport';
-import { codexReferencedValues, copilotListValues, createHeldReader, mcpSecretValues } from './heldvalues';
+import { codexReferencedValues, copilotListValues, createHeldReader, listedValues, mcpSecretValues } from './heldvalues';
 import { claudeOffKey, mergeSessionServers, offOf } from './mcpglobal';
 import { agentMcpReply, mcpRefreshOp, mcpRestartOp } from './mcpsession';
 import { McpCallTracker } from './mcpcall';
@@ -151,7 +151,7 @@ export function registerMcpIpc(deps: {
     checkFreshMs?: number;
     checkTimeoutMs?: number;
   };
-}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]> }; secretValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void } {
+}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]> }; secretValuesFor(agentId: string): string[]; shownValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void } {
   const { agents, router, dev } = deps;
   const store = deps.store;
   /** Per agent id: servers the user switched off for that agent (names; saved per session through `savedOff`, spec 058 2026-11-14 delta). */
@@ -200,22 +200,20 @@ export function registerMcpIpc(deps: {
     return s;
   };
   const addAll = (to: Set<string>, values: readonly string[]): void => { for (const v of values) to.add(v); };
-  /** The agent's own folders: their paths are no secrets (`ownFolderPath`). */
-  const ownDirs = (a: AgentInfo): string[] => [a.cwd, ...(a.folders ?? [])];
   /** The names of the last read of the Copilot CLI list, for `lockedFor` (asked right after the values, so it needs no read of its own). */
   let lastCliNames: string[] = [];
   type CliRead = ReturnType<typeof cliServersWithValues>;
   const readCli = (): CliRead => { const c = cliWithValues(); lastCliNames = c.servers.map((x) => x.name); return c; };
   const tryCli = (): CliRead | undefined => { try { return readCli(); } catch { return undefined; } }; // the values kept from earlier reads still count
   /** FR-070: the Copilot CLI list's values join only a Copilot agent's (an unknown app: too); the others' servers never got them. */
-  const keepCopilot = (s: Kept, a: AgentInfo, app: string | undefined, c: CliRead | undefined): void => { if (app === undefined || app === 'copilot') addAll(s.copilot, copilotListValues(c?.values ?? [], ownDirs(a))); };
+  const keepCopilot = (s: Kept, app: string | undefined, c: CliRead | undefined): void => { if (app === undefined || app === 'copilot') addAll(s.copilot, copilotListValues(c?.values ?? [])); };
   /** Reads the lists the agent app reads itself, keeps their values and gives all that is kept. Never the vault, never the folder store. */
   const keepApp = (id: string, a: AgentInfo, app: string | undefined, c: CliRead | undefined): Kept => {
     const s = keptFor(keyOf(a), app);
-    keepCopilot(s, a, app, c);
+    keepCopilot(s, app, c);
     // Spec 069 FR-009: all of the user list, also one a folder extra shadows (hiding more is safe); a list that cannot be read now loses nothing that was kept
     try { for (const v of mcpSecretValues(deps.globalFor?.(id, app))) s.values.add(v); } catch { /* kept */ }
-    if (app === undefined || app === 'codex') try { addAll(s.values, (deps.codexEntries?.() ?? []).flatMap((x) => codexReferencedValues(x, process.env, ownDirs(a)))); } catch { /* kept */ }
+    if (app === undefined || app === 'codex') try { addAll(s.values, (deps.codexEntries?.() ?? []).flatMap((x) => codexReferencedValues(x))); } catch { /* kept */ }
     return s;
   };
   const longestFirst = (...sets: Iterable<string>[]): string[] => [...new Set(sets.flatMap((x) => [...x]))].sort((x, y) => y.length - x.length);
@@ -226,9 +224,9 @@ export function registerMcpIpc(deps: {
     const s = keepApp(agentId, a, deps.appOf?.(agentId), tryCli());
     return longestFirst(s.copilot, s.values);
   };
-  /** The folder's accepted `.mcp.json` servers (`folderSetupStart`), which a start sends too: a file of the project, so by the list rule. */
+  /** The folder's accepted `.mcp.json` servers (`folderSetupStart`), which a start sends too: a file of the project, so by the rule of what is used as a credential (`listedValues`). */
   const noteFolderSetup = (agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void =>
-    addAll(keptFor(keyOf(agent), app).values, copilotListValues(Object.values(servers ?? {}), ownDirs(agent)));
+    addAll(keptFor(keyOf(agent), app).values, listedValues(Object.values(servers ?? {})));
   /** Reads the vault when an extra this start passes waits in it (once per run). Only a start or the person's switch asks, never a hide path. */
   const openVault = (a: AgentInfo, off: readonly string[], reserved: readonly string[]): void => {
     try { if (store().hasLockedFor(keyOf(a), off, reserved)) store().forSession(keyOf(a), off, reserved); } catch { /* the hide paths then fail closed (`lockedFor`) */ }
@@ -252,6 +250,12 @@ export function registerMcpIpc(deps: {
     const s = keepApp(agentId, a, deps.appOf?.(agentId), c);
     return longestFirst(mcpSecretValues(store().forSession(keyOf(a), offSet(agentId) ?? [], (c?.servers ?? []).map((x) => x.name)).mcpServers), s.copilot, s.values);
   };
+  /** For every text the window gets from a handler (row errors, tool list, context names, the ops' errors): `secretValuesFor`, but it throws while a value of this chat's servers could not be decrypted (review of PR 2424), so the text fails closed. */
+  const shownValuesFor = (agentId: string): string[] => {
+    const v = secretValuesFor(agentId);
+    if (lockedFor(agentId)) throw new Error('a value of this folder could not be read');
+    return v;
+  };
   /** Review round 2 (R6): for the two masks that must not lose an event or a note (the arguments' step, notes): when the store cannot be read, the values that never need it. */
   const maskValuesFor = (agentId: string): string[] => { try { return secretValuesFor(agentId); } catch { return appValuesFor(agentId); } };
   /** FR-070 (second review of #1650): a Copilot agent's Copilot CLI list values on their own, never the folder store: for notes and search while the vault would prompt. */
@@ -260,7 +264,7 @@ export function registerMcpIpc(deps: {
     if (!a) return [];
     const app = deps.appOf?.(agentId);
     const s = keptFor(keyOf(a), app);
-    keepCopilot(s, a, app, tryCli());
+    keepCopilot(s, app, tryCli());
     return longestFirst(s.copilot);
   };
   /** Spec 058 FR-092: per session, when each server's state started and whether a failure came after Running (dropped when it stops). */
@@ -407,7 +411,7 @@ export function registerMcpIpc(deps: {
   const contexts = new McpContextTracker({
     agents,
     router,
-    secrets: secretValuesFor,
+    secrets: shownValuesFor,
     live: (id) => live.get(id) ?? [],
     off: (id) => offSet(id) ?? new Set<string>(),
     push: (id, view) => deps.pushContext?.(id, view),
@@ -421,7 +425,7 @@ export function registerMcpIpc(deps: {
         if (raw === undefined) return undefined;
         // the mark is compared with lists cleaned without session values: a name holding one is not marked, so that value is never written (its figure stays until the cap)
         const plain = cleanName(raw, []);
-        return cleanName(raw, () => secretValuesFor(id)) === plain ? plain : undefined;
+        return cleanName(raw, () => shownValuesFor(id)) === plain ? plain : undefined;
       });
     },
     now: deps.now,
@@ -572,7 +576,7 @@ export function registerMcpIpc(deps: {
       ad: router.forAgent(a.id),
       live: live.get(a.id) ?? [],
       off: offSet(a.id) ?? new Set<string>(),
-      secrets: () => secretValuesFor(a.id), // a getter: when it throws the reply's errors are the neutral sentence
+      secrets: () => shownValuesFor(a.id), // a getter: when it throws the reply's errors are the neutral sentence
       cli: all,
       extras: s.list(keyOf(a)),
       ambientDisabled: dis,
@@ -604,7 +608,7 @@ export function registerMcpIpc(deps: {
   /** Spec 058 FR-021, FR-209: restart one server of this agent's running session; one at a time per server, a second caller shares it. */
   const restarting = new Map<string, Promise<McpRestartResult>>();
   const offFor = (k: string): Set<string> => new Set([...(offSet(k) ?? []), ...store().ambientDisabled(), ...offOf('claude', store().ambientDisabled())]);
-  const restartDeps = { agents, router, live: (k: string) => live.get(k) ?? [], off: offFor, secrets: secretValuesFor, log: deps.log };
+  const restartDeps = { agents, router, live: (k: string) => live.get(k) ?? [], off: offFor, secrets: shownValuesFor, log: deps.log };
   ipcHandle('agents:mcpRestart', async (_e, id: unknown, name: unknown) => {
     if (typeof id === 'string' && typeof name === 'string') refresher.clearPending(id, name); // spec 058 FR-221: the person's own action wins over a waiting mark
     const r = await mcpRestartOp(restartDeps, restarting, id, name);
@@ -676,7 +680,7 @@ export function registerMcpIpc(deps: {
   ipcHandle('agents:mcpSignIn', async (e, id: unknown, name: unknown, again?: unknown) => {
     if (!fromApp(e)) return { ok: false, error: 'invalid request' };
     if (typeof id === 'string' && typeof name === 'string') refresher.clearPending(id, name); // spec 058 FR-221
-    const r = await mcpSignInOp({ agents, router, live: (k) => live.get(k) ?? [], secrets: secretValuesFor, serverUrl: serverUrlOf, blocked: (aid, n) => signInBlockedOf(aid, n), off: (aid, n) => offSet(aid)?.has(n) === true, orgRefused: (aid, n) => { try { return deps.orgMcpNow?.(aid, serverDefOf(aid, n))?.refuse === true; } catch { return false; } }, ensureLive: deps.ensureLive, settle: (aid, n) => Promise.all([refresher.quiesce(aid, n), restarting.get(`${aid}\0${n}`)?.then(() => undefined, () => undefined)]).then(() => undefined) }, signIns, id, name, again);
+    const r = await mcpSignInOp({ agents, router, live: (k) => live.get(k) ?? [], secrets: shownValuesFor, serverUrl: serverUrlOf, blocked: (aid, n) => signInBlockedOf(aid, n), off: (aid, n) => offSet(aid)?.has(n) === true, orgRefused: (aid, n) => { try { return deps.orgMcpNow?.(aid, serverDefOf(aid, n))?.refuse === true; } catch { return false; } }, ensureLive: deps.ensureLive, settle: (aid, n) => Promise.all([refresher.quiesce(aid, n), restarting.get(`${aid}\0${n}`)?.then(() => undefined, () => undefined)]).then(() => undefined) }, signIns, id, name, again);
     // FR-210: the person signs in: automatic reconnects may try this server again
     const ad = typeof id === 'string' ? router.forAgent(id) : undefined;
     if (r.ok && ad && typeof name === 'string') refresher.clearBlock(ad.id, name);
@@ -691,7 +695,7 @@ export function registerMcpIpc(deps: {
     return store().setToolsOff(keyOf(a), name as string, off);
   });
   /** Spec 069 FR-032: the tools of one server of this agent's running session, as sent with held values hidden, cut (spec 120 T560 slice 4). */
-  ipcHandle('agents:mcpTools', (_e, id: unknown, name: unknown) => mcpToolsOp({ agents, router, secrets: secretValuesFor, orgTool: deps.orgTool, baseDir: deps.rendererBase }, id, name));
+  ipcHandle('agents:mcpTools', (_e, id: unknown, name: unknown) => mcpToolsOp({ agents, router, secrets: shownValuesFor, orgTool: deps.orgTool, baseDir: deps.rendererBase }, id, name));
   /** Spec 100 FR-003: the last figures; `open` asks first, at most once a minute. Names and numbers only (FR-040). */
   ipcHandle('agents:mcpContext', (_e, id: unknown, open: unknown) => contexts.get(id, open));
   /** Spec 100 FR-012: the last figures per agent app, for Settings. */
@@ -729,6 +733,7 @@ export function registerMcpIpc(deps: {
       if (offSet(agentId)?.size) saveOff(agentId);
     },
     secretValuesFor,
+    shownValuesFor,
     maskValuesFor,
     appValuesFor,
     lockedFor,
