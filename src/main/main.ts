@@ -89,7 +89,7 @@ import { missingChecker } from './mcpcmdcheck';
 import { mergeLoginPath, nodeLoginPathDeps, readLoginShellPath } from './loginpath';
 import { renameOp, titleSyncOf } from './sessionnames';
 import { adapterForAdd, createRouter, previousSessionsOf } from '../adapters/router';
-import { createHeldReader, hideHeldInEvent, sessionMaskValues, setHeldSource } from './heldvalues';
+import { hideHeldInEvent, sessionMaskValues, setHeldSource } from './heldvalues';
 import { assistedOnEvent, endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithFirstMessage, startGuardOp, stopTurnOp, validMode } from './agentops';
 import type { OpsDeps, StartGuardDeps } from './agentops';
 import { adapterOf } from './folders';
@@ -115,10 +115,10 @@ import { navigationAllowed, permissionAllowed } from './hardening';
 import type { ChatFileRef } from '../adapters/vscodeChat';
 import { McpStore } from './mcpstore';
 import { AgentStateTracker } from './mcp/agentstate';
-import { maskMcpEvent, maskMcpHistory } from './mcpmask';
-import { createToolArgsMasker } from './toolargsmask';
+import { hideMcpEvent, hideMcpHistory } from './mcpshown';
+import { createToolArgsMasker, maskEventArgs } from './toolargsmask';
 import { savedMcpOff } from './mcpsavedoff';
-import { registerMcpIpc, safeStorageCodec } from './mcpipc';
+import { heldReaderFor, registerMcpIpc, safeStorageCodec } from './mcpipc';
 import { MCP_SIGNIN_REFRESH_DEFAULT } from './mcpsigninrefresh';
 import { McpCostStore } from './mcpcosts';
 import { appServerUrls } from './mcpsignin';
@@ -268,10 +268,11 @@ const mcp = registerMcpIpc({
   router,
   dev,
   appOf: appIdOf,
-  globalFor: (id) => (mcpStore ? sessionGlobalFor(appIdOf(id), globalLists, mcpStore.ambientDisabled()) : {}),
+  globalFor: (id, app) => (mcpStore ? sessionGlobalFor(app ?? appIdOf(id), globalLists, mcpStore.ambientDisabled()) : {}),
   log: (a, action) => logActivity(a, 'mcp-restart', action),
   openUrl: (url) => shell.openExternal(url), // spec 058 FR-065: the held sign-in page, only after the user's click
   globalNames: () => Object.fromEntries(globalLists.state(() => []).apps.map((x) => [x.app, x.servers.map((v) => v.name)])),
+  codexEntries: () => globalLists.allEntryValues('codex'),
   codexEntry: (name) => tokenEntryOfCodex(globalLists.entryValues('codex', name)), // spec 058 FR-489: the token fields of Codex's entry, values stay in main
   codexServers: () => appServerUrls(globalLists.state(() => []).apps, 'codex'), // spec 058 FR-185: the values-free view, addresses only (the "different site" line)
   orgMcp: (id, s) => orgPolicies.mcp(appIdOf(id), s), // spec 076 FR-202/FR-203
@@ -328,11 +329,12 @@ const toRenderer = (channel: string, payload: unknown): void => {
 /** Spec 019 FR-022: the masked copy of an `mcp` event, built once per event; every path out of main (window, debug sink) uses it. */
 /** Spec 005 FR-342 (main half): masks a call's arguments once per arguments object and stops at once for a call that went over the budget. */
 const toolArgsMasker = createToolArgsMasker();
-/** Spec 120 FR-449: the held values the hide paths use (never unlocks the vault: `createHeldReader`). */
-const held = createHeldReader({ agentIds: () => agents.keys(), folderKeyOf: (id) => { const a = agents.get(id); return a ? wsKey(a) : undefined; }, knownSecretValues: (k) => mcpStore?.knownSecretValues(k) ?? [], noPrompt: () => mcpStore?.noPrompt() === true, secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id), globalValuesFor: (id) => mcp.globalValuesFor(id) });
+/** Spec 120 FR-449: the held values the hide paths use (never unlocks the vault: `createHeldReader`, wired in `heldReaderFor`). */
+const held = heldReaderFor({ agents, store: () => mcpStore, mcp });
 const allHeldValues = (): string[] => held.all();
 setHeldSource(allHeldValues);
-const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(maskMcpEvent(e, e.type === 'mcp' || (e.type === 'toolCall' && ((e.phase !== 'start' && e.mcpServer) || e.edit || e.args !== undefined)) ? mcp.secretValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.of(id)); // spec 005 FR-024: edits too; FR-342: arguments too; spec 120 FR-449: status and subagent error text
+/** Spec 120 T560 slice 5: the arguments (FR-342, the next slice's mask; `maskValuesFor`: no event is lost when the store cannot be read), then MCP errors, card output and edits as sent with the held values hidden (`hideMcpEvent`); FR-449: status and subagent error text. */
+const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(hideMcpEvent(maskEventArgs(e, e.type === 'toolCall' && e.args !== undefined ? mcp.maskValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.ofMcp(id)), (id) => held.of(id)); // spec 120 T560 slice 5: MCP errors, card output, edits as sent with the held values hidden; FR-449: status and subagent error text
 /**
  * Spec 099: main's Autopilot. `AUTOPILOT_WIRED` is false, so in the default build it refuses to turn on and no surface offers it (spec *Changes*, Phase 3 gate).
  * The other half is the test-only switch, which a packaged build cannot open.
@@ -384,7 +386,7 @@ const noteResumed = (id: string): void => { resumedChats.add(id); };
 const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }), hadHistory: (id) => resumedChats.has(id), keyId: () => digestKeyId(), floorIdOf: (ws) => folderStore?.floorOfFolder(ws) }); // spec 114 T018: the key id and the floor id are written on each record
 const noteSentStore = (): NoteSentStore => (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json')));
 const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup, note: (id, folder) => { const a = appIdOf(id); return !!a && noteSentStore().has(fingerprint(a, resumeIdFor(id), folder)); } }; // FR-051: the memory note comes off only when this session was sent it for this folder
-const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
+const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => hideMcpHistory(gateFirstParts(id, h, firstSentLookup), () => held.ofHistory(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
 /** Open MCP elicitations (spec 012 FR-151): main checks each answer against the fields it was asked with. */
 const elicitTracker = createElicitTracker();
 router.onEvent((e) => elicitTracker.onEvent(e));
@@ -517,10 +519,11 @@ const startingFolders = (a: AgentInfo): string[] => collectOfficeFolders([{ key:
 /** Spec 116 T009: the memory folder(s) each session was STARTED with (its `readOnlyFolders`); the note names the live folder only while it is still this one. */
 const noteStartRoots = new StartRoots();
 const startOptionsFor = (a: AgentInfo, resumeSessionId?: string) => {
-  const base = { ...startOptionsOf(a, wsKey(a), DEFAULT_MODEL, asEffort(a.effort), getMemoryOps()?.readRoots(startingFolders(a)) ?? []), ...mcp.optionsFor(a.id, resumeSessionId ? { agent: a, sessionId: resumeSessionId } : undefined) }; // spec 058 FR-247: a resumed session starts with its saved switches
+  const base = { ...startOptionsOf(a, wsKey(a), DEFAULT_MODEL, asEffort(a.effort), getMemoryOps()?.readRoots(startingFolders(a)) ?? []), ...mcp.optionsFor(a.id, { agent: a, sessionId: resumeSessionId }) }; // spec 058 FR-247: a resumed session starts with its saved switches
   noteStartRoots.ask(a, base.readOnlyFolders); // spec 116 T009: the folders this start asks the adapter to read (the note names only this one)
   const appId = router.adapterIdOf(a.id) ?? a.adapterId ?? registry.defaultId;
   const fs61 = folderSetupStart(wsKey(a), a.folders ?? [a.cwd], appId, new Set(Object.keys(base.mcpServers)));
+  mcp.noteFolderSetup(a, appId, fs61.mcpServers); // spec 120 T560 slice 5 (review round 1): the folder's accepted `.mcp.json` servers are sent too, so their values are held for the run
   // spec 087 FR-019 (the organization policy, read in main) and FR-007c (the stored choice); the adapter decides what they mean
   const sbx = { ...(requireOsSandbox() ? { requireOsSandbox: true } : {}), ...(settingsStore?.sandboxAlwaysContinue(appId) ? { sandboxAlwaysContinue: true } : {}) };
   return { ...base, mcpServers: { ...base.mcpServers, ...fs61.mcpServers }, ...(fs61.folderSetup ? { folderSetup: fs61.folderSetup } : {}), ...sbx };
@@ -1348,7 +1351,7 @@ app.whenReady().then(() => {
   notesOps = new NotesOps({
     agents, store: () => notesStore, resumeIdFor, adapterIdOf: (id) => router.adapterIdOf(id),
     folderValues: (key) => mcpStore?.knownSecretValues(key) ?? [], // FR-005: never decrypts, so no keychain prompt from a notes save
-    sessionValues: (id) => sessionMaskValues({ noPrompt: () => mcpStore?.noPrompt() === true, secretValuesFor: (x) => mcp.secretValuesFor(x), copilotValuesFor: (x) => mcp.copilotValuesFor(x) }, id), // forSession could unlock the vault: only when it cannot; else the Copilot-list values alone (spec 069 FR-070)
+    sessionValues: (id) => sessionMaskValues({ noPrompt: () => mcpStore?.noPrompt() === true, secretValuesFor: (x) => mcp.maskValuesFor(x), copilotValuesFor: (x) => mcp.copilotValuesFor(x) }, id), // forSession could unlock the vault: only when it cannot; else the Copilot-list values alone (spec 069 FR-070)
     // FR-050..FR-055 (T041, T042): the .durbar/notes/notes.md mirror, only for a folder whose switch (`notesProject` in folders.json) is on
     file: () => notesFile, fileOn: (key) => !!folderStore?.get(key)?.notesProject, fileGit: (key) => folderStore?.get(key)?.notesProject === 'git', setFileOn: (key, on, git) => folderStore?.setNotesFile(key, on, git) === true,
     ignoreOwn: (key) => folderStore?.get(key)?.notesIgnoreOwn, setIgnoreOwn: (key, id) => folderStore?.setNotesIgnoreOwn(key, id) === true,

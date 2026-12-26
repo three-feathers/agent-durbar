@@ -8,6 +8,7 @@
  * `npm run test:mcpsession`.
  */
 process.exitCode = 1;
+import './mcpshown-base';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -151,7 +152,7 @@ function reply(): void {
   const extraNames = ['readonly', ...PASTED.map((_, i) => 'pasted' + i), ...LEGIT.map((_, i) => 'legit' + i)];
   const names = ['tok', 'tokset', 'written', 'reftok', 'tok401', 'oauth', 'plain', 'nolist', 'blocked', 'opened', 'classed', ...extraNames];
   const base: McpReplyInput = {
-    a, ad, off: new Set(), secrets: [], ambientDisabled: new Set(), extras: [],
+    a, ad, off: new Set(), secrets: [TOKEN_HDR, TOKEN_ENV, TOKEN_REF, ...PASTED.map((p) => p[1])], ambientDisabled: new Set(), extras: [],
     live: [
       ...['tok', 'tokset', 'written', 'reftok', 'oauth', 'plain', 'nolist', 'blocked', 'opened', ...extraNames].map((n) => live(n, `${ERR403} (Authorization: Bearer ${TOKEN_HDR})`)),
       live('tok401', ERR401),

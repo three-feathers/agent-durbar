@@ -2,6 +2,7 @@
  * Spec 100 FR-003, FR-004, FR-040: when main asks for MCP figures, what reaches the window, what is kept. `npm run test:mcpcontextop`.
  * No Electron, no network, no credits.
  */
+import './mcpshown-base';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -405,18 +406,21 @@ async function main(): Promise<void> {
   {
     const TOKEN = 'ghp_' + 'A'.repeat(36);
     const across = 'x'.repeat(95) + '-' + TOKEN; // a bare token across the cut at 100
-    const out = cleanName(across, []);
+    const out = cleanName(across, [TOKEN]); // held (T560 slice 5: a token shape that is not held is as sent)
     assert.ok(!out.includes('ghp_') && !/AAAA/.test(out), `no head of the token: ${out}`);
     assert.ok(out.length <= MAX_COST_NAME, `within the limit: ${out.length}`);
     const secret = 'x'.repeat(95) + 'sEcReTvAlUe9';
     assert.ok(!cleanName(secret, ['sEcReTvAlUe9']).includes('sEcReT'), 'a session secret across the cut');
-    assert.ok(!cleanName('a-\u0000ghp_' + 'B'.repeat(36), []).includes('BBBB'), 'a control character does not hide a token from the mask');
+    const TOKEN_B = 'ghp_' + 'B'.repeat(36);
+    assert.ok(!cleanName('a-\u0000' + TOKEN_B, [TOKEN_B]).includes('BBBB'), 'a control character does not hide a held value');
+    assert.ok(cleanName('a-\u0000' + TOKEN_B, []).includes('BBBB'), 'a token shape that is not held is as sent');
     assert.strictEqual(cleanName('line\nbreak\u202eover\u0007bel\u0000nul', []), 'linebreakoverbelnul');
     const a = cleanName('L'.repeat(300) + '1', []), b = cleanName('L'.repeat(300) + '2', []);
     assert.notStrictEqual(a, b, 'two long names stay two');
     assert.ok(a.length <= MAX_COST_NAME && b.length <= MAX_COST_NAME, 'and the store accepts both');
     // two token-like names show the same masked text; their rows stay apart by the key, and the fingerprint is of the masked text only
-    const t1 = cleanName('ghp_' + 'C'.repeat(36), []), t2 = cleanName('ghp_' + 'D'.repeat(36), []);
+    const T1 = 'ghp_' + 'C'.repeat(36), T2 = 'ghp_' + 'D'.repeat(36);
+    const t1 = cleanName(T1, [T1, T2]), t2 = cleanName(T2, [T1, T2]); // held (T560 slice 5)
     assert.strictEqual(t1, t2, 'the shown name holds nothing of either token, and no hash of it');
     assert.notStrictEqual(serverKey('ghp_' + 'C'.repeat(36)), serverKey('ghp_' + 'D'.repeat(36)));
     // finding: a hash of the raw name would let a guess be confirmed: the same masked text gives the same fingerprint, whatever was behind it
@@ -424,7 +428,7 @@ async function main(): Promise<void> {
     assert.strictEqual(cleanName('x-sEcReT-9', ['sEcReT-9']), cleanName('x-oThEr-99', ['oThEr-99']), 'two secrets behind one masked text: one fingerprint');
     // invisibles cannot hide a token from the mask
     for (const inv of ['\u00ad', '\u034f', '\u180e', '\u{e0041}', '\u200c', '\u200d', '\u2060']) {
-      const out2 = cleanName(`ghp${inv}_` + 'E'.repeat(36), []);
+      const out2 = cleanName(`ghp${inv}_` + 'E'.repeat(36), ['ghp_' + 'E'.repeat(36)]); // held: an invisible character does not hide a held value (T560 slice 5)
       assert.ok(!out2.includes('EEEE'), `U+${inv.codePointAt(0)?.toString(16)} hid a token: ${out2}`);
     }
     // joiners survive when nothing was masked

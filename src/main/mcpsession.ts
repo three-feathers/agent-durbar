@@ -11,7 +11,7 @@ import { validSignInEnd } from '../adapters/eventguard';
 import type { AdapterRouter } from '../adapters/router';
 import type { AgentAdapter, McpServerStatus } from '../adapters/types';
 import type { AgentInfo, AgentMcpEntry, AgentMcpReply, GlobalApp, McpRefreshResult, McpRestartReason, McpRestartResult, McpRestartSessionResult } from '../shared/api';
-import { maskMcpError } from './mcpmask';
+import { newSplitBudget, shownError } from './mcpshown';
 import { sourcesFor } from './mcpglobal';
 import { BUILTIN_SERVERS } from './mcpfiles';
 import { isRemoteTransport, stepsHaveCommand } from '../shared/mcp';
@@ -34,7 +34,8 @@ export interface McpReplyInput {
   /** Servers this agent switched off for this run. */
   off: ReadonlySet<string>;
   /** The secret values handed to this session (its folder's extras), masked out of every error (FR-005). */
-  secrets: readonly string[];
+  /** The held values (a getter: when it throws, every error of the reply is the neutral sentence and no variable is named). */
+  secrets: readonly string[] | (() => readonly string[]);
   /** The Copilot CLI list (global), with its own on/off. */
   cli: ReadonlyArray<{ name: string; enabled: boolean }>;
   /** This agent's folder extras. */
@@ -104,7 +105,15 @@ export function signInStepsFor(template: string | undefined, name: string, origi
 
 /** `agents:mcp` (spec 019 FR-009, spec 058 FR-020). No path and no secret value: names, states and masked errors only. */
 export function agentMcpReply(i: McpReplyInput): AgentMcpReply {
-  const { a, ad, off, secrets } = i;
+  const { a, ad, off } = i;
+  let got: { v: readonly string[] } | undefined | null;
+  const secrets = (): readonly string[] => {
+    if (got === undefined) { try { got = { v: typeof i.secrets === 'function' ? i.secrets() : i.secrets }; } catch { got = null; } } // read once for the reply
+    if (!got) throw new Error('held values unreadable');
+    return got.v;
+  };
+  const vars = (e: TokenEntry): string[] => { try { return unsetVars(e, i.envSet as (n: string) => boolean, secrets()); } catch { return []; } };
+  const budget = newSplitBudget(); // one budget for the whole reply (every row's error)
   const isLive = ad?.isLive(a.id) ?? false;
   const status = new Map(i.live.map((x) => [x.name, x]));
   const canRestartAny = isLive && typeof ad?.restartMcpServer === 'function';
@@ -129,12 +138,12 @@ export function agentMcpReply(i: McpReplyInput): AgentMcpReply {
     const canSignIn = needs && typeof ad?.startMcpSignIn === 'function';
     const wantSignIn = needs && (!isLive || !needsSignIn(st)) ? { needsSignIn: true as const } : {};
     // FR-232 (issue #1621): a 403 on a server that sends its own token, with no sign-in Durbar knows of, is a refused token, not a sign-in
-    const error = maskMcpError(st?.error, secrets);
+    const error = shownError(st?.error, secrets, budget);
     // an open sign-in stays visible whatever the row reads meanwhile (a server signed in again passes through Starting or Needs sign-in)
     const open = isLive && on && typeof ad?.startMcpSignIn === 'function' ? i.signIn?.(name) : undefined;
     const tokenEntry = st?.status === 'failed' && !st.errorClass && !needs && !open && isTokenRefusal(error) ? i.tokenEntry?.(name) : undefined;
     const tokenRefused = isTokenServer(tokenEntry);
-    const tokenVars = tokenRefused && tokenEntry && i.envSet ? unsetVars(tokenEntry, i.envSet, secrets) : [];
+    const tokenVars = tokenRefused && tokenEntry && i.envSet ? vars(tokenEntry) : [];
     const running = isLive && on && st?.status === 'connected';
     let lastCall: AgentMcpEntry['lastCall'] = running ? i.lastCall?.(name) : undefined;
     // FR-490 (issue #1638): the last call was refused with a 403 on a token server with no sign-in Durbar knows of: the token was refused
@@ -143,7 +152,7 @@ export function agentMcpReply(i: McpReplyInput): AgentMcpReply {
       const te = i.tokenEntry?.(name);
       if (isTokenServer(te)) {
         lastCall = 'token';
-        callVars = te && i.envSet ? unsetVars(te, i.envSet, secrets) : [];
+        callVars = te && i.envSet ? vars(te) : [];
       }
     }
     // FR-164: Sign in again, where the agent app can redo the sign-in itself (Copilot), for an on server the running session reports
@@ -234,7 +243,7 @@ export function mcpRestartOp(d: RestartDeps, running: Map<string, Promise<McpRes
       if (opts.auto !== true) d.log?.(a, `MCP server ${name} restarted`);
       return { ok: true };
     } catch (err) {
-      return { ok: false, error: maskMcpError(failText(err, 'mcp session'), d.secrets(a.id)) ?? 'Could not restart it.' };
+      return { ok: false, error: shownError(failText(err, 'mcp session'), () => d.secrets(a.id)) ?? 'Could not restart it.' };
     }
   })();
   running.set(key, p);
@@ -326,13 +335,13 @@ export async function mcpRestartSessionOp(d: RestartSessionDeps, running: Set<st
     try {
       await d.endSession(a.id);
     } catch (err) {
-      return { ok: false, error: maskMcpError(failText(err, 'mcp session'), d.secrets(a.id)) ?? 'Could not end the session.' };
+      return { ok: false, error: shownError(failText(err, 'mcp session'), () => d.secrets(a.id)) ?? 'Could not end the session.' };
     }
     try {
       await d.resume(a);
     } catch (err) {
       const auth = isAuthError(err); // the window shows spec 012 FR-157's sign-in card and marks the app signed out
-      return { ok: false, ended: true, error: maskMcpError(failText(err, 'mcp session'), d.secrets(a.id)) ?? 'Could not resume the session.', ...(auth ? { errorKind: 'auth' as const } : {}) };
+      return { ok: false, ended: true, error: shownError(failText(err, 'mcp session'), () => d.secrets(a.id)) ?? 'Could not resume the session.', ...(auth ? { errorKind: 'auth' as const } : {}) };
     }
     d.log?.(a, why === 'sandbox' ? 'Session restarted without the OS sandbox' : 'Session restarted with the current MCP servers');
     return { ok: true };
