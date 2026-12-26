@@ -281,13 +281,13 @@ function callForms(md: MdPlainApi, values: readonly string[], budget: SplitBudge
 const ENC_SPELLINGS: readonly string[] = (() => {
   const hex = ['20', '09', '0a', '0d', 'c2%a0', ...Array.from({ length: 11 }, (_x, i) => 'e2%80%8' + i.toString(16)), 'e3%80%80'].map((h) => '%' + h);
   const esc = ['t', 'n', 'r', ...['0020', '0009', '000a', '000d', '00a0', ...Array.from({ length: 11 }, (_x, i) => '200' + i.toString(16)), '3000'].map((h) => 'u' + h)];
-  return [...hex, ...esc.flatMap((e) => ['\\' + e, '\\\\' + e])];
+  return [...hex, ...esc.flatMap((s) => ['\\' + s, '\\\\' + s])];
 })();
 /** The length of an unfinished encoded blank at the end of `t` (`%2`, `\\`, `\\u00`), or 0 (Ruben's review of PR 2419, round 4: a cut inside one). */
 export function encTail(t: string): number {
   for (let n = Math.min(11, t.length); n >= 1; n--) {
     const s = t.slice(-n).toLowerCase();
-    if (ENC_SPELLINGS.some((e) => e.length > n && e.startsWith(s))) return n;
+    if (ENC_SPELLINGS.some((sp) => sp.length > n && sp.startsWith(s))) return n;
   }
   return 0;
 }
