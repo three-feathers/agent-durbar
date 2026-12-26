@@ -27,15 +27,22 @@ const CORPUS = [
 ];
 const ALPHA = ['a', 'b', '0', '1', ';', '[', ']', '\\', 'm', 'P', '_', '\x1b', '\x07', '\x9c', '\x9b', '\x90', '\x98', '\x9e', '\x9f', ' ', '?', '(', 'B'];
 
+// #2421: one new file per load, in a folder named by its real path. `require` caches a module under its real path, and on macOS the temp folder is behind a link
+// (`/var` is `/private/var`), so a cache delete by the linked name missed and every "mutant" load returned the original. Each load proves it read the text written.
+const LOAD_DIR = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-mdplain-mutant-')));
+let loads = 0;
 function load(text: string): Md {
-  const file = path.join(os.tmpdir(), `durbar-mdplain-mutant-${process.pid}.js`);
-  fs.writeFileSync(file, text);
+  const file = path.join(LOAD_DIR, `m${loads++}.js`);
+  const mark = `__durbarLoad${loads}`;
+  fs.writeFileSync(file, `${text}\nmodule.exports.${mark} = true;\n`);
   try {
-    delete require.cache[file];
     // eslint-disable-next-line @typescript-eslint/no-var-requires
-    return require(file) as Md;
-  } finally { fs.rmSync(file, { force: true }); delete require.cache[file]; }
+    const md = require(file) as Md & Record<string, unknown>;
+    assert.strictEqual(md[mark], true, `load: ${path.basename(file)} is the module just written`);
+    return md;
+  } finally { delete require.cache[file]; fs.rmSync(file, { force: true }); } // `file` is a real path: the key `require` used
 }
+process.on('exit', () => fs.rmSync(LOAD_DIR, { recursive: true, force: true }));
 
 const checks: [string, (md: Md) => void][] = [
   ['sameAsBefore', (md) => {
