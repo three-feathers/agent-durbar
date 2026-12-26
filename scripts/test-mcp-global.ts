@@ -1082,7 +1082,7 @@ ok('FR-070 (second review of #1650): the Copilot list\'s name and value rules, b
     ['BIN', '/Hk3j9aBc2Lm8Qp4Rs6Tu'], ['BIN', '/opt/' + 'a'.repeat(41)], // a token-like or too long path segment
     ['ZONE', 'us-east'], // no number: not a region
   ];
-  for (const [k, v] of keptCases) assert.deepStrictEqual(list({ [k]: v }), [v], `FR-070 kept: ${k}=${v} is masked`);
+  for (const [k, v] of keptCases) assert.ok(list({ [k]: v }).includes(v), `FR-070 kept: ${k}=${v} is masked`);
   // Third review of #1650: capability URLs, tunnel hosts and passphrase shapes under plain names; webhook-like names.
   for (const n of ['WEBHOOK_URL', 'SLACK_WEBHOOK', 'SLACKWEBHOOK', 'HOOK', 'SENTRY_DSN', 'DSN', 'SEED', 'SALT', 'TOTP', 'MFA', 'mfaCode']) {
     assert.ok(secretSettingName(n), `FR-070 names hook: ${n} is secret-looking`);

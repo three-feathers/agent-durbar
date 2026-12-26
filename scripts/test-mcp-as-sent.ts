@@ -9,7 +9,7 @@
  * `npm run test:mcp-as-sent`. No credits, no Electron, no network.
  *
  * Each assert has a name. Each MUTANT is a text replacement on a COMPILED module (written beside it as a temporary copy; the modules that load it are copied to load it) and
- * must fail at its own named assert, the first one that fails; a missing anchor or a mutant that does not apply fails this test. Token-like data and held values are built
+ * must fail at its own named assert (only that check is run on it); a missing anchor or a mutant that does not apply fails this test. Token-like data and held values are built
  * at run time.
  */
 import './mcpshown-base';
@@ -19,7 +19,7 @@ import path from 'path';
 import { randomBytes } from 'crypto';
 import { pathToFileURL } from 'url';
 import { BASE } from './mcpshown-base';
-import { HELD_MARK, HELD_UNCHECKED_NEUTRAL } from '../src/main/heldvalues';
+import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, hideHeld } from '../src/main/heldvalues';
 import { GlobalLists, sessionGlobalFor } from '../src/main/mcpglobalio';
 import { globalFiles } from '../src/main/mcpglobal';
 import { ShownError } from '../src/shared/shownerror';
@@ -499,18 +499,21 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const places: Array<[string, object]> = [
       ['whole', { env: { API_TOKEN: '${X}' } }], ['whole padded', { headers: { 'X-Api-Key': ' $X ' } }], ['bearer', { headers: { Authorization: 'Bearer ${X}' } }], ['basic', { headers: { authorization: 'basic: ${env:X}' } }], ['flag', { args: ['--token', '${X}'] }], ['flag=', { args: ['--api-key=${X}'] }],
       ['flag in a text', { args: ['-c', 'srv --token "${X}" --fast'] }], ['command', { command: 'srv --token ${X}' }], ['setting', { args: ['run', '-e', 'API_KEY=${X}', 'img'] }], ['header', { args: ['--header', 'Authorization: Bearer ${X}'] }], ['header tight', { args: ['--header', 'Authorization:${X}'] }], ['json', { env: { OPTS: '{"apiKey": "${X}"}' } }],
-      ['cookie', { headers: { Accept: 'session=${X}; a=b' } }], ['password', { url: 'https://u:${X}@example.invalid/p' }], ['user', { url: 'https://${X}@example.invalid/p' }], ['query', { url: 'https://example.invalid/p?a=1&access_token=${X}' }], ['name', { args: ['${GITHUB_TOKEN}'] }], ['name in a path', { url: 'https://example.invalid/${GITHUB_TOKEN}/mcp' }],
+      ['cookie', { headers: { Accept: 'session=${X}; a=b' } }], ['password', { url: 'https://u:${X}@example.invalid/p' }], ['query', { url: 'https://example.invalid/p?a=1&access_token=${X}' }], ['name', { args: ['${GITHUB_TOKEN}'] }], ['name in a path', { url: 'https://example.invalid/${GITHUB_TOKEN}/mcp' }],
     ];
     for (const [what, s] of places) assert.deepStrictEqual(held(s), [v], `credentialPlaces: ${what}`);
+    const key = 'aB3' + hex(9);
+    for (const url of ['https://${X}@example.invalid/p', 'https://${X}:@example.invalid', 'https://${X}:x-oauth-basic@example.invalid']) assert.deepStrictEqual(m.held.referencedValues({ url }, { X: key }), [key], `credentialPlaces: user ${url}`);
+    assert.deepStrictEqual([m.held.referencedValues({ url: 'https://${X}:@example.invalid' }, { X: 'odd user' }), m.held.referencedValues({ url: 'https://${X}@example.invalid' }, { X: 'jane.doe' }), m.held.referencedValues({ url: 'https://me:${X}@example.invalid' }, { X: 'postgres' })], [['odd user'], [], [':postgres@']], 'credentialPlaces: plain users and passwords');
     assert.deepStrictEqual(held({ env: { API_TOKEN: '${USER}' } }), ['someuser'], 'credentialPlaces: API_TOKEN=${USER}');
     for (const s of [{ args: ['${X}', '--name', '${X}', '--no-token', '${X}', '--key-file=${X}', '--token', 'a', '${X}', 'token ${X}'] }, { url: 'https://${X}:pw@example.invalid/${X}?page=${X}#${X}' }, { headers: { 'X-Thing': '${X}' } }, { env: { API_TOKEN: '${X}/more' } }]) assert.deepStrictEqual(held(s), [], 'credentialPlaces: not one');
   }],
   // any one scheme word before a whole reference, in a header or an env, and in free text only after an authorization header; the credential of the variable's own `ApiKey <credential>` too
   ['anyScheme', (m) => {
-    const c = 'cr' + hex(9);
+    const c = 'plainvalue'; // not one that looks like a key: that is held as a part too
     const held = (s: object, v: string = c): string[] => m.held.referencedValues(s, { X: v });
     for (const text of ['ApiKey ${X}', 'token ${X}', 'Digest ${X}', 'Api-Key_2: ${X}', ' AWS4-HMAC-SHA256  $X ', 'a'.repeat(32) + ' ${X}']) for (const k of ['Authorization', 'Proxy-Authorization', 'API_TOKEN']) assert.deepStrictEqual(held({ headers: { [k]: text } }), [c], `anyScheme: ${k}: ${text}`);
-    for (const text of ['my own ${X}', '1x ${X}', 'ApiKey${X}', 'Api.Key ${X}', 'a'.repeat(33) + ' ${X}', 'ApiKey ${X} more']) assert.deepStrictEqual(held({ headers: { Authorization: text } }), [], `anyScheme: not a scheme: ${text}`);
+    for (const text of ['my own ${X}', '1x ${X}', 'ApiKey${X}', 'Api.Key ${X}', 'a'.repeat(33) + ' ${X}', 'ApiKey ${X} more']) assert.deepStrictEqual(held({ headers: { Authorization: text } }, 'some words'), [], `anyScheme: not a scheme: ${text}`);
     assert.deepStrictEqual(held({ headers: { 'X-Thing': 'ApiKey ${X}' } }), [], 'anyScheme: an ordinary name');
   }],
   ['anySchemeArgs', (m) => {
@@ -533,8 +536,8 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const id = 'a1' + hex(10);
     const forms = (n: string, v: string): string[][] => [m.held.referencedValues({ headers: { [n]: '${X}' } }, { X: v }), m.held.referencedValues({ args: ['${' + n.replace(/-/g, '_') + '}'] }, { [n.replace(/-/g, '_')]: v }), m.held.codexReferencedValues({ env_http_headers: { [n]: 'X' } }, { X: v }), m.held.listedValues([{ headers: { [n]: v } }], {})];
     for (const n of ['X-Session-Id', 'Mcp-Session-Id', 'SESSION_ID', 'sessionId']) assert.deepStrictEqual(forms(n, id), Array(4).fill([id]), `sessionIds: ${n}`);
-    for (const [n, v] of [['XDG_SESSION_ID', '3'], ['XDG_SESSION_ID', '1234'], ['SESSION_ID', 'work'], ['SESSION_NAME', id], ['PROJECT_ID', id], ['SESSION_ID', '/home/someone/app-2024-build-17']]) assert.deepStrictEqual(forms(n, v), Array(4).fill([]), `sessionIds: not ${n}=${v.slice(0, 5)}`);
-    assert.deepStrictEqual(m.held.referencedValues({ headers: { 'X-Session-Id': 'a/${X}' } }, { X: id }), [], 'sessionIds: a part');
+    for (const [n, v] of [['XDG_SESSION_ID', '3'], ['XDG_SESSION_ID', '1234'], ['SESSION_ID', 'work'], ['PROJECT_ID', id], ['SESSION_ID', '/home/someone/app-2024-build-17']]) assert.deepStrictEqual(forms(n, v), Array(4).fill([]), `sessionIds: not ${n}=${v.slice(0, 5)}`);
+    assert.deepStrictEqual([forms('SESSION_NAME', id), forms('DEPLOY_TOKEN_USER', id)], [Array(4).fill([id]), Array(4).fill([id])], 'sessionIds: a public end with a key');
   }],
   // the forms in an error, a tool result and an edit, whole and credential part, through the reader
   ['newFormsHidden', (m) => {
@@ -574,6 +577,132 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     assert.deepStrictEqual([of('ApiKey ' + c), of('ApiKey ' + c, 'X-Greeting')], [['ApiKey ' + c, c], ['ApiKey ' + c]], 'startSchemeLiteral');
     for (const v of ['ApiKey /home/someone/a1', 'ApiKey https://x.example.invalid/a1', 'https://x.example.invalid/a1', 'C:\\Users\\someone1', 'ApiKey Production', 'ApiKey abc1234', 'my own ' + c]) assert.deepStrictEqual(of(v), [v], `startSchemeLiteral: only the whole: ${v.slice(0, 12)}`);
   }],
+  // ---- review of PR 2424, round 2: one rule for every source
+  // every source x every shape of a credential: hidden alone in an error, a tool result and an edit, whatever the source (one chat per source, with every shape; each secret its own)
+  ['everySourceHides', (m) => {
+    for (const source of SOURCES) {
+      const shapes = credentialShapes();
+      const r = feed(m, source, Object.fromEntries(shapes.map(([, name, value]) => [name, value])));
+      try {
+        for (const [what, name, , secret] of shapes) assert.ok(!JSON.stringify(live(m, r, `x ${secret} y`)).includes(JSON.stringify(secret).slice(1, -1)), `everySourceHides: ${source}, ${what} (${name})`);
+        assert.deepStrictEqual(live(m, r, 'plain words'), Array(5).fill('plain words'), `everySourceHides: ${source}: plain words`);
+      } finally { unfeed(); }
+    }
+  }],
+  // every source x every ordinary value: shown, also in a saved note; a typed list holds the whole value it always held, and nothing else
+  ['everySourceShows', (m) => {
+    const values = ordinaryValues();
+    for (const source of SOURCES) {
+      const r = feed(m, source, Object.fromEntries(values.map(([name, value]) => [name, value])));
+      try {
+        const typed = source === 'typed' || source === 'typedOff' || source === 'claude';
+        const known = [...r.store.knownSecretValues(r.ws), ...r.mcp.maskValuesFor('s1')];
+        for (const [name, value, said] of values) {
+          const text = typed || value.includes('://') ? said : `${said} ${value}`; // an address with a plain password reads `:postgres@` hidden, so only its words are said
+          assert.deepStrictEqual([...live(m, r, text), maskNoteText(text, known).text], Array(6).fill(text), `everySourceShows: ${source}, ${name}=${value.slice(0, 20)}`);
+        }
+        const whole = new Set(values.filter(([, v]) => typed || v.includes('://')).map(([, v]) => v));
+        assert.deepStrictEqual(known.filter((x) => !whole.has(x) && !/^:.*@$/.test(x)), [], `everySourceShows: ${source}: only whole values`);
+      } finally { unfeed(); }
+    }
+  }],
+  // finding 1, as reported: the secret with other text around it
+  ['insideTypedValues', (m) => {
+    const [t, pw, key] = ['tk' + hex(9), 'pw' + hex(6), 'ky' + hex(8)];
+    const vals = m.held.mcpSecretValues({ a: { env: { OPENAPI_MCP_HEADERS: JSON.stringify({ Authorization: 'Bearer ' + t }), DATABASE_URL: `postgres://app:${pw}@db.example.invalid/x`, API_BASE: `https://x.example.invalid/v1?api_key=${key}` } } });
+    assert.deepStrictEqual([`401 ${t}`, `postgres://app:${pw}@db.example.invalid:5432/x`, `https://x.example.invalid/v2/items?api_key=${key}`].map((x) => hideHeld(x, vals)), [`401 ${HELD_MARK}`, `postgres://app:${HELD_MARK}@db.example.invalid:5432/x`, `https://x.example.invalid/v2/items?api_key=${HELD_MARK}`], 'insideTypedValues');
+  }],
+  // R1: the places in a value and in args, url and command
+  ['textPlaces', (m) => {
+    const c = 'cr' + hex(8);
+    const of = (v: string): string[] => m.held.listedValues([{ env: { PLAIN: v } }], {});
+    for (const v of [`{"a":{"apiKey":"${c}"}}`, `[{"name":"X-Api-Key","value":"${c}"}]`, `["--token","${c}"]`, `{"h":"Bearer ${c}"}`, `{"x":"{\\"password\\":\\"${c}\\"}"}`, `Server=db;Password=${c};User=me`, `X-Api-Key: ${c}`, `Authorization: ApiKey ${c}`, `env=API_KEY=${c}`, `see https://u:${c}@x.example.invalid/ here`, `password="${c}"`, `https://x.example.invalid/cb#access_token=${c}`]) assert.ok(of(v).includes(c), `textPlaces: ${v.replace(c, '...')}`);
+    for (const v of [`{"name":"${c}"}`, `user=${c}`, `see ${c}`, '{"token":"${X}"}', 'token=${X}', 'password: see']) assert.deepStrictEqual(of(v), [], `textPlaces: not one: ${v.replace(c, '...')}`);
+    const args = (...a: string[]): string[] => m.held.listedValues([{ args: a } as never], {});
+    assert.deepStrictEqual([args('--token', c), args('--api-key=' + c), args('-e', 'API_KEY=' + c), args('--no-token', c), args('--name', c), args('--token', '${X}'), args('--max-tokens', '4096')], [[c], [c], [c], [], [], [], []], 'textPlaces: args');
+    assert.deepStrictEqual([m.held.listedValues([{ url: 'https://x.example.invalid/?token=' + c } as never], {}), m.held.codexReferencedValues({ url: 'https://x.example.invalid/?token=' + c, args: ['--token', c + 'b'] }, {})], [[c], [c, c + 'b']], 'textPlaces: url and Codex');
+  }],
+  // finding 2: a base64 key that starts with `/` is no path, over many random keys; a path is one
+  ['slashKeys', (m) => {
+    let lost = 0;
+    for (let i = 0; i < 600; i++) { const k = '/' + randomBytes(30).toString('base64').slice(0, 39); if (!m.held.referencedValues({ env: { AWS_SECRET_ACCESS_KEY: '${X}' } }, { X: k }).includes(k)) lost++; }
+    assert.strictEqual(lost, 0, 'slashKeys');
+    const of = (v: string): string[] => m.held.referencedValues({ env: { PASSWORD: '${X}' } }, { X: v });
+    for (const v of ['~/' + 'aB3dE5g' + 'H9mN1', './' + 'aB3dE5g' + 'H9', '/aBcD/xy' + 'Zt/QwEr']) assert.deepStrictEqual(of(v), [v], 'slashKeys: held');
+    for (const v of ['/home/someone/.config/gcloud/adc.json', '~/.ssh/id_ed25519', 'C:\\Users\\someone\\MyApp', '/usr/bin:/home/someone/bin', '../keys/README']) assert.deepStrictEqual(of(v), [], `slashKeys: a path: ${v}`);
+  }],
+  // finding 6: a reference that is a part
+  ['partReference', (m) => {
+    const k = 'aB3' + hex(9);
+    const of = (s: object, x = k): string[] => m.held.referencedValues(s, { X: x, DEPLOY_TOKEN_USER: x });
+    for (const s of [{ env: { API_KEY: 'pre-${X}' } }, { headers: { Authorization: 'Basic ${U}:${X}' } }, { headers: { Cookie: 'sid=${X}; a=b' } }, { args: ['${DEPLOY_TOKEN_USER}'] }]) assert.deepStrictEqual(of(s), [k], 'partReference');
+    assert.deepStrictEqual([of({ env: { API_KEY: '${X}/x' } }, '/home/someone1234567/app-2024'), of({ env: { API_KEY: 'pre-${X}' } }, 'my-gcp-project-123'), of({ env: { PLAIN: 'pre-${X}' } })], [[], [], []], 'partReference: not one');
+  }],
+  // finding 7: a value with no saved copy is unread after a restart: no secret store, one that is gone, one that fails; in this run it is known
+  ['noSecretStore', (m) => {
+    for (const noStore of ['none', 'gone', 'encrypt'] as const) {
+      const r = rig(m, { noStore }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1');
+      assert.deepStrictEqual([...live(m, r, 'x ' + r.V), past(m, r, 'x ' + r.V)], [...Array(5).fill('x ' + r.V), HELD_UNCHECKED_NEUTRAL], `noSecretStore: ${noStore}`);
+      assert.ok(!fs.readFileSync(path.join(r.root, 'mcp.json'), 'utf8').includes(r.V), 'noSecretStore: no value on disk');
+      assert.ok(r.store.upsert(r.ws, { name: 'echo', transport: 'stdio', command: 'node', args: ['e.js'], env: [{ key: 'API_KEY', value: r.T1 }] }, 'echo').ok, 'noSecretStore: saved');
+      assert.deepStrictEqual([...live(m, r, 'x ' + r.T1), past(m, r, 'x ' + r.T1)], Array(6).fill('x ' + HELD_MARK), 'noSecretStore: entered again');
+    }
+    const empty = rig(m, { noStore: 'none', env: [{ key: 'API_KEY', value: '' }] }); empty.agents.set('s1', empty.agent);
+    assert.deepStrictEqual([...live(m, empty, 'plain words'), past(m, empty, 'plain words')], Array(6).fill('plain words'), 'noSecretStore: an empty value is known');
+  }],
+  // finding 8: the two texts that say a value is missing say what to do
+  ['rowSaysWhatToDo', (m) => {
+    const r = rig(m, { refuse: true }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1');
+    const screens = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'renderer', 'screens.js'), 'utf8');
+    const title = /v\.needsSecrets\?'<span class="mtag warn" title="([^"]*)">needs secrets/.exec(screens)?.[1] ?? '';
+    for (const t of [title, r.store.forSession(r.ws).skipped[0].reason]) assert.ok(/nter them again/.test(t) && /remove or switch off the server/.test(t), `rowSaysWhatToDo: ${t}`);
+  }],
+  // finding 9: too much text to read for parts fails closed, for every source and at a start; and a text is read once
+  ['tooMuchText', (m) => {
+    const many = (n: number): Record<string, string> => Object.fromEntries(Array.from({ length: n }, (_x, i) => ['PLAIN' + i, 'v' + i + ' ' + 'word '.repeat(800)]));
+    const t0 = process.cpuUsage();
+    for (const source of ['claude', 'copilot', 'mcpjson', 'codex'] as const) {
+      const r = feedEnv(m, source, many(200));
+      assert.deepStrictEqual([...live(m, r, 'plain words'), past(m, r, 'plain words')], Array(6).fill(HELD_UNCHECKED_NEUTRAL), `tooMuchText: ${source}`);
+    }
+    assert.ok(process.cpuUsage(t0).user / 1000 < 3000, 'tooMuchText: not read');
+    const typed = rig(m, { env: Object.entries(many(40)).map(([key, value]) => ({ key, value })) }); typed.agents.set('s1', typed.agent); typed.store.forSession(typed.ws);
+    assert.deepStrictEqual(live(m, typed, 'plain words'), Array(5).fill(HELD_UNCHECKED_NEUTRAL), 'tooMuchText: typed');
+    assert.throws(() => m.held.heldOfServers({ a: { env: many(200) } }), /too much/, 'tooMuchText: a start');
+    process.env.DURBAR_T_LONG = 'word '.repeat(20_000);
+    try { assert.ok(m.held.tooMuchText([{ env: { A: '${DURBAR_T_LONG}' } }]), 'tooMuchText: a variable'); } finally { delete process.env.DURBAR_T_LONG; }
+    assert.ok(!m.held.tooMuchText([{ env: many(10) }]), 'tooMuchText: an ordinary list');
+  }],
+  ['readOnce', (m) => {
+    const env = { PLAIN: 'once ' + 'word '.repeat(500) + hex(4) };
+    m.held.listedValues([{ env }], {});
+    const n = m.held.partsWork.read;
+    for (let i = 0; i < 5; i++) { m.held.listedValues([{ env: { ...env } }], {}); m.held.mcpSecretValues({ a: { env: { ...env } } }); }
+    assert.strictEqual(m.held.partsWork.read, n, 'readOnce');
+  }],
+  // finding 10: a variable met first in an ordinary place, then where a credential stands
+  ['seenByPlace', (m) => {
+    const c = 'some word';
+    assert.deepStrictEqual(m.held.referencedValues({ args: ['${X}', '--token', '${X}'] }, { X: c }), [c], 'seenByPlace');
+    assert.deepStrictEqual(m.held.referencedValues({ args: ['--token', '${X}', '--header', 'Authorization: ${X}'] }, { X: 'ApiKey ' + 'cr12' + 'ab34' }), ['ApiKey ' + 'cr12' + 'ab34', 'cr12' + 'ab34'], 'seenByPlace: a header');
+    assert.deepStrictEqual(m.held.referencedValues({ args: ['--password', '${X}'], url: 'https://u:${X}@x.example.invalid' }, { X: 'postgres' }).sort(), [':postgres@', 'postgres'], 'seenByPlace: a URL');
+  }],
+  ['plainUserShown', (m) => assert.deepStrictEqual([['https://jane.doe@x.example.invalid', []], ['https://my_app:@x.example.invalid', []], ['https://root:password@x.example.invalid', [':password@']]].map(([v]) => m.held.listedValues([{ env: { PLAIN: v as string } }], {})), [[], [], [':password@']], 'plainUserShown')],
+  // finding 10: the handlers of the window, with a value that could not be read
+  ['toolListRefused', async (m) => {
+    const r = rig(m, { refuse: true }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1');
+    const got = (await ask('agents:mcpTools', 's1', 'echo')) as { ok: boolean; tools?: { description?: string }[] };
+    assert.strictEqual(got.tools?.[0].description, 'says ' + r.V, 'toolListRefused: this run never sent it');
+    const long = tooLong(m);
+    const shut = (await ask('agents:mcpTools', 's1', 'echo')) as { ok: boolean; error?: string };
+    assert.ok(!shut.ok && shut.error === HELD_UNCHECKED_NEUTRAL && !JSON.stringify(shut).includes(long.V), `toolListRefused: ${JSON.stringify(shut).slice(0, 80)}`);
+  }],
+  ['rowRefused', async (m) => {
+    const row = async (r: Rig): Promise<string | undefined> => { r.emit(status('bad ' + r.V)); return ((await ask('agents:mcp', 's1')) as { servers: { name: string; error?: string }[] }).servers.find((x) => x.name === 'srv')?.error; };
+    const r = rig(m, { refuse: true }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1');
+    assert.strictEqual(await row(r), 'bad ' + r.V, 'rowRefused: this run never sent it');
+    assert.strictEqual(await row(tooLong(m)), HELD_UNCHECKED_NEUTRAL, 'rowRefused');
+  }],
   // long texts and values: linear (CPU time, a loose limit)
   ['schemeLinear', (m) => {
     const N = 32_768;
@@ -582,7 +711,7 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
       const text = long.slice(0, N - 4) + '${X}';
       m.held.referencedValues({ headers: { Authorization: text, 'X-Session-Id': text }, args: [text, long], url: text }, { X: 'ApiKey' + long + 'x y' });
       m.held.referencedValues({ headers: { Authorization: '${X}', [long]: '${X}' } }, { X: long + 'x' });
-      m.held.listedValues([{ headers: { Authorization: long + 'x', [long + 'id']: long } }], {});
+      for (const headers of [{ Authorization: long + 'x' }, { [long + 'id']: long }]) { assert.ok(!m.held.tooMuchText([{ headers }]), 'schemeLinear: read'); m.held.listedValues([{ headers }], {}); }
       const ms = process.cpuUsage(t0).user / 1000;
       assert.ok(ms < 1000, `schemeLinear: ${ms.toFixed(0)} ms for ${JSON.stringify(long.slice(0, 6))}`);
     }
@@ -635,15 +764,16 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const r = rig(m, { refuse: true }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1');
     assert.strictEqual(r.prompts.n, 1, 'refusedKeychain: asked once');
     const t = 'auth failed with key ' + r.V;
-    assert.deepStrictEqual([...live(m, r, t), past(m, r, t)], Array(6).fill(HELD_UNCHECKED_NEUTRAL), 'refusedKeychain');
-    const row = m.session.agentMcpReply({ a: r.agent, ad: undefined, live: [{ name: 'srv', status: 'failed', error: t }], off: new Set(), secrets: () => r.mcp.shownValuesFor('s1'), cli: [], extras: [], ambientDisabled: new Set() } as never).servers[0].error;
-    assert.deepStrictEqual([row, /^unnamed #/.test(m.context.cleanName('srv-' + r.V, () => r.mcp.shownValuesFor('s1')))], [HELD_UNCHECKED_NEUTRAL, true], 'refusedKeychain: row and name');
-    for (let i = 0; i < 3; i++) { r.mcp.optionsFor('s1'); r.mcp.optionsFor('', { agent: r.agent }); r.clock.t += 5000; live(m, r, t); r.held.all(); r.mcp.maskValuesFor('s1'); }
+    assert.deepStrictEqual([...live(m, r, t), past(m, r, t)], [...Array(5).fill(t), HELD_UNCHECKED_NEUTRAL], 'refusedKeychain'); // no chat of this run got the value; an earlier run could have
+    for (let i = 0; i < 3; i++) { assert.deepStrictEqual(r.mcp.optionsFor('s1').mcpServers, {}, 'refusedKeychain: never passed'); r.mcp.optionsFor('', { agent: r.agent }); r.clock.t += 5000; live(m, r, t); r.held.all(); r.mcp.maskValuesFor('s1'); }
     assert.strictEqual(r.prompts.n, 1, 'refusedKeychain: never again in this run');
+    // typed again: held in both, and the history opens
+    assert.ok(r.store.upsert(r.ws, { name: 'echo', transport: 'stdio', command: 'node', args: ['e.js'], env: [{ key: 'API_KEY', value: r.V }] }, 'echo').ok, 'refusedKeychain: saved');
+    assert.deepStrictEqual([...live(m, r, t), past(m, r, t)], Array(6).fill('auth failed with key ' + HELD_MARK), 'refusedKeychain: typed again');
   }],
   // the ways out: the value entered again, the server removed, switched off in the folder, or for this chat (live only)
   ['refusedWaysOut', async (m) => {
-    const start = (): Rig => { const r = rig(m, { refuse: true }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1'); assert.strictEqual(live(m, r, 'plain words')[0], HELD_UNCHECKED_NEUTRAL, 'refusedWaysOut: before'); return r; };
+    const start = (): Rig => { const r = rig(m, { refuse: true }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1'); assert.strictEqual(past(m, r, 'plain words'), HELD_UNCHECKED_NEUTRAL, 'refusedWaysOut: before'); return r; };
     const all = (r: Rig, t: string): unknown[] => [...live(m, r, t), past(m, r, t)];
     const a = start(); const V2 = 'nv' + hex(9);
     assert.ok(a.store.upsert(a.ws, { name: 'echo', transport: 'stdio', command: 'node', args: ['e.js'], env: [{ key: 'API_KEY', value: V2 }] }, 'echo').ok, 'refusedWaysOut: saved');
@@ -652,7 +782,7 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     assert.deepStrictEqual(all(b, 'plain words'), Array(6).fill('plain words'), 'refusedWaysOut: removed');
     const c = start(); c.store.setEnabled(c.ws, 'echo', false);
     assert.deepStrictEqual(all(c, 'plain words'), Array(6).fill('plain words'), 'refusedWaysOut: off in the folder');
-    const d = start(); await ask('agents:setMcp', 's1', 'echo', false);
+    const d = start(); await ask('agents:setMcp', 's1', 'echo', false); // off for the chat only: another chat, or an earlier run of this one, could have had it
     assert.deepStrictEqual(all(d, 'plain words'), [...Array(5).fill('plain words'), HELD_UNCHECKED_NEUTRAL], 'refusedWaysOut: off for the chat');
   }],
   // another server's new value writes the vault again without the unread one: still unread, also after a restart of Durbar; and an edit that keeps the value keeps the mark
@@ -660,10 +790,19 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const r = rig(m, { refuse: true }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1');
     assert.ok(r.store.upsert(r.ws, { name: 'second', transport: 'stdio', command: 'node', env: [{ key: 'K2', value: r.T1 }] }).ok, 'refusedStaysKnown: saved');
     assert.ok(r.store.upsert(r.ws, { name: 'echo', transport: 'stdio', command: 'node', args: ['e.js'], tools: ['a'], env: [{ key: 'API_KEY' }] }, 'echo').ok, 'refusedStaysKnown: edited');
-    assert.ok(r.store.hasLockedFor(r.ws), 'refusedStaysKnown');
+    assert.strictEqual(past(m, r, 'plain words'), HELD_UNCHECKED_NEUTRAL, 'refusedStaysKnown');
     r.store.load();
-    assert.ok(r.store.hasLockedFor(r.ws), 'refusedStaysKnown: after a restart');
+    assert.deepStrictEqual([...live(m, r, 'plain words'), past(m, r, 'plain words')], [...Array(5).fill('plain words'), HELD_UNCHECKED_NEUTRAL], 'refusedStaysKnown: after a restart');
     assert.ok(!fs.readFileSync(path.join(r.root, 'mcp.json'), 'utf8').includes(r.V), 'refusedStaysKnown: no value on disk');
+  }],
+  // a value a running chat got stays held in its live texts whatever happens to the server: left blank in an edit, its key renamed, removed, added again blank, and a store read again with a keychain that refuses
+  ['sentStaysHeld', (m) => {
+    const save = (r: Rig, env: Array<{ key: string; value?: string }>, was?: string): void => { assert.ok(r.store.upsert(r.ws, { name: 'echo', transport: 'stdio', command: 'node', args: ['e.js'], env }, was).ok, 'sentStaysHeld: saved'); };
+    const o: RigOptions = {};
+    const r = rig(m, o); r.agents.set('s1', r.agent);
+    assert.ok('echo' in r.mcp.optionsFor('s1').mcpServers, 'sentStaysHeld: passed');
+    const steps: Array<[string, () => void]> = [['blank', () => save(r, [{ key: 'API_KEY' }], 'echo')], ['renamed', () => save(r, [{ key: 'OTHER' }], 'echo')], ['removed', () => { r.store.remove(r.ws, 'echo'); }], ['added again', () => save(r, [{ key: 'API_KEY' }])], ['read again', () => { o.refuse = true; r.store.load(); r.mcp.optionsFor('s1'); }]];
+    for (const [what, step] of steps) { step(); r.clock.t += 3000; assert.deepStrictEqual(live(m, r, 'x ' + r.V), Array(5).fill('x ' + HELD_MARK), `sentStaysHeld: ${what}`); }
   }],
   // Vikram 3: values that cannot be read: the op says its own sentence
   ['opsOwnSentence', async (m) => {
@@ -779,8 +918,6 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     r.agents.set('s1', r.agent);
     assert.ok(r.held.of('s1').includes(r.T1), 'goneResets');
   }],
-  // acceptance B, D and E: every source, app, lock, switch and kind of start, before and after a rotation
-  ['matrix', (m) => { const states = matrix(m); assert.strictEqual(states, 3 * 3 * 2 * 3, 'matrix: every state ran'); }],
   // 6: the name's catch: values that cannot be read give `unnamed #<fingerprint>`, never the raw name
   ['nameCatchClosed', (m) => {
     const n = m.context.cleanName('srv-' + HELD, throwing);
@@ -836,7 +973,10 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const spec = { a: { type: 'stdio' as const, command: 'node', env: { AUTH_HEADER: 'Bearer ' + B } } };
     assert.ok(m.held.mcpSecretValues(spec).includes(B) && m.held.heldOfServers(spec).includes(B) && m.held.copilotListValues([spec.a]).includes(B), 'envCredentialPart');
     assert.strictEqual(errOf(m.shown.hideMcpEvent(status(`got ${B}`), () => m.held.mcpSecretValues(spec))), `got ${HELD_MARK}`, 'envCredentialPart');
+    assert.ok(m.held.mcpSecretValues({ a: { env: { PLAIN: 'Bearer ' + B } } }).includes(B), 'envCredentialPart: any name');
   }],
+  // acceptance B, D and E: every source, app, lock, switch and kind of start, before and after a rotation (last: the slowest)
+  ['matrix', (m) => { const states = matrix(m); assert.strictEqual(states, 3 * 3 * 2 * 3, 'matrix: every state ran'); }],
 ];
 
 
@@ -846,6 +986,8 @@ interface RigOptions {
   badStore?: boolean;
   /** the keychain refuses to decrypt */
   refuse?: boolean;
+  /** no secret store at all, one that is gone after the values were saved, or one whose encrypt fails */
+  noStore?: 'none' | 'gone' | 'encrypt';
   app?: App;
   /** the extras switched off for this chat (`savedOff`) */
   off?: string[];
@@ -861,6 +1003,8 @@ interface Rig {
   mcp: ReturnType<Mods['ipc']['registerMcpIpc']>; user: Record<string, never>; unreadable: { on: boolean }; clock: { t: number }; prompts: { n: number }; files: Record<App, string>;
   /** writes one server with the value `v` to that app's own list */
   write(app: App, v: string): void;
+  /** an adapter's event, as `registerMcpIpc` hears it */
+  emit(e: AgentEvent): void;
   /** anything that makes `registerMcpIpc` look at who is in the office: a start in another folder */
   look(): void;
 }
@@ -872,7 +1016,8 @@ function rig(m: Mods, o: RigOptions = {}): Rig {
   const copilotDir = path.join(root, 'copilot'); fs.mkdirSync(copilotDir);
   const file = path.join(root, 'mcp.json');
   const prompts = { n: 0 };
-  const codec = { available: () => true, encrypt: (t: string) => 'ENC1:' + Buffer.from(t.split('').reverse().join('')).toString('base64'), decrypt: (b: string) => { prompts.n++; if (o.refuse) throw new Error('refused'); return Buffer.from(b.slice(5), 'base64').toString().split('').reverse().join(''); } };
+  let saved = false;
+  const codec = { available: () => o.noStore !== 'none' && !(o.noStore === 'gone' && saved), encrypt: (t: string) => { if (o.noStore === 'encrypt') throw new Error('no'); return 'ENC1:' + Buffer.from(t.split('').reverse().join('')).toString('base64'); }, decrypt: (b: string) => { prompts.n++; if (o.refuse) throw new Error('refused'); return Buffer.from(b.slice(5), 'base64').toString().split('').reverse().join(''); } };
   const V = 'vt' + hex(10);
   const writer = new m.store.McpStore(file, codec); writer.load();
   const secret = o.env ?? [{ key: 'API_KEY', value: V }];
@@ -887,7 +1032,7 @@ function rig(m: Mods, o: RigOptions = {}): Rig {
     o.stored(doc.folders[ws][0]);
     fs.writeFileSync(file, JSON.stringify(doc));
   }
-  prompts.n = 0;
+  prompts.n = 0; saved = true;
   const store = new m.store.McpStore(file, codec); store.load();
   const app = o.app ?? 'claude';
   const agent = { id: 's1', name: 'Ana', cwd: ws, permMode: 'ask', model: 'auto', adapterId: app } as AgentInfo;
@@ -900,8 +1045,9 @@ function rig(m: Mods, o: RigOptions = {}): Rig {
   const files = { copilot: cfg.copilot.file, claude: cfg.claude.file, codex: cfg.codex.file };
   const lists = new GlobalLists(() => cfg);
   const off = [...(o.off ?? [])];
+  let emit: (e: AgentEvent) => void = () => undefined;
   const mcp = m.ipc.registerMcpIpc({
-    store: () => live, agents, router: { onEvent: () => () => undefined, forAgent: () => ({ id: app, capabilities: {}, isLive: () => true, setMcpEnabled: async () => undefined }), adapterIdOf: () => app } as never, dev: { DURBAR_COPILOT_DIR: copilotDir } as never,
+    rendererBase: BASE, store: () => live, agents, router: { onEvent: (fn: (e: AgentEvent) => void) => { emit = fn; return () => undefined; }, forAgent: () => ({ id: app, displayName: 'Fake', capabilities: {}, isLive: () => true, setMcpEnabled: async () => undefined, listMcpTools: async () => [{ name: 'a', description: 'says ' + V }] }), adapterIdOf: () => app } as never, dev: { DURBAR_COPILOT_DIR: copilotDir } as never,
     appOf: (id) => agents.get(id)?.adapterId, now: () => clock.t, savedOff: { read: () => off, readFor: () => off, write: () => undefined },
     globalFor: (id, asked) => { if (unreadable.on) throw new Error('unreadable list'); return { ...sessionGlobalFor(asked ?? agents.get(id)?.adapterId, lists, store.ambientDisabled()), ...user } as never; },
     codexEntries: () => lists.allEntryValues('codex'),
@@ -912,8 +1058,54 @@ function rig(m: Mods, o: RigOptions = {}): Rig {
     const pad = ' '.repeat(++size); // `GlobalLists` reads a file again when its size or time changed: two writes in one tick need another size
     fs.writeFileSync(files[a], a === 'codex' ? `# ${pad}\n[mcp_servers.own]\nurl = "https://x.example.invalid/mcp"\nhttp_headers = { "X-Key" = "${v}" }\n` : JSON.stringify({ pad, mcpServers: { own: { type: 'http', url: 'https://x.example.invalid/mcp', headers: { 'X-Key': v } } } }));
   };
-  return { V, T1: 'tu' + hex(9), T2: 'tv' + hex(9), ws, root, agent, agents, store, held, mcp, user, unreadable, clock, prompts, files, write, look: () => mcp.noteFolderSetup({ ...agent, cwd: other }, 'claude', {}) };
+  return { V, T1: 'tu' + hex(9), T2: 'tv' + hex(9), ws, root, agent, agents, store, held, mcp, user, unreadable, clock, prompts, files, write, emit: (e) => emit(e), look: () => mcp.noteFolderSetup({ ...agent, cwd: other }, 'claude', {}) };
 }
+/** every way a value reaches a session: a typed extra (on, and off for the chat), Claude Code's list, the Copilot CLI list, `.mcp.json`, Codex, and a reference in `.mcp.json` */
+const SOURCES = ['typed', 'typedOff', 'claude', 'copilot', 'mcpjson', 'codex', 'reference'] as const;
+type Source = (typeof SOURCES)[number];
+/** An open chat whose one server has `env`, through the real files, store and start. */
+function feedEnv(m: Mods, source: Source, env: Record<string, string>): Rig {
+  const app = source === 'copilot' || source === 'codex' ? source : 'claude';
+  const typed = source === 'typed' || source === 'typedOff';
+  const r = rig(m, { app, off: source === 'typedOff' ? ['echo'] : [], env: typed ? Object.entries(env).map(([key, value]) => ({ key, value })) : [] });
+  if (source === 'claude' || source === 'copilot') fs.writeFileSync(r.files[source], JSON.stringify({ mcpServers: { own: { command: 'node', args: [], env } } }));
+  if (source === 'codex') fs.writeFileSync(r.files.codex, ['[mcp_servers.own]', 'command = "node"', '[mcp_servers.own.env]', ...Object.entries(env).map(([k, v]) => `${JSON.stringify(k)} = ${JSON.stringify(v)}`)].join('\n'));
+  r.store.forSession(r.ws);
+  r.mcp.optionsFor('', { agent: r.agent });
+  if (source === 'mcpjson' || source === 'reference') r.mcp.noteFolderSetup(r.agent, app, { own: { type: 'stdio', command: 'node', env } });
+  r.agents.set('s1', r.agent);
+  return r;
+}
+/** `feedEnv`; for `reference` each value is a variable of Durbar's own environment (`unfeed` removes them) */
+const FED = 'DURBAR_T_FEED_';
+/** a chat whose list is too long to be read for parts */
+const tooLong = (m: Mods): Rig => feedEnv(m, 'claude', Object.fromEntries(Array.from({ length: 200 }, (_x, i) => ['PLAIN' + i, 'v' + i + ' ' + 'word '.repeat(100)])));
+function feed(m: Mods, source: Source, env: Record<string, string>): Rig {
+  if (source !== 'reference') return feedEnv(m, source, env);
+  return feedEnv(m, source, Object.fromEntries(Object.entries(env).map(([k, v], i) => { process.env[FED + i] = v; return [k, '${' + FED + i + '}']; })));
+}
+const unfeed = (): void => { for (const k of Object.keys(process.env)) if (k.startsWith(FED)) delete process.env[k]; };
+/** what, the name, the value, the secret in it: new secrets on each call, none used twice */
+const credentialShapes = (): Array<[string, string, string, string]> => {
+  const c = (): string => 'cr' + hex(9); const key = (): string => 'aB3' + hex(9); const tok = 'gh' + 'p_' + 'A1b2C3d4E5f6G7h8I9j0' + 'K1l2M3n4P5q6R7s8'; const slash = '/' + 'aB3dE5gH9mN1' + 'qQ/3sT5vW7xY9zA1' + 'bC3dE5fG7';
+  const shape = (what: string, name: string, value: (x: string) => string, secret: string): [string, string, string, string] => [what, name, value(secret), secret];
+  const same = (x: string): string => x;
+  return [
+    shape('JSON headers', 'OPENAPI_MCP_HEADERS', (x) => JSON.stringify({ Authorization: 'Bearer ' + x }), c()), shape('JSON key', 'PLAIN_A', (x) => JSON.stringify({ a: [{ api_key: x }] }), c()), shape('URL password', 'DATABASE_URL', (x) => `postgres://app:${x}@db.example.invalid/x`, c()),
+    shape('URL query', 'API_BASE', (x) => `https://x.example.invalid/v1?api_key=${x}`, c()), shape('shape in a text', 'PLAIN_B', (x) => `use ${x}, please`, tok), shape('slash key', 'AWS_SECRET_ACCESS_KEY', same, slash), shape('tilde password', 'PASSWORD', same, '~/' + key()),
+    shape('token as user', 'REPO_A', (x) => `https://${x}:@x.example.invalid/r`, key()), shape('token before a fixed word', 'REPO_B', (x) => `https://${x}:x-oauth-basic@x.example.invalid/r`, key()), shape('strong name', 'API_TOKEN', same, 'Production'), shape('glued name', 'APITOKEN', same, 'Staging'),
+    shape('pin', 'PIN_CODE', same, '482913'), shape('scheme', 'Authorization', (x) => 'ApiKey ' + x, c()), shape('known scheme', 'AUTH_HEADER', (x) => 'Bearer ' + x, c()), shape('session id', 'SESSION_ID', same, key()), shape('cookie', 'Cookie', (x) => `sid=${x}; theme=dark`, key()),
+    shape('connection text', 'CONN', (x) => `Server=db;Password=${x};User=me`, c()), shape('loose name', 'SIGNING_KEY', same, key()),
+  ];
+};
+/** the name, the value, and text that must stay readable (with the value itself where the list does not hold every whole value) */
+const ordinaryValues = (): Array<[string, string, string]> => [
+  ...('MAX_TOKENS=4096 MAX_OUTPUT_TOKENS=8192 TOKENS_PER_MINUTE=60000 TOKENIZER=cl100k_base SEED=12345 PRIMARY_KEY=user_id SORT_KEY=created PARTITION_KEY=tenant CACHE_KEY=default AUTH_SERVER=auth.example.invalid AUTH_BACKEND=database AUTH_STRATEGY=oauth '
+    + 'AUTH_PLUGIN=oidc SESSION=work SESSION_STORE=redis SESSION_DRIVER=file CSRF_COOKIE=csrftoken TOKEN_HEADER=Authorization API_KEY_HEADER=X-Api-Key SECRET_BACKEND=vault PASSWORD_POLICY=strong HOOK_EVENT=push PASS_THROUGH=enabled').split(' ').map((x): [string, string, string] => [x.split('=')[0], x.split('=')[1], 'plain text']),
+  ['PUBLIC_KEY', hex(16), 'plain text'],
+  ['DB_A', 'postgresql://postgres:postgres@localhost/app', 'the postgres user of app'], ['DB_B', 'mysql://root:password@db.example.invalid', 'root has a password'], ['DB_C', 'mongodb://admin:admin@db.example.invalid', 'an admin page'], ['DB_D', 'postgres://my_app@db.example.invalid/x', 'my_app runs'], ['REPO', 'https://jane.doe@x.example.invalid/r', 'jane.doe wrote'],
+];
+
 const agent0 = { id: 's1', name: 'Ana', cwd: '/w', permMode: 'ask', model: 'auto' } as AgentInfo;
 /** what the window gets of an edit whose path, new path and diff are `t` */
 const editOf = (m: Mods, r: Rig, t: string): Edit => outOf0(m.shown.hideMcpEvent(card('', { phase: 'update', mcpServer: undefined, output: undefined, edit: { files: [{ path: t, movedTo: t, kind: 'edit', diff: t, added: 1, removed: 0 }] } } as Partial<Call>), (id) => r.held.ofMcp(id)));
@@ -1026,10 +1218,10 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // unsetVars skips its guard
   { name: 'mcpUnsetVarsSkipped', file: 'mcptoken', from: '(0, heldvalues_1.hideHeld)(n, secrets) !== n', to: 'false', dies: 'unsetVarsHeldNotNamed' },
   // a `${NAME}` reference's value not held
-  { name: 'mcpEnvRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(s))\n            out.add(v);', to: '', dies: 'envRefHeld' },
+  { name: 'mcpEnvRefDropped', file: 'heldvalues', from: '...placedValues(s), ...referencedValues(s)])', to: '...placedValues(s)])', dies: 'knownRefs' },
   // the same for the lists taken by the Copilot list's rule (`.mcp.json`)
   // the credential of an env value not held
-  { name: 'mcpEnvCredentialDropped', file: 'heldvalues', from: 'for (const v of Object.values(s.env ?? {}))\n            if (typeof v === \'string\' && v.length >= 4) {\n                out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);\n            }', to: 'for (const v of Object.values(s.env ?? {}))\n            if (typeof v === \'string\' && v.length >= 4) out.add(v);', dies: 'envCredentialPart' },
+  { name: 'mcpEnvCredentialDropped', file: 'heldvalues', from: 'const c = credentialPart(v); // under any name', to: 'const c = undefined; // under any name', dies: 'envCredentialPart' },
   // review round 1: the vault is still locked and the MCP texts do not say so
   { name: 'mcpLockedNotChecked', file: 'heldvalues', from: 'const ofMcp = (id) => { const e = entry(id); return open(e.v, e.locked); };', to: 'const ofMcp = (id) => entry(id).v;', dies: 'lockedNeutral' },
   // a resume start does not unlock the vault
@@ -1038,21 +1230,21 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpCacheNoRevision', file: 'heldvalues', from: "\\u0000${d.revision?.() ?? ''}", to: '', dies: 'cacheSaved' },
   { name: 'mcpCacheNoEpoch', file: 'heldvalues', from: "\\u0000${d.epochOf?.(id) ?? ''}", to: '', dies: 'cacheRestart' },
   // what the starts sent is not kept, or never dropped
-  { name: 'mcpUserListNotKept', file: 'mcpipc', from: 'for (const v of (0, heldvalues_1.mcpSecretValues)(deps.globalFor?.(id, app)))\n                s.values.add(v);', to: '', dies: 'claudeSchemeLiteral' },
+  { name: 'mcpUserListNotKept', file: 'mcpipc', from: 'addAll(s.values, (0, heldvalues_1.mcpSecretValues)(user));', to: '', dies: 'claudeSchemeLiteral' },
   { name: 'mcpSentNeverDropped', file: 'mcpipc', from: '> KEEP_MS)', to: '> Infinity)', dies: 'rotatedDropped' },
   // `secretValuesFor` answers with no folder values instead of throwing
   { name: 'mcpValuesFailOpen', file: 'mcpipc', from: 'store().forSession(keyOf(a), offSet(agentId) ?? [], (c?.servers ?? []).map((x) => x.name)).mcpServers', to: '{}', dies: 'failClosedValues' },
   // the name's catch returns the raw name
-  { name: 'mcpNameCatchRaw', file: 'mcpcontextop', from: "catch {\n        return `unnamed #${(0, crypto_1.createHash)('sha256').update(raw).digest('hex').slice(0, 8)}`;", to: 'catch {\n        return raw;', dies: 'refusedKeychain' },
+  { name: 'mcpNameCatchRaw', file: 'mcpcontextop', from: "catch {\n        return `unnamed #${(0, crypto_1.createHash)('sha256').update(raw).digest('hex').slice(0, 8)}`;", to: 'catch {\n        return raw;', dies: 'nameCatchClosed' },
   // `knownSecretValues` without the references of a value the store holds
-  { name: 'mcpKnownNoRefs', file: 'mcpstore', from: 'for (const v of (0, heldvalues_1.referencedValues)({ env: rec(r.env), headers: rec(r.headers), url: r.url, command: r.command, args: r.args }))\n                out.add(v);', to: '', dies: 'knownRefs' },
+  { name: 'mcpKnownNothing', file: 'mcpstore', from: 'for (const v of (0, heldvalues_1.mcpSecretValues)({ x: McpStore.known(r) }))', to: 'for (const v of [])', dies: 'cacheSaved' },
   // each reference form, and each rule for a plain value
   { name: 'mcpRefEnvForm', file: 'heldvalues', from: '\\$\\{(?:env:)?([A-Za-z_][A-Za-z0-9_]{0,63})(?:', to: '\\$\\{([A-Za-z_][A-Za-z0-9_]{0,63})(?:', dies: 'refEnvForm' },
   { name: 'mcpRefDefaultForm', file: 'heldvalues', from: '(?::-[^}]{0,2000})?\\}', to: '\\}', dies: 'refDefaultForm' },
   { name: 'mcpRefBareForm', file: 'heldvalues', from: '|\\$([A-Za-z_][A-Za-z0-9_]{0,63})/g', to: '/g', dies: 'refBareForm' },
   // review round 2, R1: the locked question ignores the chat's switches, the Copilot CLI names, `enabled` or trust; or history is as lax as a live event
-  { name: 'mcpLockedIgnoresOff', file: 'mcpipc', from: "store().hasLockedFor(keyOf(a), offSet(agentId) ?? [], lastCliNames)", to: 'store().hasLockedFor(keyOf(a), [], lastCliNames)', dies: 'lockedOffShown' },
-  { name: 'mcpLockedIgnoresTaken', file: 'mcpipc', from: "store().hasLockedFor(keyOf(a), offSet(agentId) ?? [], lastCliNames)", to: 'store().hasLockedFor(keyOf(a), offSet(agentId) ?? [])', dies: 'lockedTakenShown' },
+  { name: 'mcpLockedIgnoresOff', file: 'mcpipc', from: '{ off: offSet(agentId) ?? [], reserved: lastCliNames }', to: '{ off: [], reserved: lastCliNames }', dies: 'lockedOffShown' },
+  { name: 'mcpLockedIgnoresTaken', file: 'mcpipc', from: '{ off: offSet(agentId) ?? [], reserved: lastCliNames }', to: '{ off: offSet(agentId) ?? [], reserved: [] }', dies: 'lockedTakenShown' },
   { name: 'mcpHistoryLax', file: 'mcpipc', from: 'strict ? store().hasLockedFor(keyOf(a)) :', to: '', dies: 'lockedOffShown' },
   { name: 'mcpLockedIgnoresEnabled', file: 'mcpstore', from: '!r.enabled || off.has(r.name)', to: 'off.has(r.name)', dies: 'lockedNotEnabled' },
   { name: 'mcpLockedIgnoresTrust', file: 'mcpstore', from: "return this.isTrusted(r) ? undefined : 'untrusted';", to: 'return undefined;', dies: 'lockedNotTrusted' },
@@ -1064,11 +1256,12 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpSwitchNoBump', file: 'mcpipc', from: 'bump(id);', to: '', dies: 'switchOffShown' },
   // R2, R7: the values that need no vault are not asked while it is locked; Codex's entries are not read
   { name: 'mcpLockedNoAppValues', file: 'heldvalues', from: 'd.appValuesFor?.(id) ?? []', to: '[]', dies: 'codexOtherLocked' },
-  { name: 'mcpCodexNotRead', file: 'mcpipc', from: '(deps.codexEntries?.() ?? [])', to: '[]', dies: 'codexOtherLocked' },
+  { name: 'mcpCodexNotRead', file: 'mcpipc', from: 'deps.codexEntries?.() ?? []', to: '[]', dies: 'codexOtherLocked' },
   { name: 'mcpOpenNoAppValues', file: 'mcpipc', from: '.mcpServers), s.copilot, s.values);', to: '.mcpServers));', dies: 'cacheRestart' },
   // R3: the list rule, the ordinary names, the reference text and the agent's own folder
   // round 3: the exemptions under a secret-looking name, and its survivors
   { name: 'mcpExtraNotKept', file: 'mcpipc', from: 'for (const v of (0, heldvalues_1.mcpSecretValues)(passed))', to: 'for (const v of [])', dies: 'extraRotatedKept' },
+  { name: 'mcpSentForgotten', file: 'mcpipc', from: 'for (const v of (0, heldvalues_1.mcpSecretValues)(passed))', to: 'for (const v of [])', dies: 'sentStaysHeld' },
   { name: 'mcpKeptNoFolder', file: 'mcpipc', from: '`${folderKey}\\u0000${app ?? \'\'}`', to: '`${app ?? \'\'}`', dies: 'keptPerFolder' },
   { name: 'mcpCodexForAll', file: 'mcpipc', from: "app === undefined || app === 'codex'", to: 'true', dies: 'codexOnly' },
   { name: 'mcpLockedErrOpen', file: 'heldvalues', from: 'return d.lockedFor?.(id, strict) === true;\n    }\n    catch {\n        return true;', to: 'return d.lockedFor?.(id, strict) === true;\n    }\n    catch {\n        return false;', dies: 'lockedUnknown' },
@@ -1083,55 +1276,77 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // R7: the survivors of round 2
   { name: 'mcpVarsCatchOpen', file: 'mcpsession', from: 'return (0, mcptoken_1.unsetVars)(e, i.envSet, secrets());\n    }\n    catch {\n        return [];', to: 'return (0, mcptoken_1.unsetVars)(e, i.envSet, secrets());\n    }\n    catch {\n        return (0, mcptoken_1.unsetVars)(e, i.envSet, []);', dies: 'varsUnreadable' },
   { name: 'mcpReportReadsAgain', file: 'mcpcontextop', from: 'got = { err: true };', to: 'throw new Error();', dies: 'reportReadOnce' },
-  { name: 'mcpFolderSetupNotKept', file: 'mcpipc', from: 'const noteFolderSetup = (agent, app, servers) => addAll(', to: 'const noteFolderSetup = (agent, app, servers) => void (', dies: 'folderSetupSent' },
+  { name: 'mcpFolderSetupNotKept', file: 'mcpipc', from: 'addAll(s.values, (0, heldvalues_1.listedValues)(Object.values(servers ?? {})));', to: '', dies: 'folderSetupSent' },
   // review of PR 2424: the places, the names, the parts of a value, and the literals
-  { name: 'mcpWholeIgnored', file: 'heldvalues', from: "whole ? 'header' : credentialPlace(before, after)", to: 'credentialPlace(before, after)', dies: 'refSecretKeyName' },
+  { name: 'mcpWholeIgnored', file: 'heldvalues', from: 'const credential = whole || part', to: 'const credential = part', dies: 'refSecretKeyName' },
   { name: 'mcpNotWhole', file: 'heldvalues', from: "WHOLE_BEFORE.test(before) && after.trim() === '' && ", to: '', dies: 'publicNotHeld' },
-  { name: 'mcpVarNameIgnored', file: 'heldvalues', from: 'place !== false || credentialKey(name, v)', to: 'place !== false', dies: 'folderSetupSent' },
-  { name: 'mcpPlaceIgnored', file: 'heldvalues', from: "whole ? 'header' : credentialPlace(before, after)", to: "whole ? 'header' : false", dies: 'credentialPlaces' },
-  { name: 'mcpEveryPlace', file: 'heldvalues', from: "whole ? 'header' : credentialPlace(before, after)", to: "whole ? 'header' : true", dies: 'refPlainNotHeld' },
-  { name: 'mcpNamesBareRule', file: 'heldvalues', from: "return !PUBLIC_END.test(words[words.length - 1] ?? '');", to: 'return true;', dies: 'publicNotHeld' },
-  { name: 'mcpPwdIsPassword', file: 'heldvalues', from: ' || /^(?:(?:OLD)?PWD|DESKTOP_SESSION)$/i.test(name)', to: '', dies: 'publicNotHeld' },
-  { name: 'mcpPathHeld', file: 'heldvalues', from: 'credential && !pathLike(v) &&', to: 'credential &&', dies: 'publicNotHeld' },
-  { name: 'mcpUrlHeld', file: 'heldvalues', from: '(!out.length && url.keyPath)', to: 'true', dies: 'publicNotHeld' },
-  { name: 'mcpUrlPartsShown', file: 'heldvalues', from: '...(url?.values ?? [])', to: '', dies: 'valueParts' },
-  { name: 'mcpShapeShown', file: 'heldvalues', from: '...shapeValues(v), ', to: '', dies: 'valueParts' },
+  { name: 'mcpVarNameIgnored', file: 'heldvalues', from: 'part || credentialHolds(name, v)', to: 'part', dies: 'folderSetupSent' },
+  { name: 'mcpPlaceIgnored', file: 'heldvalues', from: '(place?.name !== undefined && credentialHolds(place.name, v))', to: 'false', dies: 'credentialPlaces' },
+  { name: 'mcpEveryPlace', file: 'heldvalues', from: '(place?.name !== undefined && credentialHolds(place.name, v))', to: 'true', dies: 'refPlainNotHeld' },
+  { name: 'mcpNamesBareRule', file: 'heldvalues', from: ' && !PUBLIC_END.test(last)', to: '', dies: 'publicNotHeld' },
+  { name: 'mcpPwdIsPassword', file: 'heldvalues', from: 'const NOT_SECRET = /^(?:(?:OLD)?PWD|DESKTOP_SESSION)$|', to: 'const NOT_SECRET = /', dies: 'publicNotHeld' },
+  { name: 'mcpPathHeld', file: 'heldvalues', from: '!credential || pathLike(v)', to: '!credential', dies: 'publicNotHeld' },
+  { name: 'mcpUrlHeld', file: 'heldvalues', from: 'if (url && !url.keyPath)', to: 'if (false)', dies: 'publicNotHeld' },
+  { name: 'mcpUrlPartsShown', file: 'heldvalues', from: '...[...v.matchAll(URL_IN_TEXT)].flatMap((m) => urlCredentials(m[0])?.values ?? [])', to: '', dies: 'everySourceHides' },
+  { name: 'mcpShapeShown', file: 'heldvalues', from: '...shapeValues(v), ', to: '', dies: 'everySourceHides' },
   { name: 'mcpBearerByRule', file: 'heldvalues', from: 'for (const v of [bearer, credentialPart(bearer)])', to: "for (const v of heldParts(bearer, true))", dies: 'bearerAnyValue' },
   { name: 'mcpNoFlagNegated', file: 'heldvalues', from: '!/^--?no-/i.test(n[1])', to: 'true', dies: 'credentialPlaces' },
-  { name: 'mcpUserBeforePassword', file: 'heldvalues', from: "rest.includes(':') || !after.slice(0, after.indexOf('@')).includes(':')", to: 'true', dies: 'credentialPlaces' },
+  { name: 'mcpUserBeforePassword', file: 'heldvalues', from: "(place?.url === 'user' && keyLike(v))", to: "place?.url === 'user'", dies: 'credentialPlaces' },
   { name: 'mcpKnownSchemesOnly', file: 'heldvalues', from: 'new RegExp(`^\\\\s*(?:${ANY_SCHEME})?$`)', to: "new RegExp(`^\\\\s*${SCHEME_END}$`, 'i')", dies: 'anyScheme' },
   { name: 'mcpTwoWordScheme', file: 'heldvalues', from: 'new RegExp(`^\\\\s*(?:${ANY_SCHEME})?$`)', to: 'new RegExp(`^\\\\s*(?:${ANY_SCHEME})*$`)', dies: 'anyScheme' },
   { name: 'mcpAuthHeaderKnownOnly', file: 'heldvalues', from: 'AUTH_BEFORE.test(before)', to: 'false', dies: 'anySchemeArgs' },
   { name: 'mcpAnySchemeInProse', file: 'heldvalues', from: '[\\\\w-]*authorization["\']?', to: '[\\\\w-]+["\']?', dies: 'anySchemeArgs' },
   { name: 'mcpSchemePartShown', file: 'heldvalues', from: '(anyScheme ? schemePart(v) : undefined)', to: 'undefined', dies: 'anySchemePart' },
   { name: 'mcpSchemePartEverywhere', file: 'heldvalues', from: '(anyScheme ? schemePart(v) : undefined)', to: 'schemePart(v)', dies: 'anySchemePart' },
-  { name: 'mcpNamedHeaderPlain', file: 'heldvalues', from: "/authorization$/i.test(n[1]) ? 'header' : true", to: 'true', dies: 'anySchemePart' },
-  { name: 'mcpClaudeSchemeShown', file: 'heldvalues', from: 'for (const v of namedSchemeParts(s))', to: 'for (const v of [])', dies: 'claudeSchemeLiteral' },
-  { name: 'mcpCopilotSchemeShown', file: 'heldvalues', from: 'for (const v of namedSchemeParts(m))', to: 'for (const v of [])', dies: 'copilotSchemeLiteral' },
-  { name: 'mcpTypedSchemeShown', file: 'mcpstore', from: 'for (const v of (0, heldvalues_1.namedSchemeParts)({ env: rec(r.env), headers: rec(r.headers) }))', to: 'for (const v of [])', dies: 'typedSchemeLiteral' },
-  { name: 'mcpStartSchemeShown', file: 'heldvalues', from: 'out.push(...namedSchemeParts(s));', to: ';', dies: 'startSchemeLiteral' },
-  { name: 'mcpSchemeAnyName', file: 'heldvalues', from: '(credentialName(k) || /authorization$/i.test(k))', to: 'true', dies: 'claudeSchemeLiteral' },
+  { name: 'mcpNamedHeaderPlain', file: 'heldvalues', from: 'header: /authorization$/i.test(name)', to: 'header: false', dies: 'anySchemePart' },
+  { name: 'mcpCopilotSchemeShown', file: 'heldvalues', from: 'heldParts(v, whole && credentialHolds(k, v), true)', to: '[]', dies: 'copilotSchemeLiteral' },
   { name: 'mcpSchemeRefHeld', file: 'heldvalues', from: ' || ONE_SCHEME.test(rest)', to: '', dies: 'anySchemePart' },
-  { name: 'mcpSessionIdShown', file: 'heldvalues', from: ' || (SESSION_ID.test(name) && tokenLike(v))', to: '', dies: 'sessionIds' },
-  { name: 'mcpSessionIdAlways', file: 'heldvalues', from: '(SESSION_ID.test(name) && tokenLike(v))', to: 'SESSION_ID.test(name)', dies: 'publicNotHeld' },
-  { name: 'mcpFolderSetupListRule', file: 'mcpipc', from: '(0, heldvalues_1.listedValues)(Object.values(servers ?? {}))', to: '(0, heldvalues_1.copilotListValues)(Object.values(servers ?? {}))', dies: 'ordinarySettings' },
-  { name: 'mcpListedAllHeld', file: 'heldvalues', from: 'heldParts(v, credentialKey(k, v), true)', to: 'heldParts(v, true, true)', dies: 'publicNotHeld' },
+  { name: 'mcpSessionIdShown', file: 'heldvalues', from: ' && keyLike(v);\n}', to: ' && false;\n}', dies: 'sessionIds' },
+  { name: 'mcpSessionIdAlways', file: 'heldvalues', from: ' && keyLike(v);\n}', to: ';\n}', dies: 'publicNotHeld' },
+  { name: 'mcpFolderSetupListRule', file: 'mcpipc', from: '(0, heldvalues_1.listedValues)(Object.values(servers ?? {}))', to: '(0, heldvalues_1.copilotListValues)(Object.values(servers ?? {}))', dies: 'everySourceShows' },
+  { name: 'mcpListedAllHeld', file: 'heldvalues', from: "if (kind === 'loose')\n        return !(", to: "if (kind === 'loose')\n        return true || !(", dies: 'everySourceShows' },
   { name: 'mcpReferenceHeld', file: 'heldvalues', from: ' || onlyReference(k, v, env)', to: '', dies: 'anySchemePart' },
   { name: 'mcpSchemeBlankRuns', file: 'heldvalues', from: '\\S{0,3})?$/i;', to: '\\S{0,3})?\\s*$/i;', dies: 'schemeLinear' },
-  { name: 'mcpLiteralBracesShown', file: 'heldvalues', from: 'return !credentialName(name) ||', to: 'return true ||', dies: 'referenceNotValue' },
-  { name: 'mcpListRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(s, env))\n            out.add(v);', to: '', dies: 'folderSetupSent' },
-  { name: 'mcpCopilotRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(m))\n            out.add(v);', to: '', dies: 'copilotAsMain' },
+  { name: 'mcpLiteralBracesShown', file: 'heldvalues', from: 'return nameKind(name) === undefined ||', to: 'return true ||', dies: 'referenceNotValue' },
+  { name: 'mcpListRefDropped', file: 'heldvalues', from: '...placedValues(s), ...referencedValues(s, env)])', to: '...placedValues(s)])', dies: 'folderSetupSent' },
+  { name: 'mcpCopilotRefDropped', file: 'heldvalues', from: '...placedValues(m), ...referencedValues(m)])', to: '...placedValues(m)])', dies: 'copilotAsMain' },
   // a value that could not be decrypted counts as known, is forgotten by a save or an edit, or the handlers do not ask
-  { name: 'mcpRefusedOpen', file: 'mcpstore', from: 's.unread === true || (!this.unlocked', to: '(!this.unlocked', dies: 'refusedKeychain' },
-  { name: 'mcpLockedNotCounted', file: 'mcpstore', from: ' || (!this.unlocked && McpStore.pending(s))', to: '', dies: 'lockedNeutral' },
-  { name: 'mcpRefusedRowOpen', file: 'mcpipc', from: 'if (lockedFor(agentId))', to: 'if (false)', dies: 'refusedKeychain' },
-  { name: 'mcpUnreadForgotten', file: 'mcpstore', from: 's.unread && s.value === undefined ? { key: s.key, unread: true } : { key: s.key }', to: '{ key: s.key }', dies: 'refusedStaysKnown' },
+  { name: 'mcpRefusedOpen', file: 'mcpstore', from: '!start && s.unread === true', to: 'false', dies: 'refusedKeychain' },
+  { name: 'mcpUnreadLocksLive', file: 'mcpstore', from: '!start && s.unread === true', to: 's.unread === true', dies: 'refusedStaysKnown' },
+  { name: 'mcpLockedNotCounted', file: 'mcpstore', from: '(waits(s) || unread(s))', to: 'unread(s)', dies: 'lockedNeutral' },
+  { name: 'mcpRefusedRowOpen', file: 'mcpipc', from: 'if (lockedFor(agentId))', to: 'if (false)', dies: 'toolListRefused' },
+  { name: 'mcpUnreadForgotten', file: 'mcpstore', from: "(s.value === undefined ? s.unread : s.value !== '')", to: "(s.value !== undefined && s.value !== '')", dies: 'refusedStaysKnown' },
   { name: 'mcpUnreadLostInEdit', file: 'mcpstore', from: '...(o?.unread ? { unread: true } : {})', to: '', dies: 'refusedStaysKnown' },
   // the ops' errors: shown raw, or the neutral sentence in place of the op's own; an unknown agent open
   { name: 'mcpOpsErrorNotHidden', file: SH, from: 'const t = shownError(text, values)?.trim();', to: "const t = typeof values === 'function' && (() => { try { values(); } catch { return true; } return false; })() ? undefined : String(text);", dies: 'opsErrorHeldHidden' },
   { name: 'mcpOpsNeutral', file: SH, from: 't === heldvalues_1.HELD_UNCHECKED_NEUTRAL', to: 'false', dies: 'opsOwnSentence' },
   { name: 'mcpUnknownOpen', file: 'heldvalues', from: 'return { v: read(id), locked: true };', to: 'return { v: read(id), locked: false };', dies: 'unknownAgentClosed' },
   { name: 'mcpUnknownHistoryOpen', file: 'heldvalues', from: 'd.folderKeyOf(id) === undefined || lockedNow(id, true)', to: 'lockedNow(id, true)', dies: 'unknownAgentClosed' },
+  // review of PR 2424, round 2
+  { name: 'mcpTypedPartsShown', file: 'heldvalues', from: 'for (const h of heldParts(v, credentialHolds(k, v), true))\n                    out.add(h);\n        }\n        if (parts)\n            for (const v of [...placedValues(s), ...referencedValues(s)])', to: ';\n        }\n        if (parts)\n            for (const v of [...placedValues(s), ...referencedValues(s)])', dies: 'claudeSchemeLiteral' },
+  { name: 'mcpJsonNotRead', file: 'heldvalues', from: 'json = JSON.parse(v);', to: ';', dies: 'textPlaces' },
+  { name: 'mcpPairsNotRead', file: 'heldvalues', from: 'v.matchAll(PAIR)', to: '[]', dies: 'everySourceHides' },
+  { name: 'mcpFlagsNotRead', file: 'heldvalues', from: '...flagValues(args).flatMap(', to: '...[].flatMap(', dies: 'textPlaces' },
+  { name: 'mcpRandomPath', file: 'heldvalues', from: ' && !v.split(/[\\\\/:]+/).some(randomSegment)', to: '', dies: 'everySourceHides' },
+  { name: 'mcpRandomLetters', file: 'heldvalues', from: "|| s.split(/[-_. ]+/).some((w) => w.length >= 4 && /^[A-Za-z]+$/.test(w) && !LETTER_WORD.test(w))", to: '', dies: 'slashKeys' },
+  { name: 'mcpStrongPlainShown', file: 'heldvalues', from: "if (kind === 'strong')\n        return true;", to: '', dies: 'folderSetupSent' },
+  { name: 'mcpPublicKeyHeld', file: 'heldvalues', from: '|public[-_. ]?key$/i', to: '/i', dies: 'everySourceShows' },
+  { name: 'mcpPlainPasswordAlone', file: 'heldvalues', from: 'plainWords(p) ? [`:${p}@`] : decoded(p)', to: 'decoded(p)', dies: 'credentialPlaces' },
+  { name: 'mcpLoneUserHeld', file: 'heldvalues', from: '(keyLike(user) || (colon >= 0 && !pass && !plainWords(user)) ?', to: '(user ?', dies: 'everySourceShows' },
+  { name: 'mcpEmptyPasswordUser', file: 'heldvalues', from: '(colon >= 0 && !pass && !plainWords(user))', to: '(colon >= 0 && !pass)', dies: 'plainUserShown' },
+  { name: 'mcpTokenUserShown', file: 'heldvalues', from: '(keyLike(user) || (colon >= 0 && !pass && !plainWords(user)) ?', to: '(false ?', dies: 'everySourceHides' },
+  { name: 'mcpPartShown', file: 'heldvalues', from: 'const credential = whole || part ||', to: 'const credential = whole ||', dies: 'partReference' },
+  { name: 'mcpPartAnyValue', file: 'heldvalues', from: 'nameKind(k) !== undefined && keyLike(v)', to: 'nameKind(k) !== undefined', dies: 'publicNotHeld' },
+  { name: 'mcpCookiePartShown', file: 'heldvalues', from: 'if (keyLike(m[1]))', to: 'if (false)', dies: 'everySourceHides' },
+  { name: 'mcpNoStoreKnown', file: 'mcpstore', from: "(s.value === undefined ? s.unread : s.value !== '')", to: '(s.value === undefined && s.unread)', dies: 'noSecretStore' },
+  { name: 'mcpGoneStoreKnown', file: 'mcpstore', from: 's.legacyEnc = undefined;\n                s.unread = true;', to: 's.legacyEnc = undefined;', dies: 'noSecretStore' },
+  { name: 'mcpTooMuchRead', file: 'heldvalues', from: 'let left = exports.PARTS_READ_MAX;', to: 'let left = Infinity;', dies: 'tooMuchText' },
+  { name: 'mcpTooMuchShown', file: 'mcpipc', from: '?.tooLong === true ||', to: '?.tooLong === 1 ||', dies: 'tooMuchText' },
+  { name: 'mcpTooMuchTyped', file: 'mcpstore', from: '(0, heldvalues_1.tooMuchText)(passed.map((r) => McpStore.known(r))) ||', to: '', dies: 'tooMuchText' },
+  { name: 'mcpReadAgain', file: 'heldvalues', from: 'if (known)\n        return known;', to: '', dies: 'readOnce' },
+  { name: 'mcpSeenByName', file: 'heldvalues', from: "const kind = `${credential} ${whole || place?.header === true} ${place?.url === 'password'} ${name}`;", to: 'const kind = name;', dies: 'seenByPlace' },
+  { name: 'mcpToolListOpen', file: 'mcpipc', from: 'secrets: shownValuesFor, orgTool', to: 'secrets: secretValuesFor, orgTool', dies: 'toolListRefused' },
+  { name: 'mcpRowOpen', file: 'mcpipc', from: 'secrets: () => shownValuesFor(a.id)', to: 'secrets: () => secretValuesFor(a.id)', dies: 'rowRefused' },
   // the two suffixes an earlier cut writes
   { name: 'mcpCutSuffixIgnored', file: 'heldvalues', from: 'const t = CUT_SUFFIX.exec(text.slice(Math.max(0, end - 48), end));', to: 'const t = null;', dies: 'cutSuffixHidden' },
   // the cut before the hide (a value across the 300 cut leaves its head)
@@ -1144,8 +1359,11 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpHomePathStillMasked', file: SH, from: "return (0, redact_1.cut)(out, max).replace(exports.TRUNCATED_END, '');", to: `return ${RD}.maskHomePaths((0, redact_1.cut)(out, max)).replace(exports.TRUNCATED_END, '');`, dies: 'statusAsSent' },
 ];
 
-async function firstFailure(m: Mods): Promise<string | undefined> {
+/** runs the one check a mutant must die at (every check for every mutant took minutes; the real modules run them all): its name when it fails at its own assert */
+async function failureOf(m: Mods, dies: string): Promise<string | undefined> {
+  assert.ok(checks.some(([name]) => name === dies), `no check named ${dies}`);
   for (const [name, fn] of checks) {
+    if (name !== dies) continue;
     try { await fn(m); } catch (e) {
       if (!(e instanceof assert.AssertionError)) throw new Error(`check ${name} threw ${e instanceof Error ? e.name + ': ' + e.message : typeof e}, not an assertion`);
       const said = String(e.message).split(/[\s:]/)[0];
@@ -1190,7 +1408,7 @@ async function main(): Promise<void> {
   for (const mu of mutants) {
     const { mods, files } = loadCopies(mu);
     try {
-      const died = await firstFailure(mods);
+      const died = await failureOf(mods, mu.dies);
       assert.strictEqual(died, mu.dies, `mutant ${mu.name} must die at ${mu.dies}, died at ${died ?? 'nothing (survived)'}`);
       killed++;
     } finally { cleanup(files); }

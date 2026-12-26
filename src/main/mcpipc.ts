@@ -15,7 +15,7 @@ import type { McpCliValues } from './mcpfiles';
 import { envIsSet, tokenEntryOfExtra, tokenEntryOfSpec } from './mcptoken';
 import type { TokenEntry } from './mcptoken';
 import { applyFolderImport, MAX_IMPORT_FOLDERS, previewFolderImport } from './mcpimport';
-import { codexReferencedValues, copilotListValues, createHeldReader, listedValues, mcpSecretValues } from './heldvalues';
+import { codexReferencedValues, codexServer, copilotListValues, createHeldReader, listedValues, mcpSecretValues, tooMuchText } from './heldvalues';
 import { claudeOffKey, mergeSessionServers, offOf } from './mcpglobal';
 import { agentMcpReply, mcpRefreshOp, mcpRestartOp } from './mcpsession';
 import { McpCallTracker } from './mcpcall';
@@ -77,6 +77,8 @@ interface Kept {
   /** The Copilot CLI list's values (spec 069 FR-070), apart: notes and search ask for these alone while the vault is locked. */
   copilot: Set<string>;
   values: Set<string>;
+  /** A list of it was too long to be read for the parts of its values (`tooMuchText`): its chats' texts fail closed. */
+  tooLong?: boolean;
 }
 const KEEP_MS = 60_000;
 
@@ -206,14 +208,14 @@ export function registerMcpIpc(deps: {
   const readCli = (): CliRead => { const c = cliWithValues(); lastCliNames = c.servers.map((x) => x.name); return c; };
   const tryCli = (): CliRead | undefined => { try { return readCli(); } catch { return undefined; } }; // the values kept from earlier reads still count
   /** FR-070: the Copilot CLI list's values join only a Copilot agent's (an unknown app: too); the others' servers never got them. */
-  const keepCopilot = (s: Kept, app: string | undefined, c: CliRead | undefined): void => { if (app === undefined || app === 'copilot') addAll(s.copilot, copilotListValues(c?.values ?? [])); };
+  const keepCopilot = (s: Kept, app: string | undefined, c: CliRead | undefined): void => { if (app === undefined || app === 'copilot') { s.tooLong ||= tooMuchText(c?.values ?? []); addAll(s.copilot, copilotListValues(c?.values ?? [])); } };
   /** Reads the lists the agent app reads itself, keeps their values and gives all that is kept. Never the vault, never the folder store. */
   const keepApp = (id: string, a: AgentInfo, app: string | undefined, c: CliRead | undefined): Kept => {
     const s = keptFor(keyOf(a), app);
     keepCopilot(s, app, c);
     // Spec 069 FR-009: all of the user list, also one a folder extra shadows (hiding more is safe); a list that cannot be read now loses nothing that was kept
-    try { for (const v of mcpSecretValues(deps.globalFor?.(id, app))) s.values.add(v); } catch { /* kept */ }
-    if (app === undefined || app === 'codex') try { addAll(s.values, (deps.codexEntries?.() ?? []).flatMap((x) => codexReferencedValues(x))); } catch { /* kept */ }
+    try { const user = deps.globalFor?.(id, app); s.tooLong ||= tooMuchText(Object.values(user ?? {})); addAll(s.values, mcpSecretValues(user)); } catch { /* kept */ }
+    if (app === undefined || app === 'codex') try { const own = deps.codexEntries?.() ?? []; s.tooLong ||= tooMuchText(own.map(codexServer)); if (!s.tooLong) addAll(s.values, own.flatMap((x) => codexReferencedValues(x))); } catch { /* kept */ }
     return s;
   };
   const longestFirst = (...sets: Iterable<string>[]): string[] => [...new Set(sets.flatMap((x) => [...x]))].sort((x, y) => y.length - x.length);
@@ -225,15 +227,18 @@ export function registerMcpIpc(deps: {
     return longestFirst(s.copilot, s.values);
   };
   /** The folder's accepted `.mcp.json` servers (`folderSetupStart`), which a start sends too: a file of the project, so by the rule of what is used as a credential (`listedValues`). */
-  const noteFolderSetup = (agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void =>
-    addAll(keptFor(keyOf(agent), app).values, listedValues(Object.values(servers ?? {})));
+  const noteFolderSetup = (agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void => {
+    const s = keptFor(keyOf(agent), app);
+    s.tooLong ||= tooMuchText(Object.values(servers ?? {}));
+    addAll(s.values, listedValues(Object.values(servers ?? {})));
+  };
   /** Reads the vault when an extra this start passes waits in it (once per run). Only a start or the person's switch asks, never a hide path. */
   const openVault = (a: AgentInfo, off: readonly string[], reserved: readonly string[]): void => {
-    try { if (store().hasLockedFor(keyOf(a), off, reserved)) store().forSession(keyOf(a), off, reserved); } catch { /* the hide paths then fail closed (`lockedFor`) */ }
+    try { if (store().hasLockedFor(keyOf(a), { off, reserved })) store().forSession(keyOf(a), off, reserved); } catch { /* the hide paths then fail closed (`lockedFor`) */ }
   };
   const lockedFor = (agentId: string, strict = false): boolean => {
     const a = agents.get(agentId);
-    return !!a && (strict ? store().hasLockedFor(keyOf(a)) : store().hasLockedFor(keyOf(a), offSet(agentId) ?? [], lastCliNames));
+    return !!a && (kept.get(keptKey(keyOf(a), deps.appOf?.(agentId)))?.tooLong === true || (strict ? store().hasLockedFor(keyOf(a)) : store().hasLockedFor(keyOf(a), { off: offSet(agentId) ?? [], reserved: lastCliNames })));
   };
   /** A start counter per agent id: a restart reads the agent app's lists again, so the reader's cache is not served across one. */
   const epoch = new Map<string, number>();
@@ -250,7 +255,7 @@ export function registerMcpIpc(deps: {
     const s = keepApp(agentId, a, deps.appOf?.(agentId), c);
     return longestFirst(mcpSecretValues(store().forSession(keyOf(a), offSet(agentId) ?? [], (c?.servers ?? []).map((x) => x.name)).mcpServers), s.copilot, s.values);
   };
-  /** For every text the window gets from a handler (row errors, tool list, context names, the ops' errors): `secretValuesFor`, but it throws while a value of this chat's servers could not be decrypted (review of PR 2424), so the text fails closed. */
+  /** For every text the window gets from a handler (row errors, tool list, context names, the ops' errors): `secretValuesFor`, but it throws while the chat's live texts are closed (`lockedFor`: too much text to check, or a vault that stays untried). */
   const shownValuesFor = (agentId: string): string[] => {
     const v = secretValuesFor(agentId);
     if (lockedFor(agentId)) throw new Error('a value of this folder could not be read');
@@ -772,6 +777,7 @@ export function registerMcpIpc(deps: {
       // Spec 069 FR-009: the agent app's own user list that Durbar passes itself (Claude Code); a folder extra of the same name wins.
       const toolsOff = store().toolsOffFor(keyOf(a)); // spec 069 FR-061/FR-062
       const passed = mergeSessionServers(deps.globalFor?.(agentId) ?? {}, r.mcpServers, offSet(agentId));
+      keep.tooLong ||= tooMuchText(Object.values(passed));
       for (const v of mcpSecretValues(passed)) keep.values.add(v); // review round 1: what this start really sends, kept for the run
       bump(agentId);
       return { mcpServers: passed, disabledMcpServers: r.disabledMcpServers, ...(Object.keys(toolsOff).length ? { disabledMcpTools: toolsOff } : {}) };
