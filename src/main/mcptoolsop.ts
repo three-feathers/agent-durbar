@@ -277,16 +277,6 @@ function callForms(md: MdPlainApi, values: readonly string[], budget: SplitBudge
   return made;
 }
 
-/**
- * Spec 120 T560 slice 4 (FR-441, FR-449; reviews of PR 2415): a server's text as the window shows it, at most `max` characters. The order of slices 1 and 2: hide the
- * held values in the text as sent; make the shown form (terminal sequences out with the one `TERMINAL` of `mdplain.js`, as the window's `clearShown` does, then each hidden
- * character as its mark); hide again by each value as sent and as shown (`shownForms`). A tool NAME keeps its terminal sequences as marks (`keepTerminal`): it is also the
- * tool's identity for the off switch, so `del\x1b[0mete` must not become the other tool `delete` (the window's `toolName` then finds no escape left to drop). Then a check
- * (`splitHeld`): if the text as sent still holds a held value with control, hidden or escape characters between its characters, in any way the window could drop or mark
- * them, the whole text is `••••••` (slices 1 and 2 accept a value in pieces with marks as not the value; here the old mask hid such a token-shaped value, so this list
- * keeps it hidden). Hide before the cut (a value across it leaves no head); a mark the cut splits is dropped whole. The forms are built once per call (`callForms`).
- * Throws when the marker has no shared list of hidden characters (the caller fails closed).
- */
 /** Every encoded blank `ENC_BLANK` knows, in lower case (one or two backslashes), for `encTail`. */
 const ENC_SPELLINGS: readonly string[] = (() => {
   const hex = ['20', '09', '0a', '0d', 'c2%a0', ...Array.from({ length: 11 }, (_x, i) => 'e2%80%8' + i.toString(16)), 'e3%80%80'].map((h) => '%' + h);
@@ -302,6 +292,16 @@ export function encTail(t: string): number {
   return 0;
 }
 
+/**
+ * Spec 120 T560 slice 4 (FR-441, FR-449; reviews of PR 2415): a server's text as the window shows it, at most `max` characters. The order of slices 1 and 2: hide the
+ * held values in the text as sent; make the shown form (terminal sequences out with the one `TERMINAL` of `mdplain.js`, as the window's `clearShown` does, then each hidden
+ * character as its mark); hide again by each value as sent and as shown (`shownForms`). A tool NAME keeps its terminal sequences as marks (`keepTerminal`): it is also the
+ * tool's identity for the off switch, so `del\x1b[0mete` must not become the other tool `delete` (the window's `toolName` then finds no escape left to drop). Then a check
+ * (`splitHeld`): if the text as sent still holds a held value with control, hidden or escape characters between its characters, in any way the window could drop or mark
+ * them, the whole text is `••••••` (slices 1 and 2 accept a value in pieces with marks as not the value; here the old mask hid such a token-shaped value, so this list
+ * keeps it hidden). Hide before the cut (a value across it leaves no head); a mark the cut splits is dropped whole. The forms are built once per call (`callForms`).
+ * Throws when the marker has no shared list of hidden characters (the caller fails closed).
+ */
 export function shownText(md: MdPlainApi, text: string, values: readonly string[], max: number, read: number, budget: SplitBudget, keepTerminal = false): string {
   if (typeof md.hasShared === 'function' && !md.hasShared()) throw new Error('no shared hidden-character list');
   const view = (t: string): string => md.markHidden(keepTerminal ? t : md.stripTerminal(t));
