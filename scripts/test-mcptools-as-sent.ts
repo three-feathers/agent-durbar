@@ -339,6 +339,10 @@ const checks: [string, (op: Op) => Promise<void>][] = [
     const soft = HELD_SOFT.replace('\u00ad', ''); // found by the whole-word check (wholeWordHidden), not by the exact hide
     const r = await list(op, [{ name: soft + '\u200b', description: 'x'.repeat(60) + '%20 ' + soft }, { name: 'n2', description: 'alpha9+bravo7%20charlie5' }]);
     assert.strictEqual(r.tools?.[1]?.description, HELD_MARK, 'encGateReset');
+  }],  // Paco's round-5 verdict: at a line end the skip keeps a value whose next character is its blank (a run of line ends, no spaces, then a split): hidden
+  ['lineRunBlankHidden', async (op) => {
+    const r = await list(op, [{ name: 'lb', description: 'use abcdQ7\n\nef\u200bgh9Zx2' }], undefined, BASE, ['abcdQ7 efgh9Zx2']);
+    assert.strictEqual(r.tools?.[0]?.description, HELD_MARK, 'lineRunBlankHidden');
   }],
 ];
 
@@ -497,6 +501,8 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'trailingSpaceSplit', from: 'const LINE_NEXT = [3, 4, 2, 3, 4];', to: 'const LINE_NEXT = [3, 2, 2, 3, 2];', dies: 'indentAfterSplitShown' },
   // round 4: every value tried at a line end
   { name: 'lineSkipDropped', from: "if (nu !== undefined && w[k] !== ' ' && w[k] !== nu)", to: 'if (false)', dies: 'indentedProseShown' },
+  // round 5: the line-end skip drops a value whose next character is its blank
+  { name: 'lineSkipNoBlank', from: "if (nu !== undefined && w[k] !== ' ' && w[k] !== nu)", to: 'if (nu !== undefined && w[k] !== nu)', dies: 'lineRunBlankHidden' },
   // round 4: the line-end skip made also where junk follows the spaces and line ends
   { name: 'lineSkipIgnoresJunk', from: 'if (f < t.length && !JUNK_ANY.test(String.fromCodePoint(t.codePointAt(f))))', to: 'if (f < t.length)', dies: 'lineJunkHidden' },
   // round 4: the back-off over spaces only, not over line ends
@@ -541,9 +547,9 @@ async function main(): Promise<void> {
       delete require.cache[file];
     }
   }
-  assert.strictEqual(killed, 69);
+  assert.strictEqual(killed, 70);
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 61);
+  assert.strictEqual(checks.length, 62);
   fs.rmSync(BARE_TREE, { recursive: true, force: true });
   console.log(`test-mcptools-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }
