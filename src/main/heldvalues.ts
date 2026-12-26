@@ -212,7 +212,7 @@ export function hideForms(text: string, held: HeldForms, opts: { cut?: boolean }
 /** The env and header values a start sends (`opts.mcpServers`). */
 export function heldOfServers(servers: Readonly<Record<string, Pick<McpServerSpec, 'env' | 'headers'>>> | undefined): string[] {
   const out: string[] = [];
-  for (const s of Object.values(servers ?? {})) for (const v of [...Object.values(s?.env ?? {}), ...Object.values(s?.headers ?? {})]) if (typeof v === 'string') out.push(v);
+  for (const s of Object.values(servers ?? {})) for (const v of [...Object.values(s?.env ?? {}), ...Object.values(s?.headers ?? {})]) if (typeof v === 'string') { out.push(v); const c = credentialPart(v); if (c) out.push(c); } // T560 slice 5: the credential of `Bearer <token>` too, env or header
   return out;
 }
 
@@ -349,10 +349,35 @@ export function scanSecretValues(src: McpValueSources, s: { folderKey: string; a
 export function mcpSecretValues(...lists: (Readonly<Record<string, McpServerSpec | Pick<McpServerSpec, 'env' | 'headers'>>> | undefined)[]): string[] {
   const out = new Set<string>();
   for (const s of lists.flatMap((l) => Object.values(l ?? {}))) {
-    for (const v of Object.values(s.env ?? {})) if (typeof v === 'string' && v.length >= 4) out.add(v);
+    for (const v of Object.values(s.env ?? {})) if (typeof v === 'string' && v.length >= 4) { out.add(v); const c = credentialPart(v); if (c) out.add(c); } // T560 slice 5 (promised on PR 2419): `AUTH_HEADER=Bearer <token>` holds the token too
     for (const v of Object.values(s.headers ?? {})) if (typeof v === 'string' && v.length >= 4 && !schemeOnly(v)) { out.add(v); const c = credentialPart(v); if (c) out.add(c); }
+    for (const v of referencedValues(s)) out.add(v);
   }
   return [...out].sort((a, b) => b.length - a.length);
+}
+
+/** `${NAME}`, `${env:NAME}`, `${NAME:-default}`: the variable a server's env or header value names (the name only; a body is read to 200 characters, a value to 8,192). */
+const ENV_REF = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]{0,63})(?::-[^}]{0,2000})?\}/g;
+/**
+ * Spec 120 T560 slice 5 (decision 2 of *Changes* 2026-12-25; `redact()` used to hide the values of Durbar's own environment in MCP text): the values the `${NAME}` references of a
+ * server's env and header values resolve to in Durbar's own environment (`env`, `process.env` by default) are held, exact (and the credential part of one that reads
+ * `Bearer <token>`). As `copilotListValues` does for a list, a value that is a plain setting (`/home/someone`, `info`) is held only under a secret-looking name, the reference's
+ * or the env or header's own (`secretSettingName`), so `CACHE_DIR=${HOME}/.cache` never hides every home path. Under 4 characters, a never-secret word and a missing variable hold nothing.
+ */
+export function referencedValues(s: Pick<McpServerSpec, 'env' | 'headers'>, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+  const out = new Set<string>();
+  for (const [k, text] of [...Object.entries(s?.env ?? {}), ...Object.entries(s?.headers ?? {})]) {
+    if (typeof text !== 'string') continue;
+    for (const m of text.slice(0, 8192).matchAll(ENV_REF)) {
+      const v = Object.prototype.hasOwnProperty.call(env, m[1]) ? env[m[1]] : undefined;
+      if (typeof v !== 'string' || v.length < 4 || NEVER_SECRET.test(v)) continue;
+      if (!(secretSettingName(m[1]) || secretSettingName(k) || !plainSettingValue(v))) continue;
+      out.add(v);
+      const c = credentialPart(v);
+      if (c) out.add(c);
+    }
+  }
+  return [...out];
 }
 
 /**
@@ -457,7 +482,8 @@ export function copilotListValues(maps: readonly Pick<McpServerSpec, 'env' | 'he
       if (m.headers && Object.prototype.hasOwnProperty.call(m.headers, k) && m.headers[k] === v && schemeOnly(v)) continue; // a scheme word alone holds no credential
       if (secretSettingName(k) || !plainSettingValue(v)) out.add(v);
     }
-    for (const v of Object.values(m.headers ?? {})) { const c = typeof v === 'string' && v.length >= 4 && out.has(v) ? credentialPart(v) : undefined; if (c) out.add(c); } // the credential of a held scheme header value
+    for (const v of [...Object.values(m.env ?? {}), ...Object.values(m.headers ?? {})]) { const c = typeof v === 'string' && v.length >= 4 && out.has(v) ? credentialPart(v) : undefined; if (c) out.add(c); } // the credential of a held scheme value (header or env, T560 slice 5)
+    for (const v of referencedValues(m)) out.add(v);
 
   }
   return [...out].sort((a, b) => b.length - a.length);

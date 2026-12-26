@@ -10,6 +10,7 @@
  *  - the Copilot adapter (FR-012, SC-003): `rpc.mcp.restartServer` for that name only; off then on only when the runtime does not know
  *    the method (MethodNotFound) or the SDK lacks it; never stopServer or reload.
  */
+import './mcpshown-base';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -78,9 +79,9 @@ async function main(): Promise<void> {
       }
       const json = JSON.stringify(r);
       assert.ok(!json.includes(secret), 'an extra\'s header value never reaches the window (FR-005)');
-      assert.ok(!json.includes('ghp_abcdefghijklmnopqrstuvwxyz0123456789'), 'a ghp_ token is masked');
-      assert.ok(!json.includes('user:pw'), 'URL credentials are masked');
-      assert.ok(by('notes').error && by('notes').error!.includes('[redacted]'), 'the error stays readable with [redacted]');
+      assert.ok(json.includes('ghp_abcdefghijklmnopqrstuvwxyz0123456789'), 'a ghp_ token that is not held is shown as sent (spec 120 T560 slice 5)');
+      assert.ok(json.includes('user:pw'), 'URL credentials that are not held are shown as sent');
+      assert.ok(by('notes').error && by('notes').error!.includes('••••••'), 'the error stays readable with the held value hidden');
       assert.strictEqual(by('notes').canRestart, true, 'a failed server that is on can be restarted');
       assert.strictEqual(by('web').canRestart, true);
       assert.strictEqual(by('off-one').canRestart, undefined, 'a server switched off for this agent: no Restart (switch it on)');
@@ -187,7 +188,7 @@ async function main(): Promise<void> {
       ad.failRestart = 'spawn failed: env TOKEN=sekret-value-42 not accepted';
       const bad = await mcpRestartOp(d, running, sid, 'notes');
       assert.strictEqual(bad.ok, false);
-      assert.ok(!bad.error!.includes('sekret-value-42') && bad.error!.includes('[redacted]'), `masked: ${bad.error}`);
+      assert.ok(!bad.error!.includes('sekret-value-42') && bad.error!.includes('••••••'), `masked: ${bad.error}`);
       assert.strictEqual(logged.length, rows, 'a failed restart writes no activity row');
 
       // an app without restartMcpServer (Codex) and a session that is not running
@@ -254,7 +255,7 @@ async function main(): Promise<void> {
       resumeError = new ShownError('spawn failed with TOKEN=sekret-value-42');
       const other = await mcpRestartSessionOp(d, running, sid, false);
       assert.deepStrictEqual([other.ok, other.ended, other.errorKind], [false, true, undefined], 'another error is not a sign-in error');
-      assert.ok(other.error!.includes('[redacted]') && !other.error!.includes('sekret-value-42'), 'masked');
+      assert.ok(other.error!.includes('••••••') && !other.error!.includes('sekret-value-42'), 'masked');
       resumeError = undefined;
 
       // refusals

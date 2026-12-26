@@ -115,8 +115,8 @@ import { navigationAllowed, permissionAllowed } from './hardening';
 import type { ChatFileRef } from '../adapters/vscodeChat';
 import { McpStore } from './mcpstore';
 import { AgentStateTracker } from './mcp/agentstate';
-import { maskMcpEvent, maskMcpHistory } from './mcpmask';
-import { createToolArgsMasker } from './toolargsmask';
+import { hideMcpEvent, hideMcpHistory } from './mcpshown';
+import { createToolArgsMasker, maskEventArgs } from './toolargsmask';
 import { savedMcpOff } from './mcpsavedoff';
 import { registerMcpIpc, safeStorageCodec } from './mcpipc';
 import { MCP_SIGNIN_REFRESH_DEFAULT } from './mcpsigninrefresh';
@@ -332,7 +332,8 @@ const toolArgsMasker = createToolArgsMasker();
 const held = createHeldReader({ agentIds: () => agents.keys(), folderKeyOf: (id) => { const a = agents.get(id); return a ? wsKey(a) : undefined; }, knownSecretValues: (k) => mcpStore?.knownSecretValues(k) ?? [], noPrompt: () => mcpStore?.noPrompt() === true, secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id), globalValuesFor: (id) => mcp.globalValuesFor(id) });
 const allHeldValues = (): string[] => held.all();
 setHeldSource(allHeldValues);
-const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(maskMcpEvent(e, e.type === 'mcp' || (e.type === 'toolCall' && ((e.phase !== 'start' && e.mcpServer) || e.edit || e.args !== undefined)) ? mcp.secretValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.of(id)); // spec 005 FR-024: edits too; FR-342: arguments too; spec 120 FR-449: status and subagent error text
+/** Spec 120 T560 slice 5: the arguments (FR-342, the next slice's mask), then MCP errors, card output and edits as sent with the held values hidden (`hideMcpEvent`); FR-449: status and subagent error text. */
+const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(hideMcpEvent(maskEventArgs(e, e.type === 'toolCall' && e.args !== undefined ? mcp.secretValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.of(id)), (id) => held.of(id)); // spec 120 T560 slice 5: MCP errors, card output, edits as sent with the held values hidden; FR-449: status and subagent error text
 /**
  * Spec 099: main's Autopilot. `AUTOPILOT_WIRED` is false, so in the default build it refuses to turn on and no surface offers it (spec *Changes*, Phase 3 gate).
  * The other half is the test-only switch, which a packaged build cannot open.
@@ -384,7 +385,7 @@ const noteResumed = (id: string): void => { resumedChats.add(id); };
 const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }), hadHistory: (id) => resumedChats.has(id), keyId: () => digestKeyId(), floorIdOf: (ws) => folderStore?.floorOfFolder(ws) }); // spec 114 T018: the key id and the floor id are written on each record
 const noteSentStore = (): NoteSentStore => (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json')));
 const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup, note: (id, folder) => { const a = appIdOf(id); return !!a && noteSentStore().has(fingerprint(a, resumeIdFor(id), folder)); } }; // FR-051: the memory note comes off only when this session was sent it for this folder
-const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => maskMcpHistory(gateFirstParts(id, h, firstSentLookup), mcp.secretValuesFor(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
+const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => hideMcpHistory(gateFirstParts(id, h, firstSentLookup), () => held.of(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
 /** Open MCP elicitations (spec 012 FR-151): main checks each answer against the fields it was asked with. */
 const elicitTracker = createElicitTracker();
 router.onEvent((e) => elicitTracker.onEvent(e));

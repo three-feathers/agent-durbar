@@ -102,3 +102,5 @@ status: built
 
 - **Context for models other than `auto`** closed. `real:` 2026-10-20, Copilot Pro: `usage_info.tokenLimit` per model (`gpt-6-luna` 272000, long tier 872000, `mai-code-1.1-flash` 128000, `claude-haiku-4.5` 128000) and `contextInfo` after a call (spec 030 Changes in #399).
 - Still open: MCP OAuth (spec 058), per-tool `excludedTools`/`availableTools`, an HTTP/SSE server against a real remote server, and counts for resumed history.
+
+- **2026-12-26 (spec 120 T560 slice 5): FR-021 and FR-022 change.** A server's status error is shown as the server sent it, only the held values (FR-449) are `••••••` (the mask of token shapes, URL queries, flags and home paths is gone); still one copy built once in main (`hideMcpEvent`, `src/main/mcpshown.ts`) for the window and `DURBAR_LOG`. `test:mcp-as-sent`, `test:mcp-errormask`.

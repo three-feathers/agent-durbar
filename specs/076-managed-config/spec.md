@@ -647,8 +647,8 @@ wrong number.
   already covers GitHub `ghp_`/`gho_`/`ghs_`/`ghr_`/`github_pat_`, JWTs, GitLab `glpat-`, PEM blocks and more) rather than a second list,
   and runs on every managed file and every remote response; a hit is an error naming the JSON path. Values read from env vars at launch
   are passed only to the child process, never stored, logged, sent to the window or shown; Settings > Organization shows the variable
-  name and *set* / *not set*, and MCP `env` values are masked with `mcpmask`. **Helpers, named once:** in main, `src/shared/redact.ts`
-  (detection and redaction) and `src/main/mcpmask.ts` (MCP env and headers); for organization or remote text shown in the window (names,
+  name and *set* / *not set*, and MCP `env` values are hidden as held values (`hideHeld`, `src/main/heldvalues.ts`; spec 120 T560 slice 5). **Helpers, named once:** in main, `src/shared/redact.ts`
+  (detection and redaction) and `src/main/heldvalues.ts` (the held MCP env and header values); for organization or remote text shown in the window (names,
   descriptions, notices, errors), `DurbarSafeText` (PR #567) if it has merged when the phase is built, otherwise today's renderer path
   (text inserted as text, never as HTML; Markdown only through the sanitised renderer of spec 016). `[KNOWN GAP]` a secret passed in a child's environment can
   be read by that agent's own shell tool (for example `env`); this is how the agent apps take credentials, and the docs say so.
@@ -804,7 +804,7 @@ fail closed per FR-012, locked UI per FR-014.
 - **FR-180** `audit.enabled` writes a local append-only JSONL under `<userData>/audit/` (one file per day): approvals, denials, mode
   changes, grants, MCP servers added, accepted, blocked or started, registry installs, policy reloads and errors, session starts with
   their app and provider host; prompt text only with `includePromptText`. **Every field is passed through `src/shared/redact.ts`
-  before it is written** (commands, paths, URLs and prompt text can hold tokens), and MCP env values through `mcpmask`. Each line holds
+  before it is written** (commands, paths, URLs and prompt text can hold tokens), and MCP env values through `hideHeld` (`src/main/heldvalues.ts`). Each line holds
   a hash of the previous one so truncation and edits are detectable (not prevented: a user-writable file, threat model). Kept
   `retentionDays`. **Visible like telemetry (FR-086):** while it is on, the top bar shows *Audit log on* (*Audit log on (with prompt
   text)* when `includePromptText`), and the first start after it is turned on (or after `includePromptText` changes) shows a notice

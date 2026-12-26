@@ -9,6 +9,7 @@
  *  - the registered channels (`registerMcpIpc` on a stand-in electron): window-only, a connected `mcp` event and a stopped session drop the
  *    entry, and no address reaches the `DURBAR_LOG` sink, the activity-log hook or the console.
  */
+import './mcpshown-base';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';

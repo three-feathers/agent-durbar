@@ -307,7 +307,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   fails('addedShortCut', () => checkCutSites(held, withSrc('adapters/map.ts', (s) => `${s}\nconst x = (y: string) => y.slice(0, 150);\n`)), /head cuts/);
   // main wires the choke points (main.ts cannot run here: no Electron)
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
-  for (const s of ['hideHeldInEvent(maskMcpEvent(', 'setHeldSource(allHeldValues)', 'held: () => allHeldValues()']) assert.ok(main.includes(s), `main.ts keeps ${s}`);
+  for (const s of ['hideHeldInEvent(hideMcpEvent(', 'setHeldSource(allHeldValues)', 'held: () => allHeldValues()']) assert.ok(main.includes(s), `main.ts keeps ${s}`);
   await mutant('startNoHide', 'agentops.js', 'throw (0, ipcerror_1.hideStartError)(err, opts, d.held)', 'throw err', /start error shows/);
   await mutant('optsValuesSkipped', 'ipcerror.js', '...(0, heldvalues_1.heldOfServers)(opts.mcpServers), ', '', /start error shows the (env|header) value/, true);
   await mutant('statusNotHidden', 'heldvalues.js', "x.type === 'status' ? 'intent'", "x.type === 'status' ? undefined", /status intent is not hidden/);
@@ -315,7 +315,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('surrogateThrows', 'heldvalues.js', 'catch {\n    return [];', 'catch (e) {\n    throw e;', /surrogateThrows/);
   await mutant('surrogateCopies', 'heldvalues.js', ', ...(0, redact_1.loneSurrogateCopies)(d)]', ']', /surrogateCopies/);
   await mutant('lowerPercent', 'heldvalues.js', 'return [u, ...(0, redact_1.lowerPercent)(u)]', 'return [u]', /lowerPercent/);
-  await mutant('thresholdFive', 'heldvalues.js', 'v.length >= 4 && !', 'v.length >= 5 && !', /thresholdFive/);
+  await mutant('thresholdFive', 'heldvalues.js', 'v.length >= 4 && !exports.NEVER_SECRET', 'v.length >= 5 && !exports.NEVER_SECRET', /thresholdFive/);
   await mutant('overlapRemainder', 'heldvalues.js', 'to = Math.max(to, b);', 'to = to;', /overlapRemainder/);
   await mutant('overlapEndsEarlier', 'heldvalues.js', 'to = Math.max(to, b);', 'to = b;', /overlapRemainder/);
   await mutant('noticeTextShown', 'heldvalues.js', 'if (x.notice && typeof x.notice.text', 'if (false && typeof x.notice.text', /noticeTextShown/);

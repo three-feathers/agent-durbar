@@ -13,7 +13,7 @@ import type { McpServerStatus } from '../adapters/types';
 import type { AgentInfo, McpOpenSignInResult, McpSignInStartResult } from '../shared/api';
 import { validSignInEnd } from '../adapters/eventguard';
 import { SIGN_IN_MIN_TTL_MS, stepsHaveCommand } from '../shared/mcp';
-import { maskMcpError } from './mcpmask';
+import { shownError } from './mcpshown';
 import { BLOCK_STATES, canSignInAgainStatus, needsSignIn, validServerName } from './mcpsession';
 import { failText } from './ipcerror';
 
@@ -312,7 +312,7 @@ const UNKNOWN = 'Unknown agent or server.';
 /** An error text for the window: every address is hidden (the runtime may quote the authorization address), then the usual MCP masks. */
 export function signInErrorText(err: unknown, secrets: readonly string[], fallback: string): string {
   const s = failText(err, 'mcp sign-in').replace(/\b[a-z][a-z0-9+.-]{1,15}:\/\/\S+/gi, '[address hidden]');
-  return maskMcpError(s, secrets)?.trim() || fallback;
+  return shownError(s, secrets)?.trim() || fallback;
 }
 
 

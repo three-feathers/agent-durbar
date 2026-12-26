@@ -2,7 +2,7 @@
  * Spec 100 FR-002, FR-020..FR-024, FR-030: the estimator and the level rules. `npm run test:mcpcost`. No Electron, no network, no credits.
  */
 import * as assert from 'assert';
-import { chipFigure, chipWords, compactionBurst, compactionHint, compactionHintText, costLine, costWhen, MCP_COST_MAX_ESTIMATE, forMasking, serverOf, stripUnsafe, estimateTool, estimateTools, figureOf, fmtK, footnoteOf, hasFigures, heaviest, levelOf, lineAction, mcpWarnDefaults, parseWarnLevels, reportTotal, rowFigure, safeTokens, shareOf, totalLine, warnShare, warningOf, warningText } from '../src/shared/mcpcost';
+import { chipFigure, chipWords, compactionBurst, compactionHint, compactionHintText, costLine, costWhen, MCP_COST_MAX_ESTIMATE, serverOf, stripUnsafe, estimateTool, estimateTools, figureOf, fmtK, footnoteOf, hasFigures, heaviest, levelOf, lineAction, mcpWarnDefaults, parseWarnLevels, reportTotal, rowFigure, safeTokens, shareOf, totalLine, warnShare, warningOf, warningText } from '../src/shared/mcpcost';
 import type { McpContextReport, McpLevel } from '../src/shared/mcpcost';
 import { claudeMcpContext, codexMcpContext, copilotMcpContext } from '../src/adapters/mcpcontext';
 
@@ -152,8 +152,6 @@ assert.strictEqual(stripUnsafe('a\nb\u202ec\u0007d\u0000e\u2066f\u200bg\ufeffh\u
 assert.strictEqual(stripUnsafe('plain-name_1.2 é 日本'), 'plain-name_1.2 é 日本');
 // joiners and variation selectors are text
 for (const text of ['می\u200cخواهم', 'क्\u200dष', '👩\u200d💻', '❤\ufe0f']) assert.strictEqual(stripUnsafe(text), text, `kept: ${text}`);
-// the masks' copy has no invisibles at all
-for (const invisible of ['\u00ad', '\u034f', '\u180e', '\u{e0041}', '\u200c', '\u200d', '\ufe0f', '\u2060', '\u3164']) assert.strictEqual(forMasking(`ghp${invisible}_AAA`), 'ghp_AAA', `U+${invisible.codePointAt(0)?.toString(16)}`);
 // a row finds its figure by the key, whatever the shown name became
 const keyed: McpContextReport = { servers: [{ name: 'shown #1', key: 'k1', tokens: 1, source: 'reported' }, { name: 'plain', tokens: 2, source: 'reported' }] };
 assert.strictEqual(serverOf(keyed, { name: 'raw', costKey: 'k1' })?.tokens, 1, 'by the key');

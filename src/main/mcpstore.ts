@@ -18,6 +18,7 @@ import * as fs from 'fs';
 import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { redact } from '../shared/redact';
+import { credentialPart, referencedValues } from './heldvalues';
 import { hasOwn } from '../shared/guards';
 import { MAX_SERVERS, MCP_TOOL_OFF_RE, NAME_RE, trustHash, validateInput } from '../shared/mcp';
 import type { McpSecretKey, McpServerInput, McpServerSpec, McpServerView, McpTransport, McpTrustInfo } from '../shared/mcp';
@@ -366,7 +367,11 @@ export class McpStore {
   knownSecretValues(key: string): string[] {
     if (!this.validKey(key)) return [];
     const out = new Set<string>();
-    for (const r of this.recsOf(key)) for (const v of [...r.env, ...r.headers]) if (typeof v.value === 'string' && v.value.length >= 4) out.add(v.value);
+    for (const r of this.recsOf(key)) {
+      for (const v of [...r.env, ...r.headers]) if (typeof v.value === 'string' && v.value.length >= 4) { out.add(v.value); const c = credentialPart(v.value); if (c) out.add(c); } // T560 slice 5: also the credential of `Bearer <token>`
+      const rec = (l: SecretEntry[]): Record<string, string> => Object.fromEntries(l.flatMap((e) => (typeof e.key === 'string' && typeof e.value === 'string' ? [[e.key, e.value]] : [])));
+      for (const v of referencedValues({ env: rec(r.env), headers: rec(r.headers) })) out.add(v); // the values of the `${NAME}` references of a value main already holds
+    }
     return [...out].sort((a, b) => b.length - a.length);
   }
 

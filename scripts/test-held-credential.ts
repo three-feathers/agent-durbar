@@ -84,10 +84,10 @@ const checks: [string, (m: Mask) => void][] = [
 
 const FILE = path.join(__dirname, '..', 'src', 'main', 'heldvalues.js');
 const mutants: { name: string; from: string; to: string; dies: string }[] = [
-  { name: 'credDropped', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: 'out.add(v);', dies: 'credHeld' },
-  { name: 'credCopilotDropped', from: 'if (c)\n                out.add(c);', to: 'if (false)\n                out.add(c);', dies: 'credCopilotHeld' },
+  { name: 'credDropped', from: '!schemeOnly(v)) {\n                out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: '!schemeOnly(v)) {\n                out.add(v);', dies: 'credHeld' },
+  { name: 'credCopilotDropped', from: ': undefined;\n            if (c)\n                out.add(c);', to: ': undefined;\n            if (false)\n                out.add(c);', dies: 'credCopilotHeld' },
   { name: 'credNotHeld', from: "return c && c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && !exports.NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
-  { name: 'schemeHidden', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: "out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c), out.add(v.slice(0, v.length - c.length).replace(/[\\s:]+$/, ''));", dies: 'schemeReadable' },
+  { name: 'schemeHidden', from: '!schemeOnly(v)) {\n                out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: "!schemeOnly(v)) {\n                out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c), out.add(v.slice(0, v.length - c.length).replace(/[\\s:]+$/, ''));", dies: 'schemeReadable' },
   { name: 'refHeld', from: ' && !REFERENCE.test(c) ? c : undefined;', to: ' ? c : undefined;', dies: 'credRefSkipped' },
   { name: 'shapeDropped', from: 'c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && ', to: 'c.length >= 4 && ', dies: 'credShape' },
   { name: 'schemeOnlyHeld', from: "v.length >= 4 && !schemeOnly(v)) {", to: 'v.length >= 4) {', dies: 'schemeOnlyNotHeld' },

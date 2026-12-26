@@ -8,8 +8,7 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { createRequire } from 'module';
 import * as R from '../src/shared/redact';
-import { maskMcpEvent } from '../src/main/mcpmask';
-import { ARGS_CHARS_MAX, ARGS_NODES_MAX, ARGS_STRINGS_MAX, _toolArgsWorkForTest, createToolArgsMasker, maskToolArgs } from '../src/main/toolargsmask';
+import { ARGS_CHARS_MAX, ARGS_NODES_MAX, ARGS_STRINGS_MAX, _toolArgsWorkForTest, createToolArgsMasker, maskEventArgs, maskToolArgs } from '../src/main/toolargsmask';
 import { BrainMask, brainState, currentStep, initBrain } from '../src/shared/brainstate';
 import './safetext-shared';
 import type { AgentEvent } from '../src/adapters/types';
@@ -429,7 +428,7 @@ ok('REPEAT-STRINGS: an update repeating a long string of the start does not read
   assert.strictEqual(_toolArgsWorkForTest().readings, 1, 'REPEAT-STRINGS only the new short string was read');
 });
 
-// ---- the wire: maskMcpEvent (main's `outward`) masks the arguments of a start and an update, MCP or not
+// ---- the wire: maskEventArgs (the args step of main's `outward`) masks the arguments of a start and an update, MCP or not
 type MaskFn = (e: AgentEvent, values?: readonly string[]) => AgentEvent;
 function wire(mask: MaskFn): void {
   const s = mask(ev('start', 'bash', { command: `mysql --password ${PW}` }), [SESSION]);
@@ -443,8 +442,8 @@ function wire(mask: MaskFn): void {
   const done = ev('complete', 'bash', undefined);
   assert.strictEqual(mask(done, []), done, 'WIRE-NOARGS an event with no arguments is the same object');
 }
-ok('WIRE: maskMcpEvent masks start and update arguments', () => wire(maskMcpEvent as MaskFn));
-ok('WIRE-MASKER: with main\'s cached masker too', () => { const mk = createToolArgsMasker(); wire(((e: AgentEvent, v?: readonly string[]) => maskMcpEvent(e, v, mk)) as MaskFn); });
+ok('WIRE: maskEventArgs masks start and update arguments', () => wire(maskEventArgs as MaskFn));
+ok('WIRE-MASKER: with main\'s cached masker too', () => { const mk = createToolArgsMasker(); wire(((e: AgentEvent, v?: readonly string[]) => maskEventArgs(e, v, mk)) as MaskFn); });
 
 // ---- the Brain dock reads the masked event: a harmless target is the same, a hidden value stays hidden
 ok('BRAIN: a step built from the masked event', () => {
@@ -452,24 +451,24 @@ ok('BRAIN: a step built from the masked event', () => {
   const step = (e: AgentEvent) => currentStep(brainState(initBrain('Ada', mask), e, 1_000, mask));
   for (const a of [{ command: 'git status && npm test' }, { path: 'src/main/main.ts' }, { url: 'https://example.com/a?b=c' }]) {
     const tool = 'command' in a ? 'bash' : 'url' in a ? 'web_fetch' : 'view';
-    const raw = step(ev('start', tool, a)), masked = step(maskMcpEvent(ev('start', tool, a)));
+    const raw = step(ev('start', tool, a)), masked = step(maskEventArgs(ev('start', tool, a)));
     assert.ok(raw && masked, 'BRAIN a step exists');
     assert.strictEqual(masked!.target, raw!.target, `BRAIN-SAME ${tool}: the target reads as before`);
   }
-  const sec = step(maskMcpEvent(ev('start', 'bash', { command: `mysql --password ${PW}` })));
+  const sec = step(maskEventArgs(ev('start', 'bash', { command: `mysql --password ${PW}` })));
   assert.deepStrictEqual(leaks(sec), [], 'BRAIN-HIDDEN no hidden value in the step');
 });
 
 // ---- mutant: the compiled module with the arguments passed raw must fail at WIRE-START
 ok('MUTANT: raw arguments fail at WIRE-START', () => {
-  const file = path.join(__dirname, '..', 'src', 'main', 'mcpmask.js');
+  const file = path.join(__dirname, '..', 'src', 'main', 'toolargsmask.js');
   const src = fs.readFileSync(file, 'utf8');
   const re = /args: maskArgs\(e, values\)/;
   assert.ok(re.test(src), 'the masking call is in the compiled module (the mutation applies)');
-  const mod = { exports: {} as { maskMcpEvent?: MaskFn } };
+  const mod = { exports: {} as { maskEventArgs?: MaskFn } };
   new Function('module', 'exports', 'require', src.replace(re, 'args: e.args'))(mod, mod.exports, createRequire(file));
-  assert.strictEqual(typeof mod.exports.maskMcpEvent, 'function', 'the mutant loads');
-  assert.throws(() => wire(mod.exports.maskMcpEvent as MaskFn), /WIRE-START/, 'the mutant dies at WIRE-START');
+  assert.strictEqual(typeof mod.exports.maskEventArgs, 'function', 'the mutant loads');
+  assert.throws(() => wire(mod.exports.maskEventArgs as MaskFn), /WIRE-START/, 'the mutant dies at WIRE-START');
 });
 
 console.log(`test-toolargs-mask: ${n} groups ok`);

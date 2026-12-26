@@ -11,11 +11,13 @@
  */
 import type { AgentEvent, AgentAdapter, McpServerStatus } from '../adapters/types';
 import type { AgentInfo, McpContextView } from '../shared/api';
-import { forMasking, hasFigures, safeTokens, stripUnsafe } from '../shared/mcpcost';
+import { hasFigures, safeTokens, stripUnsafe } from '../shared/mcpcost';
 import type { McpContextReport, McpContextServer } from '../shared/mcpcost';
 import { createHash, createHmac, randomBytes } from 'crypto';
 import { cut } from '../shared/redact';
-import { maskMcpText } from './mcpmask';
+import { hideHeld } from './heldvalues';
+import { newSplitBudget, shownMd, shownText } from './mcpshown';
+import { MCP_NAME_READ } from './mcptoolsop';
 
 export const MCP_CONTEXT_OPEN_GAP_MS = 60_000;
 export const MCP_CONTEXT_LIMIT_MS = 10_000;
@@ -70,16 +72,25 @@ export function serverKey(raw: string): string {
 }
 
 /**
- * A reported name as it may be shown and kept, at most 128 characters. The masks read a copy with every invisible removed, so a soft hyphen cannot
- * hide a token; when they change nothing the name stays as written, minus control and bidi characters (joiners are text). A name that was masked or cut
- * shows the masked text with a short fingerprint of that masked text: nothing a guess of a secret could confirm, and two long names stay two.
- * Mask before the cut: a token across it would leave its head; `cut` backs over token characters.
+ * A reported name as it may be shown and kept, at most 128 characters. Spec 120 T560 slice 5 (FR-441, FR-449): as the agent app reported it, control and bidi characters out
+ * (`stripUnsafe`, as before), with only the held values hidden. The order of slices 1 and 2: hide the name as sent (a value with a control character inside), strip, then
+ * `shownText` of the stripped name (its terminal sequences kept as marks, hidden characters as marks, the held values hidden again as sent and as shown, and the whole name
+ * hidden when a value is split by hidden characters). When that changes nothing the name stays as written; a name that was hidden, marked or cut shows that text with a
+ * short fingerprint of it (nothing a guess of a secret could confirm, and two long names stay two). Hide before the cut: a value across it leaves no head. A name that cannot
+ * be checked is `unnamed` and the fingerprint of the raw text.
  */
 export function cleanName(raw: string, secrets: readonly string[]): string {
   const shown = stripUnsafe(raw);
-  const copy = forMasking(raw);
-  const masked = maskMcpText(copy, secrets) ?? '';
-  if (masked === copy && shown && masked && shown.length <= NAME_HEAD) return shown;
+  let masked: string;
+  let unchanged: boolean;
+  try {
+    const md = shownMd();
+    masked = shownText(md, stripUnsafe(hideHeld(raw.slice(0, MCP_NAME_READ), secrets)), secrets, Infinity, MCP_NAME_READ, newSplitBudget(), true);
+    unchanged = masked === md.markHidden(shown); // nothing was hidden: the marks alone are the window's (a soft hyphen or a joiner in a name stays as written)
+  } catch {
+    return `unnamed #${createHash('sha256').update(raw).digest('hex').slice(0, 8)}`;
+  }
+  if (unchanged && shown && shown.length <= NAME_HEAD) return shown;
   const head = masked.length > NAME_HEAD ? cut(masked, NAME_HEAD) : masked;
   return `${head || 'unnamed'} #${createHash('sha256').update(masked).digest('hex').slice(0, 8)}`;
 }
