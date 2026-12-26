@@ -1,15 +1,15 @@
 /**
  * Spec 120 T560 slice 4, review of PR 2419 round 2 (agreed by Ruben and Paco, FR-030): a held header value that is a known scheme and a credential (`Bearer`, `Basic`,
- * `Token`, any case; blanks or a colon; the credential) is held twice by the collectors `mcpSecretValues` and `copilotListValues` (`src/main/mcpmask.ts`): the whole
+ * `Token`, any case; blanks or a colon; the credential) is held twice by the collectors `mcpSecretValues` and `copilotListValues` (`src/main/heldvalues.ts`): the whole
  * value and the credential alone (`credentialPart`). So the token is hidden when echoed alone, glued to the scheme or after a colon, and the scheme word stays readable.
- * Each MUTANT is a text replacement on the COMPILED `main/mcpmask.js` (a temporary file beside it) and must fail at its own named assert.
+ * Each MUTANT is a text replacement on the COMPILED `main/heldvalues.js` (a temporary file beside it) and must fail at its own named assert.
  * `npm run test:held-credential`. No credits, no Electron, no network. Token-like data is built at run time.
  */
 import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
-import * as realMask from '../src/main/mcpmask';
+import * as realMask from '../src/main/heldvalues';
 import { HELD_MARK, hideHeld } from '../src/main/heldvalues';
 
 type Mask = typeof realMask;
@@ -82,11 +82,11 @@ const checks: [string, (m: Mask) => void][] = [
   ['copilotEnvKept', (m) => assert.ok(m.copilotListValues([{ env: { API_TOKEN: 'Basic' }, headers: { API_TOKEN: 'Bearer ' + T } }]).includes('Basic'), 'copilotEnvKept')],
 ];
 
-const FILE = path.join(__dirname, '..', 'src', 'main', 'mcpmask.js');
+const FILE = path.join(__dirname, '..', 'src', 'main', 'heldvalues.js');
 const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'credDropped', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: 'out.add(v);', dies: 'credHeld' },
   { name: 'credCopilotDropped', from: 'if (c)\n                out.add(c);', to: 'if (false)\n                out.add(c);', dies: 'credCopilotHeld' },
-  { name: 'credNotHeld', from: "return c && c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && !heldvalues_1.NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
+  { name: 'credNotHeld', from: "return c && c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && !exports.NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
   { name: 'schemeHidden', from: 'out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);', to: "out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c), out.add(v.slice(0, v.length - c.length).replace(/[\\s:]+$/, ''));", dies: 'schemeReadable' },
   { name: 'refHeld', from: ' && !REFERENCE.test(c) ? c : undefined;', to: ' ? c : undefined;', dies: 'credRefSkipped' },
   { name: 'shapeDropped', from: 'c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && ', to: 'c.length >= 4 && ', dies: 'credShape' },
@@ -119,7 +119,7 @@ for (const [, fn] of checks) fn(realMask);
 const text = fs.readFileSync(FILE, 'utf8');
 let killed = 0;
 for (const m of mutants) {
-  assert.strictEqual(text.split(m.from).length, 2, `mutant ${m.name}: its anchor must be in mcpmask.js exactly once`);
+  assert.strictEqual(text.split(m.from).length, 2, `mutant ${m.name}: its anchor must be in heldvalues.js exactly once`);
   const out = text.split(m.from).join(m.to);
   const file = FILE.replace(/\.js$/, `.mutant-${process.pid}.js`);
   fs.writeFileSync(file, out);

@@ -20,7 +20,8 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import { createToolArgsMasker, maskMcpEvent } from '../src/main/mcpmask';
+import { maskMcpEvent } from '../src/main/mcpmask';
+import { createToolArgsMasker } from '../src/main/toolargsmask';
 import * as vm from 'vm';
 import { TOOL_COPY_CALLS_MAX, TOOL_COPY_MAX_CHARS, TOOL_COPY_TOTAL_MAX, createToolArgCopies, keptFor, toolArgKey, toolCopyKey } from '../src/main/toolargcopy';
 import type { Kept } from '../src/main/toolargcopy';

@@ -1,6 +1,7 @@
 /** Unit test: MCP server error text is masked before it reaches the window (spec 019 FR-021). */
 import * as assert from 'assert';
-import { MCP_CARD_MAX_CHARS, maskMcpHistory, maskMcpError, maskMcpEvent, maskMcpText, maskMcpStatuses, mcpSecretValues, MCP_ERROR_MAX_CHARS } from '../src/main/mcpmask';
+import { MCP_CARD_MAX_CHARS, maskMcpHistory, maskMcpError, maskMcpEvent, maskMcpText, maskMcpStatuses, MCP_ERROR_MAX_CHARS } from '../src/main/mcpmask';
+import { mcpSecretValues } from '../src/main/heldvalues';
 import type { AgentEvent } from '../src/adapters/types';
 import * as fs from 'fs';
 import * as path from 'path';

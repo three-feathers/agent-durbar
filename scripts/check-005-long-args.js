@@ -128,7 +128,7 @@ module.exports = async (ctx) => {
     // ---- review of PR 2119, finding 2: main's mask can make an argument longer than its own input limit; spec 120 stage 2: the window reads it whole (no cap of
     // its own), so the box holds all of it under 20,000 and the note counts it (CUT-COUNT)
     {
-      const M = require(path.join(__dirname, '..', 'dist', 'main', 'mcpmask.js'));
+      const M = require(path.join(__dirname, '..', 'dist', 'main', 'toolargsmask.js'));
       const unit = j(' --pass', 'word zq');
       let raw = 'env'; while (raw.length + unit.length <= 12283) raw += unit;
       const masked = M.maskToolArgs({ command: raw }).command; // what main sends the window for this call
