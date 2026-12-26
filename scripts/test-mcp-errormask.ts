@@ -111,12 +111,15 @@ assert.strictEqual(shownError(undefined, []), undefined);
   // wiring: outward() composes the arguments' step, then the MCP step with the held reader (never the vault: no prompt), then the status and subagent step
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
   const line = main.split('\n').find((l) => l.startsWith('const outward = ')) ?? '';
-  assert.ok(line.includes('hideMcpEvent(maskEventArgs(e,') && line.includes('e.args !== undefined ? argsValues(e.sessionId) : [], toolArgsMasker), (id) => held.ofMcp(id)), (id) => held.of(id))'), `outward() composes the args step, hideMcpEvent and hideHeldInEvent: ${line}`);
+  assert.ok(line.includes('hideMcpEvent(maskEventArgs(e,') && line.includes('e.args !== undefined ? mcp.maskValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.ofMcp(id)), (id) => held.of(id))'), `outward() composes the args step, hideMcpEvent and hideHeldInEvent: ${line}`);
   assert.ok(/^const toolArgsMasker = createToolArgsMasker\(\);$/m.test(main), "outward() masks arguments with main's one cached masker");
   // review round 1: the reader gets the values the starts sent, the store's revision, the start epoch and the lock check; a start notes what the folder's `.mcp.json` sends
-  const heldLine = main.split('\n').find((l) => l.startsWith('const held = createHeldReader(')) ?? '';
-  for (const w of ['startedValuesFor: (id) => mcp.startedValuesFor(id)', 'revision: () => mcpStore?.revision ?? 0', 'epochOf: (id) => mcp.epochOf(id)', 'lockedFor: (id)']) assert.ok(heldLine.includes(w), `the held reader has ${w}`);
-  assert.ok(main.includes('mcp.noteSent(wsKey(a), appId, fs61.mcpServers)'), "a start notes the folder's accepted .mcp.json servers");
-  assert.ok(/maskHistory = .*hideMcpHistory\(gateFirstParts\(id, h, firstSentLookup\), \(\) => held\.ofMcp\(id\)\)/.test(main), 'history is hidden with the held reader');
+  const heldLine = main.split('\n').find((l) => l.startsWith('const held = ')) ?? '';
+  assert.strictEqual(heldLine, 'const held = heldReaderFor({ agents, store: () => mcpStore, mcp });', 'main builds the held reader with the function test:mcp-as-sent drives');
+  assert.ok(main.includes("  codexEntries: () => globalLists.allEntryValues('codex'),"), "main gives Codex's own entries to the held values");
+  assert.ok(main.includes('globalFor: (id, app) => (mcpStore ? sessionGlobalFor(app ?? appIdOf(id),'), "a new session's start reads its app's user list too");
+  assert.ok(main.includes('mcp.optionsFor(a.id, { agent: a, sessionId: resumeSessionId })'), 'every start says its folder, a new session too');
+  assert.ok(main.includes('mcp.noteFolderSetup(a, appId, fs61.mcpServers)'), "a start notes the folder's accepted .mcp.json servers");
+  assert.ok(/maskHistory = .*hideMcpHistory\(gateFirstParts\(id, h, firstSentLookup\), \(\) => held\.ofHistory\(id\)\)/.test(main), 'history is hidden with the held reader');
 }
 console.log('mcp error text: held value hidden, as sent otherwise, hide-then-cut, event copy, history, wiring OK');

@@ -382,12 +382,21 @@ export class McpStore {
   }
 
   /**
-   * Spec 120 T560 slice 5 (review round 1): an extra of this folder that a start would pass (enabled, trusted) still has a value waiting in the vault: the vault was
-   * not unlocked in this run, so main does not know that value yet. Never decrypts. The MCP texts give the neutral sentence while it is true.
+   * Spec 120 T560 slice 5 (review rounds 1 and 2): an extra that a start would pass still has a value waiting in the vault: the vault was not unlocked in this run, so main does
+   * not know that value yet. Never decrypts. With `off` and `reserved` (as `forSession` takes them) the start of one chat; without them any enabled, trusted extra of the folder
+   * (history: an earlier run could have passed it). The MCP texts give the neutral sentence while it is true.
    */
-  hasLockedFor(key: string): boolean {
+  hasLockedFor(key: string, off: Iterable<string> = [], reserved: Iterable<string> = []): boolean {
     if (this.unlocked || !this.validKey(key)) return false;
-    return this.recsOf(key).some((r) => r.enabled && this.isTrusted(r) && [...r.env, ...r.headers].some((s) => McpStore.pending(s)));
+    const [o, taken] = [new Set(off), new Set([...reserved].map(lc))];
+    return this.recsOf(key).some((r) => !this.startSkips(r, o, taken) && [...r.env, ...r.headers].some((s) => McpStore.pending(s)));
+  }
+
+  /** The one rule for "a start does not pass this extra", before its values are looked at (`forSession`, `hasLockedFor`): switched off (in the folder or for this chat), a name of the Copilot CLI list, not trusted. */
+  private startSkips(r: Rec, off: ReadonlySet<string>, taken: ReadonlySet<string>): 'off' | 'taken' | 'untrusted' | undefined {
+    if (!r.enabled || off.has(r.name)) return 'off';
+    if (taken.has(lc(r.name))) return 'taken';
+    return this.isTrusted(r) ? undefined : 'untrusted';
   }
 
   /** True when reading any session's secret values (`forSession`) cannot decrypt anything: the vault is open already, or nothing waits in it. */
@@ -554,12 +563,13 @@ export class McpStore {
     const mcpServers: Record<string, McpServerSpec> = {};
     const skipped: { name: string; reason: string }[] = [];
     for (const r of this.validKey(key) ? this.recsOf(key) : []) {
-      if (!r.enabled || off.has(r.name)) continue;
-      if (taken.has(lc(r.name))) {
+      const why = this.startSkips(r, off, taken);
+      if (why === 'off') continue;
+      if (why === 'taken') {
         skipped.push({ name: r.name, reason: 'same name as a Copilot CLI server: rename it' });
         continue;
       }
-      if (!this.isTrusted(r)) {
+      if (why === 'untrusted') {
         skipped.push({ name: r.name, reason: 'not trusted: review and confirm it in this folder\'s MCP extras' });
         continue;
       }

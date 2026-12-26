@@ -7,9 +7,9 @@ import { HIDDEN_CHARS, loneSurrogateCopies, lowerPercent, secretFlag } from '../
 import { TITLE_DROP_RE } from '../adapters/history';
 
 export const HELD_MARK = '••••••';
-/** Shown instead of an error text when the held values could not be read: fail closed, never the raw text. */
 /** Shown instead of text that could not be checked at a site that is not a start (`failText`, events). */
 export const HELD_UNCHECKED_NEUTRAL = 'Details were hidden because they could not be checked.';
+/** Shown instead of an error text when the held values could not be read: fail closed, never the raw text. */
 export const HELD_UNCHECKED = 'The agent app refused to start. Details were hidden because they could not be checked.';
 
 /** Spec 069 FR-070: words that cannot be a secret (`AUTH_ENABLED: true`); also never hidden as a held value (so a held `true` is not hidden in error text: stated in spec 120). */
@@ -260,52 +260,51 @@ export interface HeldReaderDeps {
   noPrompt(): boolean;
   /** Can unlock the vault: asked only when `noPrompt()`. */
   secretValuesFor(id: string): readonly string[];
-  /** The Copilot CLI list's values only: never reads the vault. */
-  copilotValuesFor?(id: string): readonly string[];
-  /** The agent app's user list's values (Claude Code's `~/.claude.json`): never the vault, so they count while it is locked. */
-  globalValuesFor?(id: string): readonly string[];
-  /** Review round 1: the values the starts of this run really sent for this agent's folder (`mcpipc` keeps them, main memory only): they count while the vault is locked too, and after a list changed on disk. */
-  startedValuesFor?(id: string): readonly string[];
+  /** Review round 2: every value that never needs the vault (what the starts of this run sent, and the lists the agent app reads itself; `mcpipc` keeps them for the run). A part of `secretValuesFor`, so asked only while locked. */
+  appValuesFor?(id: string): readonly string[];
   /** Review round 1: `McpStore.revision`: an entry of the cache is only served for the same revision. */
   revision?(): number;
   /** Review round 1: a start counter per agent (a restart reads the agent app's lists again): an entry is only served for the same epoch. */
   epochOf?(id: string): number;
-  /** Review round 1: an enabled, trusted extra of this agent's folder still has a value locked in the vault (`McpStore.hasLockedFor`): `ofMcp` throws. */
-  lockedFor?(id: string): boolean;
+  /** An extra this agent's start would pass still has a value locked in the vault: `ofMcp` throws. `strict` (`ofHistory`): any enabled, trusted extra of the folder. Asked after the values (it uses the names of that read). */
+  lockedFor?(id: string, strict?: boolean): boolean;
   now?(): number;
 }
 
 /**
  * Spec 120 FR-449: the held values the hide paths use. A hide path never unlocks the vault (no keychain prompt): while it is locked only the values main already holds count
- * (`sessionMaskValues`, the folder's `knownSecretValues`, the values the starts of this run sent, `startedValuesFor`). A value that is still locked CAN be in a text (a resumed
- * run, a start of an earlier process echoing it), so `ofMcp`, which the MCP texts use, throws while the agent's folder has a locked value (`lockedFor`): they then show the
+ * (the folder's `knownSecretValues` and `appValuesFor`). A value that is still locked CAN be in a text (a resumed run, a start of an earlier process echoing it), so `ofMcp`, which
+ * the live MCP texts and edits use, throws while an extra this chat's start would pass is locked (`lockedFor`), and `ofHistory` while any extra of the folder is: they then show the
  * neutral sentence. `of` is kept 2 s per agent (reading the Copilot CLI file is synchronous; there is no change signal to hook), but never for an agent that is not known yet
  * (a resume before `agents.set`) and only for the same folder, lock state, store revision and start epoch; a throw is not cached. `all` is never cached (a start must see the current values).
  */
-export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[]; ofMcp(id: string): string[]; all(): string[] } {
-  const cache = new Map<string, { at: number; stamp: string; v: string[] }>();
+export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[]; ofMcp(id: string): string[]; ofHistory(id: string): string[]; all(): string[] } {
+  const cache = new Map<string, { at: number; stamp: string; v: string[]; locked: boolean }>();
   const read = (id: string): string[] => {
     const key = d.folderKeyOf(id);
-    const locked = !d.noPrompt();
-    return [...sessionMaskValues({ noPrompt: d.noPrompt, secretValuesFor: d.secretValuesFor, copilotValuesFor: d.copilotValuesFor }, id), ...(locked ? d.globalValuesFor?.(id) ?? [] : []), ...(key ? d.knownSecretValues(key) : []), ...(d.startedValuesFor?.(id) ?? [])];
+    return [...cleanValues(d.noPrompt() ? d.secretValuesFor(id) : d.appValuesFor?.(id) ?? []), ...(key ? d.knownSecretValues(key) : [])];
   };
-  const of = (id: string): string[] => {
+  const lockedNow = (id: string, strict?: boolean): boolean => { try { return d.lockedFor?.(id, strict) === true; } catch { return true; } }; // unknown: fail closed
+  const entry = (id: string): { v: string[]; locked: boolean } => {
     const key = d.folderKeyOf(id);
-    if (key === undefined) return read(id); // an agent that is not known yet (a resume before `agents.set`): never cached
+    if (key === undefined) return { v: read(id), locked: false }; // an agent that is not known yet (a resume before `agents.set`): never cached
     const stamp = `${key}\u0000${d.noPrompt()}\u0000${d.revision?.() ?? ''}\u0000${d.epochOf?.(id) ?? ''}`;
     const t = (d.now ?? Date.now)();
     const hit = cache.get(id);
-    if (hit && hit.stamp === stamp && t - hit.at < 2000) return hit.v;
-    const v = read(id);
-    cache.set(id, { at: t, stamp, v });
+    if (hit && hit.stamp === stamp && t - hit.at < 2000) return hit;
+    const made = { at: t, stamp, v: read(id), locked: lockedNow(id) };
+    cache.set(id, made);
     if (cache.size > 200) cache.delete(cache.keys().next().value as string);
+    return made;
+  };
+  const of = (id: string): string[] => entry(id).v;
+  const open = (v: string[], locked: boolean): string[] => {
+    if (locked) throw new Error('a value of this folder is still locked in the vault');
     return v;
   };
-  const ofMcp = (id: string): string[] => {
-    if (d.lockedFor?.(id)) throw new Error('a value of this folder is still locked in the vault');
-    return of(id);
-  };
-  return { of, ofMcp, all: () => [...d.agentIds()].flatMap(read) };
+  const ofMcp = (id: string): string[] => { const e = entry(id); return open(e.v, e.locked); };
+  const ofHistory = (id: string): string[] => open(of(id), lockedNow(id, true));
+  return { of, ofMcp, ofHistory, all: () => [...d.agentIds()].flatMap(read) };
 }
 
 /** One call for a text that goes to the window from a handler that has no session at hand: every session's held values, or the neutral sentence when they cannot be read. */
@@ -380,8 +379,14 @@ export function mcpSecretValues(...lists: (Readonly<Record<string, McpServerSpec
 
 /** `${NAME}`, `${env:NAME}`, `${NAME:-default}` and `$NAME`: the variable a server's text names (the name only; a body is read to 200 characters, a value to 8,192). */
 const ENV_REF = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]{0,63})(?::-[^}]{0,2000})?\}|\$([A-Za-z_][A-Za-z0-9_]{0,63})/g;
-/** A variable's value from Durbar's own environment (an own property only), if it is a string of 4+ characters that is not a never-secret word. */
+/**
+ * Review round 2: variables of every desktop session, never a secret whatever refers to them: folders, the user and host name, the language, the shell (any case: Windows
+ * reads `UserProfile` as `USERPROFILE`). Held, they would hide each path and name of ordinary code.
+ */
+const ORDINARY_ENV = /^(?:HOME|HOMEDRIVE|HOMEPATH|USERPROFILE|USER|USERNAME|USERDOMAIN|LOGNAME|HOST|HOSTNAME|COMPUTERNAME|LANG|LANGUAGE|LC_[A-Z]+|TZ|TERM|COLORTERM|TERM_PROGRAM|SHELL|COMSPEC|PATH|PATHEXT|PWD|OLDPWD|TMPDIR|TEMP|TMP|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES|ALLUSERSPROFILE|PUBLIC|SYSTEMROOT|SYSTEMDRIVE|WINDIR|OS|EDITOR|VISUAL|PAGER|DISPLAY|XDG_[A-Z_]+)$/i;
+/** A variable's value from Durbar's own environment (an own property only), if it is a string of 4+ characters that is not a never-secret word, of a variable that is not an ordinary one. */
 const envValue = (env: Readonly<Record<string, string | undefined>>, name: string): string | undefined => {
+  if (ORDINARY_ENV.test(name)) return undefined;
   const v = Object.prototype.hasOwnProperty.call(env, name) ? env[name] : undefined;
   return typeof v === 'string' && v.length >= 4 && !NEVER_SECRET.test(v) ? v : undefined;
 };
@@ -428,7 +433,7 @@ export function codexReferencedValues(raw: Record<string, unknown> | undefined, 
   named('Authorization', raw.bearer_token_env_var, true);
   for (const [header, name] of strs(raw.env_http_headers)) named(header, name);
   if (Array.isArray(raw.env_vars)) for (const n of raw.env_vars) named(String(n), n);
-  for (const v of mcpSecretValues({ x: { env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) } })) out.add(v);
+  for (const v of copilotListValues([{ env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) }])) out.add(v); // round 2: a plain setting (`LOG_LEVEL=info`) only under a secret-looking name
   return [...out];
 }
 
@@ -508,6 +513,25 @@ export function plainSettingValue(v: string): boolean {
     || REGION.test(v);
 }
 
+/** Review round 2: a value that is only a `${NAME}` reference, or references and a plain rest (`${HOME}/.cache`, `Bearer ${TOKEN}`): the name is not a secret (`referencedValues` holds what it resolves to). `$NAME` alone is not taken for one: a password can start with `$`. */
+const BRACED_REF = /\$\{(?:env:)?[A-Za-z_][A-Za-z0-9_]{0,63}\}/g;
+function onlyReference(name: string, v: string): boolean {
+  const rest = v.replace(BRACED_REF, '');
+  return rest !== v && (rest === '' || schemeOnly(rest) || (!secretSettingName(name) && plainSettingValue(rest)));
+}
+
+const slashed = (p: string): string => p.replace(/\\/g, '/').replace(/(.)\/+$/, '$1');
+/** Review round 2: the agent's own folder (one of `dirs`), a parent of it, or a plain path inside it: shown everywhere, never a secret, though a folder name can look like a key. Windows: either slash, any case. */
+export function ownFolderPath(v: string, dirs: readonly string[]): boolean {
+  if (!/^(?:[\\/]|[A-Za-z]:[\\/])/.test(v)) return false;
+  const win = (p: string): string => (/^(?:[A-Za-z]:|\/\/)/.test(p) ? p.toLowerCase() : p);
+  const p = win(slashed(v));
+  return dirs.filter(Boolean).some((d) => {
+    const dir = win(slashed(d));
+    return dir === p || dir.startsWith(p + '/') || (p.startsWith(dir + '/') && plainPath(slashed(v).slice(dir.length)));
+  });
+}
+
 /** FR-070: name words `secretFlag` does not know whose value is a secret (a capability URL is the secret itself); this list only. */
 const SETTING_SECRET_WORDS = new Set(['pin', 'otp', 'totp', 'mfa', 'hook', 'webhook', 'dsn', 'seed', 'salt']); // `hooks`: by the ending rule below
 
@@ -524,7 +548,8 @@ export function secretSettingName(name: string): boolean {
 
 /**
  * Spec 069 FR-070: the mask values of the Copilot CLI list's env and header maps, longest first: 4+ characters (`mcpSecretValues`' rule),
- * never `true`/`false`/`none`/`null`, and a plain setting value only under a secret-looking name.
+ * never `true`/`false`/`none`/`null`, and a plain setting value only under a secret-looking name. Spec 120 review round 2: also the rule of the folder's `.mcp.json` servers and
+ * of Codex's entries, and a text that is only a `${NAME}` reference is not held.
  */
 export function copilotListValues(maps: readonly Pick<McpServerSpec, 'env' | 'headers'>[]): string[] {
   const out = new Set<string>();
@@ -532,11 +557,11 @@ export function copilotListValues(maps: readonly Pick<McpServerSpec, 'env' | 'he
     for (const [k, v] of [...Object.entries(m.env ?? {}), ...Object.entries(m.headers ?? {})]) {
       if (typeof v !== 'string' || v.length < 4 || NEVER_SECRET.test(v)) continue;
       if (m.headers && Object.prototype.hasOwnProperty.call(m.headers, k) && m.headers[k] === v && schemeOnly(v)) continue; // a scheme word alone holds no credential
+      if (onlyReference(k, v)) continue;
       if (secretSettingName(k) || !plainSettingValue(v)) out.add(v);
     }
     for (const v of [...Object.values(m.env ?? {}), ...Object.values(m.headers ?? {})]) { const c = typeof v === 'string' && v.length >= 4 && out.has(v) ? credentialPart(v) : undefined; if (c) out.add(c); } // the credential of a held scheme value (header or env, T560 slice 5)
     for (const v of referencedValues(m)) out.add(v);
-
   }
   return [...out].sort((a, b) => b.length - a.length);
 }

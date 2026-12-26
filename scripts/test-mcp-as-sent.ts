@@ -17,8 +17,11 @@ import assert from 'assert';
 import fs from 'fs';
 import path from 'path';
 import { randomBytes } from 'crypto';
+import { pathToFileURL } from 'url';
 import { BASE } from './mcpshown-base';
 import { HELD_MARK, HELD_UNCHECKED_NEUTRAL } from '../src/main/heldvalues';
+import { GlobalLists, sessionGlobalFor } from '../src/main/mcpglobalio';
+import { globalFiles } from '../src/main/mcpglobal';
 import { ShownError } from '../src/shared/shownerror';
 import type { AgentEvent } from '../src/adapters/types';
 import type { AgentInfo } from '../src/shared/api';
@@ -40,12 +43,19 @@ const NAMES = ['mcpshown', 'mcptoolsop', 'mcpsession', 'mcpsignin', 'mcpcontexto
 const DIR = path.join(__dirname, '..', 'src', 'main');
 const KEY: Record<(typeof NAMES)[number], keyof Mods> = { mcpshown: 'shown', mcptoolsop: 'tools', mcpsession: 'session', mcpsignin: 'signin', mcpcontextop: 'context', mcptoken: 'token', heldvalues: 'held', mcpstore: 'store', mcpipc: 'ipc' };
 
-console.warn = (): void => undefined; // `failText` logs the class of each error it shows
+/** every console line of the run (`failText` logs the class of each error it shows), read by the matrix: no value may be in one */
+const logged: string[] = [];
+console.warn = (...a: unknown[]): void => { logged.push(a.map(String).join(' ')); };
+/** the IPC handlers of the last `registerMcpIpc`, called as the app's own window */
+type Handler = (e: unknown, ...a: unknown[]) => unknown;
+const handlers = new Map<string, Handler>();
+const FRAME = { url: pathToFileURL(path.join(__dirname, '..', 'src', 'renderer', 'index.html')).href };
+const ask = (channel: string, ...a: unknown[]): unknown => (handlers.get(channel) as Handler)({ senderFrame: FRAME, sender: { mainFrame: FRAME } }, ...a);
 // a stand-in for electron, before `mcpipc` is loaded (as test-marker-mcp does)
 {
   const electronPath = require.resolve('electron');
   const fake = {
-    ipcMain: { handle: () => undefined, on: () => undefined },
+    ipcMain: { handle: (c: string, fn: Handler) => { handlers.set(c, fn); }, on: () => undefined },
     app: { getVersion: () => '0.0.0', getPath: () => os.tmpdir() },
     dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
     shell: { openExternal: async () => undefined },
@@ -335,8 +345,8 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
   ['rotatedDropped', (m) => {
     const r = rig(m); r.agents.set('s1', r.agent); r.store.forSession(r.ws);
     r.user.u = { type: 'http', url: 'https://x.example.invalid/mcp', headers: { 'X-Key': r.T1 } } as never;
-    r.mcp.optionsFor('s1'); r.agents.delete('s1'); r.clock.t += 120_000;
-    r.mcp.noteSent('/other/folder', 'claude', {});
+    r.mcp.optionsFor('s1'); r.agents.delete('s1');
+    r.look(); r.clock.t += 120_000; r.look(); // missed first, then a minute gone
     r.agents.set('s1', r.agent); delete r.user.u; r.clock.t += 3000;
     assert.ok(!r.held.of('s1').includes(r.T1), 'rotatedDropped');
   }],
@@ -346,7 +356,7 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const B = 'tk' + hex(9); const R = 'rf' + hex(9);
     process.env.DURBAR_T_FOLDER_TOKEN = R;
     try {
-      r.mcp.noteSent(r.ws, 'claude', { fs: { type: 'http', url: 'https://x.example.invalid/mcp?k=${DURBAR_T_FOLDER_TOKEN}', headers: { Authorization: 'Bearer ' + B } } as never });
+      r.mcp.noteFolderSetup(r.agent, 'claude', { fs: { type: 'http', url: 'https://x.example.invalid/mcp?k=${DURBAR_T_FOLDER_TOKEN}', headers: { Authorization: 'Bearer ' + B } } as never });
       const got = r.held.of('s1');
       assert.ok(got.includes('Bearer ' + B) && got.includes(B) && got.includes(R), 'folderSetupSent');
     } finally { delete process.env.DURBAR_T_FOLDER_TOKEN; }
@@ -385,6 +395,172 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
       assert.ok(r.store.knownSecretValues(r.ws).includes(R), 'knownRefs');
     } finally { delete process.env.DURBAR_T_KNOWN_TOKEN; }
   }],
+  // ---- review round 2: which values are held for an agent, and when they can be read
+  // R1: the vault is locked and the chat's only server with a secret is switched off for it: the start does not pass it, so live errors, cards and edits are shown; history stays strict
+  ['lockedOffShown', (m) => {
+    const r = rig(m, { off: ['echo'] }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1');
+    assert.deepStrictEqual(live(m, r, 'plain words'), Array(5).fill('plain words'), 'lockedOffShown');
+    assert.strictEqual(past(m, r, 'plain words'), HELD_UNCHECKED_NEUTRAL, 'lockedOffShown: history');
+    assert.strictEqual(r.prompts.n, 0, 'lockedOffShown: no prompt');
+  }],
+  // R1: the same for an extra with the name of a Copilot CLI server (any case), at the start of a new, a resumed and a known chat
+  ['lockedTakenShown', (m) => {
+    for (const start of [{}, { sessionId: 's1' }, undefined]) {
+      const r = rig(m); fs.writeFileSync(r.files.copilot, JSON.stringify({ mcpServers: { Echo: { type: 'http', url: 'https://x.example.invalid/mcp' } } }));
+      if (start) r.mcp.optionsFor('', { agent: r.agent, ...start });
+      r.agents.set('s1', r.agent);
+      if (!start) r.mcp.optionsFor('s1');
+      assert.deepStrictEqual(live(m, r, 'plain words'), Array(5).fill('plain words'), 'lockedTakenShown');
+      assert.strictEqual(r.prompts.n, 0, 'lockedTakenShown: no prompt');
+    }
+  }],
+  // R1, R7: an extra that is off in the folder, or whose command changed since it was trusted, was never passed: nothing is neutral, history neither
+  ['lockedNotEnabled', (m) => {
+    const r = rig(m, { stored: (e) => { e.enabled = false; } }); r.agents.set('s1', r.agent);
+    assert.deepStrictEqual([...live(m, r, 'plain words'), past(m, r, 'plain words')], Array(6).fill('plain words'), 'lockedNotEnabled');
+  }],
+  ['lockedNotTrusted', (m) => {
+    const r = rig(m, { stored: (e) => { e.command = 'other'; } }); r.agents.set('s1', r.agent);
+    assert.deepStrictEqual([...live(m, r, 'plain words'), past(m, r, 'plain words')], Array(6).fill('plain words'), 'lockedNotTrusted');
+  }],
+  // R1: a new session starts before it has an id: that start reads the vault, so the first error is shown with the value hidden, before any tool call
+  ['newSessionReads', (m) => {
+    const r = rig(m); r.mcp.optionsFor('', { agent: r.agent }); r.agents.set('s1', r.agent);
+    assert.deepStrictEqual(live(m, r, `echo ${r.V} end`), Array(5).fill(`echo ${HELD_MARK} end`), 'newSessionReads');
+    assert.strictEqual(r.prompts.n, 1, 'newSessionReads: one prompt');
+  }],
+  // R7: a resumed start honours the switches saved for that session: the server that is off raises no prompt
+  ['resumeSavedOff', (m) => {
+    const r = rig(m, { off: ['echo'] });
+    assert.deepStrictEqual(r.mcp.optionsFor('', { agent: r.agent, sessionId: 's1' }).disabledMcpServers, ['echo'], 'resumeSavedOff: still disabled');
+    assert.strictEqual(r.prompts.n, 0, 'resumeSavedOff');
+  }],
+  // R1: the person switches the server on for the running chat: the vault is read then, and the reader's entry of a moment ago is not served
+  ['switchOnReads', async (m) => {
+    const r = rig(m, { off: ['echo'] }); r.agents.set('s1', r.agent); r.mcp.optionsFor('s1');
+    live(m, r, 'plain words');
+    assert.strictEqual(((await ask('agents:setMcp', 's1', 'echo', true)) as { ok: boolean }).ok, true, 'switchOnReads: switched');
+    assert.deepStrictEqual(live(m, r, `echo ${r.V} end`), Array(5).fill(`echo ${HELD_MARK} end`), 'switchOnReads');
+  }],
+  // R1: switching it off again starts a new entry too (no neutral text left from the locked one)
+  ['switchOffShown', async (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent);
+    assert.deepStrictEqual(live(m, r, 'plain words'), Array(5).fill(HELD_UNCHECKED_NEUTRAL), 'switchOffShown: locked');
+    await ask('agents:setMcp', 's1', 'echo', false);
+    assert.deepStrictEqual(live(m, r, 'plain words'), Array(5).fill('plain words'), 'switchOffShown');
+  }],
+  // R2: the vault is locked because of another folder: a Codex agent's own values are held all the same
+  ['codexOtherLocked', (m) => {
+    const r = rig(m, { app: 'codex', lock: 'other' }); r.write('codex', r.T1); r.agents.set('s1', r.agent);
+    assert.strictEqual(r.store.noPrompt(), false, 'codexOtherLocked: locked');
+    assert.deepStrictEqual(live(m, r, `echo ${r.T1} end`), Array(5).fill(`echo ${HELD_MARK} end`), 'codexOtherLocked');
+    assert.ok(r.held.all().includes(r.T1), 'codexOtherLocked: all()');
+    assert.strictEqual(r.prompts.n, 0, 'codexOtherLocked: no prompt');
+  }],
+  // R7: and with the vault open
+  ['codexOpen', (m) => {
+    const r = rig(m, { app: 'codex' }); r.store.forSession(r.ws); r.write('codex', r.T1); r.agents.set('s1', r.agent);
+    assert.deepStrictEqual(live(m, r, `echo ${r.T1} end`), Array(5).fill(`echo ${HELD_MARK} end`), 'codexOpen');
+  }],
+  // R3: the value of an ordinary environment name is never held, whatever refers to it, in any case; a like-named other variable is
+  ['ordinaryEnv', (m) => {
+    const v = 'Some One-' + hex(4);
+    for (const n of ['HOME', 'USERPROFILE', 'USER', 'USERNAME', 'LOGNAME', 'HOST', 'HOSTNAME', 'LANG', 'LC_ALL', 'lc_ctype', 'TERM', 'SHELL', 'PATH', 'Path', 'PWD', 'TMPDIR', 'TEMP', 'tmp', 'AppData', 'LOCALAPPDATA', 'UserProfile']) {
+      assert.deepStrictEqual(m.held.referencedValues({ env: { API_TOKEN: '${' + n + '}' } }, { [n]: v }), [], `ordinaryEnv: ${n}`);
+      assert.deepStrictEqual(m.held.codexReferencedValues({ env_vars: [n], bearer_token_env_var: n }, { [n]: v }), [], `ordinaryEnv: codex ${n}`);
+    }
+    assert.deepStrictEqual(m.held.referencedValues({ env: { A: '${HOME_TOKEN}' } }, { HOME_TOKEN: v }), [v], 'ordinaryEnv: HOME_TOKEN');
+  }],
+  // R3 (acceptance C): ordinary settings of `.mcp.json` and of Codex's entries hide nothing in an edit's path or diff; a secret beside them is still hidden
+  ['ordinarySettings', (m) => {
+    const r = rig(m, { app: 'codex', folder: 'app-2024-build-17' }); r.store.forSession(r.ws); r.agents.set('s1', r.agent);
+    const env = { LOG_LEVEL: 'info', NODE_ENV: 'test', PORT: '3000', PROJECT_DIR: r.ws, DATA_DIR: r.ws + '/data', CACHE_DIR: '${HOME}/.cache', ROOT: '${PWD}', API_TOKEN: r.T1 };
+    r.mcp.noteFolderSetup(r.agent, 'codex', { fs: { type: 'stdio', command: 'node', args: ['--dir', '${PWD}'], env } });
+    fs.writeFileSync(r.files.codex, ['[mcp_servers.a]', 'command = "node"', 'env_vars = ["HOME", "PATH"]', '[mcp_servers.a.env]', ...Object.entries({ ...env, API_TOKEN: r.T2 }).map(([k, v]) => `${k} = ${JSON.stringify(v)}`)].join('\n'));
+    const text = `${r.ws}/data/info.test.ts const port = 3000; // ` + '${HOME}/.cache ${PWD} ' + `${process.env.HOME ?? ''} ${process.env.PATH ?? ''}`;
+    const e = editOf(m, r, text);
+    assert.deepStrictEqual([e.path, e.diff, e.movedTo], [text, text, text], 'ordinarySettings');
+    assert.strictEqual(editOf(m, r, `k ${r.T1} ${r.T2}`).diff, `k ${HELD_MARK} ${HELD_MARK}`, 'ordinarySettings: the secrets');
+  }],
+  // R3: a text that is only a reference is not a value; one with more in it, or a password that starts with `$`, is
+  ['referenceNotValue', (m) => {
+    const list = (env: Record<string, string>): string[] => m.held.copilotListValues([{ env }]);
+    assert.deepStrictEqual(list({ TOKEN: '${DURBAR_T_NONE}', AUTH: 'Bearer ${env:DURBAR_T_NONE}', DIR: '${DURBAR_T_NONE}/data' }), [], 'referenceNotValue');
+    for (const [k, v] of [['PASSWORD', '$' + 'ecret' + hex(3)], ['PASSWORD', 'hunter${DURBAR_T_NONE}'], ['K', '${DURBAR_T_NONE}' + hex(9)]]) assert.deepStrictEqual(list({ [k]: v }), [v], 'referenceNotValue: held');
+  }],
+  // R3: the agent's own folder, its parents and plain paths in it, with either slash and in any case on Windows; not a neighbour, not a token in it
+  ['ownFolder', (m) => {
+    const f = m.held.ownFolderPath;
+    const W = 'C:\\Users\\me\\App-2024-build-17'; const P = '/home/me/App-2024-build-17';
+    assert.deepStrictEqual([f(W, [W]), f('c:/users/ME/app-2024-build-17/', [W]), f('C:\\Users\\me', [W]), f(W + '\\src', [W]), f(P, [P]), f('/home/me', [P]), f(P + '/src/a', [P])], Array(7).fill(true), 'ownFolder');
+    assert.deepStrictEqual([f(P + 'x', [P]), f(P.toLowerCase(), [P]), f(P + '/' + 'aB3' + hex(8), [P]), f('/home/m', [P]), f('App-2024-build-17', [P]), f(P, []), f(P, [''])], Array(7).fill(false), 'ownFolder: not');
+  }],
+  // R4: Codex's values are read at the start and kept: a rotated and a half-written `config.toml` lose nothing (no event came before the rotation)
+  ['codexRotated', (m) => {
+    for (const isNew of [true, false]) {
+      const r = rig(m, { app: 'codex' }); r.write('codex', r.T1);
+      if (isNew) { r.mcp.optionsFor('', { agent: r.agent }); r.agents.set('s1', r.agent); } else { r.agents.set('s1', r.agent); r.mcp.optionsFor('s1'); }
+      r.write('codex', r.T2); r.clock.t += 5000;
+      assert.strictEqual(live(m, r, `${r.T1} ${r.T2}`)[1], `${HELD_MARK} ${HELD_MARK}`, 'codexRotated');
+      fs.writeFileSync(r.files.codex, '[mcp_servers.a\nhttp_hea'); r.clock.t += 5000;
+      assert.strictEqual(live(m, r, `${r.T1} ${r.T2}`)[1], `${HELD_MARK} ${HELD_MARK}`, 'codexRotated: half-written');
+    }
+  }],
+  // R5: the minute counts from the last agent leaving, not from the first start
+  ['keptFromLeaving', (m) => {
+    const r = rig(m); r.store.forSession(r.ws); r.agents.set('s1', r.agent);
+    r.mcp.noteFolderSetup(r.agent, 'claude', { a: { type: 'stdio', command: 'node', env: { API_TOKEN: r.T1 } } });
+    r.clock.t += 600_000; r.agents.delete('s1'); r.look(); r.clock.t += 30_000; r.look();
+    r.agents.set('s1', r.agent);
+    assert.ok(r.held.of('s1').includes(r.T1), 'keptFromLeaving');
+  }],
+  // R5: a start that takes longer than a minute keeps its `.mcp.json` values, also when another agent of the folder left meanwhile
+  ['keptSlowStart', (m) => {
+    const r = rig(m); r.store.forSession(r.ws); r.agents.set('s0', { ...r.agent, id: 's0' });
+    r.look();
+    r.mcp.optionsFor('', { agent: r.agent });
+    r.mcp.noteFolderSetup(r.agent, 'claude', { a: { type: 'stdio', command: 'node', env: { API_TOKEN: r.T1 } } });
+    r.look(); r.agents.delete('s0');
+    for (let i = 0; i < 5; i++) { r.clock.t += 60_000; r.look(); }
+    r.agents.set('s1', r.agent);
+    assert.ok(r.held.of('s1').includes(r.T1), 'keptSlowStart');
+    // and once its agent came and left, the entry goes
+    r.agents.delete('s1'); r.look(); r.clock.t += 61_000; r.look(); r.agents.set('s1', r.agent); r.clock.t += 3000;
+    assert.ok(!r.held.of('s1').includes(r.T1), 'keptSlowStart: dropped after');
+  }],
+  // R6: the arguments' step and the notes keep every value that never needs the store when the store cannot be read
+  ['maskWithoutStore', (m) => {
+    for (const app of ['copilot', 'claude', 'codex'] as const) {
+      const r = rig(m, { app, badStore: true }); r.write(app, r.T1); r.agents.set('s1', r.agent);
+      assert.ok(r.mcp.maskValuesFor('s1').includes(r.T1), 'maskWithoutStore');
+      assert.deepStrictEqual(live(m, r, 'plain words'), Array(5).fill(HELD_UNCHECKED_NEUTRAL), 'maskWithoutStore: the hide paths stay closed');
+    }
+  }],
+  // R7: a bearer variable is a credential, whatever its name and value look like
+  ['bearerAlwaysHeld', (m) => assert.deepStrictEqual(m.held.codexReferencedValues({ bearer_token_env_var: 'DURBAR_T_MODE' }, { DURBAR_T_MODE: 'Production' }), ['Production'], 'bearerAlwaysHeld')],
+  // R7: values that cannot be read: no variable is named (a name can be a held value) and the reply still comes
+  ['varsUnreadable', (m) => {
+    const reply = (secrets: () => readonly string[]): unknown => (m.session.agentMcpReply({
+      a: agent0, ad: { displayName: 'Fake', capabilities: {}, isLive: () => true } as never, live: [{ name: 'srv', status: 'connected' }], off: new Set(), secrets, cli: [], extras: [], ambientDisabled: new Set(),
+      lastCallForbidden: () => true, tokenEntry: () => ({ headers: [['Authorization', 'Bearer ${OPEN_TOKEN}']], texts: ['Bearer ${OPEN_TOKEN}'] }), envSet: () => false,
+    } as never).servers[0] as { tokenVars?: string[] }).tokenVars;
+    assert.deepStrictEqual(reply(() => []), ['OPEN_TOKEN'], 'varsUnreadable: control');
+    assert.strictEqual(reply(throwing), undefined, 'varsUnreadable');
+  }],
+  // R7: the values of a report are read once, also when the read fails (one failing read per name would be one file read per server)
+  ['reportReadOnce', (m) => {
+    let reads = 0;
+    const rep = m.context.cleanReport({ servers: [{ name: 'one', source: 'reported', tokens: 1 }, { name: 'two', source: 'reported', tokens: 2 }] }, [], new Set(), () => { reads++; throw new Error('no values'); });
+    assert.deepStrictEqual([reads, rep.servers.length], [1, 2], 'reportReadOnce');
+  }],
+  // R7: what the starts sent is held while the vault is locked (another folder's value waits)
+  ['lockedKeepsSent', (m) => {
+    const r = rig(m, { lock: 'other' }); r.agents.set('s1', r.agent);
+    r.mcp.noteFolderSetup(r.agent, 'claude', { a: { type: 'stdio', command: 'node', env: { API_TOKEN: r.T1 } } });
+    assert.deepStrictEqual([live(m, r, `x ${r.T1}`)[0], r.prompts.n], [`x ${HELD_MARK}`, 0], 'lockedKeepsSent');
+  }],
+  // acceptance B, D and E: every source, app, lock, switch and kind of start, before and after a rotation
+  ['matrix', (m) => { const states = matrix(m); assert.strictEqual(states, 3 * 3 * 2 * 3, 'matrix: every state ran'); }],
   // 6: the name's catch: values that cannot be read give `unnamed #<fingerprint>`, never the raw name
   ['nameCatchClosed', (m) => {
     const n = m.context.cleanName('srv-' + HELD, throwing);
@@ -444,34 +620,144 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
 ];
 
 
-/** A real McpStore with one enabled, trusted extra holding `V`, written to disk and reloaded (the vault is locked), a held reader on it and main's MCP wiring (`registerMcpIpc`). */
-function rig(m: Mods, o: { env?: Array<{ key: string; value: string }>; badStore?: boolean } = {}): { V: string; T1: string; T2: string; ws: string; agent: AgentInfo; agents: Map<string, AgentInfo>; store: InstanceType<Mods['store']['McpStore']>; held: ReturnType<Mods['held']['createHeldReader']>; mcp: ReturnType<Mods['ipc']['registerMcpIpc']>; user: Record<string, never>; unreadable: { on: boolean }; clock: { t: number } } {
+type App = 'copilot' | 'claude' | 'codex';
+interface RigOptions {
+  env?: Array<{ key: string; value: string }>;
+  badStore?: boolean;
+  app?: App;
+  /** the extras switched off for this chat (`savedOff`) */
+  off?: string[];
+  /** which folder's extra has the secret that waits in the vault: the agent's own (default) or another one's */
+  lock?: 'own' | 'other';
+  /** the name of the agent's folder */
+  folder?: string;
+  /** changes the agent's own extra in the file before it is loaded */
+  stored?(e: Record<string, unknown>): void;
+}
+interface Rig {
+  V: string; T1: string; T2: string; ws: string; root: string; agent: AgentInfo; agents: Map<string, AgentInfo>; store: InstanceType<Mods['store']['McpStore']>; held: ReturnType<Mods['held']['createHeldReader']>;
+  mcp: ReturnType<Mods['ipc']['registerMcpIpc']>; user: Record<string, never>; unreadable: { on: boolean }; clock: { t: number }; prompts: { n: number }; files: Record<App, string>;
+  /** writes one server with the value `v` to that app's own list */
+  write(app: App, v: string): void;
+  /** anything that makes `registerMcpIpc` look at who is in the office: a start in another folder */
+  look(): void;
+}
+/** A real McpStore with one enabled, trusted extra holding `V`, written to disk and reloaded (the vault is locked), main's MCP wiring (`registerMcpIpc`), real agent app lists in temp files (`GlobalLists`) and main's held reader (`heldReaderFor`). */
+function rig(m: Mods, o: RigOptions = {}): Rig {
   const root = tmpDir('durbar-asent-');
-  const ws = path.join(root, 'ws'); fs.mkdirSync(ws);
+  const ws = path.join(root, o.folder ?? 'ws'); fs.mkdirSync(ws);
+  const other = path.join(root, 'other'); fs.mkdirSync(other);
   const copilotDir = path.join(root, 'copilot'); fs.mkdirSync(copilotDir);
   const file = path.join(root, 'mcp.json');
-  const codec = { available: () => true, encrypt: (t: string) => 'ENC1:' + Buffer.from(t.split('').reverse().join('')).toString('base64'), decrypt: (b: string) => Buffer.from(b.slice(5), 'base64').toString().split('').reverse().join('') };
+  const prompts = { n: 0 };
+  const codec = { available: () => true, encrypt: (t: string) => 'ENC1:' + Buffer.from(t.split('').reverse().join('')).toString('base64'), decrypt: (b: string) => { prompts.n++; return Buffer.from(b.slice(5), 'base64').toString().split('').reverse().join(''); } };
   const V = 'vt' + hex(10);
   const writer = new m.store.McpStore(file, codec); writer.load();
-  assert.ok(writer.upsert(ws, { name: 'echo', transport: 'stdio', command: 'node', args: ['e.js'], env: o.env ?? [{ key: 'API_KEY', value: V }] }).ok, 'the extra is saved');
-  assert.ok(writer.setEnabled(ws, 'echo', true, true).ok, 'the extra is enabled and trusted');
+  const secret = o.env ?? [{ key: 'API_KEY', value: V }];
+  const add = (dir: string, env: Array<{ key: string; value: string }>): void => {
+    assert.ok(writer.upsert(dir, { name: 'echo', transport: 'stdio', command: 'node', args: ['e.js'], env }).ok, 'the extra is saved');
+    assert.ok(writer.setEnabled(dir, 'echo', true, true).ok, 'the extra is enabled and trusted');
+  };
+  add(ws, o.lock === 'other' ? [] : secret);
+  if (o.lock === 'other') add(other, secret);
+  if (o.stored) {
+    const doc = JSON.parse(fs.readFileSync(file, 'utf8')) as { folders: Record<string, Record<string, unknown>[]> };
+    o.stored(doc.folders[ws][0]);
+    fs.writeFileSync(file, JSON.stringify(doc));
+  }
+  prompts.n = 0;
   const store = new m.store.McpStore(file, codec); store.load();
-  const agent = { id: 's1', name: 'Ana', cwd: ws, permMode: 'ask', model: 'auto' } as AgentInfo;
+  const app = o.app ?? 'claude';
+  const agent = { id: 's1', name: 'Ana', cwd: ws, permMode: 'ask', model: 'auto', adapterId: app } as AgentInfo;
   const agents = new Map<string, AgentInfo>();
   const user: Record<string, never> = {};
   const unreadable = { on: false };
   const clock = { t: 1_000_000 };
   const live = o.badStore ? (Object.assign(Object.create(store), { forSession: () => { throw new Error('unreadable store'); } }) as typeof store) : store;
+  const cfg = globalFiles({ CLAUDE_CONFIG_DIR: root, CODEX_HOME: root, DURBAR_COPILOT_DIR: copilotDir }, root);
+  const files = { copilot: cfg.copilot.file, claude: cfg.claude.file, codex: cfg.codex.file };
+  const lists = new GlobalLists(() => cfg);
+  const off = [...(o.off ?? [])];
   const mcp = m.ipc.registerMcpIpc({
-    store: () => live, agents, router: { onEvent: () => () => undefined, forAgent: () => undefined, adapterIdOf: () => 'fake' } as never, dev: { DURBAR_COPILOT_DIR: copilotDir } as never, appOf: () => 'claude', now: () => clock.t,
-    globalFor: () => { if (unreadable.on) throw new Error('unreadable list'); return { ...user } as never; },
-  } as never);
-  const held = m.held.createHeldReader({
-    agentIds: () => agents.keys(), folderKeyOf: (id) => agents.get(id)?.cwd, knownSecretValues: (k) => store.knownSecretValues(k), noPrompt: () => store.noPrompt(),
-    secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id), globalValuesFor: (id) => mcp.globalValuesFor(id),
-    startedValuesFor: (id) => mcp.startedValuesFor(id), revision: () => store.revision, epochOf: (id) => mcp.epochOf(id), lockedFor: (id) => { const a = agents.get(id); return !!a && store.hasLockedFor(a.cwd); }, now: () => clock.t,
+    store: () => live, agents, router: { onEvent: () => () => undefined, forAgent: () => ({ id: app, capabilities: {}, isLive: () => true, setMcpEnabled: async () => undefined }), adapterIdOf: () => app } as never, dev: { DURBAR_COPILOT_DIR: copilotDir } as never,
+    appOf: (id) => agents.get(id)?.adapterId, now: () => clock.t, savedOff: { read: () => off, readFor: () => off, write: () => undefined },
+    globalFor: (id, asked) => { if (unreadable.on) throw new Error('unreadable list'); return { ...sessionGlobalFor(asked ?? agents.get(id)?.adapterId, lists, store.ambientDisabled()), ...user } as never; },
+    codexEntries: () => lists.allEntryValues('codex'),
   });
-  return { V, T1: 'tu' + hex(9), T2: 'tv' + hex(9), ws, agent, agents, store, held, mcp, user, unreadable, clock };
+  const held = m.ipc.heldReaderFor({ agents, store: () => store, mcp, now: () => clock.t });
+  let size = 0;
+  const write = (a: App, v: string): void => {
+    const pad = ' '.repeat(++size); // `GlobalLists` reads a file again when its size or time changed: two writes in one tick need another size
+    fs.writeFileSync(files[a], a === 'codex' ? `# ${pad}\n[mcp_servers.own]\nurl = "https://x.example.invalid/mcp"\nhttp_headers = { "X-Key" = "${v}" }\n` : JSON.stringify({ pad, mcpServers: { own: { type: 'http', url: 'https://x.example.invalid/mcp', headers: { 'X-Key': v } } } }));
+  };
+  return { V, T1: 'tu' + hex(9), T2: 'tv' + hex(9), ws, root, agent, agents, store, held, mcp, user, unreadable, clock, prompts, files, write, look: () => mcp.noteFolderSetup({ ...agent, cwd: other }, 'claude', {}) };
+}
+const agent0 = { id: 's1', name: 'Ana', cwd: '/w', permMode: 'ask', model: 'auto' } as AgentInfo;
+/** what the window gets of an edit whose path, new path and diff are `t` */
+const editOf = (m: Mods, r: Rig, t: string): Edit => outOf0(m.shown.hideMcpEvent(card('', { phase: 'update', mcpServer: undefined, output: undefined, edit: { files: [{ path: t, movedTo: t, kind: 'edit', diff: t, added: 1, removed: 0 }] } } as Partial<Call>), (id) => r.held.ofMcp(id)));
+/** `t` in every live sink: a status error, a failed card, an edit's path, new path and diff */
+const live = (m: Mods, r: Rig, t: string): unknown[] => {
+  const e = editOf(m, r, t);
+  return [errOf(m.shown.hideMcpEvent(status(t), (id) => r.held.ofMcp(id))), outOf(m.shown.hideMcpEvent(card(t), (id) => r.held.ofMcp(id))), e.path, e.movedTo, e.diff];
+};
+/** `t` in replayed history */
+const past = (m: Mods, r: Rig, t: string): string | undefined => m.shown.hideMcpHistory({ items: [{ type: 'tool', failed: true, output: t }] }, () => r.held.ofHistory('s1')).items[0].output;
+
+/**
+ * Acceptance B: agent app x lock (`open`: the vault is open before the start; `own`, `other`: a value of that folder waits in it) x the extra on or off for this chat x a new, a
+ * resumed or a restarted session. Before the start (a chat that is already in the office), after it, after every list was rotated and after every list was half-written: no
+ * held value in any sink, ordinary text as sent, and history only neutral while a value of the folder is locked. No probe asks for a prompt; the whole run asks for one at most.
+ */
+function matrix(m: Mods): number {
+  let states = 0;
+  for (const app of ['copilot', 'claude', 'codex'] as const) for (const lock of ['open', 'own', 'other'] as const) for (const on of [true, false]) for (const start of ['new', 'resumed', 'restarted'] as const) {
+    const at = `matrix: ${app}, vault ${lock}, server ${on ? 'on' : 'off'}, ${start}`;
+    const r = rig(m, { app, lock: lock === 'other' ? 'other' : 'own', off: on || start === 'new' ? [] : ['echo'] }); // a new session has no saved switches: the person switches it off after the start
+    const REF = 'rf' + hex(9); const [F1, F2] = ['fa' + hex(9), 'fb' + hex(9)];
+    process.env.DURBAR_T_MATRIX_TOKEN = REF;
+    try {
+      const setup = (v: string): void => r.mcp.noteFolderSetup(r.agent, app, { fs: { type: 'stdio', command: 'node', args: ['--k=${DURBAR_T_MATRIX_TOKEN}'], env: { API_TOKEN: v, LOG_LEVEL: 'info' } } });
+      if (lock === 'open') r.store.forSession(r.ws);
+      const plain = 'level info, port 3000 in ' + r.ws + '/src/a.ts';
+      const probe = (when: string, values: readonly string[]): void => {
+        const n = r.prompts.n;
+        const neutral = !r.store.noPrompt() && lock === 'own' && on; // only before the start of a chat whose server is on
+        const strict = !r.store.noPrompt() && lock === 'own';
+        for (const v of values) {
+          const got = [...live(m, r, `a ${v} b`), past(m, r, `a ${v} b`)];
+          assert.ok(!JSON.stringify(got).includes(v), `${at}, ${when}: a held value is shown`);
+          assert.deepStrictEqual(got.slice(0, 5), Array(5).fill(neutral ? HELD_UNCHECKED_NEUTRAL : `a ${HELD_MARK} b`), `${at}, ${when}: live`);
+        }
+        assert.deepStrictEqual(live(m, r, plain), Array(5).fill(neutral ? HELD_UNCHECKED_NEUTRAL : plain), `${at}, ${when}: ordinary text`);
+        assert.strictEqual(past(m, r, plain), strict ? HELD_UNCHECKED_NEUTRAL : plain, `${at}, ${when}: history`);
+        r.held.all();
+        assert.strictEqual(r.prompts.n, n, `${at}, ${when}: a hide path decrypted`);
+      };
+      r.write(app, r.T1);
+      const reads = lock === 'own' && (on || start === 'new'); // the start reads the vault; else the extra is off for the chat: never read, never sent
+      const extra = lock === 'open' || reads ? [r.V] : [];
+      if (start === 'restarted') { r.agents.set('s1', r.agent); probe('before the start', [r.T1, ...(lock === 'own' && on ? [r.V] : [])]); }
+      r.mcp.optionsFor(start === 'restarted' ? 's1' : '', { agent: r.agent, ...(start === 'resumed' ? { sessionId: 's1' } : {}) });
+      setup(F1);
+      r.agents.set('s1', r.agent);
+      if (!on && start === 'new') void ask('agents:setMcp', 's1', 'echo', false);
+      if (reads) assert.strictEqual(r.store.noPrompt(), true, `${at}: the start read the vault`);
+      const all = [r.T1, F1, REF, ...extra];
+      // every list changes before the first event: what the start read counts
+      r.write(app, r.T2); r.clock.t += 5000;
+      probe('rotated', [...all, r.T2]);
+      setup(F2);
+      fs.writeFileSync(r.files[app], '{ "mcpServers": { half'); r.clock.t += 5000;
+      probe('half-written', [...all, r.T2, F2]);
+      assert.strictEqual(r.prompts.n, reads || lock === 'open' ? 1 : 0, `${at}: prompts`);
+      // E: no value in a log line, in the reader's error or in clear text in the store's file
+      let said = logged.join('\n') + fs.readFileSync(path.join(r.root, 'mcp.json'), 'utf8');
+      try { r.held.ofHistory('s1'); } catch (e) { said += String(e) + String((e as Error).stack); }
+      assert.ok([...all, r.V, r.T2, F2].every((v) => !said.includes(v)), `${at}: a value in a log, an error or on disk`);
+      states++;
+    } finally { delete process.env.DURBAR_T_MATRIX_TOKEN; }
+  }
+  return states;
 }
 
 type Edit = { path: string; movedTo?: string; diff?: string; added: number };
@@ -520,20 +806,22 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // unsetVars skips its guard
   { name: 'mcpUnsetVarsSkipped', file: 'mcptoken', from: '(0, heldvalues_1.hideHeld)(n, secrets) !== n', to: 'false', dies: 'unsetVarsHeldNotNamed' },
   // a `${NAME}` reference's value not held
-  { name: 'mcpEnvRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(s))\n            out.add(v);', to: '', dies: 'folderSetupSent' },
+  { name: 'mcpEnvRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(s))\n            out.add(v);', to: '', dies: 'envRefHeld' },
+  // the same for the lists taken by the Copilot list's rule (`.mcp.json`)
+  { name: 'mcpListRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(m))\n            out.add(v);', to: '', dies: 'folderSetupSent' },
   // the credential of an env value not held
   { name: 'mcpEnvCredentialDropped', file: 'heldvalues', from: 'for (const v of Object.values(s.env ?? {}))\n            if (typeof v === \'string\' && v.length >= 4) {\n                out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);\n            }', to: 'for (const v of Object.values(s.env ?? {}))\n            if (typeof v === \'string\' && v.length >= 4) out.add(v);', dies: 'envCredentialPart' },
   // review round 1: the vault is still locked and the MCP texts do not say so
-  { name: 'mcpLockedNotChecked', file: 'heldvalues', from: 'if (d.lockedFor?.(id))', to: 'if (false)', dies: 'lockedNeutral' },
+  { name: 'mcpLockedNotChecked', file: 'heldvalues', from: 'const ofMcp = (id) => { const e = entry(id); return open(e.v, e.locked); };', to: 'const ofMcp = (id) => entry(id).v;', dies: 'lockedNeutral' },
   { name: 'mcpHasLockedFalse', file: 'mcpstore', from: 'if (this.unlocked || !this.validKey(key))\n            return false;', to: 'return false;', dies: 'lockedNeutral' },
   // a resume start does not unlock the vault
-  { name: 'mcpResumeNoUnlock', file: 'mcpipc', from: 'store().forSession(keyOf(resume.agent), [...(offSet(agentId) ?? []), ...saved]);', to: '', dies: 'resumeUnlocks' },
+  { name: 'mcpResumeNoUnlock', file: 'mcpipc', from: 'openVault(start.agent, offNow, lastCliNames);', to: '', dies: 'resumeUnlocks' },
   // the cache not keyed on the store's revision, nor on the start epoch
   { name: 'mcpCacheNoRevision', file: 'heldvalues', from: "\\u0000${d.revision?.() ?? ''}", to: '', dies: 'cacheSaved' },
   { name: 'mcpCacheNoEpoch', file: 'heldvalues', from: "\\u0000${d.epochOf?.(id) ?? ''}", to: '', dies: 'cacheRestart' },
   // what the starts sent is not kept, or never dropped
-  { name: 'mcpSentNotNoted', file: 'mcpipc', from: 'noteSent(keyOf(a), deps.appOf?.(agentId), passed);', to: '', dies: 'rotatedKept' },
-  { name: 'mcpSentNeverDropped', file: 'mcpipc', from: 'now - v.at > 60_000 &&', to: 'false &&', dies: 'rotatedDropped' },
+  { name: 'mcpUserListNotKept', file: 'mcpipc', from: 'for (const v of (0, heldvalues_1.mcpSecretValues)(deps.globalFor?.(id, app)))\n                s.values.add(v);', to: '', dies: 'maskWithoutStore' },
+  { name: 'mcpSentNeverDropped', file: 'mcpipc', from: '> KEEP_MS)', to: '> Infinity)', dies: 'rotatedDropped' },
   // `secretValuesFor` answers with no folder values instead of throwing
   { name: 'mcpValuesFailOpen', file: 'mcpipc', from: 'store().forSession(keyOf(a), offSet(agentId) ?? [], (c?.servers ?? []).map((x) => x.name)).mcpServers', to: '{}', dies: 'failClosedValues' },
   // the name's catch returns the raw name
@@ -546,6 +834,41 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpRefBareForm', file: 'heldvalues', from: '|\\$([A-Za-z_][A-Za-z0-9_]{0,63})/g', to: '/g', dies: 'refBareForm' },
   { name: 'mcpRefVarNameRule', file: 'heldvalues', from: 'secretSettingName(name) || ', to: '', dies: 'refSecretVarName' },
   { name: 'mcpRefKeyNameRule', file: 'heldvalues', from: 'secretSettingName(key) || ', to: '', dies: 'refSecretKeyName' },
+  // review round 2, R1: the locked question ignores the chat's switches, the Copilot CLI names, `enabled` or trust; or history is as lax as a live event
+  { name: 'mcpLockedIgnoresOff', file: 'mcpipc', from: "store().hasLockedFor(keyOf(a), offSet(agentId) ?? [], lastCliNames)", to: 'store().hasLockedFor(keyOf(a), [], lastCliNames)', dies: 'lockedOffShown' },
+  { name: 'mcpLockedIgnoresTaken', file: 'mcpipc', from: "store().hasLockedFor(keyOf(a), offSet(agentId) ?? [], lastCliNames)", to: 'store().hasLockedFor(keyOf(a), offSet(agentId) ?? [])', dies: 'lockedTakenShown' },
+  { name: 'mcpHistoryLax', file: 'mcpipc', from: 'strict ? store().hasLockedFor(keyOf(a)) :', to: '', dies: 'lockedOffShown' },
+  { name: 'mcpLockedIgnoresEnabled', file: 'mcpstore', from: '!r.enabled || off.has(r.name)', to: 'off.has(r.name)', dies: 'lockedNotEnabled' },
+  { name: 'mcpLockedIgnoresTrust', file: 'mcpstore', from: "return this.isTrusted(r) ? undefined : 'untrusted';", to: 'return undefined;', dies: 'lockedNotTrusted' },
+  // R1: a new session's start reads nothing; the start ignores the names of the Copilot CLI list, or the switches saved for the resumed session; the switch reads nothing
+  { name: 'mcpNewSessionNoRead', file: 'mcpipc', from: 'if (start) {', to: 'if (start?.sessionId) {', dies: 'newSessionReads' },
+  { name: 'mcpStartIgnoresTaken', file: 'mcpipc', from: 'openVault(start.agent, offNow, lastCliNames);', to: 'openVault(start.agent, offNow, []);', dies: 'lockedTakenShown' },
+  { name: 'mcpStartIgnoresSavedOff', file: 'mcpipc', from: 'openVault(start.agent, offNow, lastCliNames);', to: 'openVault(start.agent, [], lastCliNames);', dies: 'resumeSavedOff' },
+  { name: 'mcpSwitchNoRead', file: 'mcpipc', from: 'openVault(a, [...(offSet(id) ?? [])], lastCliNames);', to: ';', dies: 'switchOnReads' },
+  { name: 'mcpSwitchNoBump', file: 'mcpipc', from: 'bump(id);', to: '', dies: 'switchOffShown' },
+  // R2, R7: the values that need no vault are not asked while it is locked; Codex's entries are not read
+  { name: 'mcpLockedNoAppValues', file: 'heldvalues', from: 'd.appValuesFor?.(id) ?? []', to: '[]', dies: 'codexOtherLocked' },
+  { name: 'mcpCodexNotRead', file: 'mcpipc', from: '(deps.codexEntries?.() ?? [])', to: '[]', dies: 'codexOtherLocked' },
+  { name: 'mcpOpenNoAppValues', file: 'mcpipc', from: '.mcpServers), s.copilot, s.values);', to: '.mcpServers));', dies: 'cacheRestart' },
+  // R3: the list rule, the ordinary names, the reference text and the agent's own folder
+  { name: 'mcpFolderSetupAllHeld', file: 'mcpipc', from: '(0, heldvalues_1.copilotListValues)(Object.values(servers ?? {}))', to: '(0, heldvalues_1.mcpSecretValues)(servers)', dies: 'ordinarySettings' },
+  { name: 'mcpCodexAllHeld', file: 'heldvalues', from: 'for (const v of copilotListValues([{ env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) }]))', to: 'for (const v of mcpSecretValues({ x: { env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) } }))', dies: 'ordinarySettings' },
+  { name: 'mcpOwnFolderHeld', file: 'mcpipc', from: '!(0, heldvalues_1.ownFolderPath)(v, [a.cwd, ...(a.folders ?? [])])', to: 'true', dies: 'ordinarySettings' },
+  { name: 'mcpReferenceHeld', file: 'heldvalues', from: 'if (onlyReference(k, v))', to: 'if (false)', dies: 'ordinarySettings' },
+  { name: 'mcpOrdinaryEnvHeld', file: 'heldvalues', from: 'if (ORDINARY_ENV.test(name))', to: 'if (false)', dies: 'ordinaryEnv' },
+  { name: 'mcpOrdinaryEnvCase', file: 'heldvalues', from: 'if (ORDINARY_ENV.test(name))', to: 'if (name === name.toUpperCase() && ORDINARY_ENV.test(name))', dies: 'ordinaryEnv' },
+  // R4: the start of a new session reads the lists of no app
+  { name: 'mcpStartKeepsNothing', file: 'mcpipc', from: 'keepApp(agentId, start.agent, start.agent.adapterId, c).starts++;', to: 'keptFor(keyOf(start.agent), start.agent.adapterId).starts++;', dies: 'codexRotated' },
+  // R5: the minute counts from the last look at all, or a start in flight does not count
+  { name: 'mcpDropAtOnce', file: 'mcpipc', from: 's.gone ??= now', to: 's.gone ?? 0', dies: 'keptFromLeaving' },
+  { name: 'mcpStartNotCounted', file: 'mcpipc', from: 'if (ids.size || s.starts)', to: 'if (ids.size)', dies: 'keptSlowStart' },
+  // R6: the masks that must not lose an event fall back to nothing
+  { name: 'mcpMaskFallbackEmpty', file: 'mcpipc', from: 'return appValuesFor(agentId);', to: 'return [];', dies: 'maskWithoutStore' },
+  // R7: the survivors of round 2
+  { name: 'mcpBearerPlainRule', file: 'heldvalues', from: "named('Authorization', raw.bearer_token_env_var, true);", to: "named('X', raw.bearer_token_env_var);", dies: 'bearerAlwaysHeld' },
+  { name: 'mcpVarsCatchOpen', file: 'mcpsession', from: 'return (0, mcptoken_1.unsetVars)(e, i.envSet, secrets());\n    }\n    catch {\n        return [];', to: 'return (0, mcptoken_1.unsetVars)(e, i.envSet, secrets());\n    }\n    catch {\n        return (0, mcptoken_1.unsetVars)(e, i.envSet, []);', dies: 'varsUnreadable' },
+  { name: 'mcpReportReadsAgain', file: 'mcpcontextop', from: 'got = { err: true };', to: 'throw new Error();', dies: 'reportReadOnce' },
+  { name: 'mcpFolderSetupNotKept', file: 'mcpipc', from: 'const noteFolderSetup = (agent, app, servers) => addListed(', to: 'const noteFolderSetup = (agent, app, servers) => void (', dies: 'folderSetupSent' },
   // the two suffixes an earlier cut writes
   { name: 'mcpCutSuffixIgnored', file: 'heldvalues', from: 'const t = CUT_SUFFIX.exec(text.slice(Math.max(0, end - 48), end));', to: 'const t = null;', dies: 'cutSuffixHidden' },
   // the cut before the hide (a value across the 300 cut leaves its head)

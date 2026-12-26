@@ -319,8 +319,9 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('overlapRemainder', 'heldvalues.js', 'to = Math.max(to, b);', 'to = to;', /overlapRemainder/);
   await mutant('overlapEndsEarlier', 'heldvalues.js', 'to = Math.max(to, b);', 'to = b;', /overlapRemainder/);
   await mutant('noticeTextShown', 'heldvalues.js', 'if (x.notice && typeof x.notice.text', 'if (false && typeof x.notice.text', /noticeTextShown/);
-  await mutant('lockedSkipsUserList', 'heldvalues.js', '(locked ? d.globalValuesFor?.(id) ?? [] : [])', '[]', /lockedSkipsUserList/);
-  await mutant('hideUnlocks', 'heldvalues.js', 'noPrompt: d.noPrompt,', 'noPrompt: () => true,', /hideUnlocks/);
+  await mutant('lockedSkipsUserList', 'heldvalues.js', 'd.appValuesFor?.(id) ?? []', '[]', /lockedSkipsUserList/);
+  await mutant('hideUnlocks', 'heldvalues.js', 'd.noPrompt() ? d.secretValuesFor(id)', 'true ? d.secretValuesFor(id)', /hideUnlocks/);
+  await mutant('cacheNeverExpires', 'heldvalues.js', 't - hit.at < 2000', 'true', /cacheNeverExpires/);
   await mutant('allHeldEmpty', 'heldvalues.js', 'all: () => [...d.agentIds()].flatMap(read)', 'all: () => []', /allHeldEmpty/);
   await mutant('outwardGetterEmpty', 'heldvalues.js', 'return { of,', 'return { of: () => [],', /outwardGetterEmpty/);
   await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
@@ -426,7 +427,7 @@ function checkReader(held: Mods['held'], who: string): void {
     knownSecretValues: () => [known],
     noPrompt: () => !locked,
     secretValuesFor: () => { unlocks++; return [v]; },
-    globalValuesFor: () => [user],
+    appValuesFor: () => [user],
     now: () => t,
   });
   const ev = held.hideHeldInEvent({ type: 'status', sessionId: 'a1', intent: `401 for ${user}` } as never, (id) => reader.of(id)) as unknown as { intent: string };
@@ -440,6 +441,10 @@ function checkReader(held: Mods['held'], who: string): void {
   t = 5000;
   assert.ok(reader.of('a1').includes(v) && reader.all().includes(v), `${who}: allHeldEmpty: an unlocked vault gives the session values`);
   const n = unlocks;
+  t += 1999;
   reader.of('a1');
   assert.strictEqual(unlocks, n, `${who}: the 2 s cache re-reads on every event`);
+  t += 1; // a list changed on disk gives no signal: after 2 s it is read again
+  reader.of('a1');
+  assert.strictEqual(unlocks, n + 1, `${who}: cacheNeverExpires: the values are not read again after 2 s`);
 }
