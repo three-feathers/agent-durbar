@@ -310,7 +310,7 @@ export interface SignInDeps {
 const NOT_RUNNING = 'This session is not running. Send a message to start it, then sign in.';
 const UNKNOWN = 'Unknown agent or server.';
 /** An error text for the window: every address is hidden (the runtime may quote the authorization address), then the usual MCP masks. */
-export function signInErrorText(err: unknown, secrets: readonly string[], fallback: string): string {
+export function signInErrorText(err: unknown, secrets: readonly string[] | (() => readonly string[]), fallback: string): string {
   const s = failText(err, 'mcp sign-in').replace(/\b[a-z][a-z0-9+.-]{1,15}:\/\/\S+/gi, '[address hidden]');
   return shownError(s, secrets)?.trim() || fallback;
 }
@@ -334,7 +334,7 @@ export async function mcpSignInOp(d: SignInDeps, store: McpSignInStore, id: unkn
     try {
       await d.ensureLive(a);
     } catch (err) {
-      return { ok: false, manual: true, error: signInErrorText(err, d.secrets(a.id), NOT_RUNNING) };
+      return { ok: false, manual: true, error: signInErrorText(err, () => d.secrets(a.id), NOT_RUNNING) };
     }
     if (!ad.isLive(a.id)) return { ok: false, manual: true, error: NOT_RUNNING };
     const stepMs = d.stepMs ?? 200;
@@ -362,7 +362,7 @@ export async function mcpSignInOp(d: SignInDeps, store: McpSignInStore, id: unkn
     try {
       r = redo ? await ad.startMcpSignIn(a.id, name, { again: true }) : await ad.startMcpSignIn(a.id, name);
     } catch (err) {
-      return { ok: false, manual: true, error: signInErrorText(err, d.secrets(a.id), 'Could not start the sign-in.') };
+      return { ok: false, manual: true, error: signInErrorText(err, () => d.secrets(a.id), 'Could not start the sign-in.') };
     }
     if (r.kind === 'connected') {
       // FR-229 [KNOWN GAP: no real Claude Code or no-address Copilot run]: "connected" for a server Durbar knows needs a sign-in (the runtime read it

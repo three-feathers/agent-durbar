@@ -74,18 +74,20 @@ export function serverKey(raw: string): string {
 /**
  * A reported name as it may be shown and kept, at most 128 characters. Spec 120 T560 slice 5 (FR-441, FR-449): as the agent app reported it, control and bidi characters out
  * (`stripUnsafe`, as before), with only the held values hidden. The order of slices 1 and 2: hide the name as sent (a value with a control character inside), strip, then
- * `shownText` of the stripped name (its terminal sequences kept as marks, hidden characters as marks, the held values hidden again as sent and as shown, and the whole name
+ * `shownText` of the stripped name (hidden characters as marks, the held values hidden again as sent and as shown, and the whole name
  * hidden when a value is split by hidden characters). When that changes nothing the name stays as written; a name that was hidden, marked or cut shows that text with a
  * short fingerprint of it (nothing a guess of a secret could confirm, and two long names stay two). Hide before the cut: a value across it leaves no head. A name that cannot
  * be checked is `unnamed` and the fingerprint of the raw text.
  */
-export function cleanName(raw: string, secrets: readonly string[]): string {
+export function cleanName(raw: string, secretsOf: readonly string[] | (() => readonly string[])): string {
   const shown = stripUnsafe(raw);
+  let secrets: readonly string[];
   let masked: string;
   let unchanged: boolean;
   try {
+    secrets = typeof secretsOf === 'function' ? secretsOf() : secretsOf; // a getter that throws: the name is not shown (below)
     const md = shownMd();
-    masked = shownText(md, stripUnsafe(hideHeld(raw.slice(0, MCP_NAME_READ), secrets)), secrets, Infinity, MCP_NAME_READ, newSplitBudget(), true);
+    masked = shownText(md, stripUnsafe(hideHeld(raw.slice(0, MCP_NAME_READ), secrets)), secrets, Infinity, MCP_NAME_READ, newSplitBudget());
     unchanged = masked === md.markHidden(shown); // nothing was hidden: the marks alone are the window's (a soft hyphen or a joiner in a name stays as written)
   } catch {
     return `unnamed #${createHash('sha256').update(raw).digest('hex').slice(0, 8)}`;
@@ -96,10 +98,17 @@ export function cleanName(raw: string, secrets: readonly string[]): string {
 }
 
 /** What may reach the window: known fields, checked numbers, masked names; a server that failed or is off is not in it, one the app did not figure is "unknown" (US1 scenario 3, FR-040). */
-export function cleanReport(r: McpContextReport, live: readonly McpServerStatus[], off: ReadonlySet<string>, secrets: readonly string[]): McpContextReport {
+export function cleanReport(r: McpContextReport, live: readonly McpServerStatus[], off: ReadonlySet<string>, secrets: readonly string[] | (() => readonly string[])): McpContextReport {
   const stateOf = new Map(live.map((s) => [s.name, s.status]));
   const notLoaded = (n: string): boolean => off.has(n) || ['failed', 'disabled', 'needs-auth'].includes(stateOf.get(n) ?? '');
-  const name = (n: string): string => cleanName(n, secrets);
+  // the held values are read once for the whole report (the first read decides: a getter that throws fails every name closed)
+  let got: { v: readonly string[] } | { err: true } | undefined;
+  const once = (): readonly string[] => {
+    if (!got) { try { got = { v: typeof secrets === 'function' ? secrets() : secrets }; } catch { got = { err: true }; } }
+    if ('err' in got) throw new Error('held values unreadable');
+    return got.v;
+  };
+  const name = (n: string): string => cleanName(n, once);
   const rows = Array.isArray(r?.servers) ? r.servers.slice(0, MAX_SERVERS).filter((s) => s && typeof s.name === 'string' && s.name) : [];
   const servers: McpContextServer[] = [];
   for (const s of rows) {
@@ -172,7 +181,7 @@ export class McpContextTracker {
 
   /** The last figures stay, but only for servers still loaded (a switch-off must not stay in the warning). */
   private keepLoaded(id: string, s: ReturnType<McpContextTracker['slot']>): void {
-    const kept = cleanReport(s.raw as McpContextReport, this.d.live(id), this.d.off(id), this.d.secrets(id));
+    const kept = cleanReport(s.raw as McpContextReport, this.d.live(id), this.d.off(id), () => this.d.secrets(id));
     if (JSON.stringify(kept) !== JSON.stringify(s.report)) {
       s.report = kept;
       this.d.push(id, this.view(id));
@@ -207,7 +216,7 @@ export class McpContextTracker {
       this.keepLoaded(id, s);
       return;
     }
-    const report = cleanReport(r as McpContextReport, this.d.live(id), this.d.off(id), this.d.secrets(id));
+    const report = cleanReport(r as McpContextReport, this.d.live(id), this.d.off(id), () => this.d.secrets(id));
     const at = this.now();
     s.raw = r as McpContextReport;
     s.report = report;

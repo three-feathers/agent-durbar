@@ -47,7 +47,7 @@ const MUTANTS: Record<string, Mut> = {
   wrongDigestStripped: { kind: 'js', mod: 'main/firstmessage', from: 'partDigest(removed.slice(m.start, m.end), m.nonce)', to: "partDigest(removed.slice(m.start, removed.indexOf('\\n', m.start)), m.nonce)", section: 'gate' },
   // the strip done in a reader (the mark dropped, so main cannot take it back) or main's maskHistory not calling the check
   readerStripsAlone: { kind: 'js', mod: 'shared/memorynote', from: 'first: { kinds, text: t.slice(0, t.length - rest.length), marks } }', to: 'first: { kinds, text: t.slice(0, t.length - rest.length) } }', section: 'gate' },
-  maskHistoryNoGate: { kind: 'src', file: 'src/main/main.ts', from: 'hideMcpHistory(gateFirstParts(id, h, firstSentLookup), () => held.of(id))', to: 'hideMcpHistory(h, () => held.of(id))', section: 'wiring' },
+  maskHistoryNoGate: { kind: 'src', file: 'src/main/main.ts', from: 'hideMcpHistory(gateFirstParts(id, h, firstSentLookup), () => held.ofMcp(id))', to: 'hideMcpHistory(h, () => held.ofMcp(id))', section: 'wiring' },
   dynamicAdaptersImport: { kind: 'src', file: 'src/main/firstmessage.ts', from: 'export { PART_ORDER };', to: "export { PART_ORDER };\nvoid import('../adapters/x');", section: 'wiring' },
   // the words
   orderSwapped: { kind: 'js', mod: 'shared/rulesframe', from: "exports.PART_ORDER = ['general', 'floor', 'memory', 'role'];", to: "exports.PART_ORDER = ['floor', 'general', 'memory', 'role'];", section: 'golden' },
@@ -564,7 +564,7 @@ section('firstupdated', () => {
 
 section('wiring', () => {
   const main = source('src/main/main.ts');
-  ok(main.includes('hideMcpHistory(gateFirstParts(id, h, firstSentLookup), () => held.of(id))'), 'main.ts: maskHistory runs the firstSent check before anything is shown (both replay paths call it)');
+  ok(main.includes('hideMcpHistory(gateFirstParts(id, h, firstSentLookup), () => held.ofMcp(id))'), 'main.ts: maskHistory runs the firstSent check before anything is shown (both replay paths call it)');
   ok(main.includes('const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup, note: (id, folder) =>') && main.includes('noteSentStore().has(fingerprint(a, resumeIdFor(id), folder))'), 'main.ts: the lookup is the folder entry\'s firstSent record (T014) and the NoteSentStore for the memory note (FR-051)');
   for (const f of ['src/adapters/history.ts', 'src/adapters/claudeHistory.ts', 'src/adapters/codexHistory.ts']) {
     const t = source(f);

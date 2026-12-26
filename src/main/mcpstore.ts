@@ -99,6 +99,9 @@ export class McpStore {
   private vaultBlob?: string;
   /** True once the vault (and any old per-value blobs) was decrypted, or found to need nothing: never decrypted twice. */
   private unlocked = false;
+  /** Spec 120 T560 slice 5 (review round 1): bumped by every load, unlock and save, so a cache of held values keyed on it never serves a list from before one of them. */
+  private rev = 0;
+  get revision(): number { return this.rev; }
   /** A secret value was added, changed or dropped since the vault was written: the next save encrypts a new vault. */
   private vaultDirty = false;
   private persistKnown?: boolean;
@@ -133,6 +136,7 @@ export class McpStore {
   private unlock(persistMigration = true): void {
     if (this.unlocked) return;
     this.unlocked = true;
+    this.rev++;
     const entries = this.allRecs().flatMap((r) => [...r.env, ...r.headers]);
     const waiting = entries.filter((s) => McpStore.pending(s));
     if (!waiting.length) return;
@@ -207,6 +211,7 @@ export class McpStore {
   }
 
   load(): void {
+    this.rev++;
     this.folders = new Map();
     this.oldLists = {};
     this.disabledAmbient = new Set();
@@ -271,6 +276,7 @@ export class McpStore {
   }
 
   private save(): void {
+    this.rev++;
     if (this.unreadable) this.moveUnreadableAside();
     let vault = this.vaultBlob;
     if (this.vaultDirty) {
@@ -370,9 +376,18 @@ export class McpStore {
     for (const r of this.recsOf(key)) {
       for (const v of [...r.env, ...r.headers]) if (typeof v.value === 'string' && v.value.length >= 4) { out.add(v.value); const c = credentialPart(v.value); if (c) out.add(c); } // T560 slice 5: also the credential of `Bearer <token>`
       const rec = (l: SecretEntry[]): Record<string, string> => Object.fromEntries(l.flatMap((e) => (typeof e.key === 'string' && typeof e.value === 'string' ? [[e.key, e.value]] : [])));
-      for (const v of referencedValues({ env: rec(r.env), headers: rec(r.headers) })) out.add(v); // the values of the `${NAME}` references of a value main already holds
+      for (const v of referencedValues({ env: rec(r.env), headers: rec(r.headers), url: r.url, command: r.command, args: r.args })) out.add(v); // the values of the `${NAME}` references of a value main already holds
     }
     return [...out].sort((a, b) => b.length - a.length);
+  }
+
+  /**
+   * Spec 120 T560 slice 5 (review round 1): an extra of this folder that a start would pass (enabled, trusted) still has a value waiting in the vault: the vault was
+   * not unlocked in this run, so main does not know that value yet. Never decrypts. The MCP texts give the neutral sentence while it is true.
+   */
+  hasLockedFor(key: string): boolean {
+    if (this.unlocked || !this.validKey(key)) return false;
+    return this.recsOf(key).some((r) => r.enabled && this.isTrusted(r) && [...r.env, ...r.headers].some((s) => McpStore.pending(s)));
   }
 
   /** True when reading any session's secret values (`forSession`) cannot decrypt anything: the vault is open already, or nothing waits in it. */

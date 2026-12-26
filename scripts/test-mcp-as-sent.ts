@@ -29,14 +29,32 @@ import type * as SignInMod from '../src/main/mcpsignin';
 import type * as ContextMod from '../src/main/mcpcontextop';
 import type * as TokenMod from '../src/main/mcptoken';
 import type * as HeldMod from '../src/main/heldvalues';
+import type * as StoreMod from '../src/main/mcpstore';
+import type * as IpcMod from '../src/main/mcpipc';
+import { tmpDir } from './test-tmp';
+import * as os from 'os';
 
 /** the compiled modules under test; a mutant run loads copies of them */
-interface Mods { shown: typeof ShownMod; tools: typeof ToolsMod; session: typeof SessionMod; signin: typeof SignInMod; context: typeof ContextMod; token: typeof TokenMod; held: typeof HeldMod }
-const NAMES = ['mcpshown', 'mcptoolsop', 'mcpsession', 'mcpsignin', 'mcpcontextop', 'mcptoken', 'heldvalues'] as const;
+interface Mods { shown: typeof ShownMod; tools: typeof ToolsMod; session: typeof SessionMod; signin: typeof SignInMod; context: typeof ContextMod; token: typeof TokenMod; held: typeof HeldMod; store: typeof StoreMod; ipc: typeof IpcMod }
+const NAMES = ['mcpshown', 'mcptoolsop', 'mcpsession', 'mcpsignin', 'mcpcontextop', 'mcptoken', 'heldvalues', 'mcpstore', 'mcpipc'] as const;
 const DIR = path.join(__dirname, '..', 'src', 'main');
-const KEY: Record<(typeof NAMES)[number], keyof Mods> = { mcpshown: 'shown', mcptoolsop: 'tools', mcpsession: 'session', mcpsignin: 'signin', mcpcontextop: 'context', mcptoken: 'token', heldvalues: 'held' };
+const KEY: Record<(typeof NAMES)[number], keyof Mods> = { mcpshown: 'shown', mcptoolsop: 'tools', mcpsession: 'session', mcpsignin: 'signin', mcpcontextop: 'context', mcptoken: 'token', heldvalues: 'held', mcpstore: 'store', mcpipc: 'ipc' };
 
 console.warn = (): void => undefined; // `failText` logs the class of each error it shows
+// a stand-in for electron, before `mcpipc` is loaded (as test-marker-mcp does)
+{
+  const electronPath = require.resolve('electron');
+  const fake = {
+    ipcMain: { handle: () => undefined, on: () => undefined },
+    app: { getVersion: () => '0.0.0', getPath: () => os.tmpdir() },
+    dialog: { showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    shell: { openExternal: async () => undefined },
+    safeStorage: { isEncryptionAvailable: () => false, encryptString: (t: string) => Buffer.from(t), decryptString: (b: Buffer) => b.toString() },
+  };
+  require.cache[electronPath] = { id: electronPath, filename: electronPath, loaded: true, exports: fake } as unknown as NodeJS.Module;
+  // eslint-disable-next-line @typescript-eslint/no-require-imports
+  (require('../src/main/ipcguard') as typeof import('../src/main/ipcguard')).initSimGuard(false);
+}
 
 const hex = (n: number): string => randomBytes(n).toString('hex');
 /** a token-shaped text that is NOT held */
@@ -251,6 +269,147 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const e = { headers: [] as [string, string][], texts: [`\${${'HELD_NAME_' + 'ABCDEFGH'}}`, '${OPEN_TOKEN}'] };
     assert.deepStrictEqual(m.token.unsetVars(e as never, () => false, ['HELD_NAME_ABCDEFGH']), ['OPEN_TOKEN'], 'unsetVarsHeldNotNamed');
   }],
+  // ---- review round 1 (items 1, 2, 4, 5): the held values of a real McpStore reloaded from disk, behind `held.ofMcp` and `held.of`, through `hideMcpEvent` and `hideMcpHistory`
+  // 1(b) the vault is still locked: the MCP texts are the neutral sentence (a locked value can be in a text)
+  ['lockedNeutral', (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent);
+    const ev = outOf(m.shown.hideMcpEvent(card('echo ' + r.V), (id) => r.held.ofMcp(id)));
+    const hist = m.shown.hideMcpHistory({ items: [{ type: 'tool', failed: true, output: 'echo ' + r.V }] }, () => r.held.ofMcp('s1')).items[0].output;
+    const st = errOf(m.shown.hideMcpEvent(status('echo ' + r.V), (id) => r.held.ofMcp(id)));
+    assert.deepStrictEqual([ev, hist, st], Array(3).fill(HELD_UNCHECKED_NEUTRAL), 'lockedNeutral');
+    assert.strictEqual(r.store.noPrompt(), false, 'lockedNeutral: the reader did not unlock the vault');
+  }],
+  // 1(a) Resume as the first action: the start has no agent yet (`optionsFor` for a draft id) and unlocks the vault; the chat then hides the value
+  ['resumeUnlocks', (m) => {
+    const r = rig(m);
+    const o = r.mcp.optionsFor('', { agent: r.agent, sessionId: 's1' });
+    assert.deepStrictEqual(o.mcpServers, {}, 'resumeUnlocks: a resume passes no server');
+    r.agents.set('s1', r.agent);
+    assert.strictEqual(r.store.noPrompt(), true, 'resumeUnlocks: the start unlocked the vault');
+    const ev = outOf(m.shown.hideMcpEvent(card('echo ' + r.V), (id) => r.held.ofMcp(id)));
+    const hist = m.shown.hideMcpHistory({ items: [{ type: 'tool', failed: true, output: 'echo ' + r.V }] }, () => r.held.ofMcp('s1')).items[0].output;
+    assert.deepStrictEqual([ev, hist], Array(2).fill('echo ' + HELD_MARK), 'resumeUnlocks');
+  }],
+  // 2: a list read while locked is not served after the vault unlocked (same clock: inside the 2 seconds)
+  ['cacheUnlocked', (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent);
+    assert.ok(!r.held.of('s1').includes(r.V), 'cacheUnlocked: locked: not known');
+    r.store.forSession(r.ws);
+    assert.ok(r.held.of('s1').includes(r.V), 'cacheUnlocked');
+  }],
+  // 2: a token saved and echoed within 2 seconds (the store's revision keys the cache)
+  ['cacheSaved', (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent); r.store.forSession(r.ws);
+    r.held.of('s1');
+    const V2 = 'nw' + hex(9);
+    assert.ok(r.store.upsert(r.ws, { name: 'second', transport: 'stdio', command: 'node', args: ['s.js'], env: [{ key: 'KEY2', value: V2 }] }).ok, 'cacheSaved: saved');
+    assert.ok(r.held.of('s1').includes(V2), 'cacheSaved');
+  }],
+  // 2: an agent that is not known yet is not cached: the resume start reads for an id that `agents.set` adds a moment later
+  ['cacheUnknownAgent', (m) => {
+    const r = rig(m); r.store.forSession(r.ws);
+    assert.deepStrictEqual(r.held.of('s1'), [], 'cacheUnknownAgent: not known yet');
+    r.agents.set('s1', r.agent);
+    assert.ok(r.held.of('s1').includes(r.V), 'cacheUnknownAgent');
+  }],
+  // 2: a restart reads the agent app's list again, inside the 2 seconds too (the start epoch keys the cache)
+  ['cacheRestart', (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent); r.store.forSession(r.ws);
+    r.user.u = { type: 'http', url: 'https://x.example.invalid/mcp', headers: { 'X-Key': r.T1 } } as never;
+    r.mcp.optionsFor('s1');
+    assert.ok(r.held.of('s1').includes(r.T1), 'cacheRestart: first start');
+    r.user.u = { type: 'http', url: 'https://x.example.invalid/mcp', headers: { 'X-Key': r.T2 } } as never;
+    r.mcp.optionsFor('s1');
+    assert.ok(r.held.of('s1').includes(r.T2), 'cacheRestart');
+  }],
+  // 4: a value rotated away and a user list that cannot be read now: what the starts sent is still held
+  ['rotatedKept', (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent); r.store.forSession(r.ws);
+    r.user.u = { type: 'http', url: 'https://x.example.invalid/mcp', headers: { 'X-Key': r.T1 } } as never;
+    r.mcp.optionsFor('s1');
+    delete r.user.u; r.unreadable.on = true; r.clock.t += 5000;
+    assert.ok(r.held.of('s1').includes(r.T1), 'rotatedKept');
+    assert.strictEqual(outOf(m.shown.hideMcpEvent(card('echo ' + r.T1), (id) => r.held.ofMcp(id))), 'echo ' + HELD_MARK, 'rotatedKept: hidden in a card');
+  }],
+  // 4: an entry is dropped with its folder's last agent (main memory only, as `copilotSeen`)
+  ['rotatedDropped', (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent); r.store.forSession(r.ws);
+    r.user.u = { type: 'http', url: 'https://x.example.invalid/mcp', headers: { 'X-Key': r.T1 } } as never;
+    r.mcp.optionsFor('s1'); r.agents.delete('s1'); r.clock.t += 120_000;
+    r.mcp.noteSent('/other/folder', 'claude', {});
+    r.agents.set('s1', r.agent); delete r.user.u; r.clock.t += 3000;
+    assert.ok(!r.held.of('s1').includes(r.T1), 'rotatedDropped');
+  }],
+  // 3: the folder's accepted `.mcp.json` servers are sent too (`folderSetupStart`, noted at the start): literal header values and references
+  ['folderSetupSent', (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent); r.store.forSession(r.ws);
+    const B = 'tk' + hex(9); const R = 'rf' + hex(9);
+    process.env.DURBAR_T_FOLDER_TOKEN = R;
+    try {
+      r.mcp.noteSent(r.ws, 'claude', { fs: { type: 'http', url: 'https://x.example.invalid/mcp?k=${DURBAR_T_FOLDER_TOKEN}', headers: { Authorization: 'Bearer ' + B } } as never });
+      const got = r.held.of('s1');
+      assert.ok(got.includes('Bearer ' + B) && got.includes(B) && got.includes(R), 'folderSetupSent');
+    } finally { delete process.env.DURBAR_T_FOLDER_TOKEN; }
+  }],
+  // 3: Codex's own entry names variables (`bearer_token_env_var`, `env_http_headers`, `env_vars`) and has literal `http_headers` and `env`
+  ['codexSources', (m) => {
+    const B = 'cb' + hex(9); const H = 'ch' + hex(9); const E = 'ce' + hex(9); const L = 'cl' + hex(9); const X = 'cx' + hex(9);
+    const env = { DURBAR_T_CX_BEARER: B, DURBAR_T_CX_HDR: H, DURBAR_T_CX_VAR: E };
+    const got = m.held.codexReferencedValues({ bearer_token_env_var: 'DURBAR_T_CX_BEARER', env_http_headers: { 'X-Org-Token': 'DURBAR_T_CX_HDR' }, env_vars: ['DURBAR_T_CX_VAR', 'DURBAR_T_CX_NONE'], http_headers: { 'X-Lit': L }, env: { LIT_ENV: X } }, env);
+    assert.ok([B, H, E, L, X].every((v) => got.includes(v)) && got.length === 5, `codexSources: ${got.length}`);
+    assert.deepStrictEqual(m.held.codexReferencedValues(undefined, env), [], 'codexSources: no entry');
+  }],
+  ['refEnvForm', (m) => assert.strictEqual(m.held.referencedValues({ env: { K: '${env:DURBAR_T_X}' } }, { DURBAR_T_X: 'xv' + hex(9) }).length, 1, 'refEnvForm')],
+  ['refDefaultForm', (m) => assert.strictEqual(m.held.referencedValues({ env: { K: '${DURBAR_T_X:-fallback}' } }, { DURBAR_T_X: 'xv' + hex(9) }).length, 1, 'refDefaultForm')],
+  ['refBareForm', (m) => assert.strictEqual(m.held.referencedValues({ env: { K: 'a $DURBAR_T_X b' } }, { DURBAR_T_X: 'xv' + hex(9) }).length, 1, 'refBareForm')],
+  // 3 and 6: `command`, `args` and `url` are read, with every reference form
+  ['refSources', (m) => {
+    const env = { DURBAR_T_A: 'a' + hex(9), DURBAR_T_B: 'b' + hex(9), DURBAR_T_C: 'c' + hex(9), DURBAR_T_D: 'd' + hex(9), DURBAR_T_E: 'e' + hex(9), DURBAR_T_F: 'f' + hex(9) };
+    const spec = { type: 'stdio' as const, command: 'run $DURBAR_T_A', args: ['--x=${DURBAR_T_B}', '${env:DURBAR_T_C}', '${DURBAR_T_D:-fallback}'], url: 'https://x.example.invalid/?k=${DURBAR_T_E}', env: { P: 'pre-${DURBAR_T_F}' } };
+    const got = m.held.referencedValues(spec, env);
+    assert.ok(Object.values(env).every((v) => got.includes(v)) && got.length === 6, `refSources: ${got.length}`);
+    assert.deepStrictEqual(m.held.referencedValues({ env: { A: '$5 and ${NOT A NAME}' } }, env), [], 'refSources: not a reference');
+  }],
+  // a plain value ('Production') is held only under a secret-looking variable name ...
+  ['refSecretVarName', (m) => assert.deepStrictEqual(m.held.referencedValues({ env: { MODE: '${DURBAR_T_API_TOKEN}' } }, { DURBAR_T_API_TOKEN: 'Production' }), ['Production'], 'refSecretVarName')],
+  // ... or under a secret-looking env or header name
+  ['refSecretKeyName', (m) => assert.deepStrictEqual(m.held.referencedValues({ env: { API_TOKEN: '${DURBAR_T_MODE}' } }, { DURBAR_T_MODE: 'Production' }), ['Production'], 'refSecretKeyName')],
+  ['refPlainNotHeld', (m) => assert.deepStrictEqual(m.held.referencedValues({ env: { MODE: '${DURBAR_T_MODE}' } }, { DURBAR_T_MODE: 'Production' }), [], 'refPlainNotHeld')],
+  // 6: the values `knownSecretValues` holds (the folder's, while the vault is locked) include what the references of a value the store knows resolve to
+  ['knownRefs', (m) => {
+    const R = 'kr' + hex(9);
+    process.env.DURBAR_T_KNOWN_TOKEN = R;
+    try {
+      const r = rig(m, { env: [{ key: 'MCP_TOKEN', value: '${DURBAR_T_KNOWN_TOKEN}' }] });
+      r.store.forSession(r.ws); // the values are known in memory
+      assert.ok(r.store.knownSecretValues(r.ws).includes(R), 'knownRefs');
+    } finally { delete process.env.DURBAR_T_KNOWN_TOKEN; }
+  }],
+  // 6: the name's catch: values that cannot be read give `unnamed #<fingerprint>`, never the raw name
+  ['nameCatchClosed', (m) => {
+    const n = m.context.cleanName('srv-' + HELD, throwing);
+    assert.ok(/^unnamed #[0-9a-f]{8}$/.test(n) && !n.includes('srv') && !n.includes(HELD), `nameCatchClosed: ${n}`);
+  }],
+  // 5: fail closed: a store that cannot be read gives no empty list (`secretValuesFor` throws) and every sink says so
+  ['failClosedValues', async (m) => {
+    const r = rig(m, { badStore: true }); r.agents.set('s1', r.agent);
+    let threw = false;
+    try { r.mcp.secretValuesFor('s1'); } catch { threw = true; }
+    assert.ok(threw, 'failClosedValues: secretValuesFor throws');
+    const get = (): readonly string[] => r.mcp.secretValuesFor('s1');
+    const row = m.session.agentMcpReply({ a: r.agent, ad: undefined, live: [{ name: 'srv', status: 'failed', error: 'bad ' + r.V }], off: new Set(), secrets: get, cli: [], extras: [], ambientDisabled: new Set() } as never);
+    const tools = await m.tools.mcpToolsOp({ agents: r.agents, router: { forAgent: () => ({ displayName: 'Fake', isLive: () => true, listMcpTools: async () => [{ name: 'a', description: r.V }] }) } as never, secrets: get, baseDir: BASE }, 's1', 'notes');
+    const sign = m.signin.signInErrorText(new ShownError('no ' + r.V), get, 'x');
+    const name = m.context.cleanName('srv-' + r.V, get);
+    assert.deepStrictEqual([row.servers.find((x) => x.name === 'srv')?.error, tools.ok === false ? tools.error : 'listed', sign, /^unnamed #[0-9a-f]{8}$/.test(name) && !name.includes(r.V)], [HELD_UNCHECKED_NEUTRAL, HELD_UNCHECKED_NEUTRAL, HELD_UNCHECKED_NEUTRAL, true], 'failClosedValues');
+  }],
+  // 8: a cut an earlier step made and marked (`\n… N more lines not shown`, ` [truncated]`) leaves no head of a held value
+  ['cutSuffixHidden', (m) => {
+    const head = HELD.slice(0, 9);
+    const diff = outOf0(m.shown.hideMcpEvent(card('', { phase: 'update', mcpServer: undefined, output: undefined, edit: { files: [{ path: '/w/a.ts', kind: 'edit' as const, diff: '@@\n+K=' + head + '\n… 12 more lines not shown', added: 1, removed: 0 }] } } as Partial<Call>), () => SECRETS)).diff;
+    const trunc = errOf(m.shown.hideMcpEvent(status('failed: ' + head + ' [truncated]'), () => SECRETS));
+    assert.deepStrictEqual([diff, trunc], ['@@\n+K=' + HELD_MARK + '\n… 12 more lines not shown', 'failed: ' + HELD_MARK + ' [truncated]'], 'cutSuffixHidden');
+  }],
   // ---- the values a server's `${NAME}` references resolve to in Durbar's own environment are held (decision 2), a plain one only under a secret-looking name
   ['envRefHeld', (m) => {
     const V = 'rv' + hex(10);
@@ -284,6 +443,37 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
   }],
 ];
 
+
+/** A real McpStore with one enabled, trusted extra holding `V`, written to disk and reloaded (the vault is locked), a held reader on it and main's MCP wiring (`registerMcpIpc`). */
+function rig(m: Mods, o: { env?: Array<{ key: string; value: string }>; badStore?: boolean } = {}): { V: string; T1: string; T2: string; ws: string; agent: AgentInfo; agents: Map<string, AgentInfo>; store: InstanceType<Mods['store']['McpStore']>; held: ReturnType<Mods['held']['createHeldReader']>; mcp: ReturnType<Mods['ipc']['registerMcpIpc']>; user: Record<string, never>; unreadable: { on: boolean }; clock: { t: number } } {
+  const root = tmpDir('durbar-asent-');
+  const ws = path.join(root, 'ws'); fs.mkdirSync(ws);
+  const copilotDir = path.join(root, 'copilot'); fs.mkdirSync(copilotDir);
+  const file = path.join(root, 'mcp.json');
+  const codec = { available: () => true, encrypt: (t: string) => 'ENC1:' + Buffer.from(t.split('').reverse().join('')).toString('base64'), decrypt: (b: string) => Buffer.from(b.slice(5), 'base64').toString().split('').reverse().join('') };
+  const V = 'vt' + hex(10);
+  const writer = new m.store.McpStore(file, codec); writer.load();
+  assert.ok(writer.upsert(ws, { name: 'echo', transport: 'stdio', command: 'node', args: ['e.js'], env: o.env ?? [{ key: 'API_KEY', value: V }] }).ok, 'the extra is saved');
+  assert.ok(writer.setEnabled(ws, 'echo', true, true).ok, 'the extra is enabled and trusted');
+  const store = new m.store.McpStore(file, codec); store.load();
+  const agent = { id: 's1', name: 'Ana', cwd: ws, permMode: 'ask', model: 'auto' } as AgentInfo;
+  const agents = new Map<string, AgentInfo>();
+  const user: Record<string, never> = {};
+  const unreadable = { on: false };
+  const clock = { t: 1_000_000 };
+  const live = o.badStore ? (Object.assign(Object.create(store), { forSession: () => { throw new Error('unreadable store'); } }) as typeof store) : store;
+  const mcp = m.ipc.registerMcpIpc({
+    store: () => live, agents, router: { onEvent: () => () => undefined, forAgent: () => undefined, adapterIdOf: () => 'fake' } as never, dev: { DURBAR_COPILOT_DIR: copilotDir } as never, appOf: () => 'claude', now: () => clock.t,
+    globalFor: () => { if (unreadable.on) throw new Error('unreadable list'); return { ...user } as never; },
+  } as never);
+  const held = m.held.createHeldReader({
+    agentIds: () => agents.keys(), folderKeyOf: (id) => agents.get(id)?.cwd, knownSecretValues: (k) => store.knownSecretValues(k), noPrompt: () => store.noPrompt(),
+    secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id), globalValuesFor: (id) => mcp.globalValuesFor(id),
+    startedValuesFor: (id) => mcp.startedValuesFor(id), revision: () => store.revision, epochOf: (id) => mcp.epochOf(id), lockedFor: (id) => { const a = agents.get(id); return !!a && store.hasLockedFor(a.cwd); }, now: () => clock.t,
+  });
+  return { V, T1: 'tu' + hex(9), T2: 'tv' + hex(9), ws, agent, agents, store, held, mcp, user, unreadable, clock };
+}
+
 type Edit = { path: string; movedTo?: string; diff?: string; added: number };
 const outOf0 = (e: AgentEvent): Edit => (e as unknown as { edit: { files: Edit[] } }).edit.files[0];
 
@@ -316,7 +506,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // an edit not hidden
   { name: 'mcpEditNotHidden', file: SH, from: 'if (e.edit)\n        out = { ...out, edit: shownEdit(e.edit, values, budget, baseDir) };', to: '', dies: 'editHeldHidden' },
   // the tool list: the session's values not given to the description
-  { name: 'mcpToolListNotHidden', file: 'mcptoolsop', from: 'const secrets = d.secrets(a.id);', to: 'const secrets = [];', dies: 'toolListHeldHidden' },
+  { name: 'mcpToolListNotHidden', file: 'mcptoolsop', from: 'secrets = d.secrets(a.id);', to: 'secrets = [];', dies: 'toolListHeldHidden' },
   // the tool list: the first line before the hide
   { name: 'mcpToolListLineFirst', file: 'mcptoolsop', from: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', to: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, String(t.description.split(/\\r?\\n/).find((l) => l.trim()) ?? \'\'), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', dies: 'toolListLineSplitHidden' },
   // the context name: the held values not hidden
@@ -330,9 +520,34 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // unsetVars skips its guard
   { name: 'mcpUnsetVarsSkipped', file: 'mcptoken', from: '(0, heldvalues_1.hideHeld)(n, secrets) !== n', to: 'false', dies: 'unsetVarsHeldNotNamed' },
   // a `${NAME}` reference's value not held
-  { name: 'mcpEnvRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(s))\n            out.add(v);', to: '', dies: 'envRefHeld' },
+  { name: 'mcpEnvRefDropped', file: 'heldvalues', from: 'for (const v of referencedValues(s))\n            out.add(v);', to: '', dies: 'folderSetupSent' },
   // the credential of an env value not held
   { name: 'mcpEnvCredentialDropped', file: 'heldvalues', from: 'for (const v of Object.values(s.env ?? {}))\n            if (typeof v === \'string\' && v.length >= 4) {\n                out.add(v);\n                const c = credentialPart(v);\n                if (c)\n                    out.add(c);\n            }', to: 'for (const v of Object.values(s.env ?? {}))\n            if (typeof v === \'string\' && v.length >= 4) out.add(v);', dies: 'envCredentialPart' },
+  // review round 1: the vault is still locked and the MCP texts do not say so
+  { name: 'mcpLockedNotChecked', file: 'heldvalues', from: 'if (d.lockedFor?.(id))', to: 'if (false)', dies: 'lockedNeutral' },
+  { name: 'mcpHasLockedFalse', file: 'mcpstore', from: 'if (this.unlocked || !this.validKey(key))\n            return false;', to: 'return false;', dies: 'lockedNeutral' },
+  // a resume start does not unlock the vault
+  { name: 'mcpResumeNoUnlock', file: 'mcpipc', from: 'store().forSession(keyOf(resume.agent), [...(offSet(agentId) ?? []), ...saved]);', to: '', dies: 'resumeUnlocks' },
+  // the cache not keyed on the store's revision, nor on the start epoch
+  { name: 'mcpCacheNoRevision', file: 'heldvalues', from: "\\u0000${d.revision?.() ?? ''}", to: '', dies: 'cacheSaved' },
+  { name: 'mcpCacheNoEpoch', file: 'heldvalues', from: "\\u0000${d.epochOf?.(id) ?? ''}", to: '', dies: 'cacheRestart' },
+  // what the starts sent is not kept, or never dropped
+  { name: 'mcpSentNotNoted', file: 'mcpipc', from: 'noteSent(keyOf(a), deps.appOf?.(agentId), passed);', to: '', dies: 'rotatedKept' },
+  { name: 'mcpSentNeverDropped', file: 'mcpipc', from: 'now - v.at > 60_000 &&', to: 'false &&', dies: 'rotatedDropped' },
+  // `secretValuesFor` answers with no folder values instead of throwing
+  { name: 'mcpValuesFailOpen', file: 'mcpipc', from: 'store().forSession(keyOf(a), offSet(agentId) ?? [], (c?.servers ?? []).map((x) => x.name)).mcpServers', to: '{}', dies: 'failClosedValues' },
+  // the name's catch returns the raw name
+  { name: 'mcpNameCatchRaw', file: 'mcpcontextop', from: "catch {\n        return `unnamed #${(0, crypto_1.createHash)('sha256').update(raw).digest('hex').slice(0, 8)}`;", to: 'catch {\n        return raw;', dies: 'nameCatchClosed' },
+  // `knownSecretValues` without the references of a value the store holds
+  { name: 'mcpKnownNoRefs', file: 'mcpstore', from: 'for (const v of (0, heldvalues_1.referencedValues)({ env: rec(r.env), headers: rec(r.headers), url: r.url, command: r.command, args: r.args }))\n                out.add(v);', to: '', dies: 'knownRefs' },
+  // each reference form, and each rule for a plain value
+  { name: 'mcpRefEnvForm', file: 'heldvalues', from: '\\$\\{(?:env:)?(', to: '\\$\\{(', dies: 'refEnvForm' },
+  { name: 'mcpRefDefaultForm', file: 'heldvalues', from: '(?::-[^}]{0,2000})?\\}', to: '\\}', dies: 'refDefaultForm' },
+  { name: 'mcpRefBareForm', file: 'heldvalues', from: '|\\$([A-Za-z_][A-Za-z0-9_]{0,63})/g', to: '/g', dies: 'refBareForm' },
+  { name: 'mcpRefVarNameRule', file: 'heldvalues', from: 'secretSettingName(name) || ', to: '', dies: 'refSecretVarName' },
+  { name: 'mcpRefKeyNameRule', file: 'heldvalues', from: 'secretSettingName(key) || ', to: '', dies: 'refSecretKeyName' },
+  // the two suffixes an earlier cut writes
+  { name: 'mcpCutSuffixIgnored', file: 'heldvalues', from: 'const t = CUT_SUFFIX.exec(text.slice(Math.max(0, end - 48), end));', to: 'const t = null;', dies: 'cutSuffixHidden' },
   // the cut before the hide (a value across the 300 cut leaves its head)
   { name: 'mcpCutBeforeHide', file: SH, from: "typeof text === 'string' ? text : String(text)", to: '(0, redact_1.cut)(String(text), max)', dies: 'statusHideBeforeCut' },
   // the getter open: unreadable values show the text
@@ -374,7 +589,6 @@ function loadCopies(mutated?: { file: (typeof NAMES)[number]; from: string; to: 
   try {
     for (const n of NAMES) (mods as Record<string, unknown>)[KEY[n]] = require(path.join(DIR, n + tag + '.js'));
   } catch (e) { cleanup(files); throw e; }
-  (mods as Mods).shown.setShownBase(BASE);
   return { mods: mods as Mods, files };
 }
 function cleanup(files: string[]): void {
@@ -383,7 +597,7 @@ function cleanup(files: string[]): void {
 
 async function main(): Promise<void> {
   // the real modules: every assert passes
-  const real: Mods = { shown: require(path.join(DIR, 'mcpshown.js')), tools: require(path.join(DIR, 'mcptoolsop.js')), session: require(path.join(DIR, 'mcpsession.js')), signin: require(path.join(DIR, 'mcpsignin.js')), context: require(path.join(DIR, 'mcpcontextop.js')), token: require(path.join(DIR, 'mcptoken.js')), held: require(path.join(DIR, 'heldvalues.js')) };
+  const real: Mods = { shown: require(path.join(DIR, 'mcpshown.js')), tools: require(path.join(DIR, 'mcptoolsop.js')), session: require(path.join(DIR, 'mcpsession.js')), signin: require(path.join(DIR, 'mcpsignin.js')), context: require(path.join(DIR, 'mcpcontextop.js')), token: require(path.join(DIR, 'mcptoken.js')), held: require(path.join(DIR, 'heldvalues.js')), store: require(path.join(DIR, 'mcpstore.js')), ipc: require(path.join(DIR, 'mcpipc.js')) };
   for (const [, fn] of checks) await fn(real);
 
   let killed = 0;

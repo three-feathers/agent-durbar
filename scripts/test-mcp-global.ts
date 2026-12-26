@@ -1007,11 +1007,12 @@ ok('FR-070 (issue #1639): the Copilot CLI list\'s header and env values mask a C
     fs.writeFileSync(cfgFile, '{ "mcpServers": { half'); // half-written
     assert.ok(mcp.secretValuesFor('p1').includes(ROTATED), 'FR-070 kept: a half-written file does not drop the values');
     writeCfg(ROTATED);
-    // A store that cannot be read: the folder values go (as before), the Copilot values stay.
+    // A store that cannot be read (T560 slice 5, review round 1: fail closed, no shape mask is left to cover for a short list): `secretValuesFor` throws; the Copilot values stay readable on their own.
     storeThrows = true;
-    const noStore = mcp.secretValuesFor('p1');
+    assert.throws(() => mcp.secretValuesFor('p1'), /store not ready/, 'a throwing folder store throws: every sink then says the values could not be checked');
+    const noStore = mcp.copilotValuesFor('p1');
     storeThrows = false;
-    assert.ok(noStore.includes(ROTATED) && noStore.includes(ENV), `FR-070 store: a throwing folder store keeps the Copilot values: ${noStore.length}`);
+    assert.ok(noStore.includes(ROTATED) && noStore.includes(ENV), `FR-070 store: the Copilot values stay readable without the store: ${noStore.length}`);
     // The other way: a throwing Copilot read keeps the folder extras and Claude's list (and the Copilot values kept from earlier reads).
     cliThrows = true;
     let noCli: string[] = [];

@@ -45,7 +45,8 @@ export async function mcpToolsOp(d: McpToolsDeps, id: unknown, name: unknown): P
   if (!ad) return { ok: false, error: 'Unknown agent or server.' };
   if (typeof ad.listMcpTools !== 'function') return { ok: false, error: `${ad.displayName} cannot list a server's tools.` };
   if (!ad.isLive(a.id)) return { ok: false, notRunning: true, error: 'Start the session to see its tools.' };
-  const secrets = d.secrets(a.id);
+  let secrets: readonly string[];
+  try { secrets = d.secrets(a.id); } catch { return { ok: false, error: HELD_UNCHECKED_NEUTRAL }; } // the held values cannot be read: no text is shown (T560 slice 5, review round 1)
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
     const list = await Promise.race([

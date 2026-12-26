@@ -48,6 +48,8 @@ export function looksCut(text: string): boolean {
   return text.length >= CUT_MIN_TEXT || cutEndOf(text).ellipsis;
 }
 
+/** what `clipDiff` (`shared/diff.ts`) and the adapters' `cut` (`shared/redact.ts`) write after a text they cut */
+const CUT_SUFFIX = /(?:\n… \d{1,9} more lines? not shown| \[truncated\])$/;
 const MARK_AT_END = /⟦[^⟦⟧\s]{1,12}⟧$/;
 /** A character that shows nothing, so it cannot hide a cut: whitespace or a character Durbar marks as hidden (the shared `HIDDEN_CHARS`: every default-ignorable and format character, the controls, U+2800 and the other blank glyphs). One definition (FR-031). */
 const INVISIBLE = new RegExp(`^(?:\\s|${HIDDEN_CHARS.source})$`, 'u');
@@ -65,6 +67,10 @@ function cutEndOf(text: string): { end: number; ellipsis: boolean } {
     if (text[end - 1] === '⟧') {
       const open = text.lastIndexOf('⟦', end - 2);
       if (open !== -1 && end - open <= 14 && MARK_AT_END.test(text.slice(open, end))) { end = open; continue; }
+    }
+    if (text[end - 1] === 'n' || text[end - 1] === ']') { // a cut an earlier step made and marked (review round 1): `\n… N more lines not shown` (an edit diff), ` [truncated]` (`cut`)
+      const t = CUT_SUFFIX.exec(text.slice(Math.max(0, end - 48), end));
+      if (t) { end -= t[0].length; ellipsis = true; continue; }
     }
     if (text[end - 1] === '…') { end--; ellipsis = true; continue; } // `……` or `… …`: every ellipsis among the invisible characters is part of the cut
     return { end, ellipsis };
@@ -258,32 +264,48 @@ export interface HeldReaderDeps {
   copilotValuesFor?(id: string): readonly string[];
   /** The agent app's user list's values (Claude Code's `~/.claude.json`): never the vault, so they count while it is locked. */
   globalValuesFor?(id: string): readonly string[];
+  /** Review round 1: the values the starts of this run really sent for this agent's folder (`mcpipc` keeps them, main memory only): they count while the vault is locked too, and after a list changed on disk. */
+  startedValuesFor?(id: string): readonly string[];
+  /** Review round 1: `McpStore.revision`: an entry of the cache is only served for the same revision. */
+  revision?(): number;
+  /** Review round 1: a start counter per agent (a restart reads the agent app's lists again): an entry is only served for the same epoch. */
+  epochOf?(id: string): number;
+  /** Review round 1: an enabled, trusted extra of this agent's folder still has a value locked in the vault (`McpStore.hasLockedFor`): `ofMcp` throws. */
+  lockedFor?(id: string): boolean;
   now?(): number;
 }
 
 /**
- * Spec 120 FR-449: the held values the hide paths use. A value still locked in the vault was never sent in this run, so it cannot be in any
- * text: while locked only the values main already holds count (`sessionMaskValues`, the folder's `knownSecretValues`); a hide path never
- * unlocks (no keychain prompt). `of` is kept 2 s per agent (reading the Copilot CLI file is synchronous; there is no change signal to hook,
- * so the cache is by time); a throw is not cached. `all` is never cached (a start must see the current values).
+ * Spec 120 FR-449: the held values the hide paths use. A hide path never unlocks the vault (no keychain prompt): while it is locked only the values main already holds count
+ * (`sessionMaskValues`, the folder's `knownSecretValues`, the values the starts of this run sent, `startedValuesFor`). A value that is still locked CAN be in a text (a resumed
+ * run, a start of an earlier process echoing it), so `ofMcp`, which the MCP texts use, throws while the agent's folder has a locked value (`lockedFor`): they then show the
+ * neutral sentence. `of` is kept 2 s per agent (reading the Copilot CLI file is synchronous; there is no change signal to hook), but never for an agent that is not known yet
+ * (a resume before `agents.set`) and only for the same folder, lock state, store revision and start epoch; a throw is not cached. `all` is never cached (a start must see the current values).
  */
-export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[]; all(): string[] } {
-  const cache = new Map<string, { at: number; v: string[] }>();
+export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[]; ofMcp(id: string): string[]; all(): string[] } {
+  const cache = new Map<string, { at: number; stamp: string; v: string[] }>();
   const read = (id: string): string[] => {
     const key = d.folderKeyOf(id);
     const locked = !d.noPrompt();
-    return [...sessionMaskValues({ noPrompt: d.noPrompt, secretValuesFor: d.secretValuesFor, copilotValuesFor: d.copilotValuesFor }, id), ...(locked ? d.globalValuesFor?.(id) ?? [] : []), ...(key ? d.knownSecretValues(key) : [])];
+    return [...sessionMaskValues({ noPrompt: d.noPrompt, secretValuesFor: d.secretValuesFor, copilotValuesFor: d.copilotValuesFor }, id), ...(locked ? d.globalValuesFor?.(id) ?? [] : []), ...(key ? d.knownSecretValues(key) : []), ...(d.startedValuesFor?.(id) ?? [])];
   };
   const of = (id: string): string[] => {
+    const key = d.folderKeyOf(id);
+    if (key === undefined) return read(id); // an agent that is not known yet (a resume before `agents.set`): never cached
+    const stamp = `${key}\u0000${d.noPrompt()}\u0000${d.revision?.() ?? ''}\u0000${d.epochOf?.(id) ?? ''}`;
     const t = (d.now ?? Date.now)();
     const hit = cache.get(id);
-    if (hit && t - hit.at < 2000) return hit.v;
+    if (hit && hit.stamp === stamp && t - hit.at < 2000) return hit.v;
     const v = read(id);
-    cache.set(id, { at: t, v });
+    cache.set(id, { at: t, stamp, v });
     if (cache.size > 200) cache.delete(cache.keys().next().value as string);
     return v;
   };
-  return { of, all: () => [...d.agentIds()].flatMap(read) };
+  const ofMcp = (id: string): string[] => {
+    if (d.lockedFor?.(id)) throw new Error('a value of this folder is still locked in the vault');
+    return of(id);
+  };
+  return { of, ofMcp, all: () => [...d.agentIds()].flatMap(read) };
 }
 
 /** One call for a text that goes to the window from a handler that has no session at hand: every session's held values, or the neutral sentence when they cannot be read. */
@@ -356,27 +378,57 @@ export function mcpSecretValues(...lists: (Readonly<Record<string, McpServerSpec
   return [...out].sort((a, b) => b.length - a.length);
 }
 
-/** `${NAME}`, `${env:NAME}`, `${NAME:-default}`: the variable a server's env or header value names (the name only; a body is read to 200 characters, a value to 8,192). */
-const ENV_REF = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]{0,63})(?::-[^}]{0,2000})?\}/g;
+/** `${NAME}`, `${env:NAME}`, `${NAME:-default}` and `$NAME`: the variable a server's text names (the name only; a body is read to 200 characters, a value to 8,192). */
+const ENV_REF = /\$\{(?:env:)?([A-Za-z_][A-Za-z0-9_]{0,63})(?::-[^}]{0,2000})?\}|\$([A-Za-z_][A-Za-z0-9_]{0,63})/g;
+/** A variable's value from Durbar's own environment (an own property only), if it is a string of 4+ characters that is not a never-secret word. */
+const envValue = (env: Readonly<Record<string, string | undefined>>, name: string): string | undefined => {
+  const v = Object.prototype.hasOwnProperty.call(env, name) ? env[name] : undefined;
+  return typeof v === 'string' && v.length >= 4 && !NEVER_SECRET.test(v) ? v : undefined;
+};
+/** Like `copilotListValues`: a plain value is held only under a secret-looking name (the variable's, or `key`'s: the env, header or field it is written in). */
+const heldEnv = (name: string, key: string, v: string): string[] => {
+  if (!(secretSettingName(name) || secretSettingName(key) || !plainSettingValue(v))) return [];
+  const c = credentialPart(v);
+  return c ? [v, c] : [v];
+};
 /**
- * Spec 120 T560 slice 5 (decision 2 of *Changes* 2026-12-25; `redact()` used to hide the values of Durbar's own environment in MCP text): the values the `${NAME}` references of a
- * server's env and header values resolve to in Durbar's own environment (`env`, `process.env` by default) are held, exact (and the credential part of one that reads
- * `Bearer <token>`). As `copilotListValues` does for a list, a value that is a plain setting (`/home/someone`, `info`) is held only under a secret-looking name, the reference's
- * or the env or header's own (`secretSettingName`), so `CACHE_DIR=${HOME}/.cache` never hides every home path. Under 4 characters, a never-secret word and a missing variable hold nothing.
+ * Spec 120 T560 slice 5 (decision 2 of *Changes* 2026-12-25, review round 1; `redact()` used to hide the values of Durbar's own environment in MCP text): the values that the
+ * `${NAME}`, `${env:NAME}`, `${NAME:-default}` and `$NAME` references in a server's env and header values, `url`, `command` and `args` resolve to in Durbar's own environment
+ * (`env`, `process.env` by default) are held, exact (and the credential part of one that reads `Bearer <token>`). As `copilotListValues` does for a list, a plain value
+ * (`/home/someone`, `info`) is held only under a secret-looking name, the variable's or the env or header's own (`secretSettingName`), so `CACHE_DIR=${HOME}/.cache` never hides every
+ * home path. Under 4 characters, a never-secret word and a missing variable hold nothing.
  */
-export function referencedValues(s: Pick<McpServerSpec, 'env' | 'headers'>, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+export function referencedValues(s: Pick<McpServerSpec, 'env' | 'headers'> & Partial<Pick<McpServerSpec, 'url' | 'command' | 'args'>>, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
   const out = new Set<string>();
-  for (const [k, text] of [...Object.entries(s?.env ?? {}), ...Object.entries(s?.headers ?? {})]) {
+  const texts: Array<[string, unknown]> = [...Object.entries(s?.env ?? {}), ...Object.entries(s?.headers ?? {}), ['', s?.url], ['', s?.command], ...(Array.isArray(s?.args) ? s.args.map((a): [string, unknown] => ['', a]) : [])];
+  for (const [k, text] of texts) {
     if (typeof text !== 'string') continue;
     for (const m of text.slice(0, 8192).matchAll(ENV_REF)) {
-      const v = Object.prototype.hasOwnProperty.call(env, m[1]) ? env[m[1]] : undefined;
-      if (typeof v !== 'string' || v.length < 4 || NEVER_SECRET.test(v)) continue;
-      if (!(secretSettingName(m[1]) || secretSettingName(k) || !plainSettingValue(v))) continue;
-      out.add(v);
-      const c = credentialPart(v);
-      if (c) out.add(c);
+      const name = m[1] ?? m[2];
+      const v = envValue(env, name);
+      if (v) for (const h of heldEnv(name, k, v)) out.add(h);
     }
   }
+  return [...out];
+}
+
+/**
+ * Review round 1: the values of the variables Codex's own entry names (`bearer_token_env_var`, `env_http_headers` values, `env_vars`: Codex reads them from the environment it was
+ * started with), and the literal `http_headers` and `env` of the entry (`tokenEntryOfCodex` reads the same fields). A bearer variable is a credential and always held.
+ */
+export function codexReferencedValues(raw: Record<string, unknown> | undefined, env: Readonly<Record<string, string | undefined>> = process.env): string[] {
+  if (!raw || typeof raw !== 'object') return [];
+  const out = new Set<string>();
+  const strs = (v: unknown): Array<[string, string]> => (v && typeof v === 'object' && !Array.isArray(v) ? Object.entries(v as Record<string, unknown>).filter((e): e is [string, string] => typeof e[1] === 'string') : []);
+  const named = (key: string, name: unknown, always = false): void => {
+    if (typeof name !== 'string') return;
+    const v = envValue(env, name);
+    if (v) for (const h of always ? [v, ...(credentialPart(v) ? [credentialPart(v) as string] : [])] : heldEnv(name, key, v)) out.add(h);
+  };
+  named('Authorization', raw.bearer_token_env_var, true);
+  for (const [header, name] of strs(raw.env_http_headers)) named(header, name);
+  if (Array.isArray(raw.env_vars)) for (const n of raw.env_vars) named(String(n), n);
+  for (const v of mcpSecretValues({ x: { env: Object.fromEntries(strs(raw.env)), headers: Object.fromEntries(strs(raw.http_headers)) } })) out.add(v);
   return [...out];
 }
 

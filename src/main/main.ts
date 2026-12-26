@@ -272,6 +272,7 @@ const mcp = registerMcpIpc({
   log: (a, action) => logActivity(a, 'mcp-restart', action),
   openUrl: (url) => shell.openExternal(url), // spec 058 FR-065: the held sign-in page, only after the user's click
   globalNames: () => Object.fromEntries(globalLists.state(() => []).apps.map((x) => [x.app, x.servers.map((v) => v.name)])),
+  codexEntries: () => globalLists.allEntryValues('codex'),
   codexEntry: (name) => tokenEntryOfCodex(globalLists.entryValues('codex', name)), // spec 058 FR-489: the token fields of Codex's entry, values stay in main
   codexServers: () => appServerUrls(globalLists.state(() => []).apps, 'codex'), // spec 058 FR-185: the values-free view, addresses only (the "different site" line)
   orgMcp: (id, s) => orgPolicies.mcp(appIdOf(id), s), // spec 076 FR-202/FR-203
@@ -329,11 +330,13 @@ const toRenderer = (channel: string, payload: unknown): void => {
 /** Spec 005 FR-342 (main half): masks a call's arguments once per arguments object and stops at once for a call that went over the budget. */
 const toolArgsMasker = createToolArgsMasker();
 /** Spec 120 FR-449: the held values the hide paths use (never unlocks the vault: `createHeldReader`). */
-const held = createHeldReader({ agentIds: () => agents.keys(), folderKeyOf: (id) => { const a = agents.get(id); return a ? wsKey(a) : undefined; }, knownSecretValues: (k) => mcpStore?.knownSecretValues(k) ?? [], noPrompt: () => mcpStore?.noPrompt() === true, secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id), globalValuesFor: (id) => mcp.globalValuesFor(id) });
+const held = createHeldReader({ agentIds: () => agents.keys(), folderKeyOf: (id) => { const a = agents.get(id); return a ? wsKey(a) : undefined; }, knownSecretValues: (k) => mcpStore?.knownSecretValues(k) ?? [], noPrompt: () => mcpStore?.noPrompt() === true, secretValuesFor: (id) => mcp.secretValuesFor(id), copilotValuesFor: (id) => mcp.copilotValuesFor(id), globalValuesFor: (id) => mcp.globalValuesFor(id), startedValuesFor: (id) => mcp.startedValuesFor(id), revision: () => mcpStore?.revision ?? 0, epochOf: (id) => mcp.epochOf(id), lockedFor: (id) => { const a = agents.get(id); return !!a && mcpStore?.hasLockedFor(wsKey(a)) === true; } });
 const allHeldValues = (): string[] => held.all();
 setHeldSource(allHeldValues);
+/** The arguments' step (the next slice's mask) must not lose an event when the values cannot be read: it falls back to its shape rules alone. */
+const argsValues = (id: string): readonly string[] => { try { return mcp.secretValuesFor(id); } catch { return []; } };
 /** Spec 120 T560 slice 5: the arguments (FR-342, the next slice's mask), then MCP errors, card output and edits as sent with the held values hidden (`hideMcpEvent`); FR-449: status and subagent error text. */
-const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(hideMcpEvent(maskEventArgs(e, e.type === 'toolCall' && e.args !== undefined ? mcp.secretValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.of(id)), (id) => held.of(id)); // spec 120 T560 slice 5: MCP errors, card output, edits as sent with the held values hidden; FR-449: status and subagent error text
+const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(hideMcpEvent(maskEventArgs(e, e.type === 'toolCall' && e.args !== undefined ? argsValues(e.sessionId) : [], toolArgsMasker), (id) => held.ofMcp(id)), (id) => held.of(id)); // spec 120 T560 slice 5: MCP errors, card output, edits as sent with the held values hidden; FR-449: status and subagent error text
 /**
  * Spec 099: main's Autopilot. `AUTOPILOT_WIRED` is false, so in the default build it refuses to turn on and no surface offers it (spec *Changes*, Phase 3 gate).
  * The other half is the test-only switch, which a packaged build cannot open.
@@ -385,7 +388,7 @@ const noteResumed = (id: string): void => { resumedChats.add(id); };
 const firstSentRecord = folderFirstSent({ store: () => folderStore, target: sessionTarget({ agent: (id) => agents.get(id), wsKey, resumeIdFor: (id) => resumeIdFor(id) }), hadHistory: (id) => resumedChats.has(id), keyId: () => digestKeyId(), floorIdOf: (ws) => folderStore?.floorOfFolder(ws) }); // spec 114 T018: the key id and the floor id are written on each record
 const noteSentStore = (): NoteSentStore => (noteSent ??= new NoteSentStore(path.join(app.getPath('userData'), 'memory-note-sent.json')));
 const firstSentLookup: FirstSentLookup = { ...firstSentRecord.lookup, note: (id, folder) => { const a = appIdOf(id); return !!a && noteSentStore().has(fingerprint(a, resumeIdFor(id), folder)); } }; // FR-051: the memory note comes off only when this session was sent it for this folder
-const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => hideMcpHistory(gateFirstParts(id, h, firstSentLookup), () => held.of(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
+const maskHistory = <H extends { items: { type: string; failed?: boolean; output?: string }[] }>(id: string, h: H): H => hideMcpHistory(gateFirstParts(id, h, firstSentLookup), () => held.ofMcp(id)); // spec 114 T010 (FR-051): the rules parts of the first message come off only when `firstSent` (T014) says this session sent them // FR-067: resume replies skip outward()
 /** Open MCP elicitations (spec 012 FR-151): main checks each answer against the fields it was asked with. */
 const elicitTracker = createElicitTracker();
 router.onEvent((e) => elicitTracker.onEvent(e));
@@ -522,6 +525,7 @@ const startOptionsFor = (a: AgentInfo, resumeSessionId?: string) => {
   noteStartRoots.ask(a, base.readOnlyFolders); // spec 116 T009: the folders this start asks the adapter to read (the note names only this one)
   const appId = router.adapterIdOf(a.id) ?? a.adapterId ?? registry.defaultId;
   const fs61 = folderSetupStart(wsKey(a), a.folders ?? [a.cwd], appId, new Set(Object.keys(base.mcpServers)));
+  mcp.noteSent(wsKey(a), appId, fs61.mcpServers); // spec 120 T560 slice 5 (review round 1): the folder's accepted `.mcp.json` servers are sent too, so their values are held for the run
   // spec 087 FR-019 (the organization policy, read in main) and FR-007c (the stored choice); the adapter decides what they mean
   const sbx = { ...(requireOsSandbox() ? { requireOsSandbox: true } : {}), ...(settingsStore?.sandboxAlwaysContinue(appId) ? { sandboxAlwaysContinue: true } : {}) };
   return { ...base, mcpServers: { ...base.mcpServers, ...fs61.mcpServers }, ...(fs61.folderSetup ? { folderSetup: fs61.folderSetup } : {}), ...sbx };

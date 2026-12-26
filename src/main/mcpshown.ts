@@ -314,14 +314,8 @@ export function shownText(md: MdPlainApi, text: string, values: readonly string[
 }
 
 
-/**
- * Where `rendererScript` finds `../renderer/mdplain.js`: the built tree unless a test points it at the source tree (as `McpToolsDeps.baseDir` and `activityAction`'s
- * `baseDir` do, for sinks that have no deps object to carry it).
- */
-let shownBase: string | undefined;
-export function setShownBase(dir: string | undefined): void { shownBase = dir; }
-/** The window's own marker. Throws when it cannot be loaded (callers fail closed). */
-export const shownMd = (baseDir?: string): MdPlainApi => rendererScript<MdPlainApi>('mdplain.js', baseDir ?? shownBase);
+/** The window's own marker (`mdplain.js`, through `rendererScript`: the built tree by default; `baseDir` is a test's source tree). Throws when it cannot be loaded (callers fail closed). */
+export const shownMd = (baseDir?: string): MdPlainApi => rendererScript<MdPlainApi>('mdplain.js', baseDir);
 
 /**
  * One MCP text in the form the window shows, held values `••••••`, cut to `max` after the hide, one `budget` for the event it belongs to. Fails closed: when the held

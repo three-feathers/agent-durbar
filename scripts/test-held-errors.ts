@@ -315,7 +315,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('surrogateThrows', 'heldvalues.js', 'catch {\n    return [];', 'catch (e) {\n    throw e;', /surrogateThrows/);
   await mutant('surrogateCopies', 'heldvalues.js', ', ...(0, redact_1.loneSurrogateCopies)(d)]', ']', /surrogateCopies/);
   await mutant('lowerPercent', 'heldvalues.js', 'return [u, ...(0, redact_1.lowerPercent)(u)]', 'return [u]', /lowerPercent/);
-  await mutant('thresholdFive', 'heldvalues.js', 'v.length >= 4 && !exports.NEVER_SECRET', 'v.length >= 5 && !exports.NEVER_SECRET', /thresholdFive/);
+  await mutant('thresholdFive', 'heldvalues.js', "typeof v === 'string' && v.length >= 4 && !exports.NEVER_SECRET.test(v)).flatMap", "typeof v === 'string' && v.length >= 5 && !exports.NEVER_SECRET.test(v)).flatMap", /thresholdFive/);
   await mutant('overlapRemainder', 'heldvalues.js', 'to = Math.max(to, b);', 'to = to;', /overlapRemainder/);
   await mutant('overlapEndsEarlier', 'heldvalues.js', 'to = Math.max(to, b);', 'to = b;', /overlapRemainder/);
   await mutant('noticeTextShown', 'heldvalues.js', 'if (x.notice && typeof x.notice.text', 'if (false && typeof x.notice.text', /noticeTextShown/);
