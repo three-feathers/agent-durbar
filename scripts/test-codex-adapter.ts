@@ -1375,28 +1375,66 @@ async function main(): Promise<void> {
 
   // ---- spec 019 T726: `thread/start` has no entry without a transport for a name outside Codex's merged config (Codex refuses the thread over one)
   {
-    const noBare = async (Ad: typeof CodexAdapter): Promise<void> => {
+    type Ad = typeof CodexAdapter;
+    type Entries = Record<string, Record<string, unknown>> | undefined;
+    const echo = { echo: { type: 'stdio' as const, command: 'node' } };
+    const open = (C: Ad): { server: FakeCodexServer; ad: CodexAdapter; sent: () => Entries } => {
       const server = new FakeCodexServer({});
       server.configMcpNames = ['own'];
-      const ad = new Ad({ spawn: server.spawn, locate: async () => ({ path: BIN, version: '0.163.0' }), platform: 'linux', env: {}, appVersion: '9.9.9', closeGraceMs: 20, killGraceMs: 20 });
-      const started = ad.start({ workspace: dir(), permissionMode: 'read-only', quiet: true, mcpServers: { echo: { type: 'stdio', command: 'node' } }, disabledMcpServers: ['wiki', 'own'], disabledMcpTools: { copilotsrv: ['t'], own: ['t'], echo: ['t'] } });
+      const ad = new C({ spawn: server.spawn, locate: async () => ({ path: BIN, version: '0.163.0' }), platform: 'linux', env: {}, appVersion: '9.9.9', closeGraceMs: 20, killGraceMs: 20 });
+      return { server, ad, sent: () => (server.requests('thread/start').pop()?.params as { config?: { mcp_servers?: Entries } } | undefined)?.config?.mcp_servers };
+    };
+    const noBare = async (C: Ad): Promise<void> => {
+      const { ad, sent } = open(C);
+      const started = ad.start({ workspace: dir(), permissionMode: 'read-only', quiet: true, mcpServers: echo, disabledMcpServers: ['wiki', 'own'], disabledMcpTools: { copilotsrv: ['t'], own: ['t'], echo: ['t'] } });
       await started.catch(() => undefined);
-      const e = (server.requests('thread/start').pop()!.params as { config?: { mcp_servers?: Record<string, Record<string, unknown>> } }).config?.mcp_servers;
+      const e = sent();
       await ad.dispose();
       assert.deepStrictEqual(e, { echo: { command: 'node', disabled_tools: ['t'] }, own: { enabled: false, disabled_tools: ['t'] } }, 'thread/start: no entry without a transport for a name Codex does not have');
       await started;
     };
-    await noBare(CodexAdapter);
+    // only a tool is switched off, no server: Codex is asked too
+    const toolsOnly = async (C: Ad): Promise<void> => {
+      const { ad, sent } = open(C);
+      const started = ad.start({ workspace: dir(), permissionMode: 'read-only', quiet: true, mcpServers: echo, disabledMcpServers: [], disabledMcpTools: { copilotsrv: ['t'] } });
+      await started.catch(() => undefined);
+      const e = sent();
+      await ad.dispose();
+      assert.deepStrictEqual(e, { echo: { command: 'node' } }, 'thread/start, only tools off: no entry for a server Codex does not have');
+      await started;
+    };
+    // `config/read` never answers: the start goes on at the limit, with the names main knows
+    const deadline = async (C: Ad): Promise<void> => {
+      const { server, ad, sent } = open(C);
+      server.configReadNever = true;
+      (ad as unknown as { mcpContextLimitMs: number }).mcpContextLimitMs = 40;
+      const started = ad.start({ workspace: dir(), permissionMode: 'read-only', quiet: true, mcpServers: echo, disabledMcpServers: ['wiki', 'own'], mcpFallback: { configured: ['own'], chat: [] } });
+      started.catch(() => undefined); // a start that hangs is ended by `dispose`
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      const first = await Promise.race([started.then(() => 'started'), new Promise<string>((r) => { timer = setTimeout(() => r('still waiting'), 3000); })]);
+      clearTimeout(timer);
+      const e = sent();
+      await ad.dispose();
+      assert.strictEqual(first, 'started', 'a config/read without an answer does not hold the start');
+      assert.deepStrictEqual(e, { echo: { command: 'node' }, own: { enabled: false } }, 'no answer: the names main knows');
+    };
+    for (const check of [noBare, toolsOnly, deadline]) await check(CodexAdapter);
     const file = require.resolve('../src/adapters/codex');
     const src = fs.readFileSync(file, 'utf8');
-    const from = 'options.disabledMcpTools, configured)';
-    assert.strictEqual(src.split(from).length, 2, 'the anchor of the mutant is there once');
-    const copy = file.replace(/\.js$/, `.mutant-t726-${process.pid}.js`);
-    try {
-      fs.writeFileSync(copy, src.replace(from, 'options.disabledMcpTools)'));
-      // eslint-disable-next-line @typescript-eslint/no-require-imports
-      await assert.rejects(noBare((require(copy) as { CodexAdapter: typeof CodexAdapter }).CodexAdapter), /no entry without a transport for a name Codex does not have/, 'mutant: the adapter does not say what Codex has');
-    } finally { fs.rmSync(copy, { force: true }); }
+    const mutants: [string, string, string, (C: Ad) => Promise<void>, RegExp][] = [
+      ['the adapter does not say what Codex has', 'options.disabledMcpTools, configured)', 'options.disabledMcpTools)', noBare, /no entry without a transport for a name Codex does not have/],
+      ['switched-off tools do not make it ask', ', ...Object.keys(options.disabledMcpTools ?? {})].some(', '].some(', toolsOnly, /only tools off: no entry for a server Codex does not have/],
+      ['no deadline', 'await Promise.race([read, expired])', 'await read', deadline, /does not hold the start/],
+    ];
+    for (const [k, [name, from, to, check, re]] of mutants.entries()) {
+      assert.strictEqual(src.split(from).length, 2, `the anchor of the mutant is there once: ${name}`);
+      const copy = file.replace(/\.js$/, `.mutant-t726-${process.pid}-${k}.js`);
+      try {
+        fs.writeFileSync(copy, src.replace(from, () => to));
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        await assert.rejects(check((require(copy) as { CodexAdapter: Ad }).CodexAdapter), re, `mutant: ${name}`);
+      } finally { fs.rmSync(copy, { force: true }); }
+    }
   }
 
   // ---- spec 012 FR-164 (issue #1077): no status read lists without `serverName` (Codex 0.163.0 starts a copy of every local server for it)

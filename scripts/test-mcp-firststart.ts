@@ -28,7 +28,7 @@ async function main(): Promise<void> {
     safeStorage: { isEncryptionAvailable: () => false, encryptString: (s: string) => Buffer.from(s), decryptString: (b: Buffer) => b.toString() },
   };
   require.cache[electronPath] = { id: electronPath, filename: electronPath, loaded: true, exports: fake } as unknown as NodeJS.Module;
-  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-019-first-')));
+  const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'durbar-019-first-'))); // as the adapter resolves it: no 8.3 short name on Windows
   try {
     /* eslint-disable @typescript-eslint/no-require-imports */
     (require('../src/main/ipcguard') as typeof import('../src/main/ipcguard')).initSimGuard(false);
