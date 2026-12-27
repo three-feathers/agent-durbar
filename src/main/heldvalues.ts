@@ -487,13 +487,13 @@ const PAIR = /(?<![\w.\/@-])-{0,2}([A-Za-z_][\w.-]{0,63})["']?[ \t]*[=:][ \t]*(?
 const AUTH_LITERAL = /authorization["']?[ \t]*[=:][ \t]*["']?[A-Za-z][\w-]{0,31}[ \t]+([^\s"',;]+)/gi;
 const isReference = (v: string): boolean => REFERENCE.test(v.trim()) || onlyReference('', v, {});
 /** Each string of a JSON value under its key (an array's under the array's; `{name, value}` under that name). */
-function jsonStrings(root: unknown): Array<[string, string]> {
-  const out: Array<[string, string]> = [];
+function jsonStrings(root: unknown): Array<[string, string, string?]> {
+  const out: Array<[string, string, string?]> = [];
   const todo: Array<[string, unknown]> = [['', root]];
   while (todo.length) {
     const [k, x] = todo.pop() as [string, unknown];
     if (typeof x === 'string') out.push([k, x]);
-    else if (Array.isArray(x)) { out.push(...flagValues(x).map(([n, y]): [string, string] => [n, y])); for (const y of x) todo.push([k, y]); }
+    else if (Array.isArray(x)) { out.push(...flagValues(x)); for (const y of x) todo.push([k, y]); }
     else if (x && typeof x === 'object') { const o = x as Record<string, unknown>; for (const [n, y] of Object.entries(o)) todo.push([n === 'value' && typeof o.name === 'string' ? o.name : n, y]); }
   }
   return out;
@@ -511,12 +511,12 @@ function textParts(v: string, depth = 0): string[] {
   const known = depth === 0 ? partsOf.get(v) : undefined;
   if (known) return known;
   partsWork.read += v.length;
-  const named = ([k, x]: [string, string]): string[] => (x.length < 4 || NEVER_SECRET.test(x) || isReference(x) ? [] : [...textParts(x, depth + 1), ...heldAs(k, x)]);
+  const named = ([k, x, flag]: [string, string, string?]): string[] => (x.length < 4 || NEVER_SECRET.test(x) || isReference(x) ? [] : [...textParts(x, depth + 1), ...heldAs(k, x, flag)]);
   const alone = (c: string | undefined): void => { if (c && !plainPassword(c)) out.push(c); };
   const out = [...shapeValues(v), ...[...v.matchAll(URL_IN_TEXT)].flatMap((m) => urlCredentials(m[0])?.values ?? [])];
   let json: unknown;
   if (depth < 4 && /^\s*[[{]/.test(v)) try { json = JSON.parse(v); } catch { /* not JSON: read as text */ }
-  if (json !== undefined) for (const [k, x] of jsonStrings(json)) { out.push(...named([k, x])); alone(credentialPart(x)); }
+  if (json !== undefined) for (const [k, x, flag] of jsonStrings(json)) { out.push(...named([k, x, flag])); alone(credentialPart(x)); }
   else if (depth < 4) {
     const pairs = new RegExp(PAIR);
     for (let m = pairs.exec(v); m; m = pairs.exec(v)) { // its shapes and URLs are read above; `env=API_KEY=<value>`: up to three names
@@ -545,12 +545,12 @@ const PASS_END = /(?:pass(?:word|wd|phrase)?|pwd|pw|pin)$/i;
 const writtenForms = (name: string, v: string, flag?: string): string[] => [`${name}=${v}`, ...(flag && !/^--?[A-Za-z]/.test(v) ? [`${flag} ${v}`, `${flag}=${v}`] : [])];
 /** What a value under a name (`flag`: the name with its dashes, when it was written as a flag) adds to its parts (`textParts`): nothing for a path or an address (but one with a key in its path); an ordinary value in its written forms (P1), under a strong name; a key alone. */
 function heldAs(name: string, v: string, flag?: string): string[] {
-  const kind = nameKind(name);
+  const kind = nameKind(flag ?? name); // with its dashes `--pwd` is not the variable `PWD`
   if (pathLike(v) && !(PASS_END.test(name) && /^[\\/][^\\/]+$/.test(v))) return [];
   const url = /\s/.test(v) ? undefined : urlCredentials(v);
   if (url && !url.keyPath) return [];
   if (plainPassword(v) && !(kind === 'strong' && KNOWN_SCHEME.test(v))) return kind === 'strong' ? writtenForms(name, v, flag) : []; // `Bearer <word>` is a written form itself
-  return kind === 'strong' || credentialHolds(name, v) ? wholeParts(v) : [];
+  return kind === 'strong' || credentialHolds(flag ?? name, v) ? wholeParts(v) : [];
 }
 /** A value held alone: all of it, the credential after its scheme word, and each `=value` in it that looks like a key (a cookie). */
 function wholeParts(v: string): string[] {
@@ -601,7 +601,7 @@ const REF_END = /^(?:$|[\s"'`;,)}\]&|])/;
 function placeOf(before: string, after: string): { name?: string; flag?: string; url?: 'password' | 'user' | 'token' } | undefined {
   const n = REF_END.test(after) ? NAMED_BEFORE.exec(before) : null;
   if (REF_END.test(after) && AUTH_BEFORE.test(before)) return { name: 'authorization' };
-  if (n && (n[1].startsWith('-') ? !/^--?no-/i.test(n[1]) : /[=:]/.test(n[2]))) { const name = n[1].replace(/^-+/, '').replace(/^\$env:/i, ''); if (nameKind(name) || SESSION_ID.test(name)) return { name, flag: n[1].startsWith('-') ? n[1] : undefined }; }
+  if (n && (n[1].startsWith('-') ? !/^--?no-/i.test(n[1]) : /[=:]/.test(n[2]))) { const name = n[1].replace(/^-+/, '').replace(/^\$env:/i, ''); if (nameKind(n[1].startsWith('-') ? n[1] : name) || SESSION_ID.test(name)) return { name, flag: n[1].startsWith('-') ? n[1] : undefined }; }
   const url = before.lastIndexOf('://');
   if (url < 0) return undefined;
   const rest = before.slice(url + 3);

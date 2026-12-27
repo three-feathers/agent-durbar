@@ -734,6 +734,22 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     assert.deepStrictEqual(m.held.listedValues([{ args: ['--password', '--verbose'] } as never], {}), ['password=--verbose'], 'flagForms: the next argument is a flag');
     assert.deepStrictEqual(m.held.listedValues([{ args: ['--user', pw, '--mode=' + pw] } as never], {}), [], 'flagForms: an ordinary name');
   }],
+  // round 5: a dashed `--pwd` is a password flag; the variable `PWD` stays ordinary
+  ['pwdFlag', (m) => {
+    const pw = 'change' + 'it';
+    const forms = [`pwd=${pw}`, `--pwd ${pw}`, `--pwd=${pw}`];
+    const held = [
+      m.held.listedValues([{ args: ['--pwd', pw] } as never], {}),
+      m.held.listedValues([{ args: ['--pwd=' + pw] } as never], {}),
+      m.held.referencedValues({ args: ['--pwd', '${X}'] }, { X: pw }),
+      m.held.listedValues([{ env: { PLAIN: JSON.stringify(['--pwd', pw]) } }], {}),
+    ];
+    for (const vals of held) assert.deepStrictEqual([...vals].sort(), [...forms].sort(), 'pwdFlag');
+    const made = 'k8x2' + 'm9q4';
+    assert.ok(m.held.listedValues([{ args: ['--pwd', made] } as never], {}).includes(made), 'pwdFlag: a made password');
+    const word = 'some' + 'folder';
+    assert.deepStrictEqual([m.held.listedValues([{ env: { PWD: word } }], {}), m.held.referencedValues({ args: ['${PWD}'], env: { PWD: '${PWD}' } }, { PWD: word }), m.held.referencedValues({ args: ['--pwd', '${PWD}'] }, { PWD: '/home/someone/work' })], [[], [], []], 'pwdFlag: the variable');
+  }],
   // round 5 (Vikram): a passphrase under a strong name, in a URL's password or in a bearer variable is held alone
   ['passphrases', (m) => {
     const p = ['correct', 'horse', 'battery', 'staple'].join(' ');
@@ -1546,8 +1562,10 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpNoFlagForms', file: 'heldvalues', from: '[`${flag} ${v}`, `${flag}=${v}`]', to: '[]', dies: 'flagForms' },
   { name: 'mcpFlagBeforeFlag', file: 'heldvalues', from: 'flag && !/^--?[A-Za-z]/.test(v)', to: 'flag', dies: 'flagForms' },
   { name: 'mcpFlagArgument', file: 'heldvalues', from: 'heldAs(k, v, flag)', to: 'heldAs(k, v)', dies: 'flagForms' },
-  { name: 'mcpFlagInText', file: 'heldvalues', from: 'heldAs(k, x, flag)', to: 'heldAs(k, x)', dies: 'flagForms' },
+  { name: 'mcpFlagInText', file: 'heldvalues', from: 'out.push(...heldAs(k, x, flag));', to: 'out.push(...heldAs(k, x));', dies: 'flagForms' },
   { name: 'mcpFlagReference', file: 'heldvalues', from: 'heldAs(place.name, v, place.flag)', to: 'heldAs(place.name, v)', dies: 'flagForms' },
+  { name: 'mcpFlagAsVariable', file: 'heldvalues', from: 'nameKind(flag ?? name)', to: 'nameKind(name)', dies: 'pwdFlag' },
+  { name: 'mcpFlagPlaceAsVariable', file: 'heldvalues', from: "nameKind(n[1].startsWith('-') ? n[1] : name)", to: 'nameKind(name)', dies: 'pwdFlag' },
   { name: 'mcpNoPassphrase', file: 'heldvalues', from: 'passphrase(v) || ', to: '', dies: 'passphrases' },
   { name: 'mcpPassphrasePath', file: 'heldvalues', from: '!/[\\\\/]/.test(v) && ', to: '', dies: 'passphrases' },
   { name: 'mcpPassphraseScheme', file: 'heldvalues', from: 'Digest|Negotiate|ApiKey', to: 'Digest|Negotiate', dies: 'passphrases' },
