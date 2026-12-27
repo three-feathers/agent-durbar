@@ -245,6 +245,20 @@ function noStoreKeeps(S: Store): void {
   }
 }
 
+// A ref of an old app-level list (carried, never used; spec 020 FR-032) is not a removed value: reading writes nothing.
+function oldListNoRewrite(S: Store): void {
+  const f = seeded(S);
+  const c = codec();
+  const d = doc(f);
+  const vault = c.encrypt(JSON.stringify({ ...(JSON.parse(c.decrypt(d.vault!)) as object), 'old-ref': val('old') }));
+  fs.writeFileSync(f, JSON.stringify({ ...d, vault, legacy: [{ name: 'old', env: [{ key: 'K', ref: 'old-ref' }] }] }));
+  const raw = fs.readFileSync(f, 'utf8');
+  const run = codec();
+  open(S, f, run).forSession(K1);
+  assert.deepStrictEqual([run.dec, run.encs], [1, 0]);
+  assert.strictEqual(fs.readFileSync(f, 'utf8'), raw, 'the file, and so the old value, is as it was');
+}
+
 // Several failures, a damaged vault, and the bound.
 function manyVaults(S: Store): void {
   const f = seeded(S); // vault 1: a, b, c
@@ -276,7 +290,7 @@ function manyVaults(S: Store): void {
   assert.ok(Date.now() - t < 2000);
 }
 
-const scenarios = { newSecretKeepsUnread, legacyKept, oldValueDropped, staleDropped, noStoreKeeps };
+const scenarios = { newSecretKeepsUnread, legacyKept, oldValueDropped, staleDropped, noStoreKeeps, oldListNoRewrite };
 for (const run of Object.values(scenarios)) run(McpStore);
 manyVaults(McpStore);
 
@@ -301,6 +315,7 @@ const mutants: [keyof typeof scenarios, string, string][] = [
   ['legacyKept', 'migrated ||= s.value !== undefined;', 'migrated ||= s.value !== undefined; if (s.value !== undefined) s.legacyEnc = undefined;'],
   ['oldValueDropped', 'keep = unread ? old.filter((b) => !this.opened.has(b)) : [];', 'keep = old;'],
   ['staleDropped', ' || Object.keys(o).some((ref) => !used.has(ref) && !oldLists.includes(ref))', ''],
+  ['oldListNoRewrite', ' && !oldLists.includes(ref)', ''],
   ['noStoreKeeps', 'for (const s of waiting) s.unread = true;', 'for (const s of waiting) { s.legacyEnc = undefined; s.unread = true; }'],
 ];
 for (const [name, from, to] of mutants) assert.throws(() => scenarios[name](mutant(from, to)), assert.AssertionError, `mutant survived ${name}: ${from} -> ${to}`);

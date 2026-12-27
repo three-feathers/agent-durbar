@@ -183,7 +183,7 @@ export class McpStore {
     let worked = false;
     let outdated = false;
     const used = new Set(refs);
-    const oldLists = JSON.stringify(this.oldLists); // carried as they are, so what they point at is not dropped here
+    const oldLists = JSON.stringify(this.oldLists); // their refs alone are no reason to write it again (their values go at the next secret change, spec 020 FR-032)
     const vaults = [...(this.vaultBlob === undefined ? [] : [this.vaultBlob]), ...this.olderVaults];
     for (const blob of vaults) {
       if (refs.every((r) => values.has(r))) break;
