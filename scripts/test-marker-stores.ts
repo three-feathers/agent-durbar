@@ -290,7 +290,7 @@ function wiring(files: WiredFiles): void {
   assert.strictEqual(count(/(?:\bsummaryDays\s*(?:\?\.|\.)|\bgetSummaryDays\s*(?:\?\.)?\s*\(\s*\)\s*(?:\?\.|\.))\s*add\s*\(/), 1, say(W.dayOne));
   once(ipc, /deps\.costs\?\.\(\)\?\.set\(app, servers, at, \(s\) => \{/, W.costsLine);
   const mark = /deps\.costs\?\.\(\)\?\.set\(app, servers, at, \(s\) => \{\n([\s\S]*?)\n\s*\}\);/.exec(ipc)?.[1] ?? '';
-  assert.ok(/if \(!list\) return null;/.test(mark) && /const raw = list\.find\(\(n\) => serverKey\(n\) === s\.key\);\n\s*if \(raw === undefined\) return undefined;/.test(mark) && (mark.match(/\breturn\b/g) ?? []).length === 3 && /return cleanName\(raw, secretValuesFor\(id\)\) === plain \? plain : undefined;/.test(mark), say(W.costsMark));
+  assert.ok(/if \(!list\) return null;/.test(mark) && /const raw = list\.find\(\(n\) => serverKey\(n\) === s\.key\);\n\s*if \(raw === undefined\) return undefined;/.test(mark) && (mark.match(/\breturn\b/g) ?? []).length === 3 && /return cleanName\(raw, \(\) => shownValuesFor\(id\)\) === plain \? plain : undefined;/.test(mark), say(W.costsMark));
   assert.strictEqual(count(/\b(?:mcpCostStore|costs\s*(?:\?\.)?\s*\(\s*\))\s*(?:\?\.|\.)\s*set\s*\(/), 1, say(W.costsOne));
 }
 

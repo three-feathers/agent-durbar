@@ -144,6 +144,8 @@ export interface McpServerView {
   headers: McpSecretKey[];
   /** A secret key has no value (not persisted without safeStorage, or could not be decrypted): the server is not started until re-entered. */
   needsSecrets: boolean;
+  /** One of them was saved before and could not be read: earlier sessions of the folder hide details. */
+  unread?: true;
 }
 
 /** What the trust dialog must show. */

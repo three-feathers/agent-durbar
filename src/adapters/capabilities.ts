@@ -12,6 +12,8 @@ export interface AdapterCapabilities {
   readonly interrupt: boolean;
   /** An earlier session can be resumed by the vendor's session id. */
   readonly resume: boolean;
+  /** A resumed session loads only the MCP servers it is given at that start, never one the app saved with the session. Absent: not known (spec 120, review of PR 2424). */
+  readonly resumeLoadsOnlyGivenMcp?: boolean;
   readonly images: boolean;
   /** `listModelOptions()` exists. */
   readonly models: boolean;

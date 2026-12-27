@@ -81,6 +81,7 @@ export const CLAUDE_NAME = 'Claude Code';
 export const CLAUDE_CAPABILITIES: AdapterCapabilities = Object.freeze({
   interrupt: true,
   resume: true,
+  resumeLoadsOnlyGivenMcp: true, // every launch passes `--strict-mcp-config` (`claudeModes.ts`)
   images: true,
   models: true, // FR-118: from the CLI's initialize reply, no prompt
   modelSwitch: Object.freeze({ verified: true, contextTier: false }), // spec 030 FR-038/FR-039 (real 2026-10-20): from the next message; no separate tier
