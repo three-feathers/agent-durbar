@@ -334,7 +334,7 @@ const held = heldReaderFor({ agents, store: () => mcpStore, mcp });
 const allHeldValues = (): string[] => held.all();
 setHeldSource(allHeldValues);
 /** Spec 120 T560 slice 5: the arguments (FR-342, the next slice's mask; `maskValuesFor`: no event is lost when the store cannot be read), then MCP errors, card output and edits as sent with the held values hidden (`hideMcpEvent`); FR-449: status and subagent error text. */
-const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(hideMcpEvent(maskEventArgs(e, e.type === 'toolCall' && e.args !== undefined ? mcp.maskValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.ofMcp(id)), (id) => held.of(id)); // spec 120 T560 slice 5: MCP errors, card output, edits as sent with the held values hidden; FR-449: status and subagent error text
+const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(hideMcpEvent(maskEventArgs(e, e.type === 'toolCall' && e.args !== undefined ? mcp.maskValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.ofMcp(id)), (id) => held.of(id), (id) => held.ofError(id)); // spec 120 T560 slice 5: MCP errors, card output, edits as sent with the held values hidden; FR-449: status and subagent error text
 /**
  * Spec 099: main's Autopilot. `AUTOPILOT_WIRED` is false, so in the default build it refuses to turn on and no surface offers it (spec *Changes*, Phase 3 gate).
  * The other half is the test-only switch, which a packaged build cannot open.

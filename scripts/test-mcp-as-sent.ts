@@ -786,6 +786,11 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
       const fresh = rig(m, { refuse: true, app }); fresh.agents.set('s1', fresh.agent); fresh.mcp.optionsFor('s1');
       for (const [how, r] of Object.entries({ restored, previous })) assert.deepStrictEqual(live(m, r, 'k ' + r.V), Array(5).fill(shut ? HELD_UNCHECKED_NEUTRAL : 'k ' + r.V), `resumedUnread: ${app}, ${how}`);
       assert.deepStrictEqual(live(m, fresh, 'k ' + fresh.V), Array(5).fill('k ' + fresh.V), `resumedUnread: ${app}, a new chat`);
+      // the events that are no MCP text: an error's words close with the rest, the activity line does not
+      const events = (r: Rig, t: string): unknown[] => [{ type: 'status', status: 'error', intent: t }, { type: 'status', status: 'working', intent: t }, { type: 'subagent', error: t }, { type: 'remote', reason: t }]
+        .map((x) => { const e = m.held.hideHeldInEvent({ ...x, sessionId: 's1' }, (id) => r.held.of(id), (id) => r.held.ofError(id)) as { intent?: string; error?: string; reason?: string }; return e.intent ?? e.error ?? e.reason; });
+      for (const [how, r] of Object.entries({ restored, previous })) assert.deepStrictEqual(events(r, 'k ' + r.V), shut ? [HELD_UNCHECKED_NEUTRAL, 'k ' + r.V, HELD_UNCHECKED_NEUTRAL, HELD_UNCHECKED_NEUTRAL] : Array(4).fill('k ' + r.V), `resumedUnread: ${app}, ${how}, events`);
+      assert.deepStrictEqual(events(fresh, 'k ' + fresh.V), Array(4).fill('k ' + fresh.V), `resumedUnread: ${app}, a new chat, events`);
       restored.store.remove(restored.ws, 'echo');
       assert.deepStrictEqual(live(m, restored, 'plain words'), Array(5).fill('plain words'), `resumedUnread: ${app}, removed`);
       const known = rig(m, { app }); known.agents.set('s1', known.agent); known.mcp.optionsFor('s1', { agent: known.agent, sessionId: 's1' });
@@ -795,6 +800,7 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     assert.deepStrictEqual([caps('claude.js', 'CLAUDE_CAPABILITIES'), caps('copilot.js', 'COPILOT_CAPABILITIES'), caps('codex.js', 'CODEX_CAPABILITIES')], [true, undefined, undefined], 'resumedUnread: who says so');
     const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
     assert.ok(main.includes('const earlier = a.resumeLast ? a.id : undefined;') && main.includes('...startOptionsFor(a, earlier), ...(resume ?'), 'resumedUnread: a restored chat is named to the start');
+    assert.ok(main.includes('(id) => held.of(id), (id) => held.ofError(id));'), 'resumedUnread: the window gets the closing reader');
   }],
   // round 5: a joined argument is one name and value, blanks and all; `+` in a query is a blank
   ['joinedArgs', (m) => {
@@ -921,12 +927,12 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
       const ms = process.cpuUsage(t0).user / 1000;
       assert.ok(ms < 5000, `schemeLinear: ${ms.toFixed(0)} ms for ${JSON.stringify(long.slice(0, 6))}`);
     }
-    // a longer run of blanks: a quadratic scheme check takes far over the limit here, a linear one a few milliseconds
-    const headers = { Authorization: 'Bearer' + ' '.repeat(60_000) + 'abcd' };
+    // the scheme check alone on 100,000 blanks: a linear one takes a few milliseconds, one that reads the run once per blank some 20 seconds (measured on a slow server)
+    const blanks = 'Bearer' + ' '.repeat(100_000) + 'abcd';
     const t0 = process.cpuUsage();
-    m.held.listedValues([{ headers }], {}); m.held.mcpSecretValues({ a: { headers } });
+    assert.strictEqual(m.held.schemeOnlyForTest(blanks), false, 'schemeLinear: not a scheme alone');
     const ms = process.cpuUsage(t0).user / 1000;
-    assert.ok(ms < 5000, `schemeLinear: ${ms.toFixed(0)} ms for a long run of blanks`);
+    assert.ok(ms < 2000, `schemeLinear: ${ms.toFixed(0)} ms for a long run of blanks`);
   }],
   // the value itself: a known token shape anywhere, a URL's credentials (that part, as written and decoded), a key in a URL's path only where a credential stands
   ['valueParts', (m) => {
@@ -1601,6 +1607,9 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpThreeWords', file: 'heldvalues', from: '.length >= 2;', to: '.length >= 3;', dies: 'passphrases' },
   { name: 'mcpSeenWithoutFlag', file: 'heldvalues', from: 'place?.name, place?.flag, place?.url', to: 'place?.name, place?.url', dies: 'seenByPlace' },
   { name: 'mcpTwoDigits', file: 'heldvalues', from: '\\d{1,3}$/.test(w)', to: '\\d{1,2}$/.test(w)', dies: 'threeDigits' },
+  { name: 'mcpErrorEventsOpen', file: 'heldvalues', from: 'if (d.restorable?.(id) === true)', to: 'if (false)', dies: 'resumedUnread' },
+  { name: 'mcpErrorStatusOpen', file: 'heldvalues', from: "x.type === 'status' && x.status !== 'error' ? valuesFor", to: "x.type === 'status' ? valuesFor", dies: 'resumedUnread' },
+  { name: 'mcpRestorableUnwired', file: 'mcpipc', from: 'restorable: d.mcp.restorable,', to: '', dies: 'resumedUnread' },
   { name: 'mcpNoPassphrase', file: 'heldvalues', from: 'passphrase(v) || ', to: '', dies: 'passphrases' },
   { name: 'mcpPassphrasePath', file: 'heldvalues', from: '!/[\\\\/]/.test(v) && ', to: '', dies: 'passphrases' },
   { name: 'mcpPassphraseScheme', file: 'heldvalues', from: 'Digest|Negotiate|ApiKey', to: 'Digest|Negotiate', dies: 'passphrases' },

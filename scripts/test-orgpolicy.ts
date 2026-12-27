@@ -399,7 +399,7 @@ async function main(): Promise<void> {
     const guardCalls = mainSrc.match(/startGuardOp\(orgGuard, ad, \{[^\n]*\}\)/g) ?? [];
     assert.deepStrictEqual(guardCalls, [
       'startGuardOp(orgGuard, ad, { ...startOptionsFor(draft, opts.resumeSessionId), resumeSessionId: opts.resumeSessionId })',
-      'startGuardOp(orgGuard, ad, { ...startOptionsFor(a), ...(resume ? { resumeSessionId: a.id } : { sessionId: a.id }), quiet: opts.quiet ?? true })',
+      'startGuardOp(orgGuard, ad, { ...startOptionsFor(a, earlier), ...(resume ? { resumeSessionId: a.id } : { sessionId: a.id }), quiet: opts.quiet ?? true })',
     ], 'f: main.ts: addWorkspace and the lazy start call startGuardOp with the adapter and its start options, nothing overriding the mode or model');
     assert.deepStrictEqual(mainSrc.match(/\.start\(\s*[^)\s]/g) ?? [], [], 'f: main.ts: no other start call with arguments (an adapter start outside the guard)');
     assert.ok(/onNote: \(text, id\) => toRenderer\('agents:orgNote', \{ id, text \}\)/.test(mainSrc), 'f: main.ts: the advice goes to the window');
