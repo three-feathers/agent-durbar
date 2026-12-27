@@ -469,7 +469,11 @@ function urlCredentials(v: string): { values: string[]; keyPath: boolean } | und
   const colon = info.indexOf(':');
   const user = colon < 0 ? info : info.slice(0, colon);
   const pass = colon < 0 ? '' : info.slice(colon + 1);
-  const params = `${m[3] ?? ''}&${m[4] ?? ''}`.split('&').flatMap((q) => { const i = q.indexOf('='); return i > 0 ? decoded(q.slice(i + 1)).flatMap((x) => heldAs(decoded(q.slice(0, i)).pop() as string, x)) : []; });
+  const params = `${m[3] ?? ''}&${m[4] ?? ''}`.split('&').flatMap((q) => { const i = q.indexOf('='); if (i <= 0) return [];
+    const [name, raw] = [decoded(q.slice(0, i)).pop() as string, q.slice(i + 1)];
+    const spaced = raw.includes('+') ? decoded(raw.replace(/\+/g, ' ')).pop() as string : ''; // a form writes a blank as `+`
+    return [...decoded(raw).flatMap((x) => heldAs(name, x)), ...(spaced && nameKind(name) === 'strong' && passphrase(spaced) ? [raw, spaced] : [])];
+  });
   return { values: [...passwordForms(pass), ...(keyLike(user) || (colon >= 0 && !pass && !plainPassword(user)) ? decoded(user) : []), ...params], keyPath: m[2].split('/').some((s) => tokenLike(s) && !ordinary(s)) };
 }
 const PATH_START = /^(?:\.{0,2}[\\/]|~[\\/]|[A-Za-z]:[\\/])/;
@@ -561,11 +565,20 @@ type Server = Pick<McpServerSpec, 'env' | 'headers'> & Partial<Pick<McpServerSpe
 /** A server's env and header values with their names; the third says a header. */
 const namedValues = (s: Server): Array<[string, string, boolean]> => [...Object.entries(s?.env ?? {}).map(([k, v]): [string, unknown, boolean] => [k, v, false]), ...Object.entries(s?.headers ?? {}).map(([k, v]): [string, unknown, boolean] => [k, v, true])].filter((x): x is [string, string, boolean] => typeof x[1] === 'string');
 const argsOf = (s: Server): string[] => (Array.isArray(s?.args) ? s.args.filter((a) => typeof a === 'string') : []);
-/** What is held of a server's literal `url`, `command` and `args`: their parts, and a credential flag's next argument. */
+/** A whole argument `--name=<rest>` or `NAME=<rest>`. */
+const JOINED_ARG = /^(-{0,2})([A-Za-z_][\w.-]{0,63})=([\s\S]*)$/;
+/** All of `<rest>` is the value, blanks included (a pair in a text stops at the first one). */
+function joinedValue(arg: string): string[] {
+  const m = JOINED_ARG.exec(arg);
+  const v = m?.[3].replace(/^(["'])([\s\S]*)\1$/, '$2') ?? '';
+  return !m || v.length < 4 || NEVER_SECRET.test(v) || isReference(v) ? [] : [...textParts(v), ...heldAs(m[2], v, m[1] ? m[1] + m[2] : undefined)];
+}
+/** What is held of a server's literal `url`, `command` and `args`: their parts, a joined argument's value, and a credential flag's next argument. */
 function placedValues(s: Server): string[] {
   const args = argsOf(s);
   return [
     ...[s?.url, s?.command, ...args].flatMap((t) => (typeof t === 'string' ? textParts(t) : [])),
+    ...args.flatMap(joinedValue),
     ...flagValues(args).flatMap(([k, v, flag]) => (v.length < 4 || NEVER_SECRET.test(v) || isReference(v) ? [] : [...textParts(v), ...heldAs(k, v, flag)])),
   ];
 }
