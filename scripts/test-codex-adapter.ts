@@ -746,6 +746,7 @@ async function main(): Promise<void> {
     // FR-147: Durbar's MCP servers go to Codex as config.mcp_servers; the list and startup states become `mcp` events; a switch applies next message
     {
       const { server, ad, events } = make();
+      server.configMcpNames = ['github', 'usersrv']; // the user's own config.toml servers (spec 019 T726)
       const sid = await ad.start({ workspace: ws, permissionMode: 'read-only', mcpServers: { echo: { type: 'stdio', command: 'node', args: ['s.js'], env: { TOKEN: 'x' } }, web: { type: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer y' }, tools: ['search'] } }, disabledMcpServers: ['github'], disabledMcpTools: { echo: ['ping'], usersrv: ['send'] } });
       const cfg = (server.requests('thread/start').pop()!.params as { config?: { mcp_servers?: Record<string, Record<string, unknown>> } }).config;
       assert.deepStrictEqual(cfg?.mcp_servers, {
@@ -1478,6 +1479,46 @@ async function main(): Promise<void> {
       await ad.send(sid, { text: 'hi' });
       await until('first message reads', () => (asked(server, 'd1') > 0) || undefined);
       await ad.dispose();
+    }
+    // 6c. spec 019 T726 (issue #2423): a switch-off goes to Codex only for a name it has, on a new and on a resumed thread alike
+    {
+      const off = { disabledMcpServers: ['wiki', 'u1', 'd1', 'codex_apps'], disabledMcpTools: { other: ['t'], u2: ['t'], d1: ['t'] } };
+      const want = { d1: { command: 'node', enabled: false, disabled_tools: ['t'] }, u1: { enabled: false }, codex_apps: { enabled: false }, u2: { disabled_tools: ['t'] } };
+      const config = (server: FakeCodexServer, method: string): unknown => ((server.requests(method)[0].params as { config?: { mcp_servers?: unknown } }).config?.mcp_servers);
+      const { server, ad } = make();
+      server.configMcpNames = ['u1', 'u2'];
+      const ws = dir();
+      const opts = { workspace: ws, permissionMode: 'read-only' as PermissionMode, quiet: true, mcpServers: { d1: sent.d1 }, ...off };
+      const sid = await ad.start(opts);
+      assert.deepStrictEqual(config(server, 'thread/start'), want, 'first start: inline, config.toml and built-in names only');
+      await ad.stop(sid);
+      assert.strictEqual(await ad.start({ ...opts, resumeSessionId: sid }), sid);
+      assert.deepStrictEqual(config(server, 'thread/resume'), want, 'resume equals the first start');
+      await ad.dispose();
+      // Codex cannot say which names it has: every name is sent, so what was switched off stays off
+      const hung = make();
+      hung.server.configReadNever = true;
+      (hung.ad as unknown as { mcpContextLimitMs: number }).mcpContextLimitMs = 40;
+      await hung.ad.start(opts);
+      assert.deepStrictEqual(Object.keys(config(hung.server, 'thread/start') as object).sort(), ['codex_apps', 'd1', 'other', 'u1', 'u2', 'wiki'], 'config/read unanswered: nothing dropped');
+      await hung.ad.dispose();
+      // mutant: the filter gone, a name Codex does not have is sent again
+      const real = require.resolve('../src/adapters/codexMcp');
+      const src = fs.readFileSync(real, 'utf8');
+      const anchor = '!own || own.has(name)';
+      assert.strictEqual(src.split(anchor).length, 2, 'anchor of the mutant is there exactly once');
+      const copy = real.replace(/\.js$/, `.mutant-${process.pid}.js`);
+      const check = (file: string): void => {
+        const M = require(file) as typeof import('../src/adapters/codexMcp');
+        assert.deepStrictEqual(M.codexMcpConfig({}, ['wiki'], { other: ['t'] }, new Set(['u1'])), undefined, 'unknown names are not sent');
+      };
+      check(real);
+      try {
+        fs.writeFileSync(copy, src.replace(anchor, 'true'));
+        assert.throws(() => check(copy), /unknown names are not sent/, 'the mutant dies');
+      } finally {
+        fs.rmSync(copy, { force: true });
+      }
     }
     // 7. one failing server leaves the list as it was (the whole read is abandoned); a server that never answers is ended by the time limit
     {

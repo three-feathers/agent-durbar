@@ -56,7 +56,7 @@ async function main(): Promise<void> {
     const wsKey = (a: { workspaceFile?: string; cwd: string }): string => a.workspaceFile ?? a.cwd;
 
     /** One run of the app: the real store with the folder's extras, Settings switches, the saved folder file. */
-    const boot = (): { mcp: Mcp & ReturnType<typeof registerMcpIpc>; agents: Map<string, AgentInfo>; store: InstanceType<typeof McpStore>; fstore: InstanceType<typeof FolderStore> } => {
+    const boot = (register = registerMcpIpc): { mcp: Mcp & ReturnType<typeof registerMcpIpc>; agents: Map<string, AgentInfo>; store: InstanceType<typeof McpStore>; fstore: InstanceType<typeof FolderStore> } => {
       const fstore = new FolderStore(file);
       fstore.load();
       if (!fstore.get(ws)) fstore.upsert({ workspace: ws, permMode: 'read-only', model: 'm', effort: 'medium' } as never);
@@ -65,7 +65,7 @@ async function main(): Promise<void> {
       const agents = new Map<string, AgentInfo>();
       const router = { onEvent: () => () => undefined, forAgent: () => undefined, adapterIdOf: (id: string) => agents.get(id)?.adapterId };
       const appOf = (id: string): string | undefined => router.adapterIdOf(id);
-      const mcp = registerMcpIpc({
+      const mcp = register({
         store: () => store,
         agents,
         router: router as never,
@@ -152,15 +152,49 @@ async function main(): Promise<void> {
     for (const app of apps) {
       const run = setup();
       run.store.setAmbientDisabled('wiki', true);
-      assert.ok(run.fstore.setSessionMcpOff(ws, 'sess-1', ['tool']));
+      assert.ok(run.fstore.setSessionMcpOff(ws, 'sess-1', ['tool', 'notes', 'Trusted']));
       const first = await firstStart(run, app, { resume: 'sess-1' });
       const sent = first.sent as unknown as Opts;
-      assert.deepStrictEqual([...(sent.disabledMcpServers ?? [])].sort(), ['tool', 'wiki'], `${app}: resume: Settings plus the chat's saved switches`);
-      assert.deepStrictEqual(Object.keys(sent.mcpServers ?? {}).includes('Trusted'), true, `${app}: resume passes the folder extras`);
+      assert.deepStrictEqual(Object.keys(sent.mcpServers ?? {}).sort(), app === 'claude' ? ['Shared', 'gone'] : ['Shared'], `${app}: resume: none of the chat's switched-off servers is passed`);
+      for (const n of ['tool', 'wiki', 'notes', 'Trusted']) assert.ok(n !== 'tool' && n !== 'wiki' ? !(n in (sent.mcpServers ?? {})) : sent.disabledMcpServers?.includes(n), `${app}: resume: ${n} is off`);
       assert.deepStrictEqual(sorted(sent), sorted(restartOf(run, first.id)), `${app}: resume equals a restart`);
       const other = await firstStart(run, app, { resume: 'sess-2' });
       assert.deepStrictEqual((other.sent as unknown as Opts).disabledMcpServers?.includes('tool'), false, `${app}: another session does not get them`);
+      assert.ok('Trusted' in ((other.sent as unknown as Opts).mcpServers ?? {}), `${app}: another session gets the extra`);
     }
+
+    // a switch, the chat closed, the same id resumed: nothing is "switched since start" any more
+    const switchedForgotten = async (run: ReturnType<typeof boot>): Promise<void> => {
+      const first = await firstStart(run, 'copilot', { resume: 'sess-1' });
+      assert.deepStrictEqual(await call('agents:setMcp', first.id, 'wiki', false), { ok: true });
+      assert.strictEqual((await rowsOf(first.id)).find((r) => r.name === 'wiki')?.switchedHere, true, 'closed and resumed: the switch is noted');
+      run.agents.delete(first.id);
+      const back = await firstStart(run, 'copilot', { resume: 'sess-1' });
+      assert.strictEqual((await rowsOf(back.id)).filter((r) => r.switchedHere).length, 0, 'closed and resumed: nothing switched since this start');
+    };
+    await switchedForgotten(setup());
+
+    // source mutants of `mcpipc`: a copy of the compiled module with one place put wrong
+    const realIpc = require.resolve('../src/main/mcpipc');
+    const mutated = async (name: string, from: string, to: string, check: (run: ReturnType<typeof boot>) => Promise<void>, re: RegExp): Promise<void> => {
+      const src = fs.readFileSync(realIpc, 'utf8');
+      assert.strictEqual(src.split(from).length, 2, `anchor of mutant ${name} is there exactly once`);
+      const copy = realIpc.replace(/\.js$/, `.mutant-first-${process.pid}-${++n}.js`); // one file each: `require` keeps what it loaded
+      let msg = '';
+      try {
+        fs.writeFileSync(copy, src.replace(from, to));
+        const run = setup(); // the real store and files; the app is booted again with the copy
+        await check(boot((require(copy) as typeof import('../src/main/mcpipc')).registerMcpIpc));
+        void run;
+      } catch (e) { msg = (e as Error).message; } finally { fs.rmSync(copy, { force: true }); }
+      assert.ok(re.test(msg), `mutant ${name} died at the wrong assert: "${msg}"`);
+    };
+    await mutated('the resumed chat saved switches not used for the user list', 'r.mcpServers, offNow)', 'r.mcpServers, known ? offNow : new Set())', async (run) => {
+      assert.ok(run.fstore.setSessionMcpOff(ws, 'sess-1', ['notes']));
+      const sent = (await firstStart(run, 'claude', { resume: 'sess-1' })).sent as unknown as Opts;
+      assert.ok(!('notes' in (sent.mcpServers ?? {})), 'mutant: notes stays off');
+    }, /notes stays off/);
+    await mutated('noteStarted keeps the switched-since names', 'touched.delete(id);', ';', switchedForgotten, /nothing switched since this start/);
 
     // two starts at once do not mix: the state is filed under each new id
     {

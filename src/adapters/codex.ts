@@ -268,6 +268,8 @@ interface Live {
   mcpRead?: boolean;
   /** FR-164: the user's server names from `config/read` (read once per child), and the names the last status read asked about. */
   cfgNames?: string[];
+  /** Spec 019 T726: the names this child's Codex has itself, asked at the start when another name is switched off; unset: not asked or unreadable. */
+  ownNames?: ReadonlySet<string>;
   mcpReadNames?: Set<string>;
   /** FR-060: a list re-read is in flight (one at a time). */
   mcpRefreshing?: boolean;
@@ -751,7 +753,9 @@ export class CodexAdapter implements AgentAdapter {
       live.exited = child.exited;
       const settings = codexModeSettings(mode);
       let started: unknown;
-      const mcpConfig = codexMcpConfig(options.mcpServers, options.disabledMcpServers, options.disabledMcpTools); // FR-147, spec 069 FR-062
+      live.ownNames = await this.ownMcpNames(live, options);
+      cancelled();
+      const mcpConfig = codexMcpConfig(options.mcpServers, options.disabledMcpServers, options.disabledMcpTools, live.ownNames); // FR-147, spec 069 FR-062
       const threadParams = { cwd: limited ? realCwd : cwd, ...settings, ...(limited ? { runtimeWorkspaceRoots: roots } : {}), ...(mcpConfig ? { config: mcpConfig } : {}) };
       if (resumeId !== undefined) {
         // FR-093 (real, Codex 0.163): `thread/resume` with a cwd REWRITES the thread's folder, so the folder check reads the
@@ -1604,20 +1608,47 @@ export class CodexAdapter implements AgentAdapter {
    */
   private async mcpNames(live: Live, deadline?: Promise<'expired'>): Promise<string[] | 'expired'> {
     if (!live.cfgNames) {
-      let names: string[] = [];
+      let names: string[] | undefined;
       try {
-        const req = live.rpc.request('config/read', { cwd: live.cwd, includeLayers: false });
-        const res = deadline ? await Promise.race([req, deadline]) : await req;
-        if (res === 'expired') return 'expired';
-        const cfg = isObj(res) && isObj(res.config) && isObj(res.config.mcp_servers) ? res.config.mcp_servers : {};
-        names = Object.keys(cfg);
+        names = await this.configMcpNames(live, deadline);
       } catch {
         /* an older Codex without config/read: the servers Durbar sent and the announced ones */
       }
-      live.cfgNames = names;
+      if (names === undefined && deadline) return 'expired';
+      live.cfgNames = names ?? [];
     }
-    const sent = Object.keys(codexMcpConfig(live.options.mcpServers, live.options.disabledMcpServers, live.options.disabledMcpTools)?.mcp_servers ?? {});
+    const sent = Object.keys(codexMcpConfig(live.options.mcpServers, live.options.disabledMcpServers, live.options.disabledMcpTools, live.ownNames)?.mcp_servers ?? {});
     return [...new Set([...sent, ...live.cfgNames, ...live.mcp.keys(), 'codex_apps'])].filter((n) => n.length > 0 && n.length <= 64);
+  }
+
+  /** The server names of `config/read` for the session's folder (the user's and the project's `config.toml`), or undefined when `deadline` ends first. */
+  private async configMcpNames(live: Live, deadline?: Promise<'expired'>): Promise<string[] | undefined> {
+    const req = live.rpc.request('config/read', { cwd: live.cwd, includeLayers: false });
+    const res = deadline ? await Promise.race([req, deadline]) : await req;
+    if (res === 'expired') return undefined;
+    return Object.keys(isObj(res) && isObj(res.config) && isObj(res.config.mcp_servers) ? res.config.mcp_servers : {});
+  }
+
+  /**
+   * Spec 019 T726: the names a switch-off may be sent for, besides the servers passed inline: Codex's own and the built-in `codex_apps`.
+   * Asked only when some other name is switched off. Undefined (every name is sent, so what the person switched off stays off) when Codex
+   * cannot say, or does not within the time limit.
+   */
+  private async ownMcpNames(live: Live, options: Live['options']): Promise<ReadonlySet<string> | undefined> {
+    const inline = options.mcpServers ?? {};
+    if (![...(options.disabledMcpServers ?? []), ...Object.keys(options.disabledMcpTools ?? {})].some((n) => !Object.prototype.hasOwnProperty.call(inline, n))) return undefined;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<'expired'>((r) => { timer = setTimeout(() => r('expired'), this.mcpContextLimitMs); });
+    try {
+      const names = await this.configMcpNames(live, expired);
+      if (!names) return undefined;
+      live.cfgNames = names;
+      return new Set([...names, 'codex_apps']);
+    } catch {
+      return undefined;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   /**

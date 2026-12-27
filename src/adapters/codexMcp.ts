@@ -9,8 +9,12 @@ import { isObj, ownGet, setOwn } from '../shared/guards';
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** `{mcp_servers: {...}}` for the thread `config`, or undefined when there is nothing to say. Disabled names get `enabled: false`. */
-export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> | undefined, disabled: readonly string[] = [], toolsOff: Readonly<Record<string, readonly string[]>> = {}): { mcp_servers: Record<string, Record<string, unknown>> } | undefined {
+/**
+ * `{mcp_servers: {...}}` for the thread `config`, or undefined when there is nothing to say. Disabled names get `enabled: false`. `own`
+ * (spec 019 T726): the names Codex has itself; then an entry that only switches something off is written for those and for the servers
+ * passed here alone (Codex may reject an entry with no transport for a name it does not know). Without `own`, for every name.
+ */
+export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> | undefined, disabled: readonly string[] = [], toolsOff: Readonly<Record<string, readonly string[]>> = {}, own?: ReadonlySet<string>): { mcp_servers: Record<string, Record<string, unknown>> } | undefined {
   const out: Record<string, Record<string, unknown>> = {};
   for (const [name, s] of Object.entries(servers ?? {})) {
     if (!NAME.test(name) || !isObj(s)) continue;
@@ -27,12 +31,13 @@ export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> 
       setOwn(out, name, { url: s.url, ...(isObj(s.headers) ? { http_headers: s.headers } : {}), ...tools });
     }
   }
-  for (const name of disabled) if (NAME.test(name)) setOwn(out, name, { ...(ownGet(out, name) ?? {}), enabled: false });
+  const has = (name: string): boolean => NAME.test(name) && (!own || own.has(name) || ownGet(out, name) !== undefined);
+  for (const name of disabled) if (has(name)) setOwn(out, name, { ...(ownGet(out, name) ?? {}), enabled: false });
   // spec 069 FR-062: single tools turned off in Durbar, for Durbar's own servers and as an override of the user's (real: codex-cli 0.163.0,
   // 2026-10-22: a `-c` override of `disabled_tools` hides the tool in `mcpServerStatus/list`; this thread/start path not run)
   for (const [name, tools] of Object.entries(toolsOff)) {
     const list = (tools ?? []).filter((t) => typeof t === 'string' && t).slice(0, 500);
-    if (NAME.test(name) && list.length) setOwn(out, name, { ...(ownGet(out, name) ?? {}), disabled_tools: list });
+    if (has(name) && list.length) setOwn(out, name, { ...(ownGet(out, name) ?? {}), disabled_tools: list });
   }
   return Object.keys(out).length ? { mcp_servers: out } : undefined;
 }

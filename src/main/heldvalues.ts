@@ -307,7 +307,8 @@ export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[];
   const ofMcp = (id: string): string[] => { const e = entry(id); return open(e.v, e.locked); };
   const ofHistory = (id: string): string[] => open(of(id), d.folderKeyOf(id) === undefined || lockedNow(id, true));
   const ofError = (id: string): string[] => {
-    if (d.restorable?.(id) === true) throw new Error('a restored server of this chat could have a value nobody could read');
+    // an unknown agent (an event before `agents.set`): a first start passes servers too, so an error's text of it fails closed (spec 019 T726)
+    if (d.folderKeyOf(id) === undefined || d.restorable?.(id) === true) throw new Error('a value of this chat could be one nobody can read');
     return of(id);
   };
   return { of, ofMcp, ofHistory, ofError, all: () => [...d.agentIds()].flatMap(read) };
