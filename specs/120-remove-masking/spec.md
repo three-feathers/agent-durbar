@@ -894,6 +894,10 @@ Written before the code. No new FR, task or question number. Within FR-441, FR-4
 - `[KNOWN GAP]` in a text, a value right after `/` or `@` (`/token=<key>`) and a key that itself ends in `:` are not found.
 - `[KNOWN GAP]` a password made of words and signs that people also use to join words (`admin@123`, `Winter-2024`) counts as ordinary.
 
+**Review round 5 of PR 2424 (Vikram's review of 4cf786ed7, 2026-12-27; decided by the coordinator under Ruben's delegation).**
+- **A flag's ordinary password is held as written.** Under a strong name, the value after a flag (`--name value` or `--name=value`, one or two dashes) is held in both forms, `--name value` and `--name=value`, next to `name=value`: for a `${NAME}` reference and for a literal argument of `url`, `command` or `args`. A next argument that is itself a flag adds no written form.
+- **A passphrase is made.** Under a strong name, in a URL's password and in a bearer variable, a value of two or more blank-separated words (each with a letter or digit, not counting one leading `Bearer`, `Basic` or `Token`) is held alone. A value with `/` or `\` is not taken for one (a path or a command).
+
 ### 2026-12-26: `test:terminal-linear` proves each mutant is loaded (#2421)
 
 Fix of a test from T560 slice 4, with no behaviour change. On macOS the temp folder is behind a link (`/var` is `/private/var`). `require` caches a module under its real path, so `load()`'s cache delete by the linked path missed. Every mutant load then returned the original `mdplain.js`, and `dcsNoTerminator` "survived" on main's macOS shard; PRs do not run that shard. Now:
