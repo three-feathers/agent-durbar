@@ -199,6 +199,8 @@ export class McpStore {
       outdated ||= blob !== this.vaultBlob || Object.keys(o).some((ref) => !used.has(ref) && !oldLists.includes(ref));
       for (const [ref, v] of Object.entries(o)) if (typeof v === 'string' && !values.has(ref)) values.set(ref, v);
     }
+    // Every value was found: an older vault, opened or not, holds nothing that is still needed (only removed or replaced values).
+    outdated ||= this.olderVaults.length > 0 && refs.every((r) => values.has(r));
     return { values, outdated };
   }
 
