@@ -720,7 +720,9 @@ const PLAIN_LETTERS = /^(?:[A-Za-z][a-z]*|[A-Z]+)$/;
 const PLAIN_LETTERS_MAX = 20;
 /** a header value that is only a scheme word, or one with a credential under 4 characters (`Bearer`, `Bearer ` from an empty variable, `Bearer ab`): no credential, never held */
 const SCHEME_ONLY = /^(?:Bearer|Basic|Token)(?:(?:\s*:\s*|\s+)\S{0,3})?$/i; // of a trimmed value: a `\s*$` after it read a long run of blanks once per blank
-export const schemeOnly = (v: string): boolean => SCHEME_ONLY.test(v.trim());
+const schemeOnly = (v: string): boolean => SCHEME_ONLY.test(v.trim());
+/** Test only (`test:mcp-as-sent` times it on a long run of blanks); exporting `schemeOnly` itself would change its compiled calls, which `test:held-credential` mutates. */
+export const schemeOnlyForTest = schemeOnly;
 const SCHEME_CREDENTIAL = /^(?:Bearer|Basic|Token)(?:\s*:\s*|\s+)(\S[\s\S]*)$/i;
 export function credentialPart(v: string): string | undefined {
   const m = SCHEME_CREDENTIAL.exec(v.trimEnd());

@@ -930,7 +930,7 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     // the scheme check alone on 100,000 blanks: a linear one takes a few milliseconds, one that reads the run once per blank some 20 seconds (measured on a slow server)
     const blanks = 'Bearer' + ' '.repeat(100_000) + 'abcd';
     const t0 = process.cpuUsage();
-    assert.strictEqual(m.held.schemeOnly(blanks), false, 'schemeLinear: not a scheme alone');
+    assert.strictEqual(m.held.schemeOnlyForTest(blanks), false, 'schemeLinear: not a scheme alone');
     const ms = process.cpuUsage(t0).user / 1000;
     assert.ok(ms < 2000, `schemeLinear: ${ms.toFixed(0)} ms for a long run of blanks`);
   }],
