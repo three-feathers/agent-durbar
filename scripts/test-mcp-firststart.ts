@@ -14,7 +14,7 @@ import type { AgentInfo } from '../src/shared/api';
 import type { StartOptions } from '../src/adapters/types';
 
 type Opts = { mcpServers?: Record<string, { args?: string[]; env?: Record<string, string> }>; disabledMcpServers?: string[]; disabledMcpTools?: Record<string, string[]> };
-type Mcp = { optionsFor(id: string, s?: { agent: AgentInfo; sessionId?: string; app?: string }): Opts; noteStarted(id: string, d: AgentInfo): void };
+type Mcp = { optionsFor(id: string, s?: { agent: AgentInfo; sessionId?: string; app?: string; folderServers?(taken: ReadonlySet<string>): Record<string, never> }): Opts; noteStarted(id: string, d: AgentInfo): void };
 
 async function main(): Promise<void> {
   const electronPath = require.resolve('electron');
@@ -53,7 +53,6 @@ async function main(): Promise<void> {
     const claudeFile = path.join(root, '.claude.json');
     fs.writeFileSync(claudeFile, JSON.stringify({ projects: {}, mcpServers: { notes: { type: 'stdio', command: 'node', args: ['n.js'] }, shared: { type: 'stdio', command: 'node', args: ['user.js'] }, gone: { type: 'stdio', command: 'node', args: ['g.js'] } } }));
     const lists = new GlobalLists(() => ({ copilot: { app: 'copilot', file: path.join(root, 'none.json'), label: 'c' }, claude: { app: 'claude', file: claudeFile, label: 'l' }, codex: { app: 'codex', file: path.join(root, 'none.toml'), label: 'x' } }));
-    fs.writeFileSync(path.join(root, 'none.toml'), '[mcp_servers.mine]\ncommand = "node"\n'); // Codex's own config.toml
     const file = path.join(root, 'folders.json');
     const wsKey = (a: { workspaceFile?: string; cwd: string }): string => a.workspaceFile ?? a.cwd;
 
@@ -75,6 +74,7 @@ async function main(): Promise<void> {
         dev: { DURBAR_COPILOT_DIR: path.join(root, 'copilot') } as never,
         appOf,
         globalNames: () => Object.fromEntries(lists.state(() => []).apps.map((x) => [x.app, x.servers.map((v) => v.name)])),
+        globalList: (app) => { const a = lists.state(() => []).apps.find((x) => x.app === app); return a && !a.error ? a.servers.map((v) => v.name) : undefined; }, // as main.ts
         globalFor: (id, app) => sessionGlobalFor(app ?? appOf(id), lists, store.ambientDisabled()),
         savedOff: savedMcpOff(() => fstore, wsKey, (id) => id),
       });
@@ -83,14 +83,15 @@ async function main(): Promise<void> {
     const draftOf = (app: string): AgentInfo => ({ id: '', name: 'Mia', cwd: ws, folders: [ws], permMode: 'read-only', adapterId: app }) as unknown as AgentInfo;
     const sorted = (o: Opts): unknown => JSON.parse(JSON.stringify({ mcpServers: o.mcpServers, disabledMcpTools: o.disabledMcpTools, disabledMcpServers: [...(o.disabledMcpServers ?? [])].sort() }));
 
-    /** `addWorkspace`'s order. `skip` is the mutant: what a broken flow leaves out. */
-    type Flow = 'real' | 'no-noteStarted';
+    /** The folder's accepted `.mcp.json` servers (`folderSetupStart` in main.ts). */
+    let project: Record<string, unknown> = {};
+    const folderServers = (taken: ReadonlySet<string>): Record<string, never> => Object.fromEntries(Object.entries(project).filter(([n]) => !taken.has(n))) as Record<string, never>;
+    /** `addWorkspace`'s order. */
     let n = 0;
-    const firstStart = async (run: ReturnType<typeof boot>, app: string, o: { resume?: string; flow?: Flow } = {}): Promise<{ id: string; sent: StartOptions }> => {
+    const firstStart = async (run: ReturnType<typeof boot>, app: string, o: { resume?: string } = {}): Promise<{ id: string; sent: StartOptions }> => {
       const draft = draftOf(app);
       let sent: StartOptions | undefined;
-      const flow = o.flow ?? 'real';
-      const base = run.mcp.optionsFor('', { agent: draft, sessionId: o.resume, app });
+      const base = run.mcp.optionsFor('', { agent: draft, sessionId: o.resume, app, folderServers });
       const id = `new-${app}-${++n}`;
       const adapter = { id: app, start: async (s: StartOptions): Promise<string> => { sent = s; await Promise.resolve(); return o.resume ?? id; } };
       let asked: { mode?: string } | undefined;
@@ -98,14 +99,17 @@ async function main(): Promise<void> {
       assert.deepStrictEqual(asked, { mode: 'read-only', model: '' }, 'guard: asked about the options that are sent');
       assert.ok(sent && sent.mcpServers === base.mcpServers, 'guard: the options that are started are the ones that were checked');
       run.agents.set(r.result, { ...draft, id: r.result } as AgentInfo);
-      if (flow !== 'no-noteStarted') run.mcp.noteStarted?.(r.result, draft);
+      run.mcp.noteStarted(r.result, draft);
       return { id: r.result, sent: sent as StartOptions };
     };
-    const restartOf = (run: ReturnType<typeof boot>, id: string): Opts => run.mcp.optionsFor(id);
+    const restartOf = (run: ReturnType<typeof boot>, id: string): Opts => run.mcp.optionsFor(id, { agent: run.agents.get(id)!, app: run.agents.get(id)!.adapterId, folderServers });
 
     const apps = ['copilot', 'claude', 'codex'] as const;
     const EXTRA = { transport: 'stdio' as const, args: ['x.js'], env: [], headers: [] };
+    const TOML = path.join(root, 'none.toml');
     const setup = (): ReturnType<typeof boot> => {
+      project = {};
+      fs.writeFileSync(TOML, '[mcp_servers.mine]\ncommand = "node"\n'); // Codex's own config.toml
       for (const f of [file, path.join(root, 'durbar-mcp.json')]) fs.rmSync(f, { force: true });
       const run = boot();
       assert.ok(run.store.upsert(ws, { ...EXTRA, name: 'Trusted', command: 'node' }).ok);
@@ -236,7 +240,112 @@ async function main(): Promise<void> {
     };
     await codexStart(setup());
     await mutated('the Settings list goes to Codex whole', '(0, mcpglobal_1.sessionDisabled)(app,', "(0, mcpglobal_1.sessionDisabled)('copilot',", codexStart, /no entry for a server Codex does not have \(wiki\)/);
-    await mutated('tools switched off for any name', 'mcpKnownServers: [...has]', 'mcpKnownServers: undefined', codexStart, /no entry for a server Codex does not have \(tool\)/);
+    await mutated('tools switched off for any name', 'mcpKnownServers: has', 'mcpKnownServers: undefined', codexStart, /no entry for a server Codex does not have \(tool\)/);
+    // what Durbar or config.toml gave Codex is never taken for Codex's own (reviews of PR 2429): each case on the config the adapter makes
+    type Run = ReturnType<typeof boot>;
+    const report = (run: Run, id: string, ...names: string[]): void => run.emit({ type: 'mcp', sessionId: id, servers: names.map((name) => ({ name, status: 'connected' })) });
+    const both = async (run: Run, id: string): Promise<Opts[]> => [restartOf(run, id), (await firstStart(run, 'codex')).sent as unknown as Opts];
+    const extraRemoved = async (run: Run): Promise<void> => {
+      assert.ok(run.store.setToolsOff(ws, 'Trusted', ['t']).ok);
+      const { id, sent } = await firstStart(run, 'codex');
+      assert.deepStrictEqual(entriesOf(sent as unknown as Opts).Trusted.disabled_tools, ['t'], 'extra removed: passed at first, its tool off');
+      report(run, id, 'Trusted');
+      assert.ok(run.store.remove(ws, 'Trusted'));
+      for (const o of await both(run, id)) assert.strictEqual(entriesOf(o).Trusted, undefined, 'extra removed: nothing for a passed server that is gone');
+    };
+    const projectRemoved = async (run: Run): Promise<void> => {
+      project = { proj: { type: 'stdio', command: 'node', args: ['p.js'] }, sock: { type: 'ws', url: 'wss://sock.example.invalid' } };
+      run.store.setAmbientDisabled('proj', true);
+      run.store.setAmbientDisabled('sock', true);
+      assert.ok(run.store.setToolsOff(ws, 'proj', ['t']).ok);
+      const { id, sent } = await firstStart(run, 'codex');
+      assert.deepStrictEqual(entriesOf(sent as unknown as Opts).proj, { command: 'node', args: ['p.js'], enabled: false, disabled_tools: ['t'] }, 'project: a passed .mcp.json server off in Settings is sent as off');
+      assert.strictEqual(entriesOf(sent as unknown as Opts).sock, undefined, 'project: nothing for a server Codex cannot be sent');
+      report(run, id, 'proj');
+      project = {};
+      for (const o of await both(run, id)) assert.strictEqual(entriesOf(o).proj, undefined, 'project: nothing for a .mcp.json server no longer accepted');
+    };
+    const configRemoved = async (run: Run): Promise<void> => {
+      run.store.setAmbientDisabled('mine', true);
+      run.store.setAmbientDisabled('later', true);
+      const { id } = await firstStart(run, 'codex');
+      report(run, id, 'mine');
+      fs.writeFileSync(TOML, '[mcp_servers.later]\ncommand = "node"\n# another size\n');
+      report(run, id, 'mine', 'later'); // the running chat still has it and says so again
+      fs.writeFileSync(TOML, '');
+      report(run, id, 'mine', 'later');
+      for (const o of await both(run, id)) {
+        assert.strictEqual(entriesOf(o).mine, undefined, 'config.toml: nothing for a server removed from it');
+        assert.strictEqual(entriesOf(o).later, undefined, 'config.toml: nothing for one added and removed while the chat ran');
+      }
+    };
+    const configRemovedAtOnce = async (run: Run): Promise<void> => {
+      run.store.setAmbientDisabled('mine', true);
+      const { id } = await firstStart(run, 'codex');
+      fs.writeFileSync(TOML, '');
+      report(run, id, 'mine'); // the chat started with it; config.toml no longer lists it at the first report
+      assert.strictEqual(entriesOf(restartOf(run, id)).mine, undefined, 'config.toml: nothing for a server removed before the first report');
+    };
+    const pluginSameName = async (run: Run): Promise<void> => {
+      const { id } = await firstStart(run, 'codex', { resume: 'sess-p' }); // the extra Switchedoff is off, so this start does not pass it
+      report(run, id, 'Switchedoff');
+      assert.deepStrictEqual(await call('agents:setMcp', id, 'Switchedoff', false), { ok: true });
+      assert.deepStrictEqual(entriesOf(restartOf(run, id)).Switchedoff, { enabled: false }, 'plugin: switched off in the chat, sent though an off extra has its name');
+      run.store.setAmbientDisabled('Switchedoff', true);
+      assert.deepStrictEqual(entriesOf((await firstStart(run, 'codex')).sent as unknown as Opts).Switchedoff, { enabled: false }, 'plugin: off in Settings, the next chat too');
+    };
+    // `disabled`, and `pending` after a switch-on, are the adapter's own words (`setMcpEnabled`), not Codex's
+    const ownWords = async (run: Run): Promise<void> => {
+      for (const s of ['Switchedoff', 'Untrusted', 'plug2']) run.store.setAmbientDisabled(s, true);
+      const { id } = await firstStart(run, 'codex');
+      const say = (name: string, status: string): void => run.emit({ type: 'mcp', sessionId: id, servers: [{ name, status }] });
+      say('Untrusted', 'disabled');
+      await call('agents:setMcp', id, 'Switchedoff', true);
+      say('Switchedoff', 'pending');
+      say('plug2', 'pending'); // Codex starting it: nobody switched it here
+      const e = entriesOf((await firstStart(run, 'codex')).sent as unknown as Opts);
+      assert.strictEqual(e.Untrusted, undefined, 'own words: disabled proves nothing');
+      assert.strictEqual(e.Switchedoff, undefined, 'own words: pending after a switch-on proves nothing');
+      assert.deepStrictEqual(e.plug2, { enabled: false }, 'own words: a server Codex is starting is one it has');
+    };
+    const unreadable = async (run: Run): Promise<void> => {
+      run.store.setAmbientDisabled('mine', true);
+      assert.ok(run.store.setToolsOff(ws, 'mine', ['t']).ok);
+      await firstStart(run, 'codex');
+      fs.rmSync(TOML);
+      fs.mkdirSync(TOML); // a folder in its place: not readable as a file on any system
+      try {
+        assert.strictEqual(lists.state(() => []).apps.find((x) => x.app === 'codex')?.error !== undefined, true, 'unreadable: the list says so');
+        assert.deepStrictEqual(entriesOf((await firstStart(run, 'codex')).sent as unknown as Opts).mine, { enabled: false, disabled_tools: ['t'] }, 'unreadable: the names last read still count');
+      } finally { fs.rmdirSync(TOML); }
+    };
+    // another chat's start says nothing about this one, and the other apps' reports are not Codex's
+    const otherApp = async (run: Run): Promise<void> => {
+      run.store.setAmbientDisabled('wiki', true);
+      const { id } = await firstStart(run, 'copilot');
+      report(run, id, 'wiki');
+      assert.strictEqual(entriesOf((await firstStart(run, 'codex')).sent as unknown as Opts).wiki, undefined, 'other app: a Copilot report is not about Codex');
+    };
+    const launchedFiled = async (run: Run): Promise<void> => {
+      run.store.setAmbientDisabled('wiki', true);
+      const first = await firstStart(run, 'copilot');
+      assert.strictEqual((await rowsOf(first.id)).find((r) => r.name === 'wiki')?.launchedOff, true, 'the row says the session was started with it off');
+    };
+    for (const check of [extraRemoved, projectRemoved, configRemoved, configRemovedAtOnce, pluginSameName, ownWords, unreadable, otherApp, launchedFiled]) await check(setup());
+
+    await mutated('passed servers taken for Codex own', 'not: new Set([...names, ...config])', 'not: new Set(config)', extraRemoved, /nothing for a passed server that is gone/);
+    await mutated('only the .mcp.json servers taken for Codex own', 'startableNames)(all)', 'startableNames)(passed)', projectRemoved, /a passed .mcp.json server off in Settings is sent as off/);
+    await mutated('.mcp.json servers taken for Codex own', 'not: new Set([...names, ...config])', 'not: new Set([...Object.keys(passed), ...config])', projectRemoved, /nothing for a .mcp.json server no longer accepted/);
+    await mutated('a passed server without a transport counts', '(0, mcpglobal_1.startableNames)(all)', 'Object.keys(all)', projectRemoved, /nothing for a server Codex cannot be sent/);
+    await mutated('config.toml names of the start forgotten', 'not: new Set([...names, ...config])', 'not: new Set(names)', configRemovedAtOnce, /nothing for a server removed before the first report/);
+    await mutated('config.toml names added later taken for Codex own', 'st.not.add(n);', ';', configRemoved, /nothing for one added and removed while the chat ran/);
+    await mutated('an off extra hides a server Codex has', '...(codexOwn.get(keyOf(a)) ?? [])', '...[...(codexOwn.get(keyOf(a)) ?? [])].filter((n) => !store().list(keyOf(a)).some((x) => x.name === n))', pluginSameName, /sent though an off extra has its name/);
+    await mutated('a disabled report counts', "x.status === 'disabled' ||", '', ownWords, /disabled proves nothing/);
+    await mutated('a pending report after a switch-on counts', '?.asked.add(name)', '?.asked.has(name)', ownWords, /pending after a switch-on proves nothing/);
+    await mutated('no pending report counts', "x.status === 'pending' && st.asked.has(x.name)", "x.status === 'pending'", ownWords, /a server Codex is starting is one it has/);
+    await mutated('an unreadable config.toml reads as empty', "?.('codex') ?? codexListed", "?.('codex') ?? []", unreadable, /the names last read still count/);
+    await mutated('any app counts as Codex', "const has = app === 'codex' ?", 'const has = true ?', otherApp, /a Copilot report is not about Codex/);
+    await mutated('launched not filed under the new id', 'fileStart(id, sent);', ';', launchedFiled, /the row says the session was started with it off/);
     await mutated('noteStarted keeps the switched-since names', 'touched.delete(id);', ';', switchedForgotten, /nothing switched since this start/);
 
     // two starts at once do not mix: the state is filed under each new id
@@ -256,24 +365,6 @@ async function main(): Promise<void> {
       assert.strictEqual((await rowsOf('id-b')).filter((r) => r.launchedOff).length, 0, 'two starts at once: the other holds nothing of it');
     }
 
-    // mutants of the flow die at their own named assert
-    const dies = async (name: string, flow: Flow, re: RegExp): Promise<void> => {
-      let msg = '';
-      try {
-        const run = setup();
-        run.store.setAmbientDisabled('wiki', true);
-        assert.ok(run.store.setToolsOff(ws, 'Trusted', ['danger']).ok);
-        const first = await firstStart(run, 'copilot', { flow });
-        const sent = first.sent as unknown as Opts;
-        assert.deepStrictEqual(Object.keys(sent.mcpServers ?? {}).sort(), ['Shared', 'Trusted'], 'copilot: first start servers');
-        assert.deepStrictEqual(sent.disabledMcpServers?.includes('wiki'), true, 'copilot: a server switched off in Settings is passed as off');
-        assert.deepStrictEqual(sent.disabledMcpTools, { Trusted: ['danger'] }, 'copilot: a tool switched off is passed as off');
-        assert.strictEqual((await rowsOf(first.id)).find((r) => r.name === 'wiki')?.launchedOff, true, 'copilot: the row says the session was started with it off');
-      } catch (e) { msg = (e as Error).message; }
-      assert.ok(re.test(msg), `mutant ${name} died at the wrong assert: "${msg}"`);
-    };
-    await dies('launched not filed under the new id', 'no-noteStarted', /the row says the session was started with it off/);
-    await dies('control: the real flow does not die', 'real', /^$/);
     process.exitCode = 0;
     console.log('mcp-firststart: ok');
   } finally {

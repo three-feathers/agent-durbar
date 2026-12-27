@@ -519,14 +519,15 @@ const startingFolders = (a: AgentInfo): string[] => collectOfficeFolders([{ key:
 /** Spec 116 T009: the memory folder(s) each session was STARTED with (its `readOnlyFolders`); the note names the live folder only while it is still this one. */
 const noteStartRoots = new StartRoots();
 const startOptionsFor = (a: AgentInfo, resumeSessionId?: string) => {
-  const base = { ...startOptionsOf(a, wsKey(a), DEFAULT_MODEL, asEffort(a.effort), getMemoryOps()?.readRoots(startingFolders(a)) ?? []), ...mcp.optionsFor(a.id, { agent: a, sessionId: resumeSessionId, app: router.adapterIdOf(a.id) ?? a.adapterId ?? registry.defaultId }) }; // spec 058 FR-247: a resumed session starts with its saved switches
-  noteStartRoots.ask(a, base.readOnlyFolders); // spec 116 T009: the folders this start asks the adapter to read (the note names only this one)
   const appId = router.adapterIdOf(a.id) ?? a.adapterId ?? registry.defaultId;
-  const fs61 = folderSetupStart(wsKey(a), a.folders ?? [a.cwd], appId, new Set(Object.keys(base.mcpServers)));
+  let fs61: ReturnType<typeof folderSetupStart> = { mcpServers: {} };
+  const folderServers = (taken: ReadonlySet<string>): Record<string, McpServerSpec> => (fs61 = folderSetupStart(wsKey(a), a.folders ?? [a.cwd], appId, taken)).mcpServers; // asked by `optionsFor`: it says which switches fit all the servers of this start (spec 019 T726)
+  const base = { ...startOptionsOf(a, wsKey(a), DEFAULT_MODEL, asEffort(a.effort), getMemoryOps()?.readRoots(startingFolders(a)) ?? []), ...mcp.optionsFor(a.id, { agent: a, sessionId: resumeSessionId, app: appId, folderServers }) }; // spec 058 FR-247: a resumed session starts with its saved switches
+  noteStartRoots.ask(a, base.readOnlyFolders); // spec 116 T009: the folders this start asks the adapter to read (the note names only this one)
   mcp.noteFolderSetup(a, appId, fs61.mcpServers); // spec 120 T560 slice 5 (review round 1): the folder's accepted `.mcp.json` servers are sent too, so their values are held for the run
   // spec 087 FR-019 (the organization policy, read in main) and FR-007c (the stored choice); the adapter decides what they mean
   const sbx = { ...(requireOsSandbox() ? { requireOsSandbox: true } : {}), ...(settingsStore?.sandboxAlwaysContinue(appId) ? { sandboxAlwaysContinue: true } : {}) };
-  return { ...base, mcpServers: { ...base.mcpServers, ...fs61.mcpServers }, ...(fs61.folderSetup ? { folderSetup: fs61.folderSetup } : {}), ...sbx };
+  return { ...base, ...(fs61.folderSetup ? { folderSetup: fs61.folderSetup } : {}), ...sbx };
 };
 
 async function addWorkspace(
