@@ -1691,3 +1691,7 @@ Ported from the held draft PR #2141 (2026-11-25) into spec 120's stage 2 slice 2
 ## Changes 2026-12-08: the activity log's mask (FR-175) is replaced (spec 120 T560 slice 1; no new FR)
 
 Spec 120 T560 slice 1 replaces FR-175's mask: `maskActivityAction` and `activitymask.ts` are gone. A row that is not a permission answer is shown as sent, with hidden and control characters as visible marks, and the exact held values hidden as `••••••`. See spec 120 `## Changes` 2026-12-08 "T560 slice 1: the activity log".
+
+## Changes 2026-12-27: Codex gets switched-off names only when it has them (issue #2423, spec 019 T016)
+
+FR-147 amendment: "switched-off names get `enabled: false`" holds for a name Durbar passes inline, a name `config/read` lists for the session's folder, and `codex_apps`; the same for `disabled_tools`. Details and limits: spec 019 *Changes* 2026-12-27.
