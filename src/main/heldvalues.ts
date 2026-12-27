@@ -231,10 +231,11 @@ export function heldNow(): readonly string[] { return source ? source() : []; }
  * The window's copy of a `status` event (`intent`) or a failed `subagent` (`error`) with the session's held values hidden; fail closed:
  * values that cannot be read replace the text with `HELD_UNCHECKED_NEUTRAL`. Other events are returned as they are.
  */
-export function hideHeldInEvent<E extends { type: string; sessionId: string }>(e: E, valuesFor: (sessionId: string) => readonly string[]): E {
-  const x = e as unknown as { type: string; intent?: unknown; error?: unknown; reason?: unknown; sandbox?: { reason?: unknown } | null; notice?: { text?: unknown } };
+export function hideHeldInEvent<E extends { type: string; sessionId: string }>(e: E, valuesFor: (sessionId: string) => readonly string[], errorValuesFor = valuesFor): E {
+  const x = e as unknown as { type: string; status?: unknown; intent?: unknown; error?: unknown; reason?: unknown; sandbox?: { reason?: unknown } | null; notice?: { text?: unknown } };
+  const values = x.type === 'status' && x.status !== 'error' ? valuesFor : errorValuesFor; // an error's text can quote a server; the activity line cannot close with it
   const hide = (t: string): string => {
-    try { return hideHeld(t, valuesFor(e.sessionId)); } catch { return HELD_UNCHECKED_NEUTRAL; }
+    try { return hideHeld(t, values(e.sessionId)); } catch { return HELD_UNCHECKED_NEUTRAL; }
   };
   if (x.type === 'sandbox') { // Copilot's sandbox state and notice carry the runtime's own warning text (the same reason in `sandbox.reason` and `notice.text`)
     let out: Record<string, unknown> = e as unknown as Record<string, unknown>;
@@ -267,6 +268,8 @@ export interface HeldReaderDeps {
   epochOf?(id: string): number;
   /** An extra this agent's start would pass still has a value locked in the vault: `ofMcp` throws. `strict` (`ofHistory`): any enabled, trusted extra of the folder. Asked after the values (it uses the names of that read). */
   lockedFor?(id: string, strict?: boolean): boolean;
+  /** Review of PR 2424, round 5: a resumed chat whose app may bring back a server with a value nobody could read: `ofError` throws. */
+  restorable?(id: string): boolean;
   now?(): number;
 }
 
@@ -277,7 +280,7 @@ export interface HeldReaderDeps {
  * neutral sentence. `of` is kept 2 s per agent (reading the Copilot CLI file is synchronous; there is no change signal to hook), but never for an agent that is not known yet
  * (a resume before `agents.set`) and only for the same folder, lock state, store revision and start epoch; a throw is not cached. `all` is never cached (a start must see the current values).
  */
-export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[]; ofMcp(id: string): string[]; ofHistory(id: string): string[]; all(): string[] } {
+export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[]; ofMcp(id: string): string[]; ofHistory(id: string): string[]; ofError(id: string): string[]; all(): string[] } {
   const cache = new Map<string, { at: number; stamp: string; v: string[]; locked: boolean }>();
   const read = (id: string): string[] => {
     const key = d.folderKeyOf(id);
@@ -303,7 +306,11 @@ export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[];
   };
   const ofMcp = (id: string): string[] => { const e = entry(id); return open(e.v, e.locked); };
   const ofHistory = (id: string): string[] => open(of(id), d.folderKeyOf(id) === undefined || lockedNow(id, true));
-  return { of, ofMcp, ofHistory, all: () => [...d.agentIds()].flatMap(read) };
+  const ofError = (id: string): string[] => {
+    if (d.restorable?.(id) === true) throw new Error('a restored server of this chat could have a value nobody could read');
+    return of(id);
+  };
+  return { of, ofMcp, ofHistory, ofError, all: () => [...d.agentIds()].flatMap(read) };
 }
 
 /** One call for a text that goes to the window from a handler that has no session at hand: every session's held values, or the neutral sentence when they cannot be read. */
@@ -713,7 +720,7 @@ const PLAIN_LETTERS = /^(?:[A-Za-z][a-z]*|[A-Z]+)$/;
 const PLAIN_LETTERS_MAX = 20;
 /** a header value that is only a scheme word, or one with a credential under 4 characters (`Bearer`, `Bearer ` from an empty variable, `Bearer ab`): no credential, never held */
 const SCHEME_ONLY = /^(?:Bearer|Basic|Token)(?:(?:\s*:\s*|\s+)\S{0,3})?$/i; // of a trimmed value: a `\s*$` after it read a long run of blanks once per blank
-const schemeOnly = (v: string): boolean => SCHEME_ONLY.test(v.trim());
+export const schemeOnly = (v: string): boolean => SCHEME_ONLY.test(v.trim());
 const SCHEME_CREDENTIAL = /^(?:Bearer|Basic|Token)(?:\s*:\s*|\s+)(\S[\s\S]*)$/i;
 export function credentialPart(v: string): string | undefined {
   const m = SCHEME_CREDENTIAL.exec(v.trimEnd());

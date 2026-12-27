@@ -111,7 +111,7 @@ assert.strictEqual(shownError(undefined, []), undefined);
   // wiring: outward() composes the arguments' step, then the MCP step with the held reader (never the vault: no prompt), then the status and subagent step
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
   const line = main.split(/\r?\n/).find((l) => l.startsWith('const outward = ')) ?? '';
-  assert.ok(line.includes('hideMcpEvent(maskEventArgs(e,') && line.includes('e.args !== undefined ? mcp.maskValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.ofMcp(id)), (id) => held.of(id))'), `outward() composes the args step, hideMcpEvent and hideHeldInEvent: ${line}`);
+  assert.ok(line.includes('hideMcpEvent(maskEventArgs(e,') && line.includes('e.args !== undefined ? mcp.maskValuesFor(e.sessionId) : [], toolArgsMasker), (id) => held.ofMcp(id)), (id) => held.of(id), (id) => held.ofError(id))'), `outward() composes the args step, hideMcpEvent and hideHeldInEvent: ${line}`);
   assert.ok(/^const toolArgsMasker = createToolArgsMasker\(\);$/m.test(main), "outward() masks arguments with main's one cached masker");
   // review round 1: the reader gets the values the starts sent, the store's revision, the start epoch and the lock check; a start notes what the folder's `.mcp.json` sends
   const heldLine = main.split(/\r?\n/).find((l) => l.startsWith('const held = ')) ?? '';

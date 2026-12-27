@@ -153,7 +153,7 @@ export function registerMcpIpc(deps: {
     checkFreshMs?: number;
     checkTimeoutMs?: number;
   };
-}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]> }; secretValuesFor(agentId: string): string[]; shownValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void } {
+}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]> }; secretValuesFor(agentId: string): string[]; shownValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; restorable(agentId: string): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void } {
   const { agents, router, dev } = deps;
   const store = deps.store;
   /** Per agent id: servers the user switched off for that agent (names; saved per session through `savedOff`, spec 058 2026-11-14 delta). */
@@ -240,6 +240,7 @@ export function registerMcpIpc(deps: {
   const resumed = new Set<string>();
   /** Review of PR 2424, round 5: a resumed chat whose adapter does not say it loads only what Durbar gives it (`resumeLoadsOnlyGivenMcp`) could run a server with a value nobody could read. */
   const mayRestore = (agentId: string, folderKey: string): boolean => resumed.has(agentId) && router.forAgent(agentId)?.capabilities?.resumeLoadsOnlyGivenMcp !== true && store().hasUnread(folderKey);
+  const restorable = (agentId: string): boolean => { const a = agents.get(agentId); return !!a && mayRestore(agentId, keyOf(a)); };
   const lockedFor = (agentId: string, strict = false): boolean => {
     const a = agents.get(agentId);
     return !!a && (kept.get(keptKey(keyOf(a), deps.appOf?.(agentId)))?.tooLong === true || (strict ? store().hasLockedFor(keyOf(a)) : store().hasLockedFor(keyOf(a), { off: offSet(agentId) ?? [], reserved: lastCliNames }) || mayRestore(agentId, keyOf(a))));
@@ -746,6 +747,7 @@ export function registerMcpIpc(deps: {
     maskValuesFor,
     appValuesFor,
     lockedFor,
+    restorable,
     noteFolderSetup,
     epochOf: (id: string): number => epoch.get(id) ?? 0,
     copilotValuesFor,
@@ -791,7 +793,7 @@ export function registerMcpIpc(deps: {
 }
 
 /** Spec 120 T560 slice 5: the reader every hide path of main uses (`createHeldReader`), wired to the store and the values above; one function for main and its test. */
-export function heldReaderFor(d: { agents: ReadonlyMap<string, AgentInfo>; store(): McpStore | undefined; mcp: Pick<ReturnType<typeof registerMcpIpc>, 'secretValuesFor' | 'appValuesFor' | 'lockedFor' | 'epochOf'>; now?(): number }): ReturnType<typeof createHeldReader> {
+export function heldReaderFor(d: { agents: ReadonlyMap<string, AgentInfo>; store(): McpStore | undefined; mcp: Pick<ReturnType<typeof registerMcpIpc>, 'secretValuesFor' | 'appValuesFor' | 'lockedFor' | 'restorable' | 'epochOf'>; now?(): number }): ReturnType<typeof createHeldReader> {
   return createHeldReader({
     agentIds: () => d.agents.keys(),
     folderKeyOf: (id) => { const a = d.agents.get(id); return a ? keyOf(a) : undefined; },
@@ -802,6 +804,7 @@ export function heldReaderFor(d: { agents: ReadonlyMap<string, AgentInfo>; store
     revision: () => d.store()?.revision ?? 0,
     epochOf: d.mcp.epochOf,
     lockedFor: d.mcp.lockedFor,
+    restorable: d.mcp.restorable,
     now: d.now,
   });
 }
