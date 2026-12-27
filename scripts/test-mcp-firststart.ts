@@ -330,9 +330,25 @@ async function main(): Promise<void> {
       run.store.setAmbientDisabled('wiki', true);
       const first = await firstStart(run, 'copilot');
       assert.strictEqual((await rowsOf(first.id)).find((r) => r.name === 'wiki')?.launchedOff, true, 'the row says the session was started with it off');
+      run.store.setAmbientDisabled('wiki', false);
+      restartOf(run, first.id);
+      assert.ok(!(await rowsOf(first.id)).find((r) => r.name === 'wiki')?.launchedOff, 'restarted with it on: the row no longer says it was started off');
+      run.store.setAmbientDisabled('wiki', true);
+      restartOf(run, first.id);
+      assert.strictEqual((await rowsOf(first.id)).find((r) => r.name === 'wiki')?.launchedOff, true, 'restarted with it off: the row says so');
     };
-    for (const check of [extraRemoved, projectRemoved, configRemoved, configRemovedAtOnce, pluginSameName, ownWords, unreadable, otherApp, launchedFiled]) await check(setup());
+    // a trusted folder extra wins over an accepted `.mcp.json` server of the same name
+    const extraWins = async (run: Run): Promise<void> => {
+      project = { Trusted: { type: 'stdio', command: 'node', args: ['other.js'] } };
+      for (const app of apps) {
+        const { id, sent } = await firstStart(run, app);
+        assert.deepStrictEqual((sent as unknown as Opts).mcpServers?.Trusted.args, ['x.js'], `${app}: first start: the folder extra wins over .mcp.json`);
+        assert.deepStrictEqual(restartOf(run, id).mcpServers?.Trusted.args, ['x.js'], `${app}: restart: the folder extra wins over .mcp.json`);
+      }
+    };
+    for (const check of [extraWins, extraRemoved, projectRemoved, configRemoved, configRemovedAtOnce, pluginSameName, ownWords, unreadable, otherApp, launchedFiled]) await check(setup());
 
+    await mutated('a .mcp.json server replaces a folder extra', 'new Set(Object.keys(passed))', 'new Set()', extraWins, /copilot: first start: the folder extra wins over .mcp.json/);
     await mutated('passed servers taken for Codex own', 'not: new Set([...names, ...config])', 'not: new Set(config)', extraRemoved, /nothing for a passed server that is gone/);
     await mutated('only the .mcp.json servers taken for Codex own', 'startableNames)(all)', 'startableNames)(passed)', projectRemoved, /a passed .mcp.json server off in Settings is sent as off/);
     await mutated('.mcp.json servers taken for Codex own', 'not: new Set([...names, ...config])', 'not: new Set([...Object.keys(passed), ...config])', projectRemoved, /nothing for a .mcp.json server no longer accepted/);
