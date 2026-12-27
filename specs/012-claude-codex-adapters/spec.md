@@ -1692,6 +1692,6 @@ Ported from the held draft PR #2141 (2026-11-25) into spec 120's stage 2 slice 2
 
 Spec 120 T560 slice 1 replaces FR-175's mask: `maskActivityAction` and `activitymask.ts` are gone. A row that is not a permission answer is shown as sent, with hidden and control characters as visible marks, and the exact held values hidden as `••••••`. See spec 120 `## Changes` 2026-12-08 "T560 slice 1: the activity log".
 
-## Changes 2026-12-27: a new Codex chat's first start carries the switched-off names (issue #2423, spec 019 T726)
+## Changes 2026-12-27: a Codex start gets a switch only for a server Codex has (issue #2423, spec 019 T726)
 
-FR-147 is unchanged: every switched-off name gets `enabled: false`, and every switched-off tool `disabled_tools`, now on the first start too. The `[KNOWN GAP]` for a name Codex does not have is in spec 019 *Changes* 2026-12-27.
+FR-147 amendment: "switched-off names get `enabled: false`" holds for the names main sends, and main sends Codex a name of the Settings off-list only when Codex has that server; `disabled_tools` only for a server that is passed, switched off, or one Codex has. Which names, and the `[KNOWN GAP]`: spec 019 *Changes* 2026-12-27.
