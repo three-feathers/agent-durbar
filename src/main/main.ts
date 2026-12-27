@@ -579,6 +579,7 @@ async function ensureLive(a: AgentInfo, opts: { quiet?: boolean } = {}): Promise
   if (!p) {
     p = (async () => {
       let resume = false;
+      const earlier = a.resumeLast ? a.id : undefined; // an earlier run's chat, also when its history could not be listed (spec 120, review of PR 2424)
       if (a.resumeLast) {
         // only a session that is still one of this folder's previous sessions of this harness is resumed (constitution: resumed sessions belong to the folder)
         const others = new Set([...agents.keys()].filter((k) => k !== a.id));
@@ -587,7 +588,7 @@ async function ensureLive(a: AgentInfo, opts: { quiet?: boolean } = {}): Promise
         continued.set(a.id, { resumed: resume, title: prev?.title });
         if (resume) noteResumed(a.id);
       }
-      await startGuardOp(orgGuard, ad, { ...startOptionsFor(a), ...(resume ? { resumeSessionId: a.id } : { sessionId: a.id }), quiet: opts.quiet ?? true }); // spec 076 FR-203
+      await startGuardOp(orgGuard, ad, { ...startOptionsFor(a, earlier), ...(resume ? { resumeSessionId: a.id } : { sessionId: a.id }), quiet: opts.quiet ?? true }); // spec 076 FR-203
       noteStartRoots.begin(a.id, a);
       a.lazy = false;
       a.resumeLast = undefined;

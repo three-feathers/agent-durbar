@@ -416,14 +416,16 @@ const LICENSE_KEY = /^(?=.*\d)[A-Z0-9]{4,6}(?:-[A-Z0-9]{4,6}){3,}$/;
 /** Words (also with up to 3 digits: `OAuth2`), numbers and at most one other short part that mixes letters and digits, joined by `-`, `_` or `.` (`cl100k_base`, `X-Api-Key`, `my-gcp-project-123`). */
 function identifier(v: string): boolean {
   if (v.length > IDENTIFIER_MAX || LICENSE_KEY.test(v)) return false;
-  const mixed = v.split(/[-_.]/).filter((w) => !/^\d{0,8}$/.test(w) && !letterWord(/^.{3,}\d{1,3}$/.test(w) ? w.replace(/\d+$/, '') : w));
+  const mixed = v.split(/[-_.]/).filter((w) => !/^\d{0,8}$/.test(w) && !letterWord(/^\D{3,}\d{1,3}$/.test(w) ? w.replace(/\d+$/, '') : w));
   return mixed.length === 0 || (mixed.length === 1 && /^(?=.*\d)[A-Za-z0-9]{1,8}$/.test(mixed[0]) && !tokenLike(mixed[0]));
 }
 /** P1: a plain setting, a host name, or identifiers joined as people join them (`acme/auth:1.2`, `jane@example.invalid`, `Ctrl+K`, `[PAD]`): or signs only (`****`): held alone it would hide ordinary text. */
 const ordinary = (v: string): boolean => !/[\p{L}\p{N}]/u.test(v) || (!PATH_START.test(v) && plainSettingValue(v)) || plainHost(v) || v.split(/[\/\\:@+=()[\]<>\s]+/).every(identifier);
-/** A made password, though each part of it could be a word: long letters of one case, four groups of four letters, 6 digits, 8 letters and digits that are not letters with digits at the end (`postgres16`), or both cases and digits in one word. */
+/** A passphrase: two or more words with blanks between them (one leading scheme word is not one of them). With a slash it is taken for a path or a command. */
+const passphrase = (v: string): boolean => !/[\\/]/.test(v) && v.replace(/^\s*(?:Bearer|Basic|Token|Digest|Negotiate|ApiKey)(?:\s*:\s*|\s+)/i, '').split(/\s+/).filter((w) => /[\p{L}\p{N}]/u.test(w)).length >= 2;
+/** A made password, though each part of it could be a word: a passphrase, long letters of one case, four groups of four letters, 6 digits, 8 letters and digits that are not letters with digits at the end (`postgres16`), or both cases and digits in one word. */
 function madePassword(v: string): boolean {
-  if (/(?<![A-Za-z])(?:[a-z]{16,}|[A-Z]{16,})(?![A-Za-z])|\d{6}/.test(v) || /^[A-Za-z]{4}(?:[ -][A-Za-z]{4}){3}$/.test(v)) return true;
+  if (passphrase(v) || /(?<![A-Za-z])(?:[a-z]{16,}|[A-Z]{16,})(?![A-Za-z])|\d{6}/.test(v) || /^[A-Za-z]{4}(?:[ -][A-Za-z]{4}){3}$/.test(v)) return true;
   const runs = v.split(/[^A-Za-z0-9]+/);
   const groups = v.split('-');
   const even = groups.length > 1 && groups.every((g) => /^[A-Za-z0-9]{3,}$/.test(g) && g.length === groups[0].length); // `k8x2-m9q4`
@@ -491,13 +493,13 @@ function jsonStrings(root: unknown): Array<[string, string]> {
   while (todo.length) {
     const [k, x] = todo.pop() as [string, unknown];
     if (typeof x === 'string') out.push([k, x]);
-    else if (Array.isArray(x)) { out.push(...flagValues(x)); for (const y of x) todo.push([k, y]); }
+    else if (Array.isArray(x)) { out.push(...flagValues(x).map(([n, y]): [string, string] => [n, y])); for (const y of x) todo.push([k, y]); }
     else if (x && typeof x === 'object') { const o = x as Record<string, unknown>; for (const [n, y] of Object.entries(o)) todo.push([n === 'value' && typeof o.name === 'string' ? o.name : n, y]); }
   }
   return out;
 }
 /** A flag and its next argument: `--token`, `<value>`. */
-const flagValues = (args: readonly unknown[]): Array<[string, string]> => args.flatMap((a, i): Array<[string, string]> => { const n = args[i + 1]; return typeof a === 'string' && typeof n === 'string' && /^--?(?!no-)[A-Za-z][\w-]{0,63}$/i.test(a) ? [[a.replace(/^-+/, ''), n]] : []; });
+const flagValues = (args: readonly unknown[]): Array<[string, string, string]> => args.flatMap((a, i): Array<[string, string, string]> => { const n = args[i + 1]; return typeof a === 'string' && typeof n === 'string' && /^--?(?!no-)[A-Za-z][\w-]{0,63}$/i.test(a) ? [[a.replace(/^-+/, ''), n, a]] : []; });
 /** The parts of texts read before, by the text: every source is read again every 2 seconds, and its texts seldom change. Main memory only. */
 const partsOf = new Map<string, string[]>();
 let partsChars = 0;
@@ -522,7 +524,8 @@ function textParts(v: string, depth = 0): string[] {
       let pair: [string, string] | undefined = [m[1], m[2].replace(/^(["'])([\s\S]*)\1$/, '$2')];
       for (let i = 0; pair && i < 3; i++) {
         const [k, x]: [string, string] = pair;
-        if (x.length >= 4 && !NEVER_SECRET.test(x) && !isReference(x)) out.push(...heldAs(k, x));
+        const flag = i === 0 && m[0].startsWith('-') && m[0][m[0].indexOf(k) + k.length] === '=' ? m[0].slice(0, m[0].indexOf(k)) + k : undefined; // `--name=value`
+        if (x.length >= 4 && !NEVER_SECRET.test(x) && !isReference(x)) out.push(...heldAs(k, x, flag));
         const next: RegExpExecArray | null = /^-{0,2}([A-Za-z_][\w.-]{0,63})[=:](?!\/\/)/.exec(x);
         pair = next ? [next[1], x.slice(next[0].length)] : undefined;
       }
@@ -538,13 +541,15 @@ function textParts(v: string, depth = 0): string[] {
 }
 /** A name that ends in a word for a password: one segment after a slash is no path under it. */
 const PASS_END = /(?:pass(?:word|wd|phrase)?|pwd|pw|pin)$/i;
-/** What a value under a name adds to its parts (`textParts`): nothing for a path or an address (but one with a key in its path); an ordinary value in its written form (P1), under a strong name; a key alone. */
-function heldAs(name: string, v: string): string[] {
+/** An ordinary value as it is written under its name: `name=value`, and after a flag also `--name value` and `--name=value` (not when the next argument is a flag itself). */
+const writtenForms = (name: string, v: string, flag?: string): string[] => [`${name}=${v}`, ...(flag && !/^--?[A-Za-z]/.test(v) ? [`${flag} ${v}`, `${flag}=${v}`] : [])];
+/** What a value under a name (`flag`: the name with its dashes, when it was written as a flag) adds to its parts (`textParts`): nothing for a path or an address (but one with a key in its path); an ordinary value in its written forms (P1), under a strong name; a key alone. */
+function heldAs(name: string, v: string, flag?: string): string[] {
   const kind = nameKind(name);
   if (pathLike(v) && !(PASS_END.test(name) && /^[\\/][^\\/]+$/.test(v))) return [];
   const url = /\s/.test(v) ? undefined : urlCredentials(v);
   if (url && !url.keyPath) return [];
-  if (plainPassword(v) && !(kind === 'strong' && KNOWN_SCHEME.test(v))) return kind === 'strong' ? [`${name}=${v}`] : []; // `Bearer <word>` is a written form itself
+  if (plainPassword(v) && !(kind === 'strong' && KNOWN_SCHEME.test(v))) return kind === 'strong' ? writtenForms(name, v, flag) : []; // `Bearer <word>` is a written form itself
   return kind === 'strong' || credentialHolds(name, v) ? wholeParts(v) : [];
 }
 /** A value held alone: all of it, the credential after its scheme word, and each `=value` in it that looks like a key (a cookie). */
@@ -561,7 +566,7 @@ function placedValues(s: Server): string[] {
   const args = argsOf(s);
   return [
     ...[s?.url, s?.command, ...args].flatMap((t) => (typeof t === 'string' ? textParts(t) : [])),
-    ...flagValues(args).flatMap(([k, v]) => (v.length < 4 || NEVER_SECRET.test(v) || isReference(v) ? [] : [...textParts(v), ...heldAs(k, v)])),
+    ...flagValues(args).flatMap(([k, v, flag]) => (v.length < 4 || NEVER_SECRET.test(v) || isReference(v) ? [] : [...textParts(v), ...heldAs(k, v, flag)])),
   ];
 }
 /** The most text of one list (its values, addresses, arguments and the variables it names) that is read for parts; more fails closed (`tooMuchText`). */
@@ -593,10 +598,10 @@ const AUTH_BEFORE = new RegExp(`(?:^|[\\s"'\`;,{(])[\\w-]*authorization["']?\\s*
 const NAMED_BEFORE = new RegExp(`(?:^|[\\s"'\`;,{(])(-{0,2}(?:\\$env:)?[A-Za-z_][\\w.-]*)["']?(\\s*[=:]\\s*|\\s+)["']?${SCHEME_END}["']?$`, 'i');
 const REF_END = /^(?:$|[\s"'`;,)}\]&|])/;
 /** Where a reference stands in a server's text (`before` and `after` it): the value of a flag, setting, header or query parameter (`name`), or in a URL's user-info. */
-function placeOf(before: string, after: string): { name?: string; url?: 'password' | 'user' | 'token' } | undefined {
+function placeOf(before: string, after: string): { name?: string; flag?: string; url?: 'password' | 'user' | 'token' } | undefined {
   const n = REF_END.test(after) ? NAMED_BEFORE.exec(before) : null;
   if (REF_END.test(after) && AUTH_BEFORE.test(before)) return { name: 'authorization' };
-  if (n && (n[1].startsWith('-') ? !/^--?no-/i.test(n[1]) : /[=:]/.test(n[2]))) { const name = n[1].replace(/^-+/, '').replace(/^\$env:/i, ''); if (nameKind(name) || SESSION_ID.test(name)) return { name }; }
+  if (n && (n[1].startsWith('-') ? !/^--?no-/i.test(n[1]) : /[=:]/.test(n[2]))) { const name = n[1].replace(/^-+/, '').replace(/^\$env:/i, ''); if (nameKind(name) || SESSION_ID.test(name)) return { name, flag: n[1].startsWith('-') ? n[1] : undefined }; }
   const url = before.lastIndexOf('://');
   if (url < 0) return undefined;
   const rest = before.slice(url + 3);
@@ -628,10 +633,11 @@ export function referencedValues(s: Pick<McpServerSpec, 'env' | 'headers'> & Par
       const place = placeOf(before, after);
       const part = nameKind(k) !== undefined && keyLike(v); // `API_KEY=pre-${PART}`
       const alone = part || (place?.url === 'user' && keyLike(v)) || (place?.url === 'token' && !plainPassword(v));
-      const kind = [whole ? k : '', alone, place?.name, place?.url, name].join(' ');
+      const kind = [whole ? k : '', alone, place?.name, place?.flag, place?.url, name].join(' ');
       if (seen.has(kind)) continue;
       seen.add(kind);
-      for (const n of [name, ...(whole ? [k] : []), ...(place?.name === undefined ? [] : [place.name])]) for (const h of heldAs(n, v)) out.add(h);
+      for (const n of [name, ...(whole ? [k] : [])]) for (const h of heldAs(n, v)) out.add(h);
+      if (place?.name !== undefined) for (const h of heldAs(place.name, v, place.flag)) out.add(h);
       for (const h of [...textParts(v), ...(alone ? wholeParts(v) : [])]) out.add(h);
       if (place?.url === 'password') for (const h of passwordForms(v)) out.add(h);
     }

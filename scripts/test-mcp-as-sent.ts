@@ -658,7 +658,7 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
   // round 4: a made password under a strong name, in every written place; the same under a loose name, and plain words under a strong one, are words
   ['madePasswords', (m) => {
     const of = (k: string, v: string): string[] => m.held.listedValues([{ env: { [k]: v } }], {});
-    for (const v of [letters(16), letters(16).toUpperCase(), [4, 4, 4, 4].map(letters).join(' '), '482913', 'pin 4829' + '13', 'k8x2' + 'm9q4', 'k8x2-' + 'm9q4', 'k8x2-' + 'mnop', '4abc' + 'defg', 'ab12' + 'cdef', 'Winter' + '24']) assert.deepStrictEqual(of('DB_PASSWORD', v), [v], `madePasswords: ${v.length} characters`);
+    for (const v of [letters(16), letters(16).toUpperCase(), [4, 4, 4, 4].map(letters).join(' '), [4, 4, 4, 4].map(letters).join('-'), '482913', 'pin 4829' + '13', 'k8x2' + 'm9q4', 'k8x2-' + 'm9q4', 'k8x2-' + 'mnop', '4abc' + 'defg', 'ab12' + 'cdef', 'Winter' + '24']) assert.deepStrictEqual(of('DB_PASSWORD', v), [v], `madePasswords: ${v.length} characters`);
     for (const v of ['hunter2', 'cl100k', 'changeit', 'postgres16', 'hunter22', 'cl100k_base', 'utf8mb4_bin', 'my-gcp-project-123', 'X-Api-Key', '2024-12-27', 'sha256', letters(15), 'beta-2024', '12345', 'v2beta1', 'Winter-2024']) assert.deepStrictEqual(of('DB_PASSWORD', v), [`DB_PASSWORD=${v}`], `madePasswords: ordinary: ${v}`);
     for (const v of ['ab12' + 'cdef', 'utf8mb4_bin', '2024-12-27', 'sha256', 'OAuth2', 'MyAppDb2', letters(16), letters(20), '482913', 'Sesión', 'größer', 'gro' + '\u0308' + 'ßer', 'don’t', "don't", '東京', '********']) assert.deepStrictEqual(of('SIGNING_KEY', v), [], `madePasswords: loose: ${v}`);
     for (const v of [letters(21), 'a1b' + '2024']) assert.deepStrictEqual(of('SIGNING_KEY', v), v.length > 20 ? [v] : [], 'madePasswords: loose, the length of a word');
@@ -716,6 +716,65 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
       const forms = vals.filter((v) => text.includes(v)); // a written form that the text really has (`POSTGRES_PASSWORD=postgres`) would be hidden by decision: the corpus has none
       assert.deepStrictEqual([forms, hideHeld(text, vals) === text], [[], true], `corpusShown: ${source}, text ${i}`);
     }
+  }],
+  // round 5 (Vikram): an ordinary password after a flag is hidden as written, from a reference and from a literal
+  ['flagForms', (m) => {
+    const pw = 'change' + 'it';
+    const said = [`--password ${pw}`, `--password=${pw}`];
+    const held: Record<string, string[]> = {
+      argument: m.held.listedValues([{ args: ['--password', pw] } as never], {}),
+      joined: m.held.listedValues([{ args: ['--password=' + pw] } as never], {}),
+      typed: m.held.mcpSecretValues({ a: { env: {}, args: ['--password', pw] } } as never),
+      reference: m.held.referencedValues({ args: ['--password', '${X}'] }, { X: pw }),
+      referenceJoined: m.held.referencedValues({ args: ['--password=${X}'] }, { X: pw }),
+      referenceInText: m.held.referencedValues({ command: 'db --password ${X}' }, { X: pw }),
+    };
+    for (const [from, vals] of Object.entries(held)) for (const s of said) assert.strictEqual(hideHeld(`ran db ${s} and failed`, vals), `ran db ${HELD_MARK} and failed`, `flagForms: ${from}, ${s}`);
+    assert.deepStrictEqual(m.held.listedValues([{ args: ['-token', pw] } as never], {}), [`token=${pw}`, `-token ${pw}`, `-token=${pw}`], 'flagForms: the dashes as written');
+    assert.deepStrictEqual(m.held.listedValues([{ args: ['--password', '--verbose'] } as never], {}), ['password=--verbose'], 'flagForms: the next argument is a flag');
+    assert.deepStrictEqual(m.held.listedValues([{ args: ['--user', pw, '--mode=' + pw] } as never], {}), [], 'flagForms: an ordinary name');
+  }],
+  // round 5 (Vikram): a passphrase under a strong name, in a URL's password or in a bearer variable is held alone
+  ['passphrases', (m) => {
+    const p = ['correct', 'horse', 'battery', 'staple'].join(' ');
+    const held: Record<string, string[]> = {
+      env: m.held.listedValues([{ env: { DB_PASSPHRASE: p } }], {}),
+      argument: m.held.listedValues([{ args: ['--password', p] } as never], {}),
+      url: m.held.referencedValues({ url: 'https://u:${X}@x.example.invalid' }, { X: p }),
+      urlLiteral: m.held.listedValues([{ url: `https://u:${encodeURIComponent(p)}@x.example.invalid` } as never], {}),
+      bearer: m.held.codexReferencedValues({ bearer_token_env_var: 'X' }, { X: p }),
+      reference: m.held.referencedValues({ env: { API_TOKEN: '${X}' } }, { X: p }),
+      two: m.held.listedValues([{ env: { DB_PASSWORD: p } }], {}),
+    };
+    for (const [from, vals] of Object.entries(held)) assert.strictEqual(hideHeld(`bad passphrase "${p}", retry`, vals), `bad passphrase "${HELD_MARK}", retry`, `passphrases: ${from}`);
+    const alone = (name: string, v: string): boolean => m.held.listedValues([{ env: { [name]: v } }], {}).includes(v);
+    assert.deepStrictEqual([alone('NOTE', p), alone('SESSION_NAME', p)], [false, false], 'passphrases: another name');
+    assert.deepStrictEqual([alone('API_TOKEN', 'ApiKey Production'), alone('API_TOKEN', '**** ****')], [false, false], 'passphrases: one word');
+    assert.deepStrictEqual([alone('API_TOKEN', 'my keys/the file'), alone('API_TOKEN', 'my keys\\the file')], [false, false], 'passphrases: a path');
+  }],
+  // round 5 (Paco): a long run of digits is not part of a word
+  ['longDigits', (m) => {
+    const values = ['deadbeefcafe' + 'babe1234', 'tufeee' + '94699685685116', 'sk' + '1234567890'.repeat(4), 'AKIAZZZZ' + '12345678901234'];
+    for (const v of values) for (const name of ['X-Key', 'SIGNING_KEY']) assert.deepStrictEqual([m.held.listedValues([{ env: { [name]: v } }], {}), m.held.copilotListValues([{ env: { [name]: v } }])], [[v], [v]], `longDigits: ${name}=${v.slice(0, 8)}`);
+  }],
+  // round 5 (Paco): a resumed chat whose app may bring a saved server back: its live texts close while a value of the folder cannot be read
+  ['resumedUnread', (m) => {
+    for (const app of ['copilot', 'codex', 'claude'] as const) {
+      const shut = app !== 'claude';
+      const restored = rig(m, { refuse: true, app }); restored.agents.set('s1', restored.agent); restored.mcp.optionsFor('s1', { agent: restored.agent, sessionId: 's1' });
+      const previous = rig(m, { refuse: true, app }); previous.mcp.optionsFor('', { agent: previous.agent, sessionId: 's1' }); previous.agents.set('s1', previous.agent);
+      const fresh = rig(m, { refuse: true, app }); fresh.agents.set('s1', fresh.agent); fresh.mcp.optionsFor('s1');
+      for (const [how, r] of Object.entries({ restored, previous })) assert.deepStrictEqual(live(m, r, 'k ' + r.V), Array(5).fill(shut ? HELD_UNCHECKED_NEUTRAL : 'k ' + r.V), `resumedUnread: ${app}, ${how}`);
+      assert.deepStrictEqual(live(m, fresh, 'k ' + fresh.V), Array(5).fill('k ' + fresh.V), `resumedUnread: ${app}, a new chat`);
+      restored.store.remove(restored.ws, 'echo');
+      assert.deepStrictEqual(live(m, restored, 'plain words'), Array(5).fill('plain words'), `resumedUnread: ${app}, removed`);
+      const known = rig(m, { app }); known.agents.set('s1', known.agent); known.mcp.optionsFor('s1', { agent: known.agent, sessionId: 's1' });
+      assert.deepStrictEqual(live(m, known, 'k ' + known.V), Array(5).fill('k ' + HELD_MARK), `resumedUnread: ${app}, a value that can be read`);
+    }
+    const caps = (file: string, name: string): boolean | undefined => (require(path.join(DIR, '..', 'adapters', file)) as Record<string, { resumeLoadsOnlyGivenMcp?: boolean }>)[name].resumeLoadsOnlyGivenMcp;
+    assert.deepStrictEqual([caps('claude.js', 'CLAUDE_CAPABILITIES'), caps('copilot.js', 'COPILOT_CAPABILITIES'), caps('codex.js', 'CODEX_CAPABILITIES')], [true, undefined, undefined], 'resumedUnread: who says so');
+    const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
+    assert.ok(main.includes('const earlier = a.resumeLast ? a.id : undefined;') && main.includes('...startOptionsFor(a, earlier), ...(resume ?'), 'resumedUnread: a restored chat is named to the start');
   }],
   // finding 6: a reference that is a part
   ['partReference', (m) => {
@@ -790,10 +849,10 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
   }],
   // finding 10: a variable met first in an ordinary place, then where a credential stands
   ['seenByPlace', (m) => {
-    const c = 'some word';
-    assert.deepStrictEqual(m.held.referencedValues({ args: ['${X}', '--token', '${X}'] }, { X: c }), ['token=' + c], 'seenByPlace');
+    const c = 'some-word';
+    assert.deepStrictEqual(m.held.referencedValues({ args: ['${X}', '--token', '${X}'] }, { X: c }), ['token=' + c, '--token ' + c, '--token=' + c], 'seenByPlace');
     assert.deepStrictEqual(m.held.referencedValues({ args: ['--token', '${X}', '--header', 'Authorization: ${X}'] }, { X: 'ApiKey ' + 'cr12' + 'ab34' + 'ef56' }), ['ApiKey ' + 'cr12' + 'ab34' + 'ef56', 'cr12' + 'ab34' + 'ef56'], 'seenByPlace: a header');
-    assert.deepStrictEqual(m.held.referencedValues({ args: ['--password', '${X}'], url: 'https://u:${X}@x.example.invalid' }, { X: 'postgres' }).sort(), [':postgres@', 'password=postgres'], 'seenByPlace: a URL');
+    assert.deepStrictEqual(m.held.referencedValues({ args: ['--password', '${X}'], url: 'https://u:${X}@x.example.invalid' }, { X: 'postgres' }).sort(), ['--password postgres', '--password=postgres', ':postgres@', 'password=postgres'], 'seenByPlace: a URL');
   }],
   ['plainUserShown', (m) => assert.deepStrictEqual([['https://jane.doe@x.example.invalid', []], ['https://my_app:@x.example.invalid', []], ['https://root:password@x.example.invalid', [':password@']]].map(([v]) => m.held.listedValues([{ env: { PLAIN: v as string } }], {})), [[], [], [':password@']], 'plainUserShown')],
   // finding 10: the handlers of the window, with a value that could not be read
@@ -829,12 +888,12 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const tok = 'gh' + 'p_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4P5q6R7s8'; const pw = 'p%40ss' + hex(9);
     const of = (v: string, key = 'PLAIN'): string[] => m.held.referencedValues({ env: { [key]: '${X}' } }, { X: v });
     assert.deepStrictEqual([of(tok), of('a ' + tok + ', b')], [[tok], [tok]], 'valueParts: shape');
-    assert.deepStrictEqual(of(`postgres://me:${pw}@db.example.invalid/x`), [pw, pw.replace('%40', '@')], 'valueParts: password');
-    assert.deepStrictEqual(of(`https://x.example.invalid/a?api_key=${pw}&page=second`), [pw, pw.replace('%40', '@')], 'valueParts: query');
+    assert.deepStrictEqual(of(`postgres://me:${pw}@db.example.invalid/x`), [pw, pw.replaceAll('%40', '@')], 'valueParts: password');
+    assert.deepStrictEqual(of(`https://x.example.invalid/a?api_key=${pw}&page=second`), [pw, pw.replaceAll('%40', '@')], 'valueParts: query');
     const cap = 'https://x.example.invalid/hook/aB3' + hex(8);
     assert.deepStrictEqual([of(cap), of(cap, 'SERVICE_SECRET'), of('https://x.example.invalid/a/b', 'SERVICE_SECRET')], [[], [cap], []], 'valueParts: key in a path');
     assert.deepStrictEqual([of('/' + 'aB3' + hex(8), 'API_TOKEN').length, of('/a1B2/' + hex(8) + '=', 'API_TOKEN').length], [1, 1], 'valueParts: base64 that starts with a slash');
-    assert.deepStrictEqual([m.held.listedValues([{ env: { DB: `postgres://me:${pw}@h/x`, T: tok }, headers: { 'X-Api-Key': 'plain' } }]), m.held.codexReferencedValues({ http_headers: { Authorization: 'Bearer ' + tok } })], [[pw, pw.replace('%40', '@'), tok, 'X-Api-Key=plain'], [tok, 'Bearer ' + tok]], 'valueParts: literals');
+    assert.deepStrictEqual([m.held.listedValues([{ env: { DB: `postgres://me:${pw}@h/x`, T: tok }, headers: { 'X-Api-Key': 'plain' } }]), m.held.codexReferencedValues({ http_headers: { Authorization: 'Bearer ' + tok } })], [[pw, pw.replaceAll('%40', '@'), tok, 'X-Api-Key=plain'], [tok, 'Bearer ' + tok]], 'valueParts: literals');
   }],
   // Codex's bearer variable is always held, a path too
   ['bearerAnyValue', (m) => assert.deepStrictEqual(m.held.codexReferencedValues({ bearer_token_env_var: 'USER_DIR' }, { USER_DIR: '/home/x' }), ['Bearer /home/x'], 'bearerAnyValue')],
@@ -1155,7 +1214,7 @@ function rig(m: Mods, o: RigOptions = {}): Rig {
   const off = [...(o.off ?? [])];
   let emit: (e: AgentEvent) => void = () => undefined;
   const mcp = m.ipc.registerMcpIpc({
-    rendererBase: BASE, store: () => live, agents, router: { onEvent: (fn: (e: AgentEvent) => void) => { emit = fn; return () => undefined; }, forAgent: () => ({ id: app, displayName: 'Fake', capabilities: {}, isLive: () => true, setMcpEnabled: async () => undefined, listMcpTools: async () => [{ name: 'a', description: 'says ' + V }] }), adapterIdOf: () => app } as never, dev: { DURBAR_COPILOT_DIR: copilotDir } as never,
+    rendererBase: BASE, store: () => live, agents, router: { onEvent: (fn: (e: AgentEvent) => void) => { emit = fn; return () => undefined; }, forAgent: () => ({ id: app, displayName: 'Fake', capabilities: app === 'claude' ? { resumeLoadsOnlyGivenMcp: true } : {}, isLive: () => true, setMcpEnabled: async () => undefined, listMcpTools: async () => [{ name: 'a', description: 'says ' + V }] }), adapterIdOf: () => app } as never, dev: { DURBAR_COPILOT_DIR: copilotDir } as never,
     appOf: (id) => agents.get(id)?.adapterId, now: () => clock.t, savedOff: { read: () => off, readFor: () => off, write: () => undefined },
     globalFor: (id, asked) => { if (unreadable.on) throw new Error('unreadable list'); return { ...sessionGlobalFor(asked ?? agents.get(id)?.adapterId, lists, store.ambientDisabled()), ...user } as never; },
     codexEntries: () => lists.allEntryValues('codex'),
@@ -1391,7 +1450,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpWholeIgnored', file: 'heldvalues', from: '...(whole ? [k] : [])', to: '...[]', dies: 'refSecretKeyName' },
   { name: 'mcpNotWhole', file: 'heldvalues', from: "m.index <= 256 && WHOLE_BEFORE.test(before) && after.trim() === ''", to: 'true', dies: 'anyScheme' },
   { name: 'mcpVarNameIgnored', file: 'heldvalues', from: 'for (const n of [name, ', to: 'for (const n of [', dies: 'refSecretVarName' },
-  { name: 'mcpPlaceIgnored', file: 'heldvalues', from: '...(place?.name === undefined ? [] : [place.name])', to: '...[]', dies: 'credentialPlaces' },
+  { name: 'mcpPlaceIgnored', file: 'heldvalues', from: 'if (place?.name !== undefined)', to: 'if (false)', dies: 'credentialPlaces' },
   { name: 'mcpEveryPlace', file: 'heldvalues', from: '...(alone ? wholeParts(v) : [])', to: '...wholeParts(v)', dies: 'refPlainNotHeld' },
   { name: 'mcpNamesBareRule', file: 'heldvalues', from: ' && !PUBLIC_END.test(last)', to: '', dies: 'publicNotHeld' },
   { name: 'mcpPwdIsPassword', file: 'heldvalues', from: 'const NOT_SECRET = /^(?:(?:OLD)?PWD|DESKTOP_SESSION)$|', to: 'const NOT_SECRET = /', dies: 'publicNotHeld' },
@@ -1437,8 +1496,8 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpFlagsNotRead', file: 'heldvalues', from: '...flagValues(args).flatMap(', to: '...[].flatMap(', dies: 'textPlaces' },
   { name: 'mcpRandomPath', file: 'heldvalues', from: ' && !v.split(/[\\\\/:]+/).some(randomSegment)', to: '', dies: 'everySourceHides' },
   { name: 'mcpRandomLetters', file: 'heldvalues', from: ' || randomLetters(s);', to: ';', dies: 'slashKeys' },
-  { name: 'mcpStrongPlainAlone', file: 'heldvalues', from: "return kind === 'strong' ? [`${name}=${v}`] : [];", to: "return kind === 'strong' ? [v] : [];", dies: 'ordinaryWords' },
-  { name: 'mcpWrittenFormShown', file: 'heldvalues', from: "return kind === 'strong' ? [`${name}=${v}`] : [];", to: 'return [];', dies: 'ordinaryWords' },
+  { name: 'mcpStrongPlainAlone', file: 'heldvalues', from: "return kind === 'strong' ? writtenForms(name, v, flag) : [];", to: "return kind === 'strong' ? [v] : [];", dies: 'ordinaryWords' },
+  { name: 'mcpWrittenFormShown', file: 'heldvalues', from: "return kind === 'strong' ? writtenForms(name, v, flag) : [];", to: 'return [];', dies: 'ordinaryWords' },
   { name: 'mcpPublicKeyHeld', file: 'heldvalues', from: '|public[-_. ]?key$/i', to: '/i', dies: 'everySourceShows' },
   { name: 'mcpPlainPasswordAlone', file: 'heldvalues', from: 'plainPassword(p) ? [`:${p}@`] : decoded(p)', to: 'decoded(p)', dies: 'credentialPlaces' },
   { name: 'mcpLoneUserHeld', file: 'heldvalues', from: '(keyLike(user) || (colon >= 0 && !pass && !plainPassword(user)) ?', to: '(user ?', dies: 'everySourceShows' },
@@ -1453,7 +1512,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpTooMuchShown', file: 'mcpipc', from: '?.tooLong === true ||', to: '?.tooLong === 1 ||', dies: 'tooMuchText' },
   { name: 'mcpTooMuchTyped', file: 'mcpstore', from: '(0, heldvalues_1.tooMuchText)(passed.map((r) => McpStore.known(r))) ||', to: '', dies: 'tooMuchText' },
   { name: 'mcpReadAgain', file: 'heldvalues', from: 'if (known)\n        return known;', to: '', dies: 'readOnce' },
-  { name: 'mcpSeenByName', file: 'heldvalues', from: "const kind = [whole ? k : '', alone, place?.name, place?.url, name].join(' ');", to: 'const kind = name;', dies: 'seenByPlace' },
+  { name: 'mcpSeenByName', file: 'heldvalues', from: "const kind = [whole ? k : '', alone, place?.name, place?.flag, place?.url, name].join(' ');", to: 'const kind = name;', dies: 'seenByPlace' },
   { name: 'mcpToolListOpen', file: 'mcpipc', from: 'secrets: shownValuesFor, orgTool', to: 'secrets: secretValuesFor, orgTool', dies: 'toolListRefused' },
   { name: 'mcpRowOpen', file: 'mcpipc', from: 'secrets: () => shownValuesFor(a.id)', to: 'secrets: () => secretValuesFor(a.id)', dies: 'rowRefused' },
   // round 3 of PR 2424
@@ -1481,7 +1540,20 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpMadeUrlPassword', file: 'heldvalues', from: 'plainPassword(p) ? [`:${p}@`]', to: 'ordinary(p) ? [`:${p}@`]', dies: 'madeKeysEverywhere' },
   { name: 'mcpMadeBearer', file: 'heldvalues', from: 'plainPassword(bearer)', to: 'ordinary(bearer)', dies: 'madePasswords' },
   { name: 'mcpBearerWordForm', file: 'heldvalues', from: "&& !(kind === 'strong' && KNOWN_SCHEME.test(v))", to: '', dies: 'madePasswords' },
-  { name: 'mcpWordDigits', file: 'heldvalues', from: "/^.{3,}\\d{1,3}$/.test(w) ? w.replace(/\\d+$/, '') : w", to: 'w', dies: 'madePasswords' },
+  { name: 'mcpWordDigits', file: 'heldvalues', from: "/^\\D{3,}\\d{1,3}$/.test(w) ? w.replace(/\\d+$/, '') : w", to: 'w', dies: 'madePasswords' },
+  // round 5 of PR 2424
+  { name: 'mcpLongDigits', file: 'heldvalues', from: '/^\\D{3,}\\d{1,3}$/', to: '/^.{3,}\\d{1,3}$/', dies: 'longDigits' },
+  { name: 'mcpNoFlagForms', file: 'heldvalues', from: '[`${flag} ${v}`, `${flag}=${v}`]', to: '[]', dies: 'flagForms' },
+  { name: 'mcpFlagBeforeFlag', file: 'heldvalues', from: 'flag && !/^--?[A-Za-z]/.test(v)', to: 'flag', dies: 'flagForms' },
+  { name: 'mcpFlagArgument', file: 'heldvalues', from: 'heldAs(k, v, flag)', to: 'heldAs(k, v)', dies: 'flagForms' },
+  { name: 'mcpFlagInText', file: 'heldvalues', from: 'heldAs(k, x, flag)', to: 'heldAs(k, x)', dies: 'flagForms' },
+  { name: 'mcpFlagReference', file: 'heldvalues', from: 'heldAs(place.name, v, place.flag)', to: 'heldAs(place.name, v)', dies: 'flagForms' },
+  { name: 'mcpNoPassphrase', file: 'heldvalues', from: 'passphrase(v) || ', to: '', dies: 'passphrases' },
+  { name: 'mcpPassphrasePath', file: 'heldvalues', from: '!/[\\\\/]/.test(v) && ', to: '', dies: 'passphrases' },
+  { name: 'mcpPassphraseScheme', file: 'heldvalues', from: 'Digest|Negotiate|ApiKey', to: 'Digest|Negotiate', dies: 'passphrases' },
+  { name: 'mcpResumedOpen', file: 'mcpipc', from: ' || mayRestore(agentId, keyOf(a))', to: '', dies: 'resumedUnread' },
+  { name: 'mcpResumeNotNoted', file: 'mcpipc', from: 'resumed.add(start.sessionId);', to: ';', dies: 'resumedUnread' },
+  { name: 'mcpUnreadNotAsked', file: 'mcpstore', from: 's.value === undefined && s.unread === true));', to: 'false));', dies: 'resumedUnread' },
   { name: 'mcpWordLength', file: 'heldvalues', from: '(?=.{1,20}$)', to: '', dies: 'madePasswords' },
   { name: 'mcpAsciiWords', file: 'heldvalues', from: "(/^[A-Za-z]*$/.test(w) ? w :", to: "(/^[A-Za-z]*$/.test(w) ? w : true ? '!' :", dies: 'madePasswords' },
   { name: 'mcpMarksNotWords', file: 'heldvalues', from: ".normalize('NFC')", to: ".normalize('NFD').replace(/\\p{M}+/gu, '!')", dies: 'madePasswords' },

@@ -401,6 +401,12 @@ export class McpStore {
     return tooMuchText(passed.map((r) => McpStore.known(r))) || passed.some((r) => [...r.env, ...r.headers].some((s) => s.value === undefined && (waits(s) || unread(s))));
   }
 
+  /** Review of PR 2424, round 5: an enabled, trusted extra of the folder has a value that could not be read (`unread`): an app that restores servers on a resume could run it again. */
+  hasUnread(key: string): boolean {
+    if (!this.validKey(key)) return false;
+    return this.recsOf(key).some((r) => !this.startSkips(r, new Set(), new Set()) && [...r.env, ...r.headers].some((s) => s.value === undefined && s.unread === true));
+  }
+
   /** The one rule for "a start does not pass this extra", before its values are looked at (`forSession`, `hasLockedFor`): switched off (in the folder or for this chat), a name of the Copilot CLI list, not trusted. */
   private startSkips(r: Rec, off: ReadonlySet<string>, taken: ReadonlySet<string>): 'off' | 'taken' | 'untrusted' | undefined {
     if (!r.enabled || off.has(r.name)) return 'off';

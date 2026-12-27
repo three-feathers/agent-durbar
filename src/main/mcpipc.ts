@@ -236,9 +236,13 @@ export function registerMcpIpc(deps: {
   const openVault = (a: AgentInfo, off: readonly string[], reserved: readonly string[]): void => {
     try { if (store().hasLockedFor(keyOf(a), { off, reserved })) store().forSession(keyOf(a), off, reserved); } catch { /* the hide paths then fail closed (`lockedFor`) */ }
   };
+  /** Session ids this run resumed an earlier run's chat under (Previous sessions, or a restored chat). */
+  const resumed = new Set<string>();
+  /** Review of PR 2424, round 5: a resumed chat whose adapter does not say it loads only what Durbar gives it (`resumeLoadsOnlyGivenMcp`) could run a server with a value nobody could read. */
+  const mayRestore = (agentId: string, folderKey: string): boolean => resumed.has(agentId) && router.forAgent(agentId)?.capabilities?.resumeLoadsOnlyGivenMcp !== true && store().hasUnread(folderKey);
   const lockedFor = (agentId: string, strict = false): boolean => {
     const a = agents.get(agentId);
-    return !!a && (kept.get(keptKey(keyOf(a), deps.appOf?.(agentId)))?.tooLong === true || (strict ? store().hasLockedFor(keyOf(a)) : store().hasLockedFor(keyOf(a), { off: offSet(agentId) ?? [], reserved: lastCliNames })));
+    return !!a && (kept.get(keptKey(keyOf(a), deps.appOf?.(agentId)))?.tooLong === true || (strict ? store().hasLockedFor(keyOf(a)) : store().hasLockedFor(keyOf(a), { off: offSet(agentId) ?? [], reserved: lastCliNames }) || mayRestore(agentId, keyOf(a))));
   };
   /** A start counter per agent id: a restart reads the agent app's lists again, so the reader's cache is not served across one. */
   const epoch = new Map<string, number>();
@@ -753,6 +757,7 @@ export function registerMcpIpc(deps: {
       return true;
     },
     optionsFor(agentId: string, start?: McpStart) {
+      if (start?.sessionId) resumed.add(start.sessionId); // only a resume names a session
       const a = agents.get(agentId);
       if (!a) {
         // a new session, or one about to be resumed (Previous sessions): its agent is not in the office yet, so the saved switches are read under the session id it resumes
