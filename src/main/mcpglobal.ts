@@ -794,20 +794,6 @@ export function offOf(app: GlobalApp, list: readonly string[]): string[] {
   return [];
 }
 
-/**
- * Spec 019 T726: the switched-off names a session start sends to its app. Codex refuses a thread over a switch for a server it has no
- * entry for, so it gets a name only when there is one (`has`: a passed server, or one Codex has itself), or when the chat switched it off
- * itself (`chat`) and it is not a folder extra of Durbar's (`extras`: one that is not passed cannot run). The other apps get every name.
- */
-export function sessionDisabled(app: string | undefined, disabled: readonly string[], chat: ReadonlySet<string>, extras: ReadonlySet<string>, has: ReadonlySet<string>): string[] {
-  if (app !== 'codex') return [...disabled];
-  return disabled.filter((n) => has.has(n) || (chat.has(n) && !extras.has(n)));
-}
-
-/** Spec 019 T726: the names of the passed servers that have a transport Codex can be sent, a command or an http(s) address (a project's `.mcp.json` can name another kind). */
-export const startableNames = (servers: Readonly<Record<string, McpServerSpec>>): string[] =>
-  Object.keys(servers).filter((n) => { const s = servers[n] as { type?: unknown; command?: unknown; url?: unknown } | undefined; return !!s && ((typeof s.command === 'string' && !!s.command && (s.type === 'stdio' || !s.url)) || (typeof s.url === 'string' && /^https?:\/\//i.test(s.url))); });
-
 // ---------------------------------------------------------------- harmonize (part 2, FR-020, FR-021)
 
 const isStrMap = (v: unknown): Record<string, string> =>

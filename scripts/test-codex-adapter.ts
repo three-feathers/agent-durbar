@@ -746,6 +746,7 @@ async function main(): Promise<void> {
     // FR-147: Durbar's MCP servers go to Codex as config.mcp_servers; the list and startup states become `mcp` events; a switch applies next message
     {
       const { server, ad, events } = make();
+      server.configMcpNames = ['github', 'usersrv']; // the user's own: a switch goes only to a server Codex has (spec 019 T726)
       const sid = await ad.start({ workspace: ws, permissionMode: 'read-only', mcpServers: { echo: { type: 'stdio', command: 'node', args: ['s.js'], env: { TOKEN: 'x' } }, web: { type: 'http', url: 'https://example.com/mcp', headers: { Authorization: 'Bearer y' }, tools: ['search'] } }, disabledMcpServers: ['github'], disabledMcpTools: { echo: ['ping'], usersrv: ['send'] } });
       const cfg = (server.requests('thread/start').pop()!.params as { config?: { mcp_servers?: Record<string, Record<string, unknown>> } }).config;
       assert.deepStrictEqual(cfg?.mcp_servers, {
@@ -1370,6 +1371,32 @@ async function main(): Promise<void> {
       assert.deepStrictEqual(got.slice(1).filter((e) => (e as { type: string }).type !== 'mcp'), want, `${f}: adapter events equal the fixture's expected list`);
       await ad.dispose();
     }
+  }
+
+  // ---- spec 019 T726: `thread/start` has no entry without a transport for a name outside Codex's merged config (Codex refuses the thread over one)
+  {
+    const noBare = async (Ad: typeof CodexAdapter): Promise<void> => {
+      const server = new FakeCodexServer({});
+      server.configMcpNames = ['own'];
+      const ad = new Ad({ spawn: server.spawn, locate: async () => ({ path: BIN, version: '0.163.0' }), platform: 'linux', env: {}, appVersion: '9.9.9', closeGraceMs: 20, killGraceMs: 20 });
+      const started = ad.start({ workspace: dir(), permissionMode: 'read-only', quiet: true, mcpServers: { echo: { type: 'stdio', command: 'node' } }, disabledMcpServers: ['wiki', 'own'], disabledMcpTools: { copilotsrv: ['t'], own: ['t'], echo: ['t'] } });
+      await started.catch(() => undefined);
+      const e = (server.requests('thread/start').pop()!.params as { config?: { mcp_servers?: Record<string, Record<string, unknown>> } }).config?.mcp_servers;
+      await ad.dispose();
+      assert.deepStrictEqual(e, { echo: { command: 'node', disabled_tools: ['t'] }, own: { enabled: false, disabled_tools: ['t'] } }, 'thread/start: no entry without a transport for a name Codex does not have');
+      await started;
+    };
+    await noBare(CodexAdapter);
+    const file = require.resolve('../src/adapters/codex');
+    const src = fs.readFileSync(file, 'utf8');
+    const from = 'options.disabledMcpTools, configured)';
+    assert.strictEqual(src.split(from).length, 2, 'the anchor of the mutant is there once');
+    const copy = file.replace(/\.js$/, `.mutant-t726-${process.pid}.js`);
+    try {
+      fs.writeFileSync(copy, src.replace(from, 'options.disabledMcpTools)'));
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      await assert.rejects(noBare((require(copy) as { CodexAdapter: typeof CodexAdapter }).CodexAdapter), /no entry without a transport for a name Codex does not have/, 'mutant: the adapter does not say what Codex has');
+    } finally { fs.rmSync(copy, { force: true }); }
   }
 
   // ---- spec 012 FR-164 (issue #1077): no status read lists without `serverName` (Codex 0.163.0 starts a copy of every local server for it)

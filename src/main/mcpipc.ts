@@ -16,7 +16,7 @@ import { envIsSet, tokenEntryOfExtra, tokenEntryOfSpec } from './mcptoken';
 import type { TokenEntry } from './mcptoken';
 import { applyFolderImport, MAX_IMPORT_FOLDERS, previewFolderImport } from './mcpimport';
 import { codexReferencedValues, codexServer, copilotListValues, createHeldReader, listedValues, mcpSecretValues, tooMuchText } from './heldvalues';
-import { claudeOffKey, mergeSessionServers, offOf, sessionDisabled, startableNames } from './mcpglobal';
+import { claudeOffKey, mergeSessionServers, offOf } from './mcpglobal';
 import { agentMcpReply, mcpRefreshOp, mcpRestartOp } from './mcpsession';
 import { McpCallTracker } from './mcpcall';
 import { classifyMcpCall, isCheckUnauthorized } from '../shared/mcpcall';
@@ -65,7 +65,7 @@ const keyOf = (a: AgentInfo): string => a.workspaceFile ?? a.cwd;
 const nameOfKey = (key: string): string => path.basename(key).replace(/\.code-workspace$/i, '') || key;
 
 /** Who a session start is for, when its agent is not in the office yet (a new session, or one resumed from Previous sessions: then `sessionId`). */
-export interface McpStart { agent: AgentInfo; sessionId?: string; /** The agent app of this start (the draft has no id the router knows yet). */ app?: string; /** The folder's accepted `.mcp.json` servers this start passes too, given the names already taken (spec 019 T726). */ folderServers?(taken: ReadonlySet<string>): Record<string, McpServerSpec> }
+export interface McpStart { agent: AgentInfo; sessionId?: string; /** The agent app of this start (the draft has no id the router knows yet). */ app?: string }
 
 /** Spec 120 T560 slice 5 (review round 2): the values of one folder and agent app that never need the vault. */
 interface Kept {
@@ -153,7 +153,7 @@ export function registerMcpIpc(deps: {
     checkFreshMs?: number;
     checkTimeoutMs?: number;
   };
-}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]>; mcpKnownServers?: string[] }; secretValuesFor(agentId: string): string[]; shownValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; restorable(agentId: string): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void; noteStarted(id: string, draft: AgentInfo): void } {
+}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]>; mcpFallback?: { configured: string[]; chat: string[] } }; secretValuesFor(agentId: string): string[]; shownValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; restorable(agentId: string): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void; noteStarted(id: string, draft: AgentInfo): void } {
   const { agents, router, dev } = deps;
   const store = deps.store;
   /** Per agent id: servers the user switched off for that agent (names; saved per session through `savedOff`, spec 058 2026-11-14 delta). */
@@ -456,7 +456,6 @@ export function registerMcpIpc(deps: {
     if (e.type === 'toolCall' && e.phase === 'failed' && e.mcpServer && calls.get(e.sessionId, e.mcpServer) === 'auth') refresher.noteFailure(e.sessionId, e.mcpServer);
     if (e.type === 'mcp') {
       live.set(e.sessionId, e.servers);
-      noteCodexServers(e.sessionId, e.servers);
       reports.set(e.sessionId, (reports.get(e.sessionId) ?? 0) + 1); // spec 058 FR-207: a report after a reconnect is a fresh one
       calls.onServers(e.sessionId, e.servers); // FR-188: a server that came back to connected drops its call class
       health.set(e.sessionId, mcpHealthUpdate(health.get(e.sessionId), e.servers, Date.now()));
@@ -569,42 +568,15 @@ export function registerMcpIpc(deps: {
   /** Spec 058 FR-078: what Agent Durbar passed as disabled at the last session start, and what the user switched since: a runtime `disabled` for these is ours, not the agent app's. */
   const launched = new Map<string, Set<string>>();
   const touched = new Map<string, Set<string>>();
-  /**
-   * Spec 019 T726: which servers Codex has itself. `codexOwn`: per folder, the names its Codex chats reported in this run (a project's and a plugin's
-   * servers are in no list Durbar reads), without those that got there through Durbar or `config.toml`. `codexStarts`: per chat, what its last start knew:
-   * `not` = the names it passed and the ones `config.toml` listed since; `asked` = the servers this chat asked to switch on.
-   */
-  interface CodexStart { folder: string; not: Set<string>; asked: Set<string> }
-  const codexOwn = new Map<string, Set<string>>();
-  const codexStarts = new Map<string, CodexStart>();
-  let codexListed: string[] = [];
-  /** The names `config.toml` lists; while it cannot be read, the ones last read in this run. */
-  const codexConfig = (): string[] => {
-    try { codexListed = deps.globalList?.('codex') ?? codexListed; } catch { /* the last ones */ }
-    return codexListed;
-  };
-  const noteCodexServers = (id: string, servers: ReadonlyArray<{ name: string; status: string }>): void => {
-    const st = codexStarts.get(id);
-    if (!st) return; // another app's chat
-    for (const n of codexConfig()) st.not.add(n);
-    const own = codexOwn.get(st.folder) ?? new Set<string>();
-    for (const x of servers) {
-      // the adapter says these two itself when a server is switched here: no proof that Codex has it
-      if (x.status === 'disabled' || (x.status === 'pending' && st.asked.has(x.name))) continue;
-      if (!st.not.has(x.name) && own.size < 200) own.add(x.name);
-    }
-    codexOwn.set(st.folder, own);
+  /** Spec 019 T726: which switches the Codex adapter sends when Codex does not say which servers it has. */
+  const codexFallback = (folderKey: string, chatOff: ReadonlySet<string>): { configured: string[]; chat: string[] } => {
+    let configured: string[] = [];
+    try { configured = deps.globalList?.('codex') ?? []; } catch { /* not readable here either */ }
+    const extras = new Set(store().list(folderKey).map((x) => x.name));
+    return { configured, chat: [...chatOff].filter((n) => !extras.has(n)) };
   };
   /** Issue #2423: what a draft's start sent as off, until its id is known (keyed by the draft itself, so two starts at once never mix). */
-  const pending = new WeakMap<AgentInfo, { off: Set<string>; codex?: CodexStart }>();
-  /** What a start sent, filed under its agent's id. */
-  const fileStart = (id: string, s: { off: Set<string>; codex?: CodexStart }): void => {
-    launched.set(id, s.off);
-    touched.delete(id);
-    if (s.codex) codexStarts.set(id, s.codex);
-    else codexStarts.delete(id);
-    bump(id);
-  };
+  const pending = new WeakMap<AgentInfo, Set<string>>();
   ipcHandle('agents:mcp', (_e, id: unknown, focus?: unknown): AgentMcpReply => {
     const a = typeof id === 'string' ? agents.get(id) : undefined;
     if (!a) return { ok: false, servers: [], live: false };
@@ -618,6 +590,7 @@ export function registerMcpIpc(deps: {
     // Claude sessions; Codex reports its own list as the session runs (runtime rows).
     const gn = deps.globalNames?.() ?? {};
     const all = cli().servers;
+    const startedOff = router.forAgent(a.id)?.mcpStartedOff?.(a.id); // spec 019 T726: what the adapter really sent, where it says so
     const reply = agentMcpReply({
       a,
       ad: router.forAgent(a.id),
@@ -627,7 +600,7 @@ export function registerMcpIpc(deps: {
       cli: all,
       extras: s.list(keyOf(a)),
       ambientDisabled: dis,
-      launchedOff: launched.get(a.id),
+      launchedOff: startedOff ? new Set(startedOff) : launched.get(a.id),
       switchedHere: touched.get(a.id),
       app: deps.appOf?.(a.id),
       claudeList: (gn.claude ?? []).map((n) => ({ name: n, enabled: !dis.has(claudeOffKey(n)) })),
@@ -761,7 +734,6 @@ export function registerMcpIpc(deps: {
   ipcHandle('agents:setMcp', async (_e, id: unknown, name: unknown, enabled: unknown) => {
     if (typeof id === 'string' && typeof name === 'string') refresher.clearPending(id, name); // spec 058 FR-221
     if (typeof id === 'string') offSet(id); // the saved switches first, so this one adds to them
-    if (enabled === true && typeof id === 'string' && typeof name === 'string') codexStarts.get(id)?.asked.add(name); // before the adapter answers with `pending`
     const r = await setMcpOp({ agents, router, wsKey: keyOf, orgMcpRefusal: async (a, n) => { const v = await deps.orgMcp?.(a.id, serverDefOf(a.id, n)); return v?.refuse ? `${v.why}: it cannot be switched on.` : undefined; } }, off, id, name, enabled);
     if (r.ok && typeof id === 'string') {
       saveOff(id);
@@ -819,32 +791,23 @@ export function registerMcpIpc(deps: {
       const keep = keepApp(agentId, a, app, c); // FR-070: the values this session starts with are kept for the run
       if (!known) keep.starts++; // its agent arrives once the app has started (`keptFor` counts it in then)
       const r = store().forSession(keyOf(a), offNow, c.servers.map((x) => x.name));
+      if (known) { launched.set(agentId, new Set(r.disabledMcpServers)); touched.delete(agentId); }
+      else pending.set(a, new Set(r.disabledMcpServers));
       // Spec 069 FR-009: the agent app's own user list that Durbar passes itself (Claude Code); a folder extra of the same name wins.
       const toolsOff = store().toolsOffFor(keyOf(a)); // spec 069 FR-061/FR-062
       const passed = mergeSessionServers(deps.globalFor?.(agentId, app) ?? {}, r.mcpServers, offNow);
       keep.tooLong ||= tooMuchText(Object.values(passed));
       for (const v of mcpSecretValues(passed)) keep.values.add(v); // review round 1: what this start really sends, kept for the run
-      const all = { ...passed, ...start?.folderServers?.(new Set(Object.keys(passed))) };
-      const names = startableNames(all);
-      const config = app === 'codex' ? codexConfig() : [];
-      const has = app === 'codex' ? [...new Set([...config, ...(codexOwn.get(keyOf(a)) ?? [])])] : undefined; // what Codex has itself
-      const codex = has && { folder: keyOf(a), not: new Set([...names, ...config]), asked: new Set<string>() };
-      const extras = new Set(store().list(keyOf(a)).map((x) => x.name));
-      const disabledMcpServers = sessionDisabled(app, r.disabledMcpServers, offNow, extras, new Set([...names, ...(has ?? [])]));
-      if (known) fileStart(agentId, { off: new Set(disabledMcpServers), codex });
-      else pending.set(a, { off: new Set(disabledMcpServers), codex });
-      return {
-        mcpServers: all,
-        disabledMcpServers,
-        ...(Object.keys(toolsOff).length ? { disabledMcpTools: toolsOff } : {}),
-        ...(has ? { mcpKnownServers: has } : {}),
-      };
+      if (known) bump(agentId);
+      return { mcpServers: passed, disabledMcpServers: r.disabledMcpServers, ...(Object.keys(toolsOff).length ? { disabledMcpTools: toolsOff } : {}), ...(app === 'codex' ? { mcpFallback: codexFallback(keyOf(a), offNow) } : {}) };
     },
     /** Issue #2423: the draft's start went through and the app gave it `id`: what that start sent is now this agent's "launched with". */
     noteStarted(id: string, draft: AgentInfo) {
       const sent = pending.get(draft);
       pending.delete(draft);
-      if (sent) fileStart(id, sent);
+      if (sent) launched.set(id, sent);
+      touched.delete(id);
+      bump(id);
     },
   };
 }

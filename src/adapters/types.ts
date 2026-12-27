@@ -104,8 +104,11 @@ export interface StartOptions {
    * passes them to its agent app's own filter and refuses them in its permission broker (FR-063).
    */
   disabledMcpTools?: Record<string, string[]>;
-  /** Spec 019 T726: the MCP servers the agent app has itself; an adapter whose app refuses a setting for a server it does not have writes one only for these and the passed or switched-off ones. */
-  mcpKnownServers?: string[];
+  /**
+   * Spec 019 T726, for an adapter that asks its app which servers it has, when the app gives no answer: `configured` = the app's own user list as main reads
+   * it; `chat` = the servers this chat switched off itself, without Durbar's own folder extras. Set only for an app that needs it.
+   */
+  mcpFallback?: { configured: string[]; chat: string[] };
   /**
    * Spec 087 FR-019/FR-007d: the organization requires the agent app's OS sandbox in Read-only and Ask first: an unavailable sandbox is
    * refused every time (no *Continue*). Set by main from the policy reader; absent = not required.
@@ -774,6 +777,8 @@ export interface AgentAdapter {
   expandSlashCommand?(sessionId: string, text: string): Promise<SlashExpansion | undefined>;
   /** Switch one MCP server on or off in a running session (spec 019). Optional. */
   setMcpEnabled?(sessionId: string, name: string, enabled: boolean): Promise<void>;
+  /** Spec 019 T726: the servers the running session was really started with as off, when that can be fewer than `disabledMcpServers`; undefined = not running. Optional. */
+  mcpStartedOff?(sessionId: string): string[] | undefined;
   /**
    * Spec 058 FR-012: restart one MCP server of a running session, only that one, with the configuration it already has. Optional
    * (`capabilities.mcpRestart`). Rejects with a short, user-facing sentence when the session is not running or the server cannot be

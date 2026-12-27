@@ -294,6 +294,8 @@ export class FakeCodexServer {
     switch (method) {
       case 'thread/start': {
         if (this.opts.refusePermissions && isObj(params) && params.permissions !== undefined) return this.fail(child, id, -32602, this.opts.threadStartError ?? 'permissions is not supported here');
+        const bad = this.badTransport(params);
+        if (bad) return this.fail(child, id, -32603, bad);
         const tid = `thr_${this.nextThread++}`;
         const cwd = isObj(params) && typeof params.cwd === 'string' ? params.cwd : '';
         this.threads.set(tid, cwd);
@@ -339,6 +341,8 @@ export class FakeCodexServer {
       }
       case 'config/read': {
         if (this.configReadNever) return;
+        if (this.configReadFails) return this.fail(child, id, -32601, 'unknown method config/read');
+        if (this.configReadAnswer !== undefined) return this.reply(child, id, this.configReadAnswer);
         // `real:` codex-cli 0.163.0: the effective config, `mcp_servers` holding the user's servers (a disabled one too); starts nothing
         const mcp_servers = Object.fromEntries((this.configMcpNames ?? []).map((n) => [n, { command: 'node' }]));
         return this.reply(child, id, { config: { mcp_servers }, origins: {} });
@@ -374,6 +378,8 @@ export class FakeCodexServer {
       case 'thread/resume': {
         const tid = isObj(params) && typeof params.threadId === 'string' ? params.threadId : '';
         if (this.threads.get(tid) === undefined) return this.fail(child, id, -32600, 'no rollout found for thread');
+        const badResume = this.badTransport(params);
+        if (badResume) return this.fail(child, id, -32603, badResume);
         // like real Codex 0.163: a cwd in the request becomes the thread's folder
         if (isObj(params) && typeof params.cwd === 'string') this.threads.set(tid, params.cwd);
         const cwd = this.threads.get(tid) as string;
@@ -579,6 +585,15 @@ export class FakeCodexServer {
   /** Tests: hold only this server's reply until `releaseMcpList()`; `config/read` never answers. */
   mcpHoldName: string | undefined;
   configReadNever = false;
+  /** Tests: `config/read` answers an error, or this instead of the config. */
+  configReadFails = false;
+  configReadAnswer: Json | undefined;
+  /** `real:` codex-cli 0.163.0 (offline probe): a thread whose config has an entry without a transport for a server outside the merged config is refused. */
+  private badTransport(params: unknown): string | undefined {
+    const cfg = isObj(params) && isObj(params.config) && isObj(params.config.mcp_servers) ? params.config.mcp_servers : {};
+    const bad = Object.keys(cfg).find((n) => { const e = cfg[n] as Json; return !e.command && !e.url && !(this.configMcpNames ?? []).includes(n); });
+    return bad === undefined ? undefined : `failed to load configuration: invalid transport in mcp_servers.${bad}`;
+  }
   /** The server names `config/read` answers with (the user's `config.toml`). */
   configMcpNames: string[] | undefined;
   /** What `mcpServerStatus/list` answers (default: one connected `echo`). */
