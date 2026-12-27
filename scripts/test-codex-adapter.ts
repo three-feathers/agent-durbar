@@ -353,6 +353,7 @@ async function main(): Promise<void> {
       assert.strictEqual(server.requests('thread/start').length, 0, 'never a new thread instead');
       await assert.rejects(() => ad.start({ workspace: ws, resumeSessionId: '../x' }), /not a Codex session id/);
       const sid = await ad.start({ workspace: ws, permissionMode: 'read-only', quiet: true });
+      server.save(sid);
       await ad.stop(sid);
       const spawnsBefore = server.spawns.length;
       const again = await ad.start({ workspace: ws, permissionMode: 'read-only', resumeSessionId: sid, quiet: true });
@@ -448,8 +449,9 @@ async function main(): Promise<void> {
     }
     // FR-093 profile check: in Read-only a resumed thread that reports a wider sandbox is refused
     {
-      const { ad } = make({ server: { resumeSandbox: { type: 'dangerFullAccess' } } });
+      const { server, ad } = make({ server: { resumeSandbox: { type: 'dangerFullAccess' } } });
       const sid = await ad.start({ workspace: ws, permissionMode: 'read-only', quiet: true });
+      server.save(sid);
       await ad.stop(sid);
       await assert.rejects(() => ad.start({ workspace: ws, permissionMode: 'read-only', resumeSessionId: sid, quiet: true }), /wider sandbox/);
       assert.strictEqual(await ad.start({ workspace: ws, permissionMode: 'allow', resumeSessionId: sid, quiet: true }), sid, 'Allow all accepts it');
@@ -834,6 +836,7 @@ async function main(): Promise<void> {
         assert.deepStrictEqual(await ad.mcpContext!('no-such'), { servers: [], failed: true });
         server.mcpList = undefined;
       }
+      server.save(sid);
       await ad.setMcpEnabled!(sid, 'echo', false);
       const last = events.filter((e) => e.type === 'mcp').pop() as { servers: Array<{ name: string; status: string }> };
       assert.strictEqual(last.servers.find((s) => s.name === 'echo')?.status, 'disabled', 'shown as off at once');
@@ -1154,6 +1157,7 @@ async function main(): Promise<void> {
     await ad.start({ workspace: ws, sessionId: 'agent-9', quiet: true });
     const thread9 = ad.resumeIdOf!('agent-9');
     assert.ok(thread9 && thread9 !== 'agent-9', 'a named session runs on its own Codex thread');
+    server.save(thread9);
     await ad.stop('agent-9');
     assert.strictEqual(ad.resumeIdOf!('agent-9'), thread9, 'the thread id is kept after stop (what main remembers for a restart)');
     const starts = server.requests('thread/start').length;
@@ -1172,6 +1176,7 @@ async function main(): Promise<void> {
     const ws = dir();
     const { server, ad, events } = make();
     const sid = await ad.start({ workspace: ws, permissionMode: 'read-only', quiet: true });
+    server.save(sid);
     assert.deepStrictEqual(ad.setPermMode!(sid, 'allow'), { pending: 0 });
     const spawns = server.spawns.length;
     await ad.send(sid, { text: 'write it' });
@@ -1674,6 +1679,159 @@ async function main(): Promise<void> {
       assert.strictEqual((e as { errorKind?: string }).errorKind, kind, `errorKind for ${err.message}`);
       assert.deepStrictEqual(eventProblems(e), []);
       await ad.dispose();
+    }
+  }
+
+  // ---- spec 012 FR-523 (issue #2430): Codex writes a thread at its first turn, so a chat without one gets a new thread, not a resume
+  {
+    type Ad = typeof CodexAdapter;
+    type Ctx = ReturnType<typeof open>;
+    const echo = { echo: { type: 'stdio' as const, command: 'node' } };
+    const open = (C: Ad) => {
+      const server = new FakeCodexServer({});
+      const ad = new C({ spawn: server.spawn, locate: async () => ({ path: BIN, version: '0.163.0' }), platform: 'linux', env: {}, appVersion: '9.9.9', closeGraceMs: 20, killGraceMs: 20 });
+      const events: AgentEvent[] = [];
+      ad.onEvent((e) => events.push(e));
+      const count = (m: string): number => server.requests(m).length;
+      const last = (m: string): Record<string, unknown> => server.requests(m).pop()!.params as Record<string, unknown>;
+      return { server, ad, events, count, last };
+    };
+    const startOpts = () => ({ workspace: dir(), permissionMode: 'read-only' as const, mcpServers: echo, model: 'gpt-6-luna', reasoningEffort: 'low' as const });
+    const newThread = (c: Ctx, sid: string, what: string): void => {
+      assert.strictEqual(c.count('thread/resume'), 0, `${what}: no resume of an unsaved thread`);
+      assert.strictEqual(c.count('thread/start'), 2, `${what}: a new thread`);
+      assert.strictEqual(c.last('turn/start').threadId, 'thr_2', `${what}: the message goes to the new thread`);
+      assert.strictEqual(c.ad.resumeIdOf(sid), 'thr_2', `${what}: the new thread is the one to remember`);
+    };
+    // a mode switch before the first message: mode, model and effort are kept, one "Ready"
+    const modeSwitch = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const sid = await c.ad.start(startOpts());
+      c.ad.setPermMode(sid, 'ask');
+      await c.ad.send(sid, { text: 'hi' });
+      await c.server.flush();
+      newThread(c, sid, 'mode switch');
+      const fresh = c.last('thread/start');
+      assert.strictEqual(fresh.approvalPolicy, 'on-request', 'mode switch: Ask first on the new thread');
+      assert.strictEqual(fresh.sandbox, undefined, 'the limited profile, not full access');
+      assert.strictEqual(c.last('turn/start').model, 'gpt-6-luna', 'mode switch: the model is kept');
+      assert.strictEqual(c.last('turn/start').effort, 'low', 'mode switch: the effort is kept');
+      assert.strictEqual(c.events.filter((e) => e.type === 'status' && /^Ready/.test(e.intent ?? '')).length, 1, 'mode switch: no second Ready');
+      assert.ok(c.events.every((e) => e.sessionId === sid), 'mode switch: the same Durbar session');
+      await c.ad.dispose();
+    };
+    const mcpSwitch = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const sid = await c.ad.start(startOpts());
+      await c.ad.setMcpEnabled(sid, 'echo', false);
+      await c.ad.send(sid, { text: 'hi' });
+      await c.server.flush();
+      newThread(c, sid, 'MCP switch');
+      assert.strictEqual((c.last('thread/start') as { config: { mcp_servers: Record<string, { enabled?: boolean }> } }).config.mcp_servers.echo.enabled, false, 'MCP switch: the switch is kept');
+      await c.ad.dispose();
+    };
+    const ended = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const o = startOpts();
+      const sid = await c.ad.start(o);
+      await c.ad.stop(sid);
+      await c.ad.start({ ...o, sessionId: sid, quiet: true });
+      await c.ad.send(sid, { text: 'hi' });
+      await c.server.flush();
+      newThread(c, sid, 'End session');
+      await c.ad.dispose();
+    };
+    // a saved thread resumes, and one Codex cannot read is reported, never replaced
+    const sent = async (c: Ctx): Promise<string> => {
+      const sid = await c.ad.start(startOpts());
+      await c.ad.send(sid, { text: 'one' });
+      await c.server.flush();
+      c.server.endTurn(sid);
+      await c.server.flush();
+      return sid;
+    };
+    const saved = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const sid = await sent(c);
+      c.ad.setPermMode(sid, 'ask');
+      await c.ad.send(sid, { text: 'two' });
+      await c.server.flush();
+      assert.strictEqual(c.count('thread/start'), 1, 'saved: no new thread');
+      assert.strictEqual(c.last('thread/resume').threadId, sid, 'saved: resumed');
+      await c.ad.dispose();
+    };
+    const lost = async (c: Ctx, sid: string, what: string): Promise<void> => {
+      c.server.threads.delete(sid);
+      c.ad.setPermMode(sid, 'ask');
+      await assert.rejects(c.ad.send(sid, { text: 'two' }), /could not be found/, what);
+      assert.strictEqual(c.count('thread/start'), 1, what);
+      await c.ad.dispose();
+    };
+    const afterReply = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      // no notification of the turn here: only the accepted `turn/start` says it
+      (c.ad as unknown as { onNotification(l: unknown, m: string, p: unknown): void }).onNotification = () => undefined;
+      const sid = await c.ad.start(startOpts());
+      await c.ad.send(sid, { text: 'one' });
+      (c.ad as unknown as { sessions: Map<string, { turnId?: string }> }).sessions.get(sid)!.turnId = undefined;
+      await lost(c, sid, 'after an accepted turn a lost thread is not replaced');
+    };
+    // a turn Codex starts by itself (an Autopilot goal) has no `turn/start`
+    const ownTurn = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const sid = await c.ad.start(startOpts());
+      c.server.goalTurn(sid);
+      await c.server.flush();
+      c.server.endTurn(sid);
+      await c.server.flush();
+      await lost(c, sid, 'after a turn Codex started a lost thread is not replaced');
+    };
+    const refused = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const sid = await c.ad.start(startOpts());
+      const cwd = c.server.threads.get(sid)!;
+      c.server.threads.delete(sid);
+      await assert.rejects(c.ad.send(sid, { text: 'one' }), /thread not found/);
+      c.server.threads.set(sid, cwd);
+      c.ad.setPermMode(sid, 'ask');
+      await c.ad.send(sid, { text: 'two' });
+      await c.server.flush();
+      newThread(c, sid, 'after a refused turn');
+      await c.ad.dispose();
+    };
+    const previous = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      await assert.rejects(c.ad.start({ ...startOpts(), resumeSessionId: 'thr_gone' }), /could not be found/, 'a previous session that cannot be read is not replaced');
+      assert.strictEqual(c.count('thread/start'), 0, 'a previous session: no new thread');
+      await c.ad.dispose();
+    };
+    const noAnswer = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const sid = await c.ad.start(startOpts());
+      c.server.exitOnThreadRead = true;
+      c.ad.setPermMode(sid, 'ask');
+      await assert.rejects(c.ad.send(sid, { text: 'one' }), /could not be found/, 'no answer to the read: nothing is replaced');
+      assert.strictEqual(c.count('thread/start'), 1, 'no answer to the read: no new thread');
+      await c.ad.dispose();
+    };
+    for (const check of [modeSwitch, mcpSwitch, ended, saved, afterReply, ownTurn, refused, previous, noAnswer]) await check(CodexAdapter);
+    const file = require.resolve('../src/adapters/codex');
+    const src = fs.readFileSync(file, 'utf8');
+    const mutants: [string, string, string, (C: Ad) => Promise<void>, RegExp][] = [
+      ['an unsaved thread is resumed', 'this.unsaved.add(live.threadId)', 'void 0', modeSwitch, /could not be found/],
+      ['an accepted turn does not count', 'this.unsaved.delete(params.threadId); // FR-523: accepted', ';', afterReply, /after an accepted turn/],
+      ['a turn Codex started does not count', 'this.unsaved.delete(live.threadId); // FR-523: started', ';', ownTurn, /after a turn Codex started/],
+      ['any thread is replaced', '!this.unsaved.has(resumeId) || ', '', previous, /a previous session that cannot be read is not replaced/],
+      ['a failed read without an answer replaces', ' || !isRpcError(e)', '', noAnswer, /no answer to the read/],
+    ];
+    for (const [k, [name, from, to, check, re]] of mutants.entries()) {
+      assert.strictEqual(src.split(from).length, 2, `the anchor of the mutant is there once: ${name}`);
+      const copy = file.replace(/\.js$/, `.mutant-t728-${process.pid}-${k}.js`);
+      try {
+        fs.writeFileSync(copy, src.replace(from, () => to));
+        // eslint-disable-next-line @typescript-eslint/no-require-imports
+        await assert.rejects(check((require(copy) as { CodexAdapter: Ad }).CodexAdapter), re, `mutant: ${name}`);
+      } finally { fs.rmSync(copy, { force: true }); }
     }
   }
 

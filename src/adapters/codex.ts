@@ -342,6 +342,8 @@ export class CodexAdapter implements AgentAdapter {
   private mcpContextLimitMs = MCP_CONTEXT_TIMEOUT_MS;
   /** Ids this run has used, live or not: a stopped one cannot be silently restarted as a new thread (resume is T043b). */
   private known = new Set<string>();
+  /** FR-523: threads started here with no turn seen. Codex writes a thread at its first turn, so a fresh child cannot resume these. */
+  private readonly unsaved = new Set<string>();
   /** FR-143: Durbar session id -> Codex thread id, so a known session restarts by resuming its thread. */
   private threadOf = new Map<string, string>();
   /** Bumped by `dispose`: a start that began earlier closes its child and rejects. */
@@ -650,7 +652,7 @@ export class CodexAdapter implements AgentAdapter {
     const mode = startModeOf(options);
     if (!this.capabilities.permissionModes.includes(mode)) throw new ShownError(`Codex cannot run in ${mode} mode.`);
     // FR-093: a known thread is resumed on a fresh child (below), never silently replaced by a new one.
-    const resumeId = options.resumeSessionId;
+    let resumeId = options.resumeSessionId;
     if (resumeId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(resumeId)) throw new ShownError('That is not a Codex session id.');
     const { cwd, folders } = resolveWorkspaceCwd(options.workspace);
     const roots = codexWorkspaceRoots([cwd, ...folders], this.realpath);
@@ -780,9 +782,10 @@ export class CodexAdapter implements AgentAdapter {
         try {
           stored = await child.rpc.request('thread/read', { threadId: resumeId, includeTurns: false });
         } catch (e) {
-          throw new ShownError(`That Codex session could not be found: ${reasonOf(e)}`);
+          if (!this.unsaved.has(resumeId) || !isRpcError(e)) throw new ShownError(`That Codex session could not be found: ${reasonOf(e)}`);
+          resumeId = undefined; // FR-523: nothing was ever said on it, so a new thread loses nothing
         }
-        codexResumeCheck(isObj(stored) && isObj(stored.thread) ? { cwd: stored.thread.cwd } : {}, { cwd: (limited ? realCwd : cwd) as string, limited: false, realpath: this.realpath, required: true });
+        if (resumeId !== undefined) codexResumeCheck(isObj(stored) && isObj(stored.thread) ? { cwd: stored.thread.cwd } : {}, { cwd: (limited ? realCwd : cwd) as string, limited: false, realpath: this.realpath, required: true });
       }
       try {
         // FR-093: resume on this fresh child, so the thread is never already loaded with an older profile
@@ -798,6 +801,7 @@ export class CodexAdapter implements AgentAdapter {
       const threadId = thread && typeof thread.id === 'string' && thread.id ? thread.id : undefined;
       if (!threadId) throw new ShownError('Codex did not return a thread id.');
       live.threadId = threadId;
+      if (resumeId === undefined) this.unsaved.add(live.threadId);
       cancelled();
       // Spec 019 T726: a full-access thread/start makes Codex trust a folder it had no setting for and load the project's config after the read above. A switch
       // that can be sent only now: start over with a new thread (this one has no message, so Codex has not saved it and could not resume it).
@@ -959,6 +963,7 @@ export class CodexAdapter implements AgentAdapter {
     if (own) live.ownStarting = (live.ownStarting ?? 0) + 1;
     try {
       const res = await live.rpc.request('turn/start', params);
+      this.unsaved.delete(params.threadId); // FR-523: accepted
       const id = isObj(res) && isObj(res.turn) && typeof res.turn.id === 'string' ? res.turn.id : undefined;
       if (own) this.ownTurnReply(live, id);
       if (id && live.turnId === undefined && !live.doneTurns.includes(id)) live.turnId = id;
@@ -1456,6 +1461,7 @@ export class CodexAdapter implements AgentAdapter {
     if (isObj(params) && (params.threadId === undefined || params.threadId === live.threadId)) {
       const turn = isObj(params.turn) ? params.turn : undefined;
       if (method === 'turn/started' && turn && typeof turn.id === 'string') {
+        this.unsaved.delete(live.threadId); // FR-523: started
         if (!live.doneTurns.includes(turn.id)) {
           live.turnId = turn.id;
           live.turnStarting = false;

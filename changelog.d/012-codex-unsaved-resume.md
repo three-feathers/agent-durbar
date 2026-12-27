@@ -1,0 +1,1 @@
+- **A new Codex chat takes a mode or MCP server switch before its first message** (spec 012 FR-523): Durbar now starts a new thread with your choices instead of reopening one Codex has not saved yet, which would likely have failed the send. Read from the Codex source and checked with a fake Codex; not run against a real one.

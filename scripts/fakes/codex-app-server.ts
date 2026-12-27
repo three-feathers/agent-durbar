@@ -178,6 +178,14 @@ export class FakeCodexServer {
   replies: ServerReply[] = [];
   /** Threads this server knows: id to cwd. Shared by all children, like Codex's own thread store. */
   threads = new Map<string, string>();
+  /** `read:` codex 0.163.0 (issue #2430): a new thread is written only at its first turn; until then only the child that started it has it. */
+  private unsaved = new Map<string, FakeChild>();
+  /** The thread is written, as after its first turn (for a test that resumes without sending). */
+  save(tid: string): void {
+    this.unsaved.delete(tid);
+  }
+  /** The child dies on `thread/read` (no RPC answer). */
+  exitOnThreadRead = false;
   /** spec 059: thread names set with `thread/name/set`, shared by all children. */
   names = new Map<string, string>();
   private nextThread = 1;
@@ -305,6 +313,7 @@ export class FakeCodexServer {
         const cwd = isObj(params) && typeof params.cwd === 'string' ? params.cwd : '';
         this.threads.set(tid, cwd);
         this.threadChild.set(tid, child);
+        this.unsaved.set(tid, child);
         this.reply(child, id, { thread: { id: tid, cwd } });
         this.enqueue(child, { method: 'thread/started', params: { thread: { id: tid, cwd } } });
         return;
@@ -375,13 +384,16 @@ export class FakeCodexServer {
           { id: 'gpt-6.1-sol', model: 'gpt-6.1-sol', displayName: 'GPT-6.1-Sol', supportedReasoningEfforts: [{ reasoningEffort: 'low' }], defaultReasoningEffort: 'low', isDefault: true, hidden: false },
         ] });
       case 'thread/read': {
+        if (this.exitOnThreadRead) return void child.exit(1, null);
         const tid = isObj(params) && typeof params.threadId === 'string' ? params.threadId : '';
         const cwd = this.threads.get(tid);
+        if (this.unsaved.has(tid) && this.unsaved.get(tid) !== child) return this.fail(child, id, -32600, `thread not loaded: ${tid}`);
         if (cwd === undefined) return this.fail(child, id, -32600, 'no rollout found for thread');
         return this.reply(child, id, { thread: { id: tid, cwd } });
       }
       case 'thread/resume': {
         const tid = isObj(params) && typeof params.threadId === 'string' ? params.threadId : '';
+        if (this.unsaved.has(tid) && this.unsaved.get(tid) !== child) return this.fail(child, id, -32600, `no rollout found for thread id ${tid}`);
         if (this.threads.get(tid) === undefined) return this.fail(child, id, -32600, 'no rollout found for thread');
         const badResume = this.badTransport(params);
         if (badResume) return this.fail(child, id, -32603, badResume);
@@ -403,6 +415,7 @@ export class FakeCodexServer {
           return;
         }
         this.openTurn.set(tid, turnId);
+        this.unsaved.delete(tid);
         if (this.opts.imageMode) this.actAsImageTool(this.threads.get(tid) as string);
         if (this.opts.holdTurnStart) {
           this.held.push(() => {
@@ -488,6 +501,7 @@ export class FakeCodexServer {
     const child = this.threadChild.get(tid) as FakeChild;
     const turnId = `turn_${this.nextTurn++}`;
     this.openTurn.set(tid, turnId);
+    this.unsaved.delete(tid);
     this.enqueue(child, { method: 'turn/started', params: { threadId: tid, turn: { id: turnId, status: 'inProgress' } } });
     return turnId;
   }
