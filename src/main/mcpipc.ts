@@ -16,7 +16,7 @@ import { envIsSet, tokenEntryOfExtra, tokenEntryOfSpec } from './mcptoken';
 import type { TokenEntry } from './mcptoken';
 import { applyFolderImport, MAX_IMPORT_FOLDERS, previewFolderImport } from './mcpimport';
 import { codexReferencedValues, codexServer, copilotListValues, createHeldReader, listedValues, mcpSecretValues, tooMuchText } from './heldvalues';
-import { claudeOffKey, mergeSessionServers, offOf } from './mcpglobal';
+import { claudeOffKey, mergeSessionServers, offOf, sessionDisabled } from './mcpglobal';
 import { agentMcpReply, mcpRefreshOp, mcpRestartOp } from './mcpsession';
 import { McpCallTracker } from './mcpcall';
 import { classifyMcpCall, isCheckUnauthorized } from '../shared/mcpcall';
@@ -153,7 +153,7 @@ export function registerMcpIpc(deps: {
     checkFreshMs?: number;
     checkTimeoutMs?: number;
   };
-}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]> }; secretValuesFor(agentId: string): string[]; shownValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; restorable(agentId: string): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void; noteStarted(id: string, draft: AgentInfo): void } {
+}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]>; mcpKnownServers?: string[] }; secretValuesFor(agentId: string): string[]; shownValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; restorable(agentId: string): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void; noteStarted(id: string, draft: AgentInfo): void } {
   const { agents, router, dev } = deps;
   const store = deps.store;
   /** Per agent id: servers the user switched off for that agent (names; saved per session through `savedOff`, spec 058 2026-11-14 delta). */
@@ -456,6 +456,7 @@ export function registerMcpIpc(deps: {
     if (e.type === 'toolCall' && e.phase === 'failed' && e.mcpServer && calls.get(e.sessionId, e.mcpServer) === 'auth') refresher.noteFailure(e.sessionId, e.mcpServer);
     if (e.type === 'mcp') {
       live.set(e.sessionId, e.servers);
+      noteCodexServers(e.sessionId, e.servers);
       reports.set(e.sessionId, (reports.get(e.sessionId) ?? 0) + 1); // spec 058 FR-207: a report after a reconnect is a fresh one
       calls.onServers(e.sessionId, e.servers); // FR-188: a server that came back to connected drops its call class
       health.set(e.sessionId, mcpHealthUpdate(health.get(e.sessionId), e.servers, Date.now()));
@@ -568,6 +569,21 @@ export function registerMcpIpc(deps: {
   /** Spec 058 FR-078: what Agent Durbar passed as disabled at the last session start, and what the user switched since: a runtime `disabled` for these is ours, not the agent app's. */
   const launched = new Map<string, Set<string>>();
   const touched = new Map<string, Set<string>>();
+  /** Spec 019 T726: per folder, the server names its Codex chats reported in this run (a project's and a plugin's servers are in no list Durbar reads). */
+  const codexReported = new Map<string, Set<string>>();
+  const noteCodexServers = (id: string, servers: ReadonlyArray<{ name: string; status: string }>): void => {
+    const a = agents.get(id);
+    if (!a || deps.appOf?.(id) !== 'codex') return;
+    const s = codexReported.get(keyOf(a)) ?? new Set<string>();
+    for (const x of servers) if (x.status !== 'disabled' && s.size < 200) s.add(x.name);
+    codexReported.set(keyOf(a), s);
+  };
+  /** The servers Codex has: its `config.toml`'s, and what it reported for the folder. A folder extra it only got from Durbar is not one. */
+  const codexHas = (folderKey: string, extras: ReadonlySet<string>): Set<string> => {
+    let own: string[] = [];
+    try { own = deps.globalNames?.().codex ?? []; } catch { /* the reported ones */ }
+    return new Set([...own, ...[...(codexReported.get(folderKey) ?? [])].filter((n) => !extras.has(n))]);
+  };
   /** Issue #2423: what a draft's start sent as off, until its id is known (keyed by the draft itself, so two starts at once never mix). */
   const pending = new WeakMap<AgentInfo, Set<string>>();
   ipcHandle('agents:mcp', (_e, id: unknown, focus?: unknown): AgentMcpReply => {
@@ -791,7 +807,14 @@ export function registerMcpIpc(deps: {
       keep.tooLong ||= tooMuchText(Object.values(passed));
       for (const v of mcpSecretValues(passed)) keep.values.add(v); // review round 1: what this start really sends, kept for the run
       if (known) bump(agentId);
-      return { mcpServers: passed, disabledMcpServers: r.disabledMcpServers, ...(Object.keys(toolsOff).length ? { disabledMcpTools: toolsOff } : {}) };
+      const extras = new Set(store().list(keyOf(a)).map((x) => x.name));
+      const has = app === 'codex' ? codexHas(keyOf(a), extras) : undefined;
+      return {
+        mcpServers: passed,
+        disabledMcpServers: sessionDisabled(app, r.disabledMcpServers, offNow, extras, has ?? new Set()),
+        ...(Object.keys(toolsOff).length ? { disabledMcpTools: toolsOff } : {}),
+        ...(has ? { mcpKnownServers: [...has] } : {}),
+      };
     },
     /** Issue #2423: the draft's start went through and the app gave it `id`: what that start sent is now this agent's "launched with". */
     noteStarted(id: string, draft: AgentInfo) {

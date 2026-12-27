@@ -104,6 +104,8 @@ export interface StartOptions {
    * passes them to its agent app's own filter and refuses them in its permission broker (FR-063).
    */
   disabledMcpTools?: Record<string, string[]>;
+  /** Spec 019 T726: the MCP servers the agent app has itself; an adapter whose app refuses a setting for a server it does not have writes one only for these and the passed or switched-off ones. */
+  mcpKnownServers?: string[];
   /**
    * Spec 087 FR-019/FR-007d: the organization requires the agent app's OS sandbox in Read-only and Ask first: an unavailable sandbox is
    * refused every time (no *Continue*). Set by main from the policy reader; absent = not required.

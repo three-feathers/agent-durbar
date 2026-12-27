@@ -37,6 +37,7 @@ async function main(): Promise<void> {
     const { FolderStore } = require('../src/main/folders') as typeof import('../src/main/folders');
     const { claudeOffKey } = require('../src/main/mcpglobal') as typeof import('../src/main/mcpglobal');
     const { GlobalLists, sessionGlobalFor } = require('../src/main/mcpglobalio') as typeof import('../src/main/mcpglobalio');
+    const { codexMcpConfig } = require('../src/adapters/codexMcp') as typeof import('../src/adapters/codexMcp');
     const { startGuardOp } = require('../src/main/agentops') as typeof import('../src/main/agentops');
     /* eslint-enable @typescript-eslint/no-require-imports */
 
@@ -52,18 +53,20 @@ async function main(): Promise<void> {
     const claudeFile = path.join(root, '.claude.json');
     fs.writeFileSync(claudeFile, JSON.stringify({ projects: {}, mcpServers: { notes: { type: 'stdio', command: 'node', args: ['n.js'] }, shared: { type: 'stdio', command: 'node', args: ['user.js'] }, gone: { type: 'stdio', command: 'node', args: ['g.js'] } } }));
     const lists = new GlobalLists(() => ({ copilot: { app: 'copilot', file: path.join(root, 'none.json'), label: 'c' }, claude: { app: 'claude', file: claudeFile, label: 'l' }, codex: { app: 'codex', file: path.join(root, 'none.toml'), label: 'x' } }));
+    fs.writeFileSync(path.join(root, 'none.toml'), '[mcp_servers.mine]\ncommand = "node"\n'); // Codex's own config.toml
     const file = path.join(root, 'folders.json');
     const wsKey = (a: { workspaceFile?: string; cwd: string }): string => a.workspaceFile ?? a.cwd;
 
     /** One run of the app: the real store with the folder's extras, Settings switches, the saved folder file. */
-    const boot = (register = registerMcpIpc): { mcp: Mcp & ReturnType<typeof registerMcpIpc>; agents: Map<string, AgentInfo>; store: InstanceType<typeof McpStore>; fstore: InstanceType<typeof FolderStore> } => {
+    const boot = (register = registerMcpIpc): { mcp: Mcp & ReturnType<typeof registerMcpIpc>; agents: Map<string, AgentInfo>; store: InstanceType<typeof McpStore>; fstore: InstanceType<typeof FolderStore>; emit(e: unknown): void } => {
       const fstore = new FolderStore(file);
       fstore.load();
       if (!fstore.get(ws)) fstore.upsert({ workspace: ws, permMode: 'read-only', model: 'm', effort: 'medium' } as never);
       const store = new McpStore(path.join(root, 'durbar-mcp.json'));
       store.load();
       const agents = new Map<string, AgentInfo>();
-      const router = { onEvent: () => () => undefined, forAgent: () => undefined, adapterIdOf: (id: string) => agents.get(id)?.adapterId };
+      let emit: (e: unknown) => void = () => undefined;
+      const router = { onEvent: (fn: (e: unknown) => void) => { emit = fn; return () => undefined; }, forAgent: () => undefined, adapterIdOf: (id: string) => agents.get(id)?.adapterId };
       const appOf = (id: string): string | undefined => router.adapterIdOf(id);
       const mcp = register({
         store: () => store,
@@ -71,22 +74,23 @@ async function main(): Promise<void> {
         router: router as never,
         dev: { DURBAR_COPILOT_DIR: path.join(root, 'copilot') } as never,
         appOf,
+        globalNames: () => Object.fromEntries(lists.state(() => []).apps.map((x) => [x.app, x.servers.map((v) => v.name)])),
         globalFor: (id, app) => sessionGlobalFor(app ?? appOf(id), lists, store.ambientDisabled()),
         savedOff: savedMcpOff(() => fstore, wsKey, (id) => id),
       });
-      return { mcp: mcp as never, agents, store, fstore };
+      return { mcp: mcp as never, agents, store, fstore, emit: (e: unknown) => emit(e) };
     };
     const draftOf = (app: string): AgentInfo => ({ id: '', name: 'Mia', cwd: ws, folders: [ws], permMode: 'read-only', adapterId: app }) as unknown as AgentInfo;
     const sorted = (o: Opts): unknown => JSON.parse(JSON.stringify({ mcpServers: o.mcpServers, disabledMcpTools: o.disabledMcpTools, disabledMcpServers: [...(o.disabledMcpServers ?? [])].sort() }));
 
     /** `addWorkspace`'s order. `skip` is the mutant: what a broken flow leaves out. */
-    type Flow = 'real' | 'old-id-lookup' | 'no-noteStarted';
+    type Flow = 'real' | 'no-noteStarted';
     let n = 0;
     const firstStart = async (run: ReturnType<typeof boot>, app: string, o: { resume?: string; flow?: Flow } = {}): Promise<{ id: string; sent: StartOptions }> => {
       const draft = draftOf(app);
       let sent: StartOptions | undefined;
       const flow = o.flow ?? 'real';
-      const base = flow === 'old-id-lookup' ? { mcpServers: {}, disabledMcpServers: [] } : run.mcp.optionsFor('', { agent: draft, sessionId: o.resume, app }); // the mutant: today's code, no servers
+      const base = run.mcp.optionsFor('', { agent: draft, sessionId: o.resume, app });
       const id = `new-${app}-${++n}`;
       const adapter = { id: app, start: async (s: StartOptions): Promise<string> => { sent = s; await Promise.resolve(); return o.resume ?? id; } };
       let asked: { mode?: string } | undefined;
@@ -133,7 +137,7 @@ async function main(): Promise<void> {
       assert.strictEqual(names.length, app === 'claude' ? 3 : 2, `${app}: first start server count`);
       assert.ok(!names.includes('Switchedoff'), `${app}: an extra switched off is left out`);
       assert.deepStrictEqual(sent.mcpServers?.Shared.args, ['folder.js'], `${app}: a folder extra wins over a user-list server of the same name`);
-      assert.deepStrictEqual(sent.disabledMcpServers?.includes('wiki'), true, `${app}: a server switched off in Settings is passed as off`);
+      assert.deepStrictEqual(sent.disabledMcpServers?.includes('wiki'), app !== 'codex', `${app}: a server switched off in Settings is passed as off (not to Codex, which does not have it)`);
       assert.deepStrictEqual(sent.disabledMcpTools, { Trusted: ['danger'] }, `${app}: a tool switched off is passed as off`);
       assert.ok(!('' in (sent.mcpServers ?? {})), `${app}: nothing under an empty name`);
       const rows = await rowsOf(first.id);
@@ -156,7 +160,9 @@ async function main(): Promise<void> {
       const first = await firstStart(run, app, { resume: 'sess-1' });
       const sent = first.sent as unknown as Opts;
       assert.deepStrictEqual(Object.keys(sent.mcpServers ?? {}).sort(), app === 'claude' ? ['Shared', 'gone'] : ['Shared'], `${app}: resume: none of the chat's switched-off servers is passed`);
-      for (const n of ['tool', 'wiki', 'notes', 'Trusted']) assert.ok(n !== 'tool' && n !== 'wiki' ? !(n in (sent.mcpServers ?? {})) : sent.disabledMcpServers?.includes(n), `${app}: resume: ${n} is off`);
+      for (const n of ['tool', 'wiki', 'notes', 'Trusted']) assert.ok(!(n in (sent.mcpServers ?? {})), `${app}: resume: ${n} is not passed`);
+      assert.ok(sent.disabledMcpServers?.includes('tool'), `${app}: resume: the chat's switch is sent`);
+      assert.strictEqual(sent.disabledMcpServers?.includes('wiki'), app !== 'codex', `${app}: resume: the Settings switch`);
       assert.deepStrictEqual(sorted(sent), sorted(restartOf(run, first.id)), `${app}: resume equals a restart`);
       const other = await firstStart(run, app, { resume: 'sess-2' });
       assert.deepStrictEqual((other.sent as unknown as Opts).disabledMcpServers?.includes('tool'), false, `${app}: another session does not get them`);
@@ -194,6 +200,43 @@ async function main(): Promise<void> {
       const sent = (await firstStart(run, 'claude', { resume: 'sess-1' })).sent as unknown as Opts;
       assert.ok(!('notes' in (sent.mcpServers ?? {})), 'mutant: notes stays off');
     }, /notes stays off/);
+    await mutated('today (the draft is not looked at: no servers on the first start)', 'const a = known ?? start?.agent;', 'const a = known;', async (run) => {
+      const sent = (await firstStart(run, 'copilot')).sent as unknown as Opts;
+      assert.deepStrictEqual(Object.keys(sent.mcpServers ?? {}).sort(), ['Shared', 'Trusted'], 'copilot: first start servers');
+    }, /copilot: first start servers/);
+
+    // Codex refuses a switch for a server it does not have: every entry its options make is a whole server, or one it has (spec 019 T726)
+    type Entry = { command?: string; url?: string; enabled?: boolean; disabled_tools?: string[] };
+    const entriesOf = (o: Opts): Record<string, Entry> => (codexMcpConfig(o.mcpServers as never, o.disabledMcpServers, o.disabledMcpTools, (o as { mcpKnownServers?: string[] }).mcpKnownServers)?.mcp_servers ?? {}) as Record<string, Entry>;
+    const onlyHad = (o: Opts, has: string[], at: string): void => {
+      for (const [n, e] of Object.entries(entriesOf(o))) assert.ok(e.command || e.url || has.includes(n), `${at}: no entry for a server Codex does not have (${n})`);
+    };
+    const codexStart = async (run: ReturnType<typeof boot>): Promise<void> => {
+      run.store.setAmbientDisabled('wiki', true); // Copilot CLI list only
+      run.store.setAmbientDisabled('mine', true); // in Codex's config.toml too
+      assert.ok(run.fstore.setSessionMcpOff(ws, 'sess-c', ['Trusted', 'chat-only']));
+      for (const s of ['tool', 'mine', 'Shared']) assert.ok(run.store.setToolsOff(ws, s, ['t']).ok);
+      const first = await firstStart(run, 'codex', { resume: 'sess-c' });
+      const sent = first.sent as unknown as Opts;
+      onlyHad(sent, ['mine', 'chat-only'], 'codex first start');
+      const e = entriesOf(sent);
+      assert.deepStrictEqual(e.mine, { enabled: false, disabled_tools: ['t'] }, 'codex: a server of its config.toml is switched off');
+      assert.deepStrictEqual(e['chat-only'], { enabled: false }, "codex: the chat's own switch is sent");
+      assert.deepStrictEqual(e.Shared.disabled_tools, ['t'], 'codex: a tool of a passed server is switched off');
+      assert.ok(!('Trusted' in e) && !('wiki' in e) && !('tool' in e), 'codex: nothing for an extra that is off, or a name Codex does not have');
+      assert.deepStrictEqual(sorted(sent), sorted(restartOf(run, first.id)), 'codex: first start equals a restart');
+      // a plugin server Codex reports is one it has: switched off in Settings and per tool, also for the next new chat of the folder
+      run.emit({ type: 'mcp', sessionId: first.id, servers: [{ name: 'plug', status: 'connected' }] });
+      run.store.setAmbientDisabled('plug', true);
+      assert.ok(run.store.setToolsOff(ws, 'plug', ['t']).ok);
+      for (const o of [restartOf(run, first.id), (await firstStart(run, 'codex')).sent as unknown as Opts]) {
+        assert.deepStrictEqual(entriesOf(o).plug, { enabled: false, disabled_tools: ['t'] }, 'codex: a reported server is switched off');
+        onlyHad(o, ['mine', 'chat-only', 'plug'], 'codex after a report');
+      }
+    };
+    await codexStart(setup());
+    await mutated('the Settings list goes to Codex whole', '(0, mcpglobal_1.sessionDisabled)(app,', "(0, mcpglobal_1.sessionDisabled)('copilot',", codexStart, /no entry for a server Codex does not have \(wiki\)/);
+    await mutated('tools switched off for any name', 'mcpKnownServers: [...has]', 'mcpKnownServers: undefined', codexStart, /no entry for a server Codex does not have \(tool\)/);
     await mutated('noteStarted keeps the switched-since names', 'touched.delete(id);', ';', switchedForgotten, /nothing switched since this start/);
 
     // two starts at once do not mix: the state is filed under each new id
@@ -229,7 +272,6 @@ async function main(): Promise<void> {
       } catch (e) { msg = (e as Error).message; }
       assert.ok(re.test(msg), `mutant ${name} died at the wrong assert: "${msg}"`);
     };
-    await dies('today (no servers on the first start)', 'old-id-lookup', /copilot: first start servers/);
     await dies('launched not filed under the new id', 'no-noteStarted', /the row says the session was started with it off/);
     await dies('control: the real flow does not die', 'real', /^$/);
     process.exitCode = 0;

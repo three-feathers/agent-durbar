@@ -794,6 +794,16 @@ export function offOf(app: GlobalApp, list: readonly string[]): string[] {
   return [];
 }
 
+/**
+ * Spec 019 T726: the switched-off names a session start sends to its app. Codex refuses a thread over a switch for a server it has no
+ * entry for, so it gets a name only when it has the server (`has`), or when the chat switched it off itself (`chat`) and it is not a
+ * folder extra of Durbar's (`extras`: an extra that is off is not passed, so Codex cannot run it). The other apps get every name.
+ */
+export function sessionDisabled(app: string | undefined, disabled: readonly string[], chat: ReadonlySet<string>, extras: ReadonlySet<string>, has: ReadonlySet<string>): string[] {
+  if (app !== 'codex') return [...disabled];
+  return disabled.filter((n) => has.has(n) || (chat.has(n) && !extras.has(n)));
+}
+
 // ---------------------------------------------------------------- harmonize (part 2, FR-020, FR-021)
 
 const isStrMap = (v: unknown): Record<string, string> =>

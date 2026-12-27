@@ -9,8 +9,8 @@ import { isObj, ownGet, setOwn } from '../shared/guards';
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** `{mcp_servers: {...}}` for the thread `config`, or undefined when there is nothing to say. Disabled names get `enabled: false`. */
-export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> | undefined, disabled: readonly string[] = [], toolsOff: Readonly<Record<string, readonly string[]>> = {}): { mcp_servers: Record<string, Record<string, unknown>> } | undefined {
+/** `{mcp_servers: {...}}` for the thread `config`, or undefined when there is nothing to say. Disabled names get `enabled: false`. With `known`, tools are switched off only for those servers and the ones written here (spec 019 T726). */
+export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> | undefined, disabled: readonly string[] = [], toolsOff: Readonly<Record<string, readonly string[]>> = {}, known?: readonly string[]): { mcp_servers: Record<string, Record<string, unknown>> } | undefined {
   const out: Record<string, Record<string, unknown>> = {};
   for (const [name, s] of Object.entries(servers ?? {})) {
     if (!NAME.test(name) || !isObj(s)) continue;
@@ -32,7 +32,7 @@ export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> 
   // 2026-10-22: a `-c` override of `disabled_tools` hides the tool in `mcpServerStatus/list`; this thread/start path not run)
   for (const [name, tools] of Object.entries(toolsOff)) {
     const list = (tools ?? []).filter((t) => typeof t === 'string' && t).slice(0, 500);
-    if (NAME.test(name) && list.length) setOwn(out, name, { ...(ownGet(out, name) ?? {}), disabled_tools: list });
+    if (NAME.test(name) && list.length && (!known || known.includes(name) || ownGet(out, name) !== undefined)) setOwn(out, name, { ...(ownGet(out, name) ?? {}), disabled_tools: list });
   }
   return Object.keys(out).length ? { mcp_servers: out } : undefined;
 }
