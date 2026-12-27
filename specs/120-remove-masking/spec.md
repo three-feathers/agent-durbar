@@ -4,7 +4,7 @@
 group: 046
 title: Remove masking as app functionality (proposal 2026-11-24, accepted 2026-12-01): the screen shows what the agent sent; Durbar keeps agent text out of its own logs, saved state and anything that leaves the machine by structure, not by masking; options A, B, C, inventory, the principle III clarification and a staged deletion plan
 status: building
-note: accepted; stages 0 and 1 merged (T550 waits on an owner question); stage 2: slice 2a-1 and 2a-2 parts 1, 2a and 2b merged, part 3 in review (see Changes)
+note: accepted; stages 0 to 2 merged but `safetext.js`; stage 3: T560 slices 1-5 merged, `maskToolArgs`, notes and adapters left, T562 waits on them
 -->
 
 **Feature Branch**: `120-remove-masking` (spec, plan and tasks only).
@@ -916,3 +916,21 @@ Fix of a test from T560 slice 4, with no behaviour change. On macOS the temp fol
 - the file's last line sets a per-load mark, and `load` asserts the mark (a mutant must be proven loaded).
 
 `test:terminal-linear` keeps its 3 checks and 3 mutants. It passes with `TMPDIR` plain and with `TMPDIR` behind a link (the link was the reproduction on Linux), and the mark assert fails when it reads a wrong mark. No new FR, T or Q number.
+
+### 2026-12-27: T562, the stage 3 test list after T560 slice 5 (spec only; nothing deleted)
+
+Checked on `origin/main` at `5c8507381` (#2424 merged, `mcpmask.ts` gone) before any test is deleted, as T562 asks. Method: `git ls-tree origin/main scripts` for each file of section 5's stage 3 list and of T559's "left for stage 3" list; each file's imports; `git grep` in `src` (the window's own lines left out) for the functions each file drives. A test goes only when main no longer ships what it tests; every file below still tests shipped behaviour or is already gone, so this slice deletes no test and no assert, and T562 stays open.
+
+| File (stage 3 list, T559's list) | State on `5c8507381` | What main still ships that it tests | Goes with |
+|---|---|---|---|
+| `test-convmask.ts` | gone (T560 slice 2) | (its value-collection and search checks live in `test-convshown.ts`) | done |
+| `test-mcp-errormask.ts` | rewritten by T560 slice 5 (#2424): no shape asserts left | FR-449's held-value hide of MCP status errors, card output and history (`mcpshown.ts` `shownError`, `hideMcpEvent`, `hideMcpHistory`; `heldvalues.ts` `mcpSecretValues`), the cut after the hide, the same-object rules, `outward`'s and `maskHistory`'s wiring | stays (FR-449 is kept, section 5 "tests that must stay"); its name says "mask" for history's sake: other specs' dated entries (005, 019, 058) cite it, so it is not renamed |
+| `test-toolargs-mask.ts` | present | `maskToolArgs` through main's `outward` (`main.ts` `createToolArgsMasker`, `maskEventArgs`) | T560's `maskToolArgs` slice |
+| `test-notesmask.ts` | present | `maskNoteText` before a note is stored (`notesstore.ts`, `notesfile.ts`) | T560's notes slice ("notes store what is saved") |
+| `test-mask-paths.ts` | present | the shared masks' path contexts (`redact`, `maskSecretCommand`, `maskOutgoing`, `maskNoteText`), still called by main and the adapters (`redact()` on console lines, `hardening.ts`, `harnesssetup.ts`, `ipcerror.ts`, the adapters; `maskOutgoing` in `firstmessage.ts`; the notes; `toolargsmask.ts`) | the last of those callers (T560's remaining slices, then T564 with `redact.ts`) |
+| `test-overmask.ts` | present | FR-196's word lists on the same shared masks, and `safetext.js` `maskLabel` | as `test-mask-paths.ts`, and the card check below |
+| `test-safetext.ts`, `test-safetext-links.ts`, `safetext-1593-corpus.ts`, `safetext-shared.ts`, `fixtures/safetext-main-ref.js`, `fixtures/safetext-1593-main-ref.js` | present | `safetext.js`, which main still loads: `liveact.js` requires it (`liveact.js:11`) for the app reviewer's card check (`copilotAssisted.ts` `loadCardCheck`, `cardReviewable` with `CARD_MASK`, read by `copilot.ts`). The conversation search's `unhide` reader (`rendererScript('safetext.js')`) is gone since slice 2 | T560's adapters slice (the card check), with `safetext.js` |
+
+- **Mixed tests.** The mixed files' asserts on the masks T560 slices 1 to 5 removed were changed in those slices' PRs; what still names `convmask`, `activitymask`, `mcpmask` or `looksSecret` in `scripts/` is a pin that the name is gone (`test-activity.ts`), a fixture path (`test-review-profile.ts`) or a comment. The 38 `redact.ts` exports with no caller in `src` are test hooks or stage 4's (T563, T564), not T562's.
+- **Not done here**: no test, assert, mutant or `src/` line changed, so no mutant, pin or count changes; no user-visible change (no changelog fragment).
+- `[KNOWN GAP]` T562 stays open until T560's `maskToolArgs`, notes and adapters slices land; each of those slices deletes the test its row names, or says why not.
