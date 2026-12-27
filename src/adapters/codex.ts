@@ -641,7 +641,7 @@ export class CodexAdapter implements AgentAdapter {
     }
   }
 
-  private async startInner(options: StartOptions, token: { cancelled: boolean }): Promise<string> {
+  private async startInner(options: StartOptions, token: { cancelled: boolean }, restarted = false): Promise<string> {
     const generation = this.generation;
     const cancelled = (): void => {
       if (generation !== this.generation) throw new ShownError('Codex was shut down while the session was starting.');
@@ -730,6 +730,7 @@ export class CodexAdapter implements AgentAdapter {
     };
 
     let goalFound = false;
+    let again = false;
     let child = open();
     let experimentalApi = false;
     try {
@@ -798,6 +799,13 @@ export class CodexAdapter implements AgentAdapter {
       if (!threadId) throw new ShownError('Codex did not return a thread id.');
       live.threadId = threadId;
       cancelled();
+      // Spec 019 T726: a full-access thread/start makes Codex trust a folder it had no setting for and load the project's config after the read above. A switch
+      // that can be sent only now: start over with a new thread (this one has no message, so Codex has not saved it and could not resume it).
+      if (bare && !restarted && mode === 'allow' && resumeId === undefined) {
+        const now = await this.readConfigured(live, threadCwd);
+        cancelled();
+        again = !!now && Object.keys(codexMcpConfig(options.mcpServers, options.disabledMcpServers, options.disabledMcpTools, now)?.mcp_servers ?? {}).some((n) => !live.mcpSent.includes(n));
+      }
       // spec 099 FR-053 (the mode-switch relaunch comes through here too): the goal lives on the thread, so it goes before anything can be sent; a failure fails the start
       if (resumeId !== undefined && this.goalsWired()) {
         try {
@@ -809,6 +817,14 @@ export class CodexAdapter implements AgentAdapter {
     } catch (e) {
       await this.closeChild(child);
       throw e instanceof Error ? e : new Error(String(e));
+    }
+
+    if (again) {
+      live.stopping = true; // its exit is ours
+      live.broker.stop();
+      await this.closeChild(child);
+      cancelled();
+      return this.startInner(options, token, true);
     }
 
     // From here the session exists. The thread id is the Durbar session id unless the caller named one (FR-092).
@@ -1621,14 +1637,20 @@ export class CodexAdapter implements AgentAdapter {
    * folder, else the user's list as main read it, and the chat's own switches.
    */
   private async configuredMcp(live: Live, cwd: string): Promise<string[]> {
+    const names = await this.readConfigured(live, cwd);
+    live.cfgNames = names ?? this.lastConfigured.get(cwd) ?? live.options.mcpFallback?.configured ?? []; // the status reads of this child go on with these: they do not wait for the same answer again
+    return names ?? [...live.cfgNames, ...(live.options.mcpFallback?.chat ?? [])];
+  }
+
+  /** One `config/read` within the limit; undefined when it gives no usable answer. */
+  private async readConfigured(live: Live, cwd: string): Promise<string[] | undefined> {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const expired = new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), this.mcpContextLimitMs); });
     const read = live.rpc.request('config/read', { cwd, includeLayers: false }).then(codexConfigServers, () => undefined);
     const names = await Promise.race([read, expired]);
     clearTimeout(timer);
     if (names) this.lastConfigured.set(cwd, names);
-    live.cfgNames = names ?? this.lastConfigured.get(cwd) ?? live.options.mcpFallback?.configured ?? []; // the status reads of this child go on with these: they do not wait for the same answer again
-    return names ?? [...live.cfgNames, ...(live.options.mcpFallback?.chat ?? [])];
+    return names;
   }
 
   /**

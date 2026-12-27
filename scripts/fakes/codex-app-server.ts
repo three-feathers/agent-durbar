@@ -296,6 +296,11 @@ export class FakeCodexServer {
         if (this.opts.refusePermissions && isObj(params) && params.permissions !== undefined) return this.fail(child, id, -32602, this.opts.threadStartError ?? 'permissions is not supported here');
         const bad = this.badTransport(params);
         if (bad) return this.fail(child, id, -32603, bad);
+        // `read:` codex 0.163.0: a thread that may write in a folder without a trust setting makes Codex trust it and load the project's config
+        if (isObj(params) && params.sandbox === 'danger-full-access' && this.untrustedMcpNames) {
+          this.configMcpNames = [...(this.configMcpNames ?? []), ...this.untrustedMcpNames];
+          this.untrustedMcpNames = undefined;
+        }
         const tid = `thr_${this.nextThread++}`;
         const cwd = isObj(params) && typeof params.cwd === 'string' ? params.cwd : '';
         this.threads.set(tid, cwd);
@@ -596,6 +601,8 @@ export class FakeCodexServer {
   }
   /** The server names `config/read` answers with (the user's `config.toml`). */
   configMcpNames: string[] | undefined;
+  /** The servers of the project's `.codex/config.toml` while Codex has no trust setting for the folder. */
+  untrustedMcpNames: string[] | undefined;
   /** What `mcpServerStatus/list` answers (default: one connected `echo`). */
   mcpList: unknown[] | undefined;
   /** Tests: hold the `mcpServerStatus/list` replies until `releaseMcpList()`. */

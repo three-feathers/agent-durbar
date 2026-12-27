@@ -230,7 +230,7 @@ async function main(): Promise<void> {
       const start = async (o: Opts, more: Partial<StartOptions> = {}): Promise<string> => {
         try { return await ad.start({ ...(o as StartOptions), workspace: ws, permissionMode: 'read-only', ...more }); } catch (e) { throw new Error(`start refused: ${(e as Error).message}`); }
       };
-      return { server, ad, rows, sent, limit, start };
+      return { server, ad, events, rows, sent, limit, start };
     };
     type Check = (C: Codex) => Promise<void>;
     const offs = (run: Run): void => {
@@ -331,6 +331,35 @@ async function main(): Promise<void> {
       assert.deepStrictEqual(c.server.requests('config/read').map((x) => (x.params as { cwd?: string }).cwd), starts, 'link: config/read asks for the folder of the thread');
       await c.ad.dispose();
     };
+    // Allow everything in a folder Codex has no trust setting for: thread/start loads the project's config after the read
+    const trusted: Check = async (C) => {
+      const run = setup();
+      offs(run);
+      const o = (await firstStart(run, 'codex')).sent as unknown as Opts;
+      const starts = (c: ReturnType<typeof codexOf>): number => c.server.requests('thread/start').length;
+      const c = codexOf(C, ['mine']);
+      c.server.untrustedMcpNames = ['proj', 'my.server'];
+      const sid = await c.start(o, { permissionMode: 'allow' });
+      assert.strictEqual(starts(c), 2, 'trust: started again when a switch can be sent only now');
+      assert.deepStrictEqual(c.sent().proj, { enabled: false, disabled_tools: ['t'] }, 'trust: the project server is switched off before the first message');
+      await settle(80);
+      assert.strictEqual(c.rows().proj, 'disabled', 'trust: its row says so');
+      assert.strictEqual(c.events.filter((e) => e.type === 'status').length, 1, 'trust: one Ready, no error of the process that was closed');
+      assert.strictEqual(c.server.requests('thread/resume').length, 0, 'trust: a thread without a message is not resumed');
+      await c.ad.send(sid, { text: 'hi' });
+      await c.server.flush();
+      assert.strictEqual((c.server.requests('turn/start').pop()!.params as { threadId?: string }).threadId, sid, 'trust: the message goes to the new thread');
+      await c.ad.dispose();
+      // no switch that could be sent (a name codexMcpConfig never writes, one already sent, or a limited mode): one start
+      for (const [what, mode, names] of [['nothing new', 'allow', ['my.server']], ['ask', 'ask', ['proj']], ['read-only', 'read-only', ['proj']]] as const) {
+        const d = codexOf(C, ['mine']);
+        d.server.untrustedMcpNames = [...names];
+        await d.start({ ...o, disabledMcpServers: [...(o.disabledMcpServers ?? []), 'my.server'] }, { permissionMode: mode, quiet: true });
+        assert.strictEqual(starts(d), 1, `trust: one start (${what})`);
+        assert.strictEqual(d.server.requests('config/read').length, mode === 'allow' ? 2 : 1, `trust: the second read only in Allow everything (${what})`);
+        await d.ad.dispose();
+      }
+    };
     const UNREADABLE: [string, (s: FakeCodexServer) => void][] = [
       ['an error', (s) => { s.configReadFails = true; }],
       ['no answer', (s) => { s.configReadNever = true; }],
@@ -378,7 +407,7 @@ async function main(): Promise<void> {
       assert.strictEqual(c.sent().wiki, undefined, 'no mcp_servers: no server, no switch');
       await c.ad.dispose();
     };
-    for (const check of [onlyMerged, ghost, relaunch, linked, unreadable]) await check(RealCodex);
+    for (const check of [onlyMerged, ghost, relaunch, linked, trusted, unreadable]) await check(RealCodex);
     await startedOff(setup(), RealCodex);
     /** A copy of the compiled adapter (or of its `codexMcp`) with one place put wrong. */
     const adapterMutant = async (name: string, file: 'codex' | 'codexMcp', from: string, to: string, check: Check, re: RegExp): Promise<void> => {
@@ -415,6 +444,8 @@ async function main(): Promise<void> {
     await adapterMutant("the chat's own switches are not in the fallback", 'codex', '...(live.options.mcpFallback?.chat ?? [])', '', unreadable, /the chat's own switch/);
     await adapterMutant('a switch made here is not in the fallback', 'codex', '...(enabled ? [] : [name])', '', relaunch, /the switch made here is sent/);
     await adapterMutant('the status read asks for the folder as given', 'codex', '{ cwd: live.threadCwd,', '{ cwd: live.cwd,', linked, /link: config.read asks for the folder of the thread/);
+    await adapterMutant('no look after thread/start', 'codex', 'again = !!now &&', 'again = false &&', trusted, /trust: started again when a switch can be sent only now/);
+    await adapterMutant('the look after thread/start in every mode', 'codex', "!restarted && mode === 'allow' &&", '!restarted &&', trusted, /trust: the second read only in Allow everything/);
     await mutated('the row says what main asked for', 'startedOff ? new Set(startedOff) :', '', (run) => startedOff(run, RealCodex), /started off only for what was sent as off/);
     await mutated('a folder extra is in the fallback', '.filter((n) => !extras.has(n))', '', async (run) => {
       offs(run);
