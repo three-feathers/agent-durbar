@@ -1299,7 +1299,7 @@
     const cmd=v=>v.transport==='stdio'?[v.command].concat(v.args||[]).join(' '):v.url;
     const srv=st.servers.map(v=>`<li class="srv" data-name="${esc(v.name)}">
       <div class="srv-main"><div class="srv-top"><b class="srv-name">${esc(v.name)}</b><span class="mtag extra" title="Only agents in ${esc(st.name)} get this server">${FOLDER_NOTE}</span><span class="mtag">${esc(v.transport)}</span>
-        ${v.enabled&&!v.trusted?'<span class="mtag warn">needs trust</span>':''}${v.needsSecrets?'<span class="mtag warn" title="Secret values are not available, so this server is not started and earlier sessions hide details. Enter them again with Edit, or remove or switch off the server.">needs secrets</span>':''}${v.workingDirectory?`<span class="mtag" title="${esc(v.workingDirectory)}">cwd</span>`:''}</div>
+        ${v.enabled&&!v.trusted?'<span class="mtag warn">needs trust</span>':''}${v.needsSecrets?'<span class="mtag warn" title="Secret values are not available, so this server is not started'+(v.unread?' and earlier sessions hide details':'')+'. Enter them again with Edit, or remove or switch off the server.">needs secrets</span>':''}${v.workingDirectory?`<span class="mtag" title="${esc(v.workingDirectory)}">cwd</span>`:''}</div>
         <code class="srv-cmd" title="${esc(cmd(v))}">${esc(cap(cmd(v),180))}</code>
         ${v.env.concat(v.headers).length?`<div class="srv-secrets" aria-label="Secret values (masked)">${v.env.map(x=>secretChip('env',x)).join('')}${v.headers.map(x=>secretChip('header',x)).join('')}</div>`:''}
       </div>

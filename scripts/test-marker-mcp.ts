@@ -175,7 +175,7 @@ async function readToolsSink(mod: RT, Store: StoreMod, root: string): Promise<vo
   const desc = READ_TOOLS.find((t) => t.name === 'durbar_mcp_state')!.description;
   assert.strictEqual(desc, MCP_STATE_DESC, SAYS_DESC); // the whole text: a field word added anywhere fails here (review of #2340, R7)
   assert.deepStrictEqual(st.extras, [{ folder: ws, servers: [
-    { name: 'srv', transport: 'stdio', enabled: false, trusted: false, needsSecrets: true },
+    { name: 'srv', transport: 'stdio', enabled: false, trusted: false, needsSecrets: false },
     { name: 'web', transport: 'http', enabled: false, trusted: false, needsSecrets: false },
     { name: 'planted', transport: 'stdio', enabled: true, trusted: true, needsSecrets: false },
   ] }], `${SAYS_READ_SHAPE}: the folder extras`);

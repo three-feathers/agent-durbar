@@ -346,7 +346,8 @@ export class McpStore {
       tools: r.tools,
       env: keys(r.env),
       headers: keys(r.headers),
-      needsSecrets: [...r.env, ...r.headers].some((s) => !this.isSet(s)),
+      needsSecrets: [...r.env, ...r.headers].some((s) => s.value === undefined && !this.isSet(s)), // an empty value known in this run is passed as it is
+      ...([...r.env, ...r.headers].some((s) => s.value === undefined && s.unread) ? { unread: true as const } : {}),
     };
   }
 

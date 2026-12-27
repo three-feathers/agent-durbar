@@ -88,7 +88,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'credDropped', from: 'const c = credentialPart(v); // under any name', to: 'const c = undefined; // under any name', dies: 'lettersCap' },
   { name: 'credCopilotDropped', from: 'const c = whole ? credentialPart(v) : undefined;', to: 'const c = undefined;', dies: 'credCopilotOrdinary' },
   { name: 'credNotHeld', from: "return c && c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && !exports.NEVER_SECRET.test(c) && !REFERENCE.test(c) ? c : undefined;", to: 'return undefined;', dies: 'credHeld' },
-  { name: 'schemeHidden', from: 'if (c)\n                out.add(c);\n            if (parts)\n                for (const h of heldParts(v, credentialHolds(k, v), true))', to: "if (c)\n                out.add(c), out.add(v.slice(0, v.length - c.length).replace(/[\\s:]+$/, ''));\n            if (parts)\n                for (const h of heldParts(v, credentialHolds(k, v), true))", dies: 'schemeReadable' },
+  { name: 'schemeHidden', from: 'holds the token too\n            if (c)\n                out.add(c);', to: "holds the token too\n            if (c)\n                out.add(c), out.add(v.slice(0, v.length - c.length).replace(/[\\s:]+$/, ''));", dies: 'schemeReadable' },
   { name: 'refHeld', from: ' && !REFERENCE.test(c) ? c : undefined;', to: ' ? c : undefined;', dies: 'credRefSkipped' },
   { name: 'shapeDropped', from: 'c.length >= 8 && !(PLAIN_LETTERS.test(c) && c.length <= PLAIN_LETTERS_MAX) && ', to: 'c.length >= 4 && ', dies: 'credShape' },
   { name: 'schemeOnlyHeld', from: 'v.length < 4 || (header && schemeOnly(v))', to: 'v.length < 4', dies: 'schemeOnlyNotHeld' },
