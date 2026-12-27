@@ -12,6 +12,9 @@
  * an enabled, trusted server that has secrets, or the user changes a secret), and kept in memory only. Switching a server on or
  * off, trusting it, moving it or editing its non-secret fields writes the same blob again without decrypting it.
  * Files of older versions (one `enc` blob per value) are read the same way and rewritten as one vault on that first unlock.
+ *
+ * Never lose what was not read (spec 019 change 2026-12-27, issue #2425): a per-value blob leaves the file only when its value is in
+ * a written vault; a vault that was not opened, while a value in it is still unread, stays in the file (`vault`, or `olderVaults`).
  */
 import { randomUUID } from 'crypto';
 import * as fs from 'fs';
@@ -76,6 +79,8 @@ const MAX_KEY = 4096;
 const MAX_EXTRA_NAMES = 500;
 const MAX_TOOL_SERVERS = 200;
 const MAX_TOOLS_OFF = 500;
+/** Vaults kept besides the current one (each needs a failed decrypt with a later successful write); the oldest goes first. */
+const MAX_OLDER_VAULTS = 16;
 const lc = (s: string): string => String(s).toLowerCase();
 /** Run `f`; on any error give `fallback` (a codec error never reaches a log or the window). */
 function safe<T>(f: () => T, fallback: T): T {
@@ -99,6 +104,10 @@ export class McpStore {
   private toolsOff = new Map<string, Record<string, string[]>>();
   /** The encrypted vault as read from or last written to disk (never decrypted on load). */
   private vaultBlob?: string;
+  /** Vaults that were not opened and may hold unread values, newest first (`olderVaults` in the file). */
+  private olderVaults: string[] = [];
+  /** Vaults whose content this run knows (decrypted, or written by it): all they still owe is in memory. */
+  private opened = new Set<string>();
   /** True once the vault (and any old per-value blobs) was decrypted, or found to need nothing: never decrypted twice. */
   private unlocked = false;
   /** Spec 120 T560 slice 5 (review round 1): bumped by every load, unlock and save, so a cache of held values keyed on it never serves a list from before one of them. */
@@ -133,7 +142,7 @@ export class McpStore {
   /**
    * Decrypt the stored secret values, at most once per run and only when one is needed. One codec call for the vault; a file of an
    * older version has one blob per value, decrypted here once and then rewritten as one vault. A failure leaves the values unknown
-   * (the server shows "secrets missing"; nothing is logged).
+   * (the server shows "secrets missing"; nothing is logged) and leaves what is stored as it is.
    */
   private unlock(persistMigration = true): void {
     if (this.unlocked) return;
@@ -143,32 +152,88 @@ export class McpStore {
     const waiting = entries.filter((s) => McpStore.pending(s));
     if (!waiting.length) return;
     if (!this.secretsPersist) {
-      for (const s of waiting) { s.legacyEnc = undefined; s.unread = true; }
+      for (const s of waiting) s.unread = true;
       return;
     }
     const codec = this.codec as SecretCodec;
-    let map: Record<string, unknown> = {};
-    if (this.vaultBlob !== undefined && waiting.some((s) => s.ref !== undefined)) {
-      map = safe(() => {
-        const o: unknown = JSON.parse(codec.decrypt(this.vaultBlob as string));
-        return o && typeof o === 'object' && !Array.isArray(o) ? (o as Record<string, unknown>) : {};
-      }, {});
-    }
+    const { values, recovered } = this.openVaults(codec, waiting.flatMap((s) => (s.ref === undefined ? [] : [s.ref])));
     let migrated = false;
     for (const s of waiting) {
       if (s.legacyEnc !== undefined) {
-        s.value = safe(() => codec.decrypt(s.legacyEnc as string), undefined);
-        s.legacyEnc = undefined;
-        migrated = true;
-      } else if (s.ref !== undefined && Object.prototype.hasOwnProperty.call(map, s.ref) && typeof map[s.ref] === 'string') {
-        s.value = map[s.ref] as string;
+        s.value = safe(() => codec.decrypt(s.legacyEnc as string), undefined); // the blob stays until a vault with its value is written
+        migrated ||= s.value !== undefined;
+      } else if (s.ref !== undefined) {
+        s.value = values.get(s.ref);
       }
       s.unread = s.value === undefined ? true : undefined;
     }
-    if (migrated && persistMigration) {
+    if ((migrated || recovered) && persistMigration) {
       this.vaultDirty = true;
       safe(() => this.save(), undefined);
     }
+  }
+
+  /**
+   * The values of `refs`: from the current vault, then, only for refs it does not hold, from the older ones. After a failure the next
+   * vault is tried only if a decrypt already worked, so a refused keychain is asked once. `recovered`: an older vault was opened.
+   */
+  private openVaults(codec: SecretCodec, refs: string[]): { values: Map<string, string>; recovered: boolean } {
+    const values = new Map<string, string>();
+    let worked = false;
+    let recovered = false;
+    const vaults = [...(this.vaultBlob === undefined ? [] : [this.vaultBlob]), ...this.olderVaults];
+    for (const blob of vaults) {
+      if (refs.every((r) => values.has(r))) break;
+      const plain = safe<string | undefined>(() => codec.decrypt(blob), undefined);
+      if (plain === undefined) {
+        if (worked) continue;
+        break;
+      }
+      worked = true;
+      const o = safe<unknown>(() => JSON.parse(plain), undefined);
+      if (!o || typeof o !== 'object' || Array.isArray(o)) continue; // not a vault: kept, as one that did not decrypt
+      this.opened.add(blob);
+      recovered ||= blob !== this.vaultBlob;
+      for (const [ref, v] of Object.entries(o)) if (typeof v === 'string' && !values.has(ref)) values.set(ref, v);
+    }
+    return { values, recovered };
+  }
+
+  /** A value changed: write a new vault of every known value, without deleting from disk what was not read. */
+  private rewriteVault(): void {
+    // The new vault needs every value, so the old one is decrypted first (once per run), then encrypted once.
+    this.unlock(false);
+    const entries = this.allRecs().flatMap((r) => [...r.env, ...r.headers]);
+    const map: Record<string, string> = {};
+    const refs = new Map<SecretEntry, string>();
+    for (const s of entries) {
+      if (s.value === undefined) continue;
+      if (s.value === '') {
+        s.ref = undefined;
+        s.legacyEnc = undefined;
+        continue;
+      }
+      const ref = s.ref ?? randomUUID();
+      refs.set(s, ref);
+      map[ref] = s.value;
+    }
+    let vault: string | undefined;
+    if (refs.size && this.secretsPersist) vault = safe(() => (this.codec as SecretCodec).encrypt(JSON.stringify(map)), undefined);
+    const old = [...(this.vaultBlob === undefined ? [] : [this.vaultBlob]), ...this.olderVaults];
+    let keep: string[];
+    if (vault === undefined && refs.size) {
+      // Nothing could be written: every stored vault stays while an entry still points into one (a new value has no ref).
+      keep = entries.some((s) => s.ref !== undefined) ? old : [];
+    } else {
+      for (const [s, ref] of refs) s.ref = ref; // from here a `ref` is written, so a per-value blob leaves the file
+      const unread = entries.some((s) => s.value === undefined && s.ref !== undefined);
+      keep = unread ? old.filter((b) => !this.opened.has(b)) : [];
+      if (vault !== undefined) this.opened.add(vault);
+    }
+    this.vaultBlob = vault ?? keep.shift(); // an older build reads `vault` only
+    this.olderVaults = keep.slice(0, MAX_OLDER_VAULTS);
+    if (this.vaultBlob === undefined) for (const s of entries) s.ref = undefined;
+    this.vaultDirty = false;
   }
 
   /** One stored server -> record (undefined when it does not validate). Secrets stay encrypted until `unlock()` (FR-023). */
@@ -221,6 +286,8 @@ export class McpStore {
     this.disabledAmbient = new Set();
     this.toolsOff = new Map();
     this.vaultBlob = undefined;
+    this.olderVaults = [];
+    this.opened = new Set();
     this.unlocked = false;
     this.vaultDirty = false;
     this.unreadable = false;
@@ -241,6 +308,7 @@ export class McpStore {
     }
     const o = doc as Record<string, unknown>;
     if (typeof o.vault === 'string') this.vaultBlob = o.vault;
+    if (Array.isArray(o.olderVaults)) this.olderVaults = o.olderVaults.filter((b): b is string => typeof b === 'string').slice(0, MAX_OLDER_VAULTS);
     const to = o.toolsOff && typeof o.toolsOff === 'object' && !Array.isArray(o.toolsOff) ? (o.toolsOff as Record<string, unknown>) : {};
     for (const key of Object.keys(to).slice(0, MAX_FOLDERS)) {
       const m = to[key];
@@ -282,28 +350,12 @@ export class McpStore {
   private save(): void {
     this.rev++;
     if (this.unreadable) this.moveUnreadableAside();
-    let vault = this.vaultBlob;
-    if (this.vaultDirty) {
-      // A value changed: the new vault needs every value, so the old one is decrypted first (once per run), then encrypted once.
-      this.unlock(false);
-      const map: Record<string, string> = {};
-      for (const r of this.allRecs())
-        for (const s of [...r.env, ...r.headers]) {
-          if (s.value === undefined || s.value === '') {
-            s.ref = undefined;
-            continue;
-          }
-          s.ref ??= randomUUID();
-          map[s.ref] = s.value;
-        }
-      vault = undefined;
-      if (Object.keys(map).length && this.secretsPersist) vault = safe(() => (this.codec as SecretCodec).encrypt(JSON.stringify(map)), undefined);
-      this.vaultBlob = vault;
-      this.vaultDirty = false;
-    }
+    if (this.vaultDirty) this.rewriteVault();
+    const vault = this.vaultBlob;
     const enc = (s: SecretEntry): { key: string; ref?: string; enc?: string; unread?: true } => {
-      if (vault !== undefined && s.ref !== undefined) return { key: s.key, ref: s.ref };
-      if (s.legacyEnc !== undefined && s.value === undefined) return { key: s.key, enc: s.legacyEnc }; // not unlocked yet: kept as it was
+      const mark = s.value === undefined && s.unread ? { unread: true as const } : {};
+      if (vault !== undefined && s.ref !== undefined) return { key: s.key, ref: s.ref, ...mark };
+      if (s.legacyEnc !== undefined) return { key: s.key, enc: s.legacyEnc, ...mark }; // not in a written vault yet: kept as it was
       return (s.value === undefined ? s.unread : s.value !== '') ? { key: s.key, unread: true } : { key: s.key }; // no saved copy (also no secret store, or it failed): not known after a restart
     };
     const ser = (r: Rec) => ({
@@ -323,7 +375,7 @@ export class McpStore {
     for (const [k, list] of this.folders) if (list.length) folders[k] = list.map(ser);
     const toolsOff: Record<string, Record<string, string[]>> = {};
     for (const [k, m] of this.toolsOff) if (Object.keys(m).length) toolsOff[k] = m;
-    const doc = { version: 3, folders, ...this.oldLists, disabledAmbient: [...this.disabledAmbient], ...(Object.keys(toolsOff).length ? { toolsOff } : {}), ...(vault !== undefined ? { vault } : {}) };
+    const doc = { version: 3, folders, ...this.oldLists, disabledAmbient: [...this.disabledAmbient], ...(Object.keys(toolsOff).length ? { toolsOff } : {}), ...(vault !== undefined ? { vault } : {}), ...(this.olderVaults.length ? { olderVaults: this.olderVaults } : {}) };
     fs.mkdirSync(path.dirname(this.file), { recursive: true });
     atomicWriteSync(this.file, JSON.stringify(doc, null, 1)); // spec 060 FR-482: temp file, flush, rename, owner-only
   }
@@ -396,7 +448,7 @@ export class McpStore {
     if (!this.validKey(key)) return false;
     const [off, taken] = [new Set(start?.off), new Set([...(start?.reserved ?? [])].map(lc))];
     const passed = this.recsOf(key).filter((r) => !this.startSkips(r, off, taken));
-    const waits = (s: SecretEntry): boolean => !this.unlocked && McpStore.pending(s);
+    const waits = (s: SecretEntry): boolean => !this.unlocked && McpStore.pending(s) && !s.unread; // kept since a failed read: as unread as before (issue #2425)
     const unread = (s: SecretEntry): boolean => !start && s.unread === true;
     return tooMuchText(passed.map((r) => McpStore.known(r))) || passed.some((r) => [...r.env, ...r.headers].some((s) => s.value === undefined && (waits(s) || unread(s))));
   }

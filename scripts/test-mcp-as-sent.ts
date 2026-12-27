@@ -1542,7 +1542,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpUnreadLocksLive', file: 'mcpstore', from: '!start && s.unread === true', to: 's.unread === true', dies: 'refusedStaysKnown' },
   { name: 'mcpLockedNotCounted', file: 'mcpstore', from: '(waits(s) || unread(s))', to: 'unread(s)', dies: 'lockedNeutral' },
   { name: 'mcpRefusedRowOpen', file: 'mcpipc', from: 'if (lockedFor(agentId))', to: 'if (false)', dies: 'toolListRefused' },
-  { name: 'mcpUnreadForgotten', file: 'mcpstore', from: "(s.value === undefined ? s.unread : s.value !== '')", to: "(s.value !== undefined && s.value !== '')", dies: 'refusedStaysKnown' },
+  { name: 'mcpUnreadForgotten', file: 'mcpstore', from: 's.value === undefined && s.unread ? { unread: true } : {}', to: '{}', dies: 'refusedStaysKnown' },
   { name: 'mcpUnreadLostInEdit', file: 'mcpstore', from: '...(o?.unread ? { unread: true } : {})', to: '', dies: 'refusedStaysKnown' },
   // the ops' errors: shown raw, or the neutral sentence in place of the op's own; an unknown agent open
   { name: 'mcpOpsErrorNotHidden', file: SH, from: 'const t = shownError(text, values)?.trim();', to: "const t = typeof values === 'function' && (() => { try { values(); } catch { return true; } return false; })() ? undefined : String(text);", dies: 'opsErrorHeldHidden' },
@@ -1567,7 +1567,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpPartAnyValue', file: 'heldvalues', from: 'nameKind(k) !== undefined && keyLike(v)', to: 'nameKind(k) !== undefined', dies: 'publicNotHeld' },
   { name: 'mcpCookiePartShown', file: 'heldvalues', from: '.map((m) => m[1]).filter(keyLike)', to: '.filter(() => false)', dies: 'everySourceHides' },
   { name: 'mcpNoStoreKnown', file: 'mcpstore', from: "(s.value === undefined ? s.unread : s.value !== '')", to: '(s.value === undefined && s.unread)', dies: 'noSecretStore' },
-  { name: 'mcpGoneStoreKnown', file: 'mcpstore', from: 's.legacyEnc = undefined;\n                s.unread = true;', to: 's.legacyEnc = undefined;', dies: 'noSecretStore' },
+  { name: 'mcpGoneStoreKnown', file: 'mcpstore', from: 'for (const s of waiting)\n                s.unread = true;', to: '', dies: 'noSecretStore' },
   { name: 'mcpTooMuchRead', file: 'heldvalues', from: 'let left = exports.PARTS_READ_MAX;', to: 'let left = Infinity;', dies: 'tooMuchText' },
   { name: 'mcpTooMuchShown', file: 'mcpipc', from: '?.tooLong === true ||', to: '?.tooLong === 1 ||', dies: 'tooMuchText' },
   { name: 'mcpTooMuchTyped', file: 'mcpstore', from: '(0, heldvalues_1.tooMuchText)(passed.map((r) => McpStore.known(r))) ||', to: '', dies: 'tooMuchText' },
