@@ -1,7 +1,7 @@
 /**
  * Spec 120 T560 slice 4 (FR-441, FR-449): an MCP server's tool list (`agents:mcpTools`, `mcpToolsOp`, `src/main/mcptoolsop.ts`, spec 069
  * FR-032) shows each tool's name and the first line of its description as the server sent them, with only the session's held values as
- * `••••••` (before the cut); the error is `failText`'s text with the held values hidden, cut at 300. No `mcpmask.ts` mask is called.
+ * `••••••` (before the cut); the error is `failText`'s text with the held values hidden, cut at 300. No mask of `redact.ts` is called (T560 slice 5: `shownText` and the split check live in `mcpshown.ts`, the other MCP sinks use them too).
  * Review of PR 2415: the texts reach the window in the form it shows (hidden characters as marks by the window's own `markHidden`, terminal
  * sequences out except in a name, where they stay as marks), the held values are hidden again in that form, a held value split by a zero-width
  * character or an escape hides the whole text, a mark the cut splits is dropped, an empty or blank error says what failed, and without the shared
@@ -17,7 +17,7 @@ import assert from 'assert';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { randomBytes } from 'crypto';
+import { createHash, randomBytes } from 'crypto';
 import * as realOp from '../src/main/mcptoolsop';
 import { MCP_DESC_READ, MCP_NAME_READ, SPLIT_STEPS_MAX } from '../src/main/mcptoolsop';
 import { HELD_MARK, HELD_UNCHECKED_NEUTRAL } from '../src/main/heldvalues';
@@ -64,7 +64,8 @@ const PAD = '\x1b[0m'.repeat(1020);
 /** Ruben's review of PR 2415 (FR-441): ordinary multi-line prose, about 4,000 characters, and 20 held values that start with common letters */
 const PROSE_WORDS = 'the tool reads files and lists issues for a repository with care each line ends here'.split(' ');
 const prose = (seed: number): string => { let o = ''; let x = seed; while (o.length < 4000) { x = (x * 1103515245 + 12345) & 0x7fffffff; o += PROSE_WORDS[x % PROSE_WORDS.length] + ((x >> 8) % 12 === 0 ? '.\n' : (x >> 8) % 12 === 1 ? '\n' : ' '); } return o; };
-const LETTERS = Array.from({ length: 20 }, (_x, i) => 'etaoinsrhl'[i % 10] + hex(11));
+/** the same on every run (a digest, not a random value): the step counts of the prose checks depend on their first characters */
+const LETTERS = Array.from({ length: 20 }, (_x, i) => 'etaoinsrhl'[i % 10] + createHash('sha256').update('letters-' + i).digest('hex').slice(0, 22));
 
 /** One agent whose live session lists `tools`, or fails with `fail` (a ShownError, the adapters' kind). */
 /** rendererScript reads <BASE>/../renderer/mdplain.js: the source tree */
@@ -90,11 +91,8 @@ const one = async (op: Op, t: Tool): Promise<{ name?: string; description?: stri
 
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const REDACT = require(path.join(__dirname, '..', 'src', 'shared', 'redact')) as Record<string, unknown>;
-// eslint-disable-next-line @typescript-eslint/no-var-requires
-const MCPMASK = require(path.join(__dirname, '..', 'src', 'main', 'mcpmask')) as Record<string, unknown>;
 const MASKS: [Record<string, unknown>, string][] = [
   ...['redact', 'maskHomePaths', 'maskSecretUrl', 'maskNoteText', 'maskSecretCommand'].map((k) => [REDACT, k] as [Record<string, unknown>, string]),
-  ...['maskMcpText', 'maskMcpError'].map((k) => [MCPMASK, k] as [Record<string, unknown>, string]),
 ];
 
 /** the asserts, in order; each resolves or throws an AssertionError whose message starts with its name */
@@ -368,11 +366,12 @@ async function firstFailure(op: Op): Promise<string | undefined> {
 }
 
 const OP = path.join(__dirname, '..', 'src', 'main', 'mcptoolsop.js');
-const DESC = 'shownText(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget)';
-const NAME = 'shownText(md, String(t.name), secrets, exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget, true)';
-const ERR_MD = "shownText(md, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpmask_1.MCP_ERROR_MAX_CHARS, exports.MCP_ERROR_READ, budget)";
+const SHOWN = path.join(__dirname, '..', 'src', 'main', 'mcpshown.js');
+const DESC = '(0, mcpshown_1.shownText)(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget)';
+const NAME = '(0, mcpshown_1.shownText)(md, String(t.name), secrets, exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget, true)';
+const ERR_MD = "(0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)";
 const ERR_SOURCE = "const source = msg !== undefined ? new shownerror_1.ShownError((0, heldvalues_1.hideHeld)(msg, secrets)) : err;";
-const ERR_OWN = "const own = msg !== undefined && shownText(md, msg, secrets, Infinity, exports.MCP_ERROR_READ, budget) === heldvalues_1.HELD_MARK;";
+const ERR_OWN = "const own = msg !== undefined && (0, mcpshown_1.shownText)(md, msg, secrets, Infinity, mcpshown_1.MCP_ERROR_READ, budget) === heldvalues_1.HELD_MARK;";
 const MAP = 'const tools = all.slice(0, exports.MCP_TOOLS_MAX).map((t, i) => {';
 const LAST = 'const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });';
 const CHECK = 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))';
@@ -385,25 +384,24 @@ const TERM_PUSH = 'if (m && m[0].length)\n        out.push(m[0].length);';
 const EACH_JUNK = 'for (const k of tokensAt(p))';
 const VIEW = 'const view = (t) => md.markHidden(keepTerminal ? t : md.stripTerminal(t));';
 const FALLBACK = "error.trim() ? error : 'Could not list the tools.'";
-const MM = 'require("./mcpmask")';
 const RD = 'require("../shared/redact")';
 const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // only the URL mask back on the description
-  { name: 'descUrlBack', from: DESC, to: `shownText(md, ${RD}.maskSecretUrl(t.description.slice(Math.max(0, t.description.search(/\\S/)))), secrets, Infinity, exports.MCP_DESC_READ, budget)`, dies: 'descUrlKept' },
+  { name: 'descUrlBack', from: DESC, to: `(0, mcpshown_1.shownText)(md, ${RD}.maskSecretUrl(t.description.slice(Math.max(0, t.description.search(/\\S/)))), secrets, Infinity, exports.MCP_DESC_READ, budget)`, dies: 'descUrlKept' },
   // the shared token and env mask (`redact`) back on the description
-  { name: 'descRedactBack', from: DESC, to: `shownText(md, ${RD}.redact(t.description.slice(Math.max(0, t.description.search(/\\S/)))), secrets, Infinity, exports.MCP_DESC_READ, budget)`, dies: 'descTokenKept' },
+  { name: 'descRedactBack', from: DESC, to: `(0, mcpshown_1.shownText)(md, ${RD}.redact(t.description.slice(Math.max(0, t.description.search(/\\S/)))), secrets, Infinity, exports.MCP_DESC_READ, budget)`, dies: 'descTokenKept' },
   // the old mask back on the name
-  { name: 'nameMaskBack', from: NAME, to: `shownText(md, ${MM}.maskMcpText(String(t.name), secrets) ?? '', secrets, exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget, true)`, dies: 'nameTokenKept' },
+  { name: 'nameMaskBack', from: NAME, to: `(0, mcpshown_1.shownText)(md, ${RD}.redact(String(t.name)), secrets, exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget, true)`, dies: 'nameTokenKept' },
   // only the home-path mask back on the description
-  { name: 'descHomeBack', from: DESC, to: `shownText(md, ${RD}.maskHomePaths(t.description.slice(Math.max(0, t.description.search(/\\S/)))), secrets, Infinity, exports.MCP_DESC_READ, budget)`, dies: 'descHomeKept' },
+  { name: 'descHomeBack', from: DESC, to: `(0, mcpshown_1.shownText)(md, ${RD}.maskHomePaths(t.description.slice(Math.max(0, t.description.search(/\\S/)))), secrets, Infinity, exports.MCP_DESC_READ, budget)`, dies: 'descHomeKept' },
   // the held values not hidden in the description
-  { name: 'descHeldSkipped', from: DESC, to: 'shownText(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), [], Infinity, exports.MCP_DESC_READ, budget)', dies: 'descHeldHidden' },
+  { name: 'descHeldSkipped', from: DESC, to: '(0, mcpshown_1.shownText)(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), [], Infinity, exports.MCP_DESC_READ, budget)', dies: 'descHeldHidden' },
   // the held values not hidden in the name
-  { name: 'nameHeldSkipped', from: NAME, to: 'shownText(md, String(t.name), [], exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget, true)', dies: 'nameHeldHidden' },
+  { name: 'nameHeldSkipped', from: NAME, to: '(0, mcpshown_1.shownText)(md, String(t.name), [], exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget, true)', dies: 'nameHeldHidden' },
   // the cut before the hide
-  { name: 'descCutFirst', from: DESC, to: 'shownText(md, (0, redact_1.cut)(t.description, exports.MCP_TOOL_DESC_MAX), secrets, Infinity, exports.MCP_DESC_READ, budget)', dies: 'heldBeforeCut' },
+  { name: 'descCutFirst', from: DESC, to: '(0, mcpshown_1.shownText)(md, (0, redact_1.cut)(t.description, exports.MCP_TOOL_DESC_MAX), secrets, Infinity, exports.MCP_DESC_READ, budget)', dies: 'heldBeforeCut' },
   // the first line taken before the hide (the first version): a value across a line break leaves its head
-  { name: 'firstLineFirst', from: DESC, to: "shownText(md, String(t.description.split(/\\r?\\n/).find((l) => l.trim()) ?? ''), secrets, Infinity, exports.MCP_DESC_READ, budget)", dies: 'descFirstLineSplitHidden' },
+  { name: 'firstLineFirst', from: DESC, to: "(0, mcpshown_1.shownText)(md, String(t.description.split(/\\r?\\n/).find((l) => l.trim()) ?? ''), secrets, Infinity, exports.MCP_DESC_READ, budget)", dies: 'descFirstLineSplitHidden' },
   // no hide over the shown form (the check after it then hides the whole text)
   { name: 'lastHideDropped', from: LAST, to: 'const out = view(asSent);', dies: 'descShownFormHidden' },
   // the check only for names
@@ -431,17 +429,17 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // no marks
   { name: 'viewNoMarks', from: VIEW, to: 'const view = (t) => keepTerminal ? t : md.stripTerminal(t);', dies: 'descMarked' },
   // terminal sequences dropped from names too
-  { name: 'nameStripsTerminal', from: NAME, to: 'shownText(md, String(t.name), secrets, exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget)', dies: 'nameEscMarked' },
+  { name: 'nameStripsTerminal', from: NAME, to: '(0, mcpshown_1.shownText)(md, String(t.name), secrets, exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget)', dies: 'nameEscMarked' },
   // a mark split by the cut kept
-  { name: 'halfMarkKept', from: "(0, redact_1.cut)(first.trim(), exports.MCP_TOOL_DESC_MAX).replace(TRUNCATED_END, '')", to: '(0, redact_1.cut)(first.trim(), exports.MCP_TOOL_DESC_MAX)', dies: 'cutWholeMark' },
+  { name: 'halfMarkKept', from: "(0, redact_1.cut)(first.trim(), exports.MCP_TOOL_DESC_MAX).replace(mcpshown_1.TRUNCATED_END, '')", to: '(0, redact_1.cut)(first.trim(), exports.MCP_TOOL_DESC_MAX)', dies: 'cutWholeMark' },
   // the same in the name and error cut
-  { name: 'halfMarkKeptError', from: "return (0, redact_1.cut)(out, max).replace(TRUNCATED_END, '');", to: 'return (0, redact_1.cut)(out, max);', dies: 'errorWholeMark' },
+  { name: 'halfMarkKeptError', from: "return (0, redact_1.cut)(out, max).replace(exports.TRUNCATED_END, '');", to: 'return (0, redact_1.cut)(out, max);', dies: 'errorWholeMark' },
   // the held values not hidden in the error (no held source is set here, so `failText` hides none)
-  { name: 'errorHeldSkipped', from: `${ERR_SOURCE}\n            error = own ? heldvalues_1.HELD_MARK : ${ERR_MD}`, to: "const source = err;\n            error = own ? heldvalues_1.HELD_MARK : shownText(md, (0, ipcerror_1.failText)(source, 'mcp tools'), [], mcpmask_1.MCP_ERROR_MAX_CHARS, exports.MCP_ERROR_READ, budget)", dies: 'errorHeldHidden' },
+  { name: 'errorHeldSkipped', from: `${ERR_SOURCE}\n            error = own ? heldvalues_1.HELD_MARK : ${ERR_MD}`, to: "const source = err;\n            error = own ? heldvalues_1.HELD_MARK : (0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, 'mcp tools'), [], mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorHeldHidden' },
   // the error not marked
-  { name: 'errorNoMarks', from: ERR_MD, to: "shownText({ ...md, markHidden: (t) => String(t) }, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpmask_1.MCP_ERROR_MAX_CHARS, exports.MCP_ERROR_READ, budget)", dies: 'errorMarked' },
+  { name: 'errorNoMarks', from: ERR_MD, to: "(0, mcpshown_1.shownText)({ ...md, markHidden: (t) => String(t) }, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorMarked' },
   // the error not cut
-  { name: 'errorUncut', from: ERR_MD, to: "shownText(md, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, 1e9, exports.MCP_ERROR_READ, budget)", dies: 'errorCut' },
+  { name: 'errorUncut', from: ERR_MD, to: "(0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, 1e9, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorCut' },
   // the first version's fallback: only for no text at all (`??`)
   { name: 'errorFallbackNullish', from: FALLBACK, to: "error ?? 'Could not list the tools.'", dies: 'errorEmptyFallback' },
   // the fallback for an empty text but not a blank one (`||`)
@@ -465,7 +463,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // a text that looks cut not treated as cut in the last hide
   { name: 'cutRawFalse', from: 'const cutRaw = cutTail || (0, heldvalues_1.looksCut)(raw);', to: 'const cutRaw = false;', dies: 'descCutRawHidden' },
   // no leading-blank skip
-  { name: 'noLeadingSkip', from: DESC, to: 'shownText(md, t.description, secrets, Infinity, exports.MCP_DESC_READ, budget)', dies: 'descLeadingBlankSkipped' },
+  { name: 'noLeadingSkip', from: DESC, to: '(0, mcpshown_1.shownText)(md, t.description, secrets, Infinity, exports.MCP_DESC_READ, budget)', dies: 'descLeadingBlankSkipped' },
   // the name read as short as it is shown
   { name: 'nameRead128', from: 'exports.MCP_NAME_READ = 1024;', to: 'exports.MCP_NAME_READ = 128;', dies: 'nameReadBound' },
   // an ordinary space tried as junk (every word boundary a start)
@@ -475,7 +473,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // the junk tokens read again at each visit
   { name: 'junkUnmemoized', from: 'if (ks)\n            return ks;', to: 'if (false)\n            return ks;', dies: 'junkReadOnce' },
   // the first version's half-mark rule: any `⟦` to the cut
-  { name: 'anyBracketCut', from: 'const TRUNCATED_END = /⟦(?:E(?:SC?)?|L(?:F)?|C(?:R)?|T(?:AB?)?|U(?:\\+[0-9A-F]{0,6})?)?(?= \\[truncated\\]$)/;', to: 'const TRUNCATED_END = /⟦[^⟧]*(?= \\[truncated\\]$)/;', dies: 'serverBracketKept' },
+  { name: 'anyBracketCut', from: 'exports.TRUNCATED_END = /⟦(?:E(?:SC?)?|L(?:F)?|C(?:R)?|T(?:AB?)?|U(?:\\+[0-9A-F]{0,6})?)?(?= \\[truncated\\]$)/;', to: 'exports.TRUNCATED_END = /⟦[^⟧]*(?= \\[truncated\\]$)/;', dies: 'serverBracketKept' },
   // the error checked only after failText's masks
   { name: 'errorCheckedAfter', from: ERR_OWN, to: 'const own = false;', dies: 'errorPathSplitHidden' },
   // the error's message given to failText as it came
@@ -531,7 +529,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // the shown form made before the split check
   { name: 'viewFirst', from: 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;', to: 'exports.splitWork.views++;\n    (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });\n    if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;', dies: 'hiddenNoView' },
   // a mask called on every name and its result dropped: no verdict changes while it works, the list fails when it throws
-  { name: 'maskCalled', from: MAP, to: `${MAP} ${MM}.maskMcpText(String(t.name));`, dies: 'noMaskCalled' },
+  { name: 'maskCalled', from: MAP, to: `${MAP} ${RD}.redact(String(t.name));`, dies: 'noMaskCalled' },
   // no fail-closed check of the shared list (the marker's own fallback list marks instead)
   { name: 'sharedUnchecked', from: "if (typeof md.hasShared === 'function' && !md.hasShared())", to: 'if (false)', dies: 'failClosedNoShared' },
 ];
@@ -542,14 +540,20 @@ async function main(): Promise<void> {
 
   let killed = 0;
   const text = fs.readFileSync(OP, 'utf8');
+  const shownSrc = fs.readFileSync(SHOWN, 'utf8');
   for (const m of mutants) {
-    assert.strictEqual(text.split(m.from).length, 2, `mutant ${m.name}: its anchor must be in mcptoolsop.js exactly once`);
-    const out = text.split(m.from).join(m.to);
-    assert.notStrictEqual(out, text, `mutant ${m.name}: did not apply`);
+    // T560 slice 5: `shownText` and the split search live in `mcpshown.js`; a mutant is applied to the file that holds its anchor (a copy of the op then loads the mutant module)
+    const inOp = text.split(m.from).length === 2, inShown = shownSrc.split(m.from).length === 2;
+    assert.ok(inOp !== inShown, `mutant ${m.name}: its anchor must be in mcptoolsop.js or mcpshown.js exactly once (op ${inOp}, shown ${inShown})`);
     const file = OP.replace(/\.js$/, `.mutant-${process.pid}.js`);
-    fs.writeFileSync(file, out);
+    const shownFile = SHOWN.replace(/\.js$/, `.mutant-${process.pid}.js`);
+    const outOp = inOp ? text.split(m.from).join(m.to) : text.split('require("./mcpshown")').join(`require("./mcpshown.mutant-${process.pid}")`);
+    assert.notStrictEqual(outOp, text, `mutant ${m.name}: did not apply`);
+    if (inShown) fs.writeFileSync(shownFile, shownSrc.split(m.from).join(m.to));
+    fs.writeFileSync(file, outOp);
     try {
       delete require.cache[file];
+      delete require.cache[shownFile];
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const op = require(file) as Op;
       // the mutant still works on a plain list: it is killed by its fixture, not by a crash
@@ -559,7 +563,9 @@ async function main(): Promise<void> {
       killed++;
     } finally {
       fs.rmSync(file, { force: true });
+      fs.rmSync(shownFile, { force: true });
       delete require.cache[file];
+      delete require.cache[shownFile];
     }
   }
   assert.strictEqual(killed, 73);

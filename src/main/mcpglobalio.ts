@@ -267,6 +267,12 @@ export class GlobalLists {
     return g && g.ok ? g.values.get(name) : undefined;
   }
 
+  /** Review round 1 (spec 120 T560 slice 5): every entry of an app's list as written (values included, main only; never sent to the window), for the values of the variables Codex's entries name. */
+  allEntryValues(app: GlobalApp): Array<Record<string, unknown>> {
+    const { parsed: g } = this.parsedOf(app, this.files()[app].file);
+    return g && g.ok ? [...g.values.values()] : [];
+  }
+
   private apps(list: unknown): GlobalApp[] {
     return Array.isArray(list) ? GLOBAL_APPS.filter((a) => list.includes(a)) : [];
   }

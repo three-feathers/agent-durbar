@@ -55,8 +55,8 @@ export function cliServers(dir: string, disabled: ReadonlySet<string>): { server
   return { servers, file };
 }
 
-/** The env and header values of one server of the Copilot CLI list (main only, for masking). */
-export type McpCliValues = { env: Record<string, string>; headers: Record<string, string> };
+/** The env and header values of one server of the Copilot CLI list, and the texts that can name a variable (main only, for hiding). */
+export type McpCliValues = { env: Record<string, string>; headers: Record<string, string>; url?: string; command?: string; args?: string[] };
 
 /**
  * Spec 069 FR-070 (issue #1639): `cliServers` plus, per server the parser accepts (also one switched off), its env and header values, in
@@ -68,7 +68,7 @@ export function cliServersWithValues(dir: string, disabled: ReadonlySet<string>)
   const values: McpCliValues[] = [];
   const r = readCandidates(path.join(dir, 'mcp-config.json'));
   for (const c of r?.candidates ?? []) {
-    values.push({ env: c.env, headers: c.headers });
+    values.push({ env: c.env, headers: c.headers, url: c.url, command: c.command, args: c.args });
     if (out.some((o) => o.name === c.originalName)) continue;
     out.push({ name: c.originalName, origin: 'copilot-config', transport: c.transport, command: c.command, args: c.args, url: c.url, enabled: !disabled.has(c.originalName) });
   }

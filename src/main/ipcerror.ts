@@ -23,7 +23,7 @@ export function failText(err: unknown, where: string, fallback: string = IPC_FAI
   try {
     return maskHomePaths(redact(hideHeld(err.message, heldNow()))); // spec 120 FR-449: the exact held values of every session, `••••••`
   } catch {
-    return HELD_UNCHECKED_NEUTRAL; // a throw from the held source: the text is not shown (a store that cannot be read gives no values, not a throw: `secretValuesFor`)
+    return HELD_UNCHECKED_NEUTRAL; // a throw from the held source: the text is not shown (a store that cannot be read makes `secretValuesFor` throw)
   }
 }
 

@@ -209,6 +209,7 @@ test:profilegen
 test:mcpglobal
 test:mcpservertools
 test:mcptools-as-sent
+test:mcp-as-sent
 test:terminal-linear
 test:held-credential
 test:navigator

@@ -240,6 +240,18 @@ const codec = (available = true): SecretCodec => ({
   assert.strictEqual(JSON.parse(fs.readFileSync(f, 'utf8')).version, 3, "v3: one vault for all secret values (FR-023)");
 }
 
+// 7b. Spec 120 T560 slice 5: the values held while the vault is locked (`knownSecretValues`) also hold the credential after a scheme word, in an env value or a header
+{
+  const f = tmp();
+  const s = new McpStore(f, codec());
+  s.load();
+  const BT = 'tk' + 'Zq8Mn3Vb7Xc2Lk9';
+  const up = s.upsert(K1, { name: 'authsrv', transport: 'stdio', command: 'node', args: ['a.js'], env: [{ key: 'AUTH_HEADER', value: 'Bearer ' + BT }] });
+  assert.ok(up.ok, 'the extra is saved');
+  const kv = s.knownSecretValues(K1);
+  assert.ok(kv.includes('Bearer ' + BT) && kv.includes(BT), 'the whole value and its credential are held');
+}
+
 // 8. Spec 020 change 2026-11-02: the old app-level lists (milestone 8 `servers`, version 2 `legacy`) are gone. A file that still has them is
 // ignored (never parsed, decrypted, shown, applied or deleted); today's store keeps loading, decrypting and saving.
 {

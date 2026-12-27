@@ -12,7 +12,9 @@ import * as path from 'path';
 import { spawnSync } from 'child_process';
 import { stripTomlComment, tomlStringArray, tomlUnquote } from '../src/main/codextoml';
 import { readCodexMcpToml } from '../src/main/foldersetup';
-import { maskMcpError } from '../src/main/mcpmask';
+import './mcpshown-base';
+import { shownError } from '../src/main/mcpshown';
+const maskMcpError = (t: string, v: readonly string[] = []): string | undefined => shownError(t, v);
 import { copilotListValues, mcpSecretValues, plainSettingValue, secretSettingName } from '../src/main/heldvalues';
 import { secretFlag } from '../src/shared/redact';
 import { addToText, claudeOffKey, codexBlock, differences, mergeSessionServers, neededVars, neutralFrom, uncopyable, globalFiles, headerVar, jsonEntry, MASK, offOf, previewText, readGlobal, removeFromText, sourcesFor, textHash, tomlStr } from '../src/main/mcpglobal';
@@ -1005,11 +1007,12 @@ ok('FR-070 (issue #1639): the Copilot CLI list\'s header and env values mask a C
     fs.writeFileSync(cfgFile, '{ "mcpServers": { half'); // half-written
     assert.ok(mcp.secretValuesFor('p1').includes(ROTATED), 'FR-070 kept: a half-written file does not drop the values');
     writeCfg(ROTATED);
-    // A store that cannot be read: the folder values go (as before), the Copilot values stay.
+    // A store that cannot be read (T560 slice 5, review round 1: fail closed, no shape mask is left to cover for a short list): `secretValuesFor` throws; the Copilot values stay readable on their own.
     storeThrows = true;
-    const noStore = mcp.secretValuesFor('p1');
+    assert.throws(() => mcp.secretValuesFor('p1'), /store not ready/, 'a throwing folder store throws: every sink then says the values could not be checked');
+    const noStore = mcp.copilotValuesFor('p1');
     storeThrows = false;
-    assert.ok(noStore.includes(ROTATED) && noStore.includes(ENV), `FR-070 store: a throwing folder store keeps the Copilot values: ${noStore.length}`);
+    assert.ok(noStore.includes(ROTATED) && noStore.includes(ENV), `FR-070 store: the Copilot values stay readable without the store: ${noStore.length}`);
     // The other way: a throwing Copilot read keeps the folder extras and Claude's list (and the Copilot values kept from earlier reads).
     cliThrows = true;
     let noCli: string[] = [];
@@ -1079,7 +1082,7 @@ ok('FR-070 (second review of #1650): the Copilot list\'s name and value rules, b
     ['BIN', '/Hk3j9aBc2Lm8Qp4Rs6Tu'], ['BIN', '/opt/' + 'a'.repeat(41)], // a token-like or too long path segment
     ['ZONE', 'us-east'], // no number: not a region
   ];
-  for (const [k, v] of keptCases) assert.deepStrictEqual(list({ [k]: v }), [v], `FR-070 kept: ${k}=${v} is masked`);
+  for (const [k, v] of keptCases) assert.ok(list({ [k]: v }).includes(v), `FR-070 kept: ${k}=${v} is masked`);
   // Third review of #1650: capability URLs, tunnel hosts and passphrase shapes under plain names; webhook-like names.
   for (const n of ['WEBHOOK_URL', 'SLACK_WEBHOOK', 'SLACKWEBHOOK', 'HOOK', 'SENTRY_DSN', 'DSN', 'SEED', 'SALT', 'TOTP', 'MFA', 'mfaCode']) {
     assert.ok(secretSettingName(n), `FR-070 names hook: ${n} is secret-looking`);

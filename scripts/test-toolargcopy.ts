@@ -20,8 +20,7 @@
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import { maskMcpEvent } from '../src/main/mcpmask';
-import { createToolArgsMasker } from '../src/main/toolargsmask';
+import { createToolArgsMasker, maskEventArgs } from '../src/main/toolargsmask';
 import * as vm from 'vm';
 import { TOOL_COPY_CALLS_MAX, TOOL_COPY_MAX_CHARS, TOOL_COPY_TOTAL_MAX, createToolArgCopies, keptFor, toolArgKey, toolCopyKey } from '../src/main/toolargcopy';
 import type { Kept } from '../src/main/toolargcopy';
@@ -41,7 +40,7 @@ type Ev = Extract<AgentEvent, { type: 'toolCall' }>;
 const ev = (args: unknown, o: Partial<Ev> = {}): Ev => ({ type: 'toolCall', sessionId: 's1', callId: 'c1', tool: 'bash', phase: 'start', timestamp: 1, args, ...o } as Ev);
 /** main's own path: `outward` masks (FR-342 main half), then the store sees the raw event and the masked copy */
 const masker = createToolArgsMasker();
-const outward = (e: AgentEvent): AgentEvent => maskMcpEvent(e, [], masker);
+const outward = (e: AgentEvent): AgentEvent => maskEventArgs(e, [], masker);
 const fake = (): { writes: string[]; store: ReturnType<typeof createToolArgCopies> } => {
   const writes: string[] = [];
   return { writes, store: createToolArgCopies({ write: (t) => { writes.push(t); } }) };

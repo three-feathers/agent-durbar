@@ -262,3 +262,12 @@ export function createToolArgsMasker(): (e: AgentEvent, values: readonly string[
     }
   };
 }
+
+/**
+ * Spec 005 FR-342 (main half): the copy of a `toolCall` that has `args`, with them masked (`maskArgs`: `maskToolArgs`, or main's cached `createToolArgsMasker`); any other
+ * event is the same object. The only part of the old `maskMcpEvent` that is not about MCP text (T560 slice 5): `outward` composes it with `hideMcpEvent`.
+ */
+export function maskEventArgs<E extends AgentEvent>(e: E, values: readonly string[] = [], maskArgs: (e: AgentEvent, values: readonly string[]) => unknown = (x, v) => maskToolArgs(x.type === 'toolCall' ? x.args : undefined, v)): E {
+  if (e.type !== 'toolCall' || e.args === undefined) return e;
+  return { ...e, args: maskArgs(e, values) };
+}

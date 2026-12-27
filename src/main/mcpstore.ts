@@ -18,6 +18,7 @@ import * as fs from 'fs';
 import { atomicWriteSync } from './atomicwrite';
 import * as path from 'path';
 import { redact } from '../shared/redact';
+import { mcpSecretValues, tooMuchText } from './heldvalues';
 import { hasOwn } from '../shared/guards';
 import { MAX_SERVERS, MCP_TOOL_OFF_RE, NAME_RE, trustHash, validateInput } from '../shared/mcp';
 import type { McpSecretKey, McpServerInput, McpServerSpec, McpServerView, McpTransport, McpTrustInfo } from '../shared/mcp';
@@ -36,6 +37,8 @@ interface SecretEntry {
   ref?: string;
   /** Older file format: this value's own encrypted blob, decrypted on the first unlock and then moved into the vault. */
   legacyEnc?: string;
+  /** Review of PR 2424: a stored value that could not be decrypted (a refused keychain, a damaged vault). Kept in the file too, so it is known after the vault was written without it. */
+  unread?: boolean;
 }
 
 interface Rec {
@@ -98,6 +101,9 @@ export class McpStore {
   private vaultBlob?: string;
   /** True once the vault (and any old per-value blobs) was decrypted, or found to need nothing: never decrypted twice. */
   private unlocked = false;
+  /** Spec 120 T560 slice 5 (review round 1): bumped by every load, unlock and save, so a cache of held values keyed on it never serves a list from before one of them. */
+  private rev = 0;
+  get revision(): number { return this.rev; }
   /** A secret value was added, changed or dropped since the vault was written: the next save encrypts a new vault. */
   private vaultDirty = false;
   private persistKnown?: boolean;
@@ -132,11 +138,12 @@ export class McpStore {
   private unlock(persistMigration = true): void {
     if (this.unlocked) return;
     this.unlocked = true;
+    this.rev++;
     const entries = this.allRecs().flatMap((r) => [...r.env, ...r.headers]);
     const waiting = entries.filter((s) => McpStore.pending(s));
     if (!waiting.length) return;
     if (!this.secretsPersist) {
-      for (const s of waiting) s.legacyEnc = undefined;
+      for (const s of waiting) { s.legacyEnc = undefined; s.unread = true; }
       return;
     }
     const codec = this.codec as SecretCodec;
@@ -156,6 +163,7 @@ export class McpStore {
       } else if (s.ref !== undefined && Object.prototype.hasOwnProperty.call(map, s.ref) && typeof map[s.ref] === 'string') {
         s.value = map[s.ref] as string;
       }
+      s.unread = s.value === undefined ? true : undefined;
     }
     if (migrated && persistMigration) {
       this.vaultDirty = true;
@@ -177,6 +185,7 @@ export class McpStore {
               key: s.key,
               ref: typeof s.ref === 'string' && s.ref.length <= 64 ? s.ref : undefined,
               legacyEnc: typeof s.enc === 'string' && typeof s.ref !== 'string' ? s.enc : undefined,
+              ...((s as { unread?: unknown }).unread === true ? { unread: true } : {}),
             }))
         : [];
     const x = v.value;
@@ -206,6 +215,7 @@ export class McpStore {
   }
 
   load(): void {
+    this.rev++;
     this.folders = new Map();
     this.oldLists = {};
     this.disabledAmbient = new Set();
@@ -270,6 +280,7 @@ export class McpStore {
   }
 
   private save(): void {
+    this.rev++;
     if (this.unreadable) this.moveUnreadableAside();
     let vault = this.vaultBlob;
     if (this.vaultDirty) {
@@ -290,10 +301,10 @@ export class McpStore {
       this.vaultBlob = vault;
       this.vaultDirty = false;
     }
-    const enc = (s: SecretEntry): { key: string; ref?: string; enc?: string } => {
+    const enc = (s: SecretEntry): { key: string; ref?: string; enc?: string; unread?: true } => {
       if (vault !== undefined && s.ref !== undefined) return { key: s.key, ref: s.ref };
       if (s.legacyEnc !== undefined && s.value === undefined) return { key: s.key, enc: s.legacyEnc }; // not unlocked yet: kept as it was
-      return { key: s.key };
+      return (s.value === undefined ? s.unread : s.value !== '') ? { key: s.key, unread: true } : { key: s.key }; // no saved copy (also no secret store, or it failed): not known after a restart
     };
     const ser = (r: Rec) => ({
       name: r.name,
@@ -335,7 +346,8 @@ export class McpStore {
       tools: r.tools,
       env: keys(r.env),
       headers: keys(r.headers),
-      needsSecrets: [...r.env, ...r.headers].some((s) => !this.isSet(s)),
+      needsSecrets: [...r.env, ...r.headers].some((s) => s.value === undefined && !this.isSet(s)), // an empty value known in this run is passed as it is
+      ...([...r.env, ...r.headers].some((s) => s.value === undefined && s.unread) ? { unread: true as const } : {}),
     };
   }
 
@@ -366,8 +378,46 @@ export class McpStore {
   knownSecretValues(key: string): string[] {
     if (!this.validKey(key)) return [];
     const out = new Set<string>();
-    for (const r of this.recsOf(key)) for (const v of [...r.env, ...r.headers]) if (typeof v.value === 'string' && v.value.length >= 4) out.add(v.value);
+    for (const r of this.recsOf(key)) {
+      for (const v of mcpSecretValues({ x: McpStore.known(r) })) out.add(v); // the rule of every typed list: the whole values, what is held inside them, and the references
+    }
     return [...out].sort((a, b) => b.length - a.length);
+  }
+
+  /**
+   * Spec 120 T560 slice 5: main does not know a value that a text can hold. Never decrypts; the MCP texts give the neutral sentence while it is true.
+   * Live (`start`: the chat's `off` and `reserved`, as `forSession` takes them): an extra this start would pass waits in a vault not tried in this run. A value that could not be read
+   * does not count: `forSession` skips its server, so no chat of this run got it.
+   * History (no `start`): any enabled, trusted extra, and also a value that could not be read (`unread`), until the person enters it again, removes the server or switches it off: an
+   * earlier run could have passed it.
+   * Both: the extras are too long to be read for the parts of their values.
+   */
+  hasLockedFor(key: string, start?: { off: Iterable<string>; reserved: Iterable<string> }): boolean {
+    if (!this.validKey(key)) return false;
+    const [off, taken] = [new Set(start?.off), new Set([...(start?.reserved ?? [])].map(lc))];
+    const passed = this.recsOf(key).filter((r) => !this.startSkips(r, off, taken));
+    const waits = (s: SecretEntry): boolean => !this.unlocked && McpStore.pending(s);
+    const unread = (s: SecretEntry): boolean => !start && s.unread === true;
+    return tooMuchText(passed.map((r) => McpStore.known(r))) || passed.some((r) => [...r.env, ...r.headers].some((s) => s.value === undefined && (waits(s) || unread(s))));
+  }
+
+  /** Review of PR 2424, round 5: an enabled, trusted extra of the folder has a value that could not be read (`unread`): an app that restores servers on a resume could run it again. */
+  hasUnread(key: string): boolean {
+    if (!this.validKey(key)) return false;
+    return this.recsOf(key).some((r) => !this.startSkips(r, new Set(), new Set()) && [...r.env, ...r.headers].some((s) => s.value === undefined && s.unread === true));
+  }
+
+  /** The one rule for "a start does not pass this extra", before its values are looked at (`forSession`, `hasLockedFor`): switched off (in the folder or for this chat), a name of the Copilot CLI list, not trusted. */
+  private startSkips(r: Rec, off: ReadonlySet<string>, taken: ReadonlySet<string>): 'off' | 'taken' | 'untrusted' | undefined {
+    if (!r.enabled || off.has(r.name)) return 'off';
+    if (taken.has(lc(r.name))) return 'taken';
+    return this.isTrusted(r) ? undefined : 'untrusted';
+  }
+
+  /** An extra with the values known in memory now. */
+  private static known(r: Rec): Pick<McpServerSpec, 'env' | 'headers' | 'url' | 'command' | 'args'> {
+    const rec = (l: SecretEntry[]): Record<string, string> => Object.fromEntries(l.flatMap((e) => (typeof e.key === 'string' && typeof e.value === 'string' ? [[e.key, e.value]] : [])));
+    return { env: rec(r.env), headers: rec(r.headers), url: r.url, command: r.command, args: r.args };
   }
 
   /** True when reading any session's secret values (`forSession`) cannot decrypt anything: the vault is open already, or nothing waits in it. */
@@ -423,7 +473,7 @@ export class McpStore {
       incoming.map((s) => {
         if (s.value !== undefined) return { key: s.key, value: s.value };
         const o = old.find((x) => lc(x.key) === lc(s.key));
-        return { key: s.key, value: o?.value, ref: o?.ref, legacyEnc: o?.legacyEnc };
+        return { key: s.key, value: o?.value, ref: o?.ref, legacyEnc: o?.legacyEnc, ...(o?.unread ? { unread: true } : {}) };
       });
     const next: Rec = {
       name: x.name,
@@ -534,18 +584,19 @@ export class McpStore {
     const mcpServers: Record<string, McpServerSpec> = {};
     const skipped: { name: string; reason: string }[] = [];
     for (const r of this.validKey(key) ? this.recsOf(key) : []) {
-      if (!r.enabled || off.has(r.name)) continue;
-      if (taken.has(lc(r.name))) {
+      const why = this.startSkips(r, off, taken);
+      if (why === 'off') continue;
+      if (why === 'taken') {
         skipped.push({ name: r.name, reason: 'same name as a Copilot CLI server: rename it' });
         continue;
       }
-      if (!this.isTrusted(r)) {
+      if (why === 'untrusted') {
         skipped.push({ name: r.name, reason: 'not trusted: review and confirm it in this folder\'s MCP extras' });
         continue;
       }
       if ([...r.env, ...r.headers].some((s) => McpStore.pending(s))) this.unlock(); // the only read at session start, once per run
       if ([...r.env, ...r.headers].some((s) => s.value === undefined)) {
-        skipped.push({ name: r.name, reason: 'secret values are not available: enter them again in this folder\'s MCP extras' });
+        skipped.push({ name: r.name, reason: 'secret values are not available: enter them again in this folder\'s MCP extras, or remove or switch off the server' });
         continue;
       }
       const kv = (l: SecretEntry[]): Record<string, string> => Object.fromEntries(l.map((s) => [s.key, s.value as string]));

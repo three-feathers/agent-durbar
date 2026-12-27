@@ -1,9 +1,11 @@
 /** Spec 058 FR-001 / FR-006 (T113): the word, icon and hint of an MCP server's state. `npm run test:mcpwords`. No credits spent. */
 import * as assert from 'assert';
+import './mcpshown-base';
 import { assertCutFirst } from './hang-backstop';
 import * as path from 'path';
 import * as fs from 'fs';
-import { maskMcpError } from '../src/main/mcpmask';
+import { shownError } from '../src/main/mcpshown';
+const maskMcpError = (t: string, v: readonly string[] = []): string | undefined => shownError(t, v);
 
 interface Words {
   signInPressNote: (name: unknown, row: unknown, err?: unknown, live?: boolean) => string;
@@ -245,14 +247,14 @@ assertCutFirst('hintFor reads only the first 2000 characters of the error text',
   assert.strictEqual(W.whenText(new Date(2026, 0, 5, 7, 9).getTime(), new Date(2026, 0, 5, 8, 0).getTime()), 'at 07:09', 'padded');
   for (const bad of [undefined, null, 'x', NaN, -1, 0, Infinity, 1e20]) assert.strictEqual(W.whenText(bad, at), '', String(bad));
 }
-// ---- FR-093: Copy diagnostics: only what the reply has, as the screen shows it (spec 120 Q43: main still masks the error until stage 3; the window masks nothing again) ----
+// ---- FR-093: Copy diagnostics: only what the reply has, as the screen shows it (spec 120 Q43, T560 slice 5: main shows the error as sent, only the held values hidden) ----
 {
   const TOKEN = 'ghp_' + 'Q7m2Kx9Lp4Rt8Vw1Yz6Bn3Cd5Fg0Hj2Mk4Ns';
   const SESSION = 'session-only-s3cr3t-value';
   const raw = `spawn markitdown-mcp ENOENT (cmd: markitdown-mcp --api-key ${SESSION} ${TOKEN}) https://user:pw@mcp.example.test/x?token=${TOKEN}`;
   const since = new Date(2026, 9, 23, 14, 2, 31).getTime();
   const entry = { name: 'markitdown-mcp', status: 'failed', errorClass: 'not-found', error: maskMcpError(raw, [SESSION]), since, transport: 'stdio' };
-  assert.ok(!String(entry.error).includes(TOKEN) && !String(entry.error).includes(SESSION), 'main masked it first');
+  assert.ok(String(entry.error).includes(TOKEN) && !String(entry.error).includes(SESSION), 'main hid the held value only; a token shape that is not held is as sent (T560 slice 5)');
   const text = W.diagnostics({ server: 'markitdown-mcp', entry, app: 'GitHub Copilot', appVersion: '1.0.101', now: since + 60_000 });
   for (const want of ['Server: markitdown-mcp', 'State: Failed', 'Reason: Not installed (command not found)', 'Transport: stdio', 'Agent app: GitHub Copilot 1.0.101', `When (UTC): ${new Date(since).toISOString()}`, 'Error:'])
     assert.ok(text.includes(want), 'has ' + want + '\n' + text);
@@ -301,15 +303,14 @@ assertCutFirst('hintFor reads only the first 2000 characters of the error text',
   // item 9 (spec 120 Q43): an error main did not mask (the simulator's path) is copied as the screen shows it
   const raw = W.diagnostics({ server: 's', entry: { status: 'failed', error: `boom ${TOKEN} end` } });
   assert.ok(raw.includes(`Error: boom ${TOKEN} end`), 'the error as shown');
-  // item 2: home folders, both path styles, through main's masking and through the page's
-  const home = maskMcpError('spawn /home/vikram/.local/bin/markitdown-mcp ENOENT; C:\\Users\\vikram\\AppData\\npx.cmd is not recognized; /Users/vikram/x');
-  assert.ok(home && !/vikram/.test(home), 'main replaces home folders: ' + home);
-  assert.match(String(home), /spawn ~\/\.local\/bin\/markitdown-mcp ENOENT; ~\\AppData\\npx\.cmd is not recognized; ~\/x/);
+  // item 2 (T560 slice 5, FR-441): home folders, both path styles, are shown as the server wrote them (no user name is a held value)
+  const homeRaw = 'spawn /home/vikram/.local/bin/markitdown-mcp ENOENT; C:\\Users\\vikram\\AppData\\npx.cmd is not recognized; /Users/vikram/x';
+  assert.strictEqual(maskMcpError(homeRaw), homeRaw, 'main shows home folders as sent');
 
-  // item 3: OAuth code/state/id_token/refresh_token and a lowercase bearer
-  const oauth = maskMcpError('callback https://x.test/cb?code=AbC123xyz&state=st4te99&ok=1#id_token=abc.def&refresh_token=r3fr3sh timeout; bearer abcdefgh12345678');
-  for (const v of ['AbC123xyz', 'st4te99', 'abc.def', 'r3fr3sh', 'abcdefgh12345678']) assert.ok(oauth && !oauth.includes(v), 'masked: ' + v + ' in ' + oauth);
-  assert.ok(String(oauth).includes('ok=1'), 'other query values stay');
+  // item 3 (T560 slice 5): OAuth code/state/id_token/refresh_token and a lowercase bearer that are not held are as sent; a held one is hidden
+  const oauthRaw = 'callback https://x.test/cb?code=AbC123xyz&state=st4te99&ok=1#id_token=abc.def&refresh_token=r3fr3sh timeout; bearer abcdefgh12345678';
+  assert.strictEqual(maskMcpError(oauthRaw), oauthRaw, 'a token shape that is not held is as sent');
+  assert.strictEqual(maskMcpError(oauthRaw, ['st4te99']), oauthRaw.replace('st4te99', '••••••'), 'a held state value is hidden, the rest as sent');
   // item 5: a long value is cut (the server line at most 200 characters)
   const d3 = W.diagnostics({ server: 'n'.repeat(400), entry: { status: 'failed' } });
   assert.ok(d3.split('\n')[1].length <= 210, 'the server line is cut: ' + d3.split('\n')[1].length);

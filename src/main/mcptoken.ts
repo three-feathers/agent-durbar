@@ -4,7 +4,7 @@
  * `${NAME}` references and whether a name is set; no value ever leaves this module (names only, and never a name that looks like a token).
  */
 import type { McpServerSpec } from '../shared/mcp';
-import { maskMcpError } from './mcpmask';
+import { hideHeld } from './heldvalues';
 import { envVarName, maskTokenShapes, secretFlag } from '../shared/redact';
 
 /** What Durbar knows of a server's entry: its headers, the texts that may hold `${NAME}` (header values, the address), and OAuth. */
@@ -83,7 +83,7 @@ export function unsetVars(e: TokenEntry, isSet: (name: string) => boolean, secre
   const out: string[] = [];
   for (const n of refNames(e.texts)) {
     if (out.length >= MAX_NAMES) break;
-    if (!envVarName(n) || maskMcpError(n, secrets) !== n) continue;
+    if (!envVarName(n) || hideHeld(n, secrets) !== n) continue;
     let set = true;
     try {
       set = isSet(n) === true;

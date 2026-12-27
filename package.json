@@ -177,6 +177,7 @@
     "test:maskoutgoing-fuzz-b": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-maskoutgoing-fuzz.js b",
     "test:maskpaths": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mask-paths.js",
     "test:mcp": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp.js",
+    "test:mcp-as-sent": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-as-sent.js",
     "test:mcpauth": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcpauth.js",
     "test:mcpcall": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcpcall.js",
     "test:mcpcontextipc": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-contextipc.js",

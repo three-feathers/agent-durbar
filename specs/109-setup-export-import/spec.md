@@ -47,7 +47,7 @@ Each item the issue lists, where it lives on `main` (`read:` 2026-11-09, `afb380
 
 Other pieces reused:
 
-- **Masking**: `src/shared/redact.ts` (specs 012, 041): `maskSecretCommand`, `maskSecretArgs`, `maskSecretUrl`, `maskHomePaths`, `maskTokenShapes`, `maskNoteText`, `maskOutgoing`, `redact`, `cut` ("mask, then cut"); MCP display masking in `src/main/mcpmask.ts`.
+- **Masking**: `src/shared/redact.ts` (specs 012, 041): `maskSecretCommand`, `maskSecretArgs`, `maskSecretUrl`, `maskHomePaths`, `maskTokenShapes`, `maskNoteText`, `maskOutgoing`, `redact`, `cut` ("mask, then cut"); MCP texts as sent with the held values hidden (`src/main/mcpshown.ts`, `src/main/heldvalues.ts`; spec 120 T560 slice 5).
 - **Writing a file the person picked**: `writeNotesExport` in `src/main/notesexport.ts` (spec 083 FR-048, also used by the activity export, 052 FR-071): main shows the save dialog, `O_CREAT|O_EXCL|O_NOFOLLOW`, 0600, re-check, rename. `exportFileName` and `exportDialogOptions` give the pattern for the name and dialog options.
 - **Choosing a file**: main's `dialog.showOpenDialog`, as `ipc/themes.ts`, `ipc/agents.ts` (Add folder) and `ipc/newfolder.ts` do. The window never sends a path.
 - **IPC**: `ipcHandle` and `fromAppFrame` (`src/main/ipcguard.ts`); under the simulator only `SIM_OPEN_CHANNELS` (`src/main/simguard.ts`) pass.

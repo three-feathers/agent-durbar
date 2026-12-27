@@ -5,6 +5,7 @@
  * (the strings below are made-up shapes).
  */
 import * as assert from 'assert';
+import './mcpshown-base';
 import { assertCutFirst } from './hang-backstop';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -14,7 +15,9 @@ import type { AgentInfo, AgentMcpEntry } from '../src/shared/api';
 import { McpCallTracker } from '../src/main/mcpcall';
 import { agentMcpReply, mcpRefreshOp } from '../src/main/mcpsession';
 import { classifyMcpCall } from '../src/shared/mcpcall';
-import { maskMcpEvent } from '../src/main/mcpmask';
+import { hideMcpEvent } from '../src/main/mcpshown';
+/** the event as it leaves main for a session whose held values are `v` (T560 slice 5) */
+const maskMcpEvent = <E extends AgentEvent>(e: E, v: readonly string[] = []): E => hideMcpEvent(e, () => v);
 
 const info = (id: string): AgentInfo => ({ id, name: 'Ana', cwd: '/w', permMode: 'ask', model: 'auto' }) as AgentInfo;
 
@@ -120,7 +123,7 @@ async function main(): Promise<void> {
   });
   assert.strictEqual(classifyMcpCall(' '.repeat(5000) + 'AADSTS530003'), undefined, 'text past the cut is not read');
 
-  // ---- FR-193: maskMcpEvent sets the word from the masked text, and only the word ----
+  // ---- FR-193: hideMcpEvent sets the word from the hidden text, and only the word ----
   {
     const SECRET = 'sk-hostile-secret-value-1234567890';
     const ev = (output: string, extra: Partial<AgentEvent> = {}): AgentEvent => ({ type: 'toolCall', sessionId: 's1', timestamp: 1, callId: 'c', tool: 'x-send', phase: 'failed', mcpServer: 'x', output, ...extra }) as AgentEvent;

@@ -5,6 +5,7 @@
  * run here: the lines that hand the dependencies over are pinned by their text. No agent app, no network, no credits. `npm run test:mcpcontextipc`.
  */
 process.exitCode = 1;
+import './mcpshown-base';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as os from 'os';
@@ -125,13 +126,13 @@ async function main(): Promise<void> {
     await tick();
     const shownAll = Object.keys(((await call('mcp:costs')).costs as Record<string, object>).copilot);
     assert.strictEqual(shownAll.length, 4, `all kept while on the list: ${shownAll}`);
-    assert.ok(shownAll.every((n) => !n.includes('ZZZZ')), 'the token is masked in the kept name');
+    assert.ok(shownAll.includes(TOKEN_NAME), 'a token-shaped name that is not held is kept as sent (spec 120 T560 slice 5)');
     global = { copilot: ['listed', TOKEN_NAME] };
     emit({ type: 'status', status: 'stopped' }); // no session: nothing is running
     const after = Object.keys(((await call('mcp:costs')).costs as Record<string, object>).copilot);
     assert.strictEqual(after.length, 3, `only the removed one went: ${after}`);
     assert.ok(!after.includes('later-gone') && after.includes('listed') && after.includes('runtime-only'), 'a runtime server stays with no session');
-    assert.ok(after.some((n) => n.includes('#')), 'a masked name on the list stays: the same form is compared');
+    assert.ok(after.includes(TOKEN_NAME), 'a token-shaped name on the list stays: the same form is compared');
     global = {};
     assert.strictEqual(Object.keys(((await call('mcp:costs')).costs as Record<string, object>).copilot).length, 3, 'an unreadable list removes nothing');
     global = { copilot: [] };

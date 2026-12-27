@@ -3,7 +3,10 @@
  * caps) and the adapter normalizers of Claude Code, Copilot and Codex, from SDK typings and synthetic fixtures. No credits:
  * `npm run test:edits`.
  */
+import './mcpshown-base';
 import * as assert from 'assert';
+import type { AgentEvent } from '../src/adapters/types';
+import type { EditInfo } from '../src/shared/edits';
 import { assertCpuUnder } from './hang-backstop';
 import { assertLinearShape, assertWithinYardstick } from './redact-growth-lib';
 import { countDiff, editFile, finishEdit, maskedClip, partialJson, patchFiles, EDIT_FILES_MAX, MASK_MARGIN } from '../src/shared/edits';
@@ -15,7 +18,9 @@ import { EventMapper } from '../src/adapters/map';
 import type { EventBody } from '../src/adapters/map';
 import { ClaudeMapper } from '../src/adapters/claudeMap';
 import { eventProblems } from '../src/adapters/eventguard';
-import { maskEditInfo, maskMcpEvent } from '../src/main/mcpmask';
+import { hideMcpEvent, shownEdit } from '../src/main/mcpshown';
+const maskMcpEvent = <E extends AgentEvent>(e: E, v: readonly string[] = []): E => hideMcpEvent(e, () => v);
+const maskEditInfo = (e: EditInfo, v: readonly string[] = []): EditInfo => shownEdit(e, v);
 
 const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
 
@@ -397,11 +402,11 @@ const TOKEN = 'ghp_abcdefghijklmnopqrstuvwxyz0123456789';
   const out = maskMcpEvent(ev, [HDR]);
   const f = out.edit!.files[0];
   for (const x of [f.path, f.movedTo!, f.diff!]) assert.ok(!x.includes(HDR) && x.includes('••••••'), x);
-  assert.ok(!f.diff!.includes(TOKEN), 'redact() runs again');
+  assert.ok(f.diff!.includes(TOKEN), 'T560 slice 5: a token-shaped text that is not held is shown as sent (FR-441)');
   assert.deepStrictEqual([f.added, f.removed, f.kind, out.edit!.partial], [2, 0, 'move', true], 'the rest is kept');
   assert.ok(ev.edit.files[0].path.includes(HDR), 'the event itself is not changed');
   for (const p of ['start', 'complete', 'failed'] as const) assert.ok(!JSON.stringify(maskMcpEvent({ ...ev, phase: p }, [HDR])).includes(HDR), `phase ${p}`);
-  assert.strictEqual(maskMcpEvent(ev, []), ev, 'no session values: the same object');
+  assert.strictEqual(maskMcpEvent(ev, []).edit, ev.edit, 'no session values: the same edit object');
   assert.strictEqual(maskEditInfo(ev.edit, ['abc']), ev.edit, 'values under 4 characters are skipped');
   // cost: 20 files of 20,000 characters, the most one update carries, with several values: linear steps only.
   // Linearity against a baseline from the same run (20 files of 5,000 characters, a quarter of the input; the diff length is what a quadratic step would punish) in CPU time, with a floor; never a bare wall-clock bound.

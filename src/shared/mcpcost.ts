@@ -62,11 +62,6 @@ export function stripUnsafe(s: string): string {
   return s.replace(/[\u0000-\u001f\u007f-\u009f\u061c\u200b\u200e\u200f\u2028-\u202e\u2066-\u2069\ufeff]/g, '');
 }
 
-/** The copy of a name the masks read: also without every default-ignorable character (soft hyphen, U+034F, U+180E, joiners, tag characters...), so none can hide a token. Never shown when masking changes nothing. */
-export function forMasking(s: string): string {
-  return stripUnsafe(s).replace(/\p{Default_Ignorable_Code_Point}/gu, '');
-}
-
 /** The report's row for a server row: one stable key from main on both sides, whatever masking did to the shown name; the name where there is no key (the simulator). */
 export function serverOf(r: McpContextReport | null | undefined, row: { name: string; costKey?: string }): McpContextServer | undefined {
   return r?.servers.find((s) => (s.key !== undefined && row.costKey !== undefined ? s.key === row.costKey : s.name === row.name));

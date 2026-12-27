@@ -36,11 +36,10 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vm from 'vm';
 import { withoutComments } from './marker-scan';
-import { maskMcpEvent } from '../src/main/mcpmask';
-import { createToolArgsMasker } from '../src/main/toolargsmask';
+import { createToolArgsMasker, maskEventArgs } from '../src/main/toolargsmask';
 import { createToolArgCopies } from '../src/main/toolargcopy';
 import * as shared from '../src/shared/redact';
-const outward = (e: Parameters<typeof maskMcpEvent>[0]) => maskMcpEvent(e, [], createToolArgsMasker());
+const outward = (e: Parameters<typeof maskEventArgs>[0]) => maskEventArgs(e, [], createToolArgsMasker());
 
 const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
