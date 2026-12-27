@@ -206,6 +206,45 @@ function oldValueDropped(S: Store): void {
   }
 }
 
+// Removed or replaced while the keychain refused: the vault still holds it, so the next good start writes it again, once.
+function staleDropped(S: Store): void {
+  const f = seeded(S);
+  const s = open(S, f, codec(REFUSED));
+  assert.ok(s.remove(K1, 'b'));
+  assert.ok(s.upsert(K2, input('c', 'again'), 'c').ok); // cannot be written: not saved, the old value is not referred to
+  const c = codec();
+  open(S, f, c).forSession(K1);
+  assert.deepStrictEqual([c.dec, c.encs], [1, 1], 'one decrypt, one encrypt');
+  for (const n of ['b', 'c']) assert.ok(!stored(f).includes(val(n)), `${n}: gone from the vault`);
+  const c2 = codec();
+  open(S, f, c2).forSession(K1);
+  assert.deepStrictEqual([c2.dec, c2.encs], [1, 0], 'not rewritten again');
+  assert.deepStrictEqual(readAll(S, f), all('a'));
+}
+
+// No secret store at all (`available()` false): an unlock and a later save keep what is stored, in both formats.
+function noStoreKeeps(S: Store): void {
+  const none = (): SecretCodec => ({ ...codec(), available: () => false });
+  {
+    const f = seeded(S);
+    const before = doc(f).vault!;
+    const s = open(S, f, none());
+    assert.deepStrictEqual(s.forSession(K1).mcpServers, {});
+    add(s, K1, 'd');
+    assert.strictEqual(doc(f).vault, before);
+    assert.deepStrictEqual(readAll(S, f), all('a', 'b', 'c'));
+  }
+  {
+    const { f } = legacyFile();
+    const before = blobsOf(f);
+    const s = open(S, f, none());
+    assert.deepStrictEqual(s.forSession(K1).mcpServers, {});
+    add(s, K1, 'd');
+    assert.deepStrictEqual(blobsOf(f).filter(Boolean), before);
+    assert.deepStrictEqual(readAll(S, f), all('a', 'b', 'c'));
+  }
+}
+
 // Several failures, a damaged vault, and the bound.
 function manyVaults(S: Store): void {
   const f = seeded(S); // vault 1: a, b, c
@@ -237,7 +276,7 @@ function manyVaults(S: Store): void {
   assert.ok(Date.now() - t < 2000);
 }
 
-const scenarios = { newSecretKeepsUnread, legacyKept, oldValueDropped };
+const scenarios = { newSecretKeepsUnread, legacyKept, oldValueDropped, staleDropped, noStoreKeeps };
 for (const run of Object.values(scenarios)) run(McpStore);
 manyVaults(McpStore);
 
@@ -261,6 +300,8 @@ const mutants: [keyof typeof scenarios, string, string][] = [
   ['legacyKept', 'migrated ||= s.value !== undefined;', 'migrated = true; s.legacyEnc = undefined;'],
   ['legacyKept', 'migrated ||= s.value !== undefined;', 'migrated ||= s.value !== undefined; if (s.value !== undefined) s.legacyEnc = undefined;'],
   ['oldValueDropped', 'keep = unread ? old.filter((b) => !this.opened.has(b)) : [];', 'keep = old;'],
+  ['staleDropped', ' || Object.keys(o).some((ref) => !used.has(ref) && !oldLists.includes(ref))', ''],
+  ['noStoreKeeps', 'for (const s of waiting) s.unread = true;', 'for (const s of waiting) { s.legacyEnc = undefined; s.unread = true; }'],
 ];
 for (const [name, from, to] of mutants) assert.throws(() => scenarios[name](mutant(from, to)), assert.AssertionError, `mutant survived ${name}: ${from} -> ${to}`);
 

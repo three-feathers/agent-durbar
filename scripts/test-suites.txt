@@ -83,6 +83,7 @@ test:copilot-tmpdir
 test:mcpsession
 test:mcpswitchpersist
 test:mcpfirststart
+test:mcpvaultkeep
 test:mcpcall
 test:mcpsignin
 test:mcpsigninrefresh

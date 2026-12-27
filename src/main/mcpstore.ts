@@ -156,7 +156,7 @@ export class McpStore {
       return;
     }
     const codec = this.codec as SecretCodec;
-    const { values, recovered } = this.openVaults(codec, waiting.flatMap((s) => (s.ref === undefined ? [] : [s.ref])));
+    const { values, outdated } = this.openVaults(codec, waiting.flatMap((s) => (s.ref === undefined ? [] : [s.ref])));
     let migrated = false;
     for (const s of waiting) {
       if (s.legacyEnc !== undefined) {
@@ -167,7 +167,7 @@ export class McpStore {
       }
       s.unread = s.value === undefined ? true : undefined;
     }
-    if ((migrated || recovered) && persistMigration) {
+    if ((migrated || outdated) && persistMigration) {
       this.vaultDirty = true;
       safe(() => this.save(), undefined);
     }
@@ -175,12 +175,15 @@ export class McpStore {
 
   /**
    * The values of `refs`: from the current vault, then, only for refs it does not hold, from the older ones. After a failure the next
-   * vault is tried only if a decrypt already worked, so a refused keychain is asked once. `recovered`: an older vault was opened.
+   * vault is tried only if a decrypt already worked, so a refused keychain is asked once. `outdated`: an older vault was opened, or
+   * a vault holds a value no entry uses (removed or replaced while it could not be read): it is written again, without that value.
    */
-  private openVaults(codec: SecretCodec, refs: string[]): { values: Map<string, string>; recovered: boolean } {
+  private openVaults(codec: SecretCodec, refs: string[]): { values: Map<string, string>; outdated: boolean } {
     const values = new Map<string, string>();
     let worked = false;
-    let recovered = false;
+    let outdated = false;
+    const used = new Set(refs);
+    const oldLists = JSON.stringify(this.oldLists); // carried as they are, so what they point at is not dropped here
     const vaults = [...(this.vaultBlob === undefined ? [] : [this.vaultBlob]), ...this.olderVaults];
     for (const blob of vaults) {
       if (refs.every((r) => values.has(r))) break;
@@ -193,10 +196,10 @@ export class McpStore {
       const o = safe<unknown>(() => JSON.parse(plain), undefined);
       if (!o || typeof o !== 'object' || Array.isArray(o)) continue; // not a vault: kept, as one that did not decrypt
       this.opened.add(blob);
-      recovered ||= blob !== this.vaultBlob;
+      outdated ||= blob !== this.vaultBlob || Object.keys(o).some((ref) => !used.has(ref) && !oldLists.includes(ref));
       for (const [ref, v] of Object.entries(o)) if (typeof v === 'string' && !values.has(ref)) values.set(ref, v);
     }
-    return { values, recovered };
+    return { values, outdated };
   }
 
   /** A value changed: write a new vault of every known value, without deleting from disk what was not read. */
