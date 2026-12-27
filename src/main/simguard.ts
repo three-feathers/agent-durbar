@@ -87,6 +87,7 @@ export const SIM_OPTIONAL_MEMBERS: Readonly<Record<string, ((c: Caps) => boolean
   setCap: (c: Caps) => !!c.caps,
   resolveLimit: (c: Caps) => !!c.caps,
   setMcpEnabled: (c: Caps) => !!c.mcpToggle,
+  mcpStartedOff: null, // spec 019 T726: no capability of its own (only Codex can start with fewer switches than asked); absent from the stand-in, so main's own list is used
   restartMcpServer: (c: Caps) => !!c.mcpRestart,
   listMcpTools: (c: Caps) => !!c.mcpTools,
   mcpContext: (c: Caps) => !!c.mcpContext,

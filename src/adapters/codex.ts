@@ -34,7 +34,7 @@ import { AUTOPILOT_ANSWER, codexGoalEnd, goalText } from './autopilot';
 import { AUTOPILOT_NOT_ALLOW, AUTOPILOT_NO_PLAN, AUTOPILOT_ONE_RUN, AUTOPILOT_TEXT_ONLY, AUTOPILOT_WAIT_TURN, AUTOPILOT_WIRED, AutopilotState, CLEAR_WAIT_MS, LINE_CLOSED, LINE_SELF_STARTED, LINE_UNCONFIRMED, emitAutoAnswered, goalRefusal, lineNotCleared, within } from './autopilotHost';
 import type { AutopilotTuning } from './autopilotHost';
 import type { ElicitAnswer } from '../shared/elicit';
-import { codexMcpConfig, codexMcpServers, codexMcpState } from './codexMcp';
+import { codexConfigServers, codexMcpConfig, codexMcpServers, codexMcpState } from './codexMcp';
 import type { McpServerStatus } from './types';
 import { cleanSessionTitle } from './history';
 import type { HistoryLimits, HistoryResult, PreviousSession } from './history';
@@ -51,7 +51,7 @@ import { redact } from '../shared/redact';
 import { sessionIdOk } from '../shared/sessionid';
 import { HANDOFF_PROMPT, cleanSummary } from './handoff';
 import type { HandoffResult } from './handoff';
-import { isObj } from '../shared/guards';
+import { hasOwn, isObj } from '../shared/guards';
 import { codexAccount } from './accounts';
 import type { AccountIdentity } from '../shared/account';
 import { ShownError } from '../shared/shownerror';
@@ -268,6 +268,12 @@ interface Live {
   mcpRead?: boolean;
   /** FR-164: the user's server names from `config/read` (read once per child), and the names the last status read asked about. */
   cfgNames?: string[];
+  /** Spec 019 T726: the names this child's thread config had an entry for, and the servers it was told are off (plus the switches since): only those read `disabled`. */
+  mcpSent: string[];
+  mcpOff: Set<string>;
+  /** The ones it was started with as off, and the folder the thread was started in (`config/read` asks for the same one). */
+  mcpStartedOff: string[];
+  threadCwd: string;
   mcpReadNames?: Set<string>;
   /** FR-060: a list re-read is in flight (one at a time). */
   mcpRefreshing?: boolean;
@@ -635,7 +641,7 @@ export class CodexAdapter implements AgentAdapter {
     }
   }
 
-  private async startInner(options: StartOptions, token: { cancelled: boolean }): Promise<string> {
+  private async startInner(options: StartOptions, token: { cancelled: boolean }, restarted = false): Promise<string> {
     const generation = this.generation;
     const cancelled = (): void => {
       if (generation !== this.generation) throw new ShownError('Codex was shut down while the session was starting.');
@@ -696,6 +702,10 @@ export class CodexAdapter implements AgentAdapter {
       questions: new Map(),
       elicitations: new Map(),
       mcp: new Map(),
+      mcpSent: [],
+      mcpOff: new Set(),
+      mcpStartedOff: [],
+      threadCwd: cwd,
       turnStarting: false,
       pendingInterrupt: false,
       interrupting: false,
@@ -720,6 +730,7 @@ export class CodexAdapter implements AgentAdapter {
     };
 
     let goalFound = false;
+    let again = false;
     let child = open();
     let experimentalApi = false;
     try {
@@ -751,8 +762,17 @@ export class CodexAdapter implements AgentAdapter {
       live.exited = child.exited;
       const settings = codexModeSettings(mode);
       let started: unknown;
-      const mcpConfig = codexMcpConfig(options.mcpServers, options.disabledMcpServers, options.disabledMcpTools); // FR-147, spec 069 FR-062
-      const threadParams = { cwd: limited ? realCwd : cwd, ...settings, ...(limited ? { runtimeWorkspaceRoots: roots } : {}), ...(mcpConfig ? { config: mcpConfig } : {}) };
+      const threadCwd = (limited ? realCwd : cwd) as string;
+      live.threadCwd = threadCwd;
+      const passed = codexMcpConfig(options.mcpServers)?.mcp_servers ?? {};
+      const bare = [...(options.disabledMcpServers ?? []), ...Object.keys(options.disabledMcpTools ?? {})].some((n) => !hasOwn(passed, n));
+      const configured = bare ? await this.configuredMcp(live, threadCwd) : undefined;
+      cancelled();
+      const mcpConfig = codexMcpConfig(options.mcpServers, options.disabledMcpServers, options.disabledMcpTools, configured); // FR-147, spec 069 FR-062
+      live.mcpSent = Object.keys(mcpConfig?.mcp_servers ?? {});
+      live.mcpStartedOff = live.mcpSent.filter((n) => mcpConfig?.mcp_servers[n].enabled === false);
+      live.mcpOff = new Set(live.mcpStartedOff);
+      const threadParams = { cwd: threadCwd, ...settings, ...(limited ? { runtimeWorkspaceRoots: roots } : {}), ...(mcpConfig ? { config: mcpConfig } : {}) };
       if (resumeId !== undefined) {
         // FR-093 (real, Codex 0.163): `thread/resume` with a cwd REWRITES the thread's folder, so the folder check reads the
         // stored thread first and refuses before anything is changed.
@@ -779,6 +799,13 @@ export class CodexAdapter implements AgentAdapter {
       if (!threadId) throw new ShownError('Codex did not return a thread id.');
       live.threadId = threadId;
       cancelled();
+      // Spec 019 T726: a full-access thread/start makes Codex trust a folder it had no setting for and load the project's config after the read above. A switch
+      // that can be sent only now: start over with a new thread (this one has no message, so Codex has not saved it and could not resume it).
+      if (bare && !restarted && mode === 'allow' && resumeId === undefined) {
+        const now = await this.readConfigured(live, threadCwd);
+        cancelled();
+        again = !!now && Object.keys(codexMcpConfig(options.mcpServers, options.disabledMcpServers, options.disabledMcpTools, now)?.mcp_servers ?? {}).some((n) => !live.mcpSent.includes(n));
+      }
       // spec 099 FR-053 (the mode-switch relaunch comes through here too): the goal lives on the thread, so it goes before anything can be sent; a failure fails the start
       if (resumeId !== undefined && this.goalsWired()) {
         try {
@@ -790,6 +817,14 @@ export class CodexAdapter implements AgentAdapter {
     } catch (e) {
       await this.closeChild(child);
       throw e instanceof Error ? e : new Error(String(e));
+    }
+
+    if (again) {
+      live.stopping = true; // its exit is ours
+      live.broker.stop();
+      await this.closeChild(child);
+      cancelled();
+      return this.startInner(options, token, true);
     }
 
     // From here the session exists. The thread id is the Durbar session id unless the caller named one (FR-092).
@@ -1403,7 +1438,7 @@ export class CodexAdapter implements AgentAdapter {
     if (method === 'mcpServer/startupStatus/updated' && isObj(params) && typeof params.name === 'string' && (params.threadId == null || params.threadId === live.threadId)) {
       if (params.name.length > 64) return; // FR-164: a cut name could never be read back
       const name = params.name;
-      const disabled = (live.options.disabledMcpServers ?? []).includes(name);
+      const disabled = live.mcpOff.has(name);
       const err = typeof params.error === 'string' && params.error ? { error: params.error.slice(0, 300) } : {};
       const state = params.failureReason === 'reauthenticationRequired' ? 'needs-auth' : codexMcpState(params.status); // FR-060
       const auth = !disabled && state === 'needs-auth';
@@ -1594,6 +1629,30 @@ export class CodexAdapter implements AgentAdapter {
     return { result: { answers: out } };
   }
 
+  /** Spec 019 T726: per folder, the last good `config/read` of this run. */
+  private readonly lastConfigured = new Map<string, string[]>();
+  /**
+   * Spec 019 T726: the servers of Codex's own merged config for the folder a thread is about to start in, on its fresh child: the only proof that Codex
+   * takes a switch for a name. When it cannot be read (an error, an answer of another shape, or none within the limit): the last good read of that
+   * folder, else the user's list as main read it, and the chat's own switches.
+   */
+  private async configuredMcp(live: Live, cwd: string): Promise<string[]> {
+    const names = await this.readConfigured(live, cwd);
+    live.cfgNames = names ?? this.lastConfigured.get(cwd) ?? live.options.mcpFallback?.configured ?? []; // the status reads of this child go on with these: they do not wait for the same answer again
+    return names ?? [...live.cfgNames, ...(live.options.mcpFallback?.chat ?? [])];
+  }
+
+  /** One `config/read` within the limit; undefined when it gives no usable answer. */
+  private async readConfigured(live: Live, cwd: string): Promise<string[] | undefined> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const expired = new Promise<undefined>((r) => { timer = setTimeout(() => r(undefined), this.mcpContextLimitMs); });
+    const read = live.rpc.request('config/read', { cwd, includeLayers: false }).then(codexConfigServers, () => undefined);
+    const names = await Promise.race([read, expired]);
+    clearTimeout(timer);
+    if (names) this.lastConfigured.set(cwd, names);
+    return names;
+  }
+
   /**
    * Spec 012 FR-164: the names a status read asks about, one `mcpServerStatus/list` each. Codex 0.163.0 starts a short-lived copy of
    * every local server for a list without `serverName` (`real:` 2026-11-03, issue #1077), so the names come from: the servers Durbar
@@ -1606,18 +1665,16 @@ export class CodexAdapter implements AgentAdapter {
     if (!live.cfgNames) {
       let names: string[] = [];
       try {
-        const req = live.rpc.request('config/read', { cwd: live.cwd, includeLayers: false });
+        const req = live.rpc.request('config/read', { cwd: live.threadCwd, includeLayers: false });
         const res = deadline ? await Promise.race([req, deadline]) : await req;
         if (res === 'expired') return 'expired';
-        const cfg = isObj(res) && isObj(res.config) && isObj(res.config.mcp_servers) ? res.config.mcp_servers : {};
-        names = Object.keys(cfg);
+        names = codexConfigServers(res) ?? [];
       } catch {
         /* an older Codex without config/read: the servers Durbar sent and the announced ones */
       }
       live.cfgNames = names;
     }
-    const sent = Object.keys(codexMcpConfig(live.options.mcpServers, live.options.disabledMcpServers, live.options.disabledMcpTools)?.mcp_servers ?? {});
-    return [...new Set([...sent, ...live.cfgNames, ...live.mcp.keys(), 'codex_apps'])].filter((n) => n.length > 0 && n.length <= 64);
+    return [...new Set([...live.mcpSent, ...live.cfgNames, ...live.mcp.keys(), 'codex_apps'])].filter((n) => n.length > 0 && n.length <= 64);
   }
 
   /**
@@ -1648,14 +1705,14 @@ export class CodexAdapter implements AgentAdapter {
       const items: unknown[] = [];
       const gone: string[] = [];
       for (const name of names) {
-        if ((live.options.disabledMcpServers ?? []).includes(name)) continue; // switched off in Durbar: nothing to ask, it reads `disabled`
+        if (live.mcpOff.has(name)) continue; // switched off in Durbar: nothing to ask, it reads `disabled`
         const item = await this.readMcpServer(live, name, expired);
         if (item === 'expired') return;
         if (item !== undefined) items.push(item);
         else gone.push(name);
       }
       if (this.sessions.get(live.sid) !== live) return;
-      const off = live.options.disabledMcpServers ?? []; // read after the reads: a switch made meanwhile counts
+      const off = [...live.mcpOff]; // read after the reads: a switch made meanwhile counts
       const sent = new Set(Object.keys(codexMcpConfig(live.options.mcpServers, [], {})?.mcp_servers ?? {}));
       const next = new Map(live.mcp);
       for (const n of gone) if (!sent.has(n) && !off.includes(n)) next.delete(n); // announced and gone, or never there
@@ -1686,13 +1743,23 @@ export class CodexAdapter implements AgentAdapter {
     this.emit(live.sid, { type: 'mcp', servers: [...live.mcp.values()].map((s) => ({ ...s })) });
   }
 
+  /** Spec 019 T726: what this child was told is off (main's list can name servers Codex takes no switch for). */
+  mcpStartedOff(sessionId: string): string[] | undefined {
+    const live = this.sessions.get(sessionId);
+    return live && [...live.mcpStartedOff];
+  }
+
   /** FR-147: switch one MCP server of the session; it applies with the next message (fresh child, same thread), like a mode. */
   async setMcpEnabled(sessionId: string, name: string, enabled: boolean): Promise<void> {
     const live = this.mustGet(sessionId);
     const off = new Set(live.options.disabledMcpServers ?? []);
     if (enabled) off.delete(name);
     else off.add(name);
-    live.options = { ...live.options, disabledMcpServers: [...off] };
+    const fb = live.options.mcpFallback;
+    const chat = [...(fb?.chat ?? []).filter((n) => n !== name), ...(enabled ? [] : [name])];
+    live.options = { ...live.options, disabledMcpServers: [...off], mcpFallback: { configured: fb?.configured ?? [], chat } };
+    if (enabled) live.mcpOff.delete(name);
+    else live.mcpOff.add(name);
     if (live.auto?.running) live.relaunchAfterRun = true; // spec 099
     else live.relaunch = true;
     live.mcpAuthSeen?.delete(name);
@@ -1736,7 +1803,7 @@ export class CodexAdapter implements AgentAdapter {
       // FR-164: one read per server, with `serverName` (a list without it starts a copy of every local server)
       const known = given ?? await this.mcpNames(live as Live, expired);
       if (known === 'expired') return { servers: [], failed: true };
-      const off = 'options' in live ? live.options.disabledMcpServers ?? [] : [];
+      const off = 'mcpOff' in live ? [...live.mcpOff] : [];
       for (const name of known.filter((n) => !off.includes(n))) {
         const srv = await this.readMcpServer(live, name, expired);
         if (srv === 'expired') return { servers: [], failed: true };

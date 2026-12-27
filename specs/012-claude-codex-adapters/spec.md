@@ -1691,3 +1691,7 @@ Ported from the held draft PR #2141 (2026-11-25) into spec 120's stage 2 slice 2
 ## Changes 2026-12-08: the activity log's mask (FR-175) is replaced (spec 120 T560 slice 1; no new FR)
 
 Spec 120 T560 slice 1 replaces FR-175's mask: `maskActivityAction` and `activitymask.ts` are gone. A row that is not a permission answer is shown as sent, with hidden and control characters as visible marks, and the exact held values hidden as `••••••`. See spec 120 `## Changes` 2026-12-08 "T560 slice 1: the activity log".
+
+## Changes 2026-12-27: a Codex start gets a switch only for a server that is passed or in Codex's merged config (issue #2423, spec 019 T726)
+
+FR-147 amendment: "switched-off names get `enabled: false`", and `disabled_tools` of spec 069 FR-062, hold only for a server passed in the same start or listed by `config/read` `{cwd}` on the fresh child, read before `thread/start` or `thread/resume` when a switch names a server that is not passed. `real:` (reviewer's offline probe, codex-cli 0.163.0): Codex refuses the thread for any other name, `codex_apps` included. FR-164 amendment: a row reads `disabled` for a server this child was told is off or that was switched off since, no longer for every name on the off list; the names of that `config/read` are reused for the status reads of that process, both read with the thread's own folder, and one that did not answer in time is not waited for again. What an unreadable answer does, and the `[KNOWN GAP]`s: spec 019 *Changes* 2026-12-27.

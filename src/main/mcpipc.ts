@@ -65,7 +65,7 @@ const keyOf = (a: AgentInfo): string => a.workspaceFile ?? a.cwd;
 const nameOfKey = (key: string): string => path.basename(key).replace(/\.code-workspace$/i, '') || key;
 
 /** Who a session start is for, when its agent is not in the office yet (a new session, or one resumed from Previous sessions: then `sessionId`). */
-export interface McpStart { agent: AgentInfo; sessionId?: string }
+export interface McpStart { agent: AgentInfo; sessionId?: string; /** The agent app of this start (the draft has no id the router knows yet). */ app?: string }
 
 /** Spec 120 T560 slice 5 (review round 2): the values of one folder and agent app that never need the vault. */
 interface Kept {
@@ -153,7 +153,7 @@ export function registerMcpIpc(deps: {
     checkFreshMs?: number;
     checkTimeoutMs?: number;
   };
-}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]> }; secretValuesFor(agentId: string): string[]; shownValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; restorable(agentId: string): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void } {
+}): { optionsFor(agentId: string, start?: McpStart): { mcpServers: Record<string, McpServerSpec>; disabledMcpServers: string[]; disabledMcpTools?: Record<string, string[]>; mcpFallback?: { configured: string[]; chat: string[] } }; secretValuesFor(agentId: string): string[]; shownValuesFor(agentId: string): string[]; maskValuesFor(agentId: string): string[]; appValuesFor(agentId: string): string[]; copilotValuesFor(agentId: string): string[]; lockedFor(agentId: string, strict?: boolean): boolean; restorable(agentId: string): boolean; noteFolderSetup(agent: AgentInfo, app: string | undefined, servers: Record<string, McpServerSpec> | undefined): void; epochOf(id: string): number; signInRefresh: McpSignInRefresher; hidesEvent(e: { type: string; requestId?: unknown }): boolean; noteSession(agentId: string): void; noteStarted(id: string, draft: AgentInfo): void } {
   const { agents, router, dev } = deps;
   const store = deps.store;
   /** Per agent id: servers the user switched off for that agent (names; saved per session through `savedOff`, spec 058 2026-11-14 delta). */
@@ -568,6 +568,15 @@ export function registerMcpIpc(deps: {
   /** Spec 058 FR-078: what Agent Durbar passed as disabled at the last session start, and what the user switched since: a runtime `disabled` for these is ours, not the agent app's. */
   const launched = new Map<string, Set<string>>();
   const touched = new Map<string, Set<string>>();
+  /** Spec 019 T726: which switches the Codex adapter sends when Codex does not say which servers it has. */
+  const codexFallback = (folderKey: string, chatOff: ReadonlySet<string>): { configured: string[]; chat: string[] } => {
+    let configured: string[] = [];
+    try { configured = deps.globalList?.('codex') ?? []; } catch { /* not readable here either */ }
+    const extras = new Set(store().list(folderKey).map((x) => x.name));
+    return { configured, chat: [...chatOff].filter((n) => !extras.has(n)) };
+  };
+  /** Issue #2423: what a draft's start sent as off, until its id is known (keyed by the draft itself, so two starts at once never mix). */
+  const pending = new WeakMap<AgentInfo, Set<string>>();
   ipcHandle('agents:mcp', (_e, id: unknown, focus?: unknown): AgentMcpReply => {
     const a = typeof id === 'string' ? agents.get(id) : undefined;
     if (!a) return { ok: false, servers: [], live: false };
@@ -581,6 +590,7 @@ export function registerMcpIpc(deps: {
     // Claude sessions; Codex reports its own list as the session runs (runtime rows).
     const gn = deps.globalNames?.() ?? {};
     const all = cli().servers;
+    const startedOff = router.forAgent(a.id)?.mcpStartedOff?.(a.id); // spec 019 T726: what the adapter really sent, where it says so
     const reply = agentMcpReply({
       a,
       ad: router.forAgent(a.id),
@@ -590,7 +600,7 @@ export function registerMcpIpc(deps: {
       cli: all,
       extras: s.list(keyOf(a)),
       ambientDisabled: dis,
-      launchedOff: launched.get(a.id),
+      launchedOff: startedOff ? new Set(startedOff) : launched.get(a.id),
       switchedHere: touched.get(a.id),
       app: deps.appOf?.(a.id),
       claudeList: (gn.claude ?? []).map((n) => ({ name: n, enabled: !dis.has(claudeOffKey(n)) })),
@@ -758,36 +768,46 @@ export function registerMcpIpc(deps: {
       if ((e as { phase?: unknown }).phase !== 'asked') hidden.delete(e.requestId); // its answer or cancel ends it (review of #1080, item 7)
       return true;
     },
+    /**
+     * Issue #2423: one path for a restart and for the first start of a draft (a new session or a resume from Previous sessions, whose agent is not in the office yet and whose
+     * id is not known until the app has started). Nothing is stored under an id here for a draft: `noteStarted` files the start under the id the app gave.
+     */
     optionsFor(agentId: string, start?: McpStart) {
       if (start?.sessionId) resumed.add(start.sessionId); // only a resume names a session
-      const a = agents.get(agentId);
-      if (!a) {
-        // a new session, or one about to be resumed (Previous sessions): its agent is not in the office yet, so the saved switches are read under the session id it resumes
+      const known = agents.get(agentId);
+      const a = known ?? start?.agent;
+      if (!a) return { mcpServers: {}, disabledMcpServers: [...(offSet(agentId) ?? [])] };
+      let offNow: Set<string>;
+      if (known) offNow = offSet(agentId) ?? new Set<string>();
+      else {
+        // the saved switches are read under the session id it resumes; no chat of this run holds any yet
         let saved: string[] = [];
-        if (start?.sessionId) try { saved = deps.savedOff?.readFor(start.agent, start.sessionId) ?? []; } catch { saved = []; }
-        const offNow = [...new Set([...(offSet(agentId) ?? []), ...saved])];
-        if (start) {
-          // review rounds 1 and 2: this start reads the agent app's lists and the vault as any other (the one prompt opening the chat raised before); no server is passed
-          const c = tryCli();
-          keepApp(agentId, start.agent, start.agent.adapterId, c).starts++;
-          openVault(start.agent, offNow, lastCliNames);
-        }
-        bump(agentId);
-        return { mcpServers: {}, disabledMcpServers: offNow };
+        if (start?.sessionId) try { saved = deps.savedOff?.readFor(a, start.sessionId) ?? []; } catch { saved = []; }
+        offNow = new Set(saved);
       }
+      const app = known ? deps.appOf?.(agentId) : start?.app ?? a.adapterId;
       // Only this agent's own folder's extras are passed (spec 020 FR-012).
       const c = readCli();
-      const keep = keepApp(agentId, a, deps.appOf?.(agentId), c); // FR-070: the values this session starts with are kept for the run
-      const r = store().forSession(keyOf(a), offSet(agentId) ?? [], c.servers.map((x) => x.name));
-      launched.set(agentId, new Set(r.disabledMcpServers));
-      touched.delete(agentId);
+      const keep = keepApp(agentId, a, app, c); // FR-070: the values this session starts with are kept for the run
+      if (!known) keep.starts++; // its agent arrives once the app has started (`keptFor` counts it in then)
+      const r = store().forSession(keyOf(a), offNow, c.servers.map((x) => x.name));
+      if (known) { launched.set(agentId, new Set(r.disabledMcpServers)); touched.delete(agentId); }
+      else pending.set(a, new Set(r.disabledMcpServers));
       // Spec 069 FR-009: the agent app's own user list that Durbar passes itself (Claude Code); a folder extra of the same name wins.
       const toolsOff = store().toolsOffFor(keyOf(a)); // spec 069 FR-061/FR-062
-      const passed = mergeSessionServers(deps.globalFor?.(agentId) ?? {}, r.mcpServers, offSet(agentId));
+      const passed = mergeSessionServers(deps.globalFor?.(agentId, app) ?? {}, r.mcpServers, offNow);
       keep.tooLong ||= tooMuchText(Object.values(passed));
       for (const v of mcpSecretValues(passed)) keep.values.add(v); // review round 1: what this start really sends, kept for the run
-      bump(agentId);
-      return { mcpServers: passed, disabledMcpServers: r.disabledMcpServers, ...(Object.keys(toolsOff).length ? { disabledMcpTools: toolsOff } : {}) };
+      if (known) bump(agentId);
+      return { mcpServers: passed, disabledMcpServers: r.disabledMcpServers, ...(Object.keys(toolsOff).length ? { disabledMcpTools: toolsOff } : {}), ...(app === 'codex' ? { mcpFallback: codexFallback(keyOf(a), offNow) } : {}) };
+    },
+    /** Issue #2423: the draft's start went through and the app gave it `id`: what that start sent is now this agent's "launched with". */
+    noteStarted(id: string, draft: AgentInfo) {
+      const sent = pending.get(draft);
+      pending.delete(draft);
+      if (sent) launched.set(id, sent);
+      touched.delete(id);
+      bump(id);
     },
   };
 }

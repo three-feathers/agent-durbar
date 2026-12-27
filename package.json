@@ -183,6 +183,7 @@
     "test:mcpcontextipc": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-contextipc.js",
     "test:mcpcontextop": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-contextop.js",
     "test:mcpcost": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-cost.js",
+    "test:mcpfirststart": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-firststart.js",
     "test:mcpglobal": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-global.js",
     "test:mcphealth": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcphealth.js && node dist-scripts/scripts/test-mcp-cmdcheck.js && node dist-scripts/scripts/test-mcp-globalwiring.js",
     "test:mcpservertools": "tsc -p tsconfig.scripts.json && node dist-scripts/scripts/test-mcp-servertools.js",

@@ -9,8 +9,10 @@ import { isObj, ownGet, setOwn } from '../shared/guards';
 
 const NAME = /^[A-Za-z0-9_-]{1,64}$/;
 
-/** `{mcp_servers: {...}}` for the thread `config`, or undefined when there is nothing to say. Disabled names get `enabled: false`. */
-export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> | undefined, disabled: readonly string[] = [], toolsOff: Readonly<Record<string, readonly string[]>> = {}): { mcp_servers: Record<string, Record<string, unknown>> } | undefined {
+/** `{mcp_servers: {...}}` for the thread `config`, or undefined when there is nothing to say. Disabled names get `enabled: false`.
+ * Codex refuses the whole thread over an entry without a transport for a name its own merged config has no table for (spec 019 T726), so with
+ * `configured` (the names Codex is taken to have) a switch is written only for those and the passed servers; without it, for every name. */
+export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> | undefined, disabled: readonly string[] = [], toolsOff: Readonly<Record<string, readonly string[]>> = {}, configured?: readonly string[]): { mcp_servers: Record<string, Record<string, unknown>> } | undefined {
   const out: Record<string, Record<string, unknown>> = {};
   for (const [name, s] of Object.entries(servers ?? {})) {
     if (!NAME.test(name) || !isObj(s)) continue;
@@ -27,14 +29,25 @@ export function codexMcpConfig(servers: Readonly<Record<string, McpServerSpec>> 
       setOwn(out, name, { url: s.url, ...(isObj(s.headers) ? { http_headers: s.headers } : {}), ...tools });
     }
   }
-  for (const name of disabled) if (NAME.test(name)) setOwn(out, name, { ...(ownGet(out, name) ?? {}), enabled: false });
+  const takes = (name: string): boolean => NAME.test(name) && (!configured || configured.includes(name) || ownGet(out, name) !== undefined);
+  for (const name of disabled) if (takes(name)) setOwn(out, name, { ...(ownGet(out, name) ?? {}), enabled: false });
   // spec 069 FR-062: single tools turned off in Durbar, for Durbar's own servers and as an override of the user's (real: codex-cli 0.163.0,
   // 2026-10-22: a `-c` override of `disabled_tools` hides the tool in `mcpServerStatus/list`; this thread/start path not run)
   for (const [name, tools] of Object.entries(toolsOff)) {
     const list = (tools ?? []).filter((t) => typeof t === 'string' && t).slice(0, 500);
-    if (NAME.test(name) && list.length) setOwn(out, name, { ...(ownGet(out, name) ?? {}), disabled_tools: list });
+    if (list.length && takes(name)) setOwn(out, name, { ...(ownGet(out, name) ?? {}), disabled_tools: list });
   }
   return Object.keys(out).length ? { mcp_servers: out } : undefined;
+}
+
+/**
+ * The server names in Codex's merged config (the user's `config.toml` and the project's `.codex/config.toml`), from a `config/read` answer; undefined when
+ * the answer is not of that shape (not known, which is not "none"). `mcp_servers` missing or null = none.
+ */
+export function codexConfigServers(res: unknown): string[] | undefined {
+  if (!isObj(res) || !isObj(res.config)) return undefined;
+  const m = res.config.mcp_servers;
+  return m === undefined || m === null ? [] : isObj(m) ? Object.keys(m) : undefined;
 }
 
 const RUNTIME: Record<string, string> = { connected: 'connected', ready: 'connected', failed: 'failed', authenticationRequired: 'needs-auth', starting: 'pending', notStarted: 'pending', cancelled: 'stopped', disabled: 'disabled' };

@@ -519,7 +519,7 @@ const startingFolders = (a: AgentInfo): string[] => collectOfficeFolders([{ key:
 /** Spec 116 T009: the memory folder(s) each session was STARTED with (its `readOnlyFolders`); the note names the live folder only while it is still this one. */
 const noteStartRoots = new StartRoots();
 const startOptionsFor = (a: AgentInfo, resumeSessionId?: string) => {
-  const base = { ...startOptionsOf(a, wsKey(a), DEFAULT_MODEL, asEffort(a.effort), getMemoryOps()?.readRoots(startingFolders(a)) ?? []), ...mcp.optionsFor(a.id, { agent: a, sessionId: resumeSessionId }) }; // spec 058 FR-247: a resumed session starts with its saved switches
+  const base = { ...startOptionsOf(a, wsKey(a), DEFAULT_MODEL, asEffort(a.effort), getMemoryOps()?.readRoots(startingFolders(a)) ?? []), ...mcp.optionsFor(a.id, { agent: a, sessionId: resumeSessionId, app: router.adapterIdOf(a.id) ?? a.adapterId ?? registry.defaultId }) }; // spec 058 FR-247: a resumed session starts with its saved switches
   noteStartRoots.ask(a, base.readOnlyFolders); // spec 116 T009: the folders this start asks the adapter to read (the note names only this one)
   const appId = router.adapterIdOf(a.id) ?? a.adapterId ?? registry.defaultId;
   const fs61 = folderSetupStart(wsKey(a), a.folders ?? [a.cwd], appId, new Set(Object.keys(base.mcpServers)));
@@ -552,6 +552,7 @@ async function addWorkspace(
   const { result: id } = await startGuardOp(orgGuard, ad, { ...startOptionsFor(draft, opts.resumeSessionId), resumeSessionId: opts.resumeSessionId });
   noteStartRoots.begin(id, draft); // spec 116 T009: what `startOptionsFor` asked for this start
   router.bind(id, adapterId);
+  mcp.noteStarted(id, draft); // issue #2423: what the first start sent is what this agent was launched with
   const saved = folderStore?.get(wsKey(draft));
   const info: AgentInfo = { ...draft, id, hidden: saved?.hidden, label: saved?.label, defaultAgent: saved?.defaultAgent };
   agents.set(id, info);
