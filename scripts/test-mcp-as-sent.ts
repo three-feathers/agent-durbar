@@ -1350,10 +1350,18 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     assert.strictEqual(m.err.failText(new ShownError(big(cap + 1)), 'agents'), HELD_UNCHECKED_NEUTRAL, 'failTextBig: past the cap');
     assert.strictEqual(m.shown.splitWork.read, read, 'failTextBig: not searched');
     const plain = 'word '.repeat(cap / 5);
-    assert.strictEqual(m.err.failText(new ShownError(plain), 'agents'), plain, 'failTextBig: a plain text at the cap');
-    assert.strictEqual(m.err.failText(new ShownError(plain + 'x'), 'agents'), HELD_UNCHECKED_NEUTRAL, 'failTextBig: a plain text');
-    assert.strictEqual(m.err.shownFailure(new ShownError(plain + 'x'), 'mcp session', [tok], 'own'), 'own', 'failTextBig: a plain text');
+    assert.strictEqual(m.err.failText(new ShownError(plain), 'agents'), plain, 'failTextBig: plain at the cap');
+    assert.strictEqual(m.err.failText(new ShownError(plain + 'x'), 'agents'), HELD_UNCHECKED_NEUTRAL, 'failTextBig: plain past the cap');
+    assert.strictEqual(m.err.shownFailure(new ShownError(plain + 'x'), 'mcp session', [tok], 'own'), 'own', 'failTextBig: own sentence past the cap');
   })],
+  // no value held (or only one too short to hide): nothing to look for, so a text past the cap is shown as sent
+  ['failTextNoValues', (m) => {
+    const long = 'word\n'.repeat(m.shown.HIDE_TEXT_READ / 5) + 'end';
+    for (const values of [[], ['abc']]) {
+      m.held.setHeldSource(() => values);
+      try { assert.ok(m.err.failText(new ShownError(long), 'agents') === long, 'failTextNoValues'); } finally { m.held.setHeldSource(undefined); }
+    }
+  }],
   // the error texts of events, each field
   ...Object.entries(EVENT_TEXTS).map(([name, make]): [string, (m: Mods) => void] => [name, (m) => {
     const { tok, suf, values } = overlapping();
@@ -1794,7 +1802,9 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'hideTextAlwaysWhole', file: 'mcpshown', from: '(0, exports.newSplitBudget)()) === heldvalues_1.HELD_MARK)', to: '(0, exports.newSplitBudget)()) !== \'\')', dies: 'startOnlyValue' },
   { name: 'failTextHideBeforeSplit', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [...more(), ...(0, heldvalues_1.heldNow)()], baseDir, cap)', to: 'require(\'./heldvalues\').hideHeld(err.message, [...more(), ...(0, heldvalues_1.heldNow)()])', dies: 'failTextSplitHidden' },
   { name: 'hideTextUncapped', file: 'mcpshown', from: 'if (text.length > cap)', to: 'if (false)', dies: 'failTextBig: past the cap' },
-  { name: 'hideTextCapsJunkOnly', file: 'mcpshown', from: 'if (text.length > cap)', to: 'if (text.length > cap && JUNK_ANY.test(text))', dies: 'failTextBig: a plain text' },
+  { name: 'hideTextCapsJunkOnly', file: 'mcpshown', from: 'if (text.length > cap)', to: 'if (text.length > cap && JUNK_ANY.test(text))', dies: 'failTextBig: plain past the cap' },
+  { name: 'opNeutralShown', file: 'mcpshown', from: '!t || t === heldvalues_1.HELD_UNCHECKED_NEUTRAL ? own : t', to: '!t ? own : t', dies: 'failTextBig: own sentence past the cap' },
+  { name: 'hideTextCapsNoValues', file: 'mcpshown', from: 'return (0, heldvalues_1.hideHeld)(text, values); // nothing to look for', to: 'void 0; // nothing to look for', dies: 'failTextNoValues' },
   { name: 'switchReplyRaw', file: 'agentops', from: '(0, ipcerror_1.failText)(err, \'mcp toggle\', \'it was not accepted\')', to: 'String(err.message)', dies: 'switchReplySplit' },
   { name: 'eventHideBeforeSplit', file: 'toolargs', from: 'v.text, v.error, mcpshown_1.hideHeldText)', to: 'v.text, v.error)', dies: 'eventStatusSplit' },
   { name: 'eventSubagentRaw', file: 'heldvalues', from: 'x.type === \'subagent\' ? \'error\'', to: 'x.type === \'subagent\' ? undefined', dies: 'eventSubagentSplit' },
@@ -2083,8 +2093,8 @@ async function main(): Promise<void> {
     } finally { cleanup(files); }
   }
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 196);
-  assert.strictEqual(mutants.length, 231);
+  assert.strictEqual(checks.length, 197);
+  assert.strictEqual(mutants.length, 233);
   console.log(`test-mcp-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }
 

@@ -403,14 +403,15 @@ export function heldOverlap(text: string, md: MdPlainApi, values: readonly strin
  * Issue #2443: `hideHeld` for an error or other text of a server or agent app that is hidden as sent and may be read again later (a start's error, `failText`, a status error):
  * the split check runs on the text BEFORE the hide, because the hide can break a longer value that is split, and no later reader could find the rest. A text with a split value
  * is `••••••` whole, any other is what `hideHeld` gives. Only a text with a junk character or an encoded blank (also one cut at the end) can hold a split value; the others cost
- * nothing more. A text over `cap` characters, with junk or not, is not read and not shown (`HELD_UNCHECKED_NEUTRAL`): it would hold main for seconds. Throws when the
+ * nothing more. While a value is held, a text over `cap` characters, with junk or not, is not read and not shown (`HELD_UNCHECKED_NEUTRAL`): it would hold main for seconds. Throws when the
  * window's marker cannot be loaded (callers fail closed).
  */
 export function hideHeldText(text: string, values: readonly string[], baseDir?: string, cap = HIDE_TEXT_READ): string {
+  if (!values.some((v) => typeof v === 'string' && v.length >= 4)) return hideHeld(text, values); // nothing to look for: as sent, however long
   if (text.length > cap) return HELD_UNCHECKED_NEUTRAL;
   ENC_ANY.lastIndex = 0;
   const maySplit = JUNK_ANY.test(text) || ENC_ANY.test(text) || encTail(text.slice(0, cutEndOf(text).end)) > 0;
-  if (maySplit && values.some((v) => typeof v === 'string' && v.length >= 4) && shownText(shownMd(baseDir), text, values, Infinity, Infinity, newSplitBudget()) === HELD_MARK) return HELD_MARK;
+  if (maySplit && shownText(shownMd(baseDir), text, values, Infinity, Infinity, newSplitBudget()) === HELD_MARK) return HELD_MARK;
   return hideHeld(text, values);
 }
 
