@@ -1001,23 +1001,33 @@ export class FolderStore {
     return true;
   }
 
-  /** Spec 058 (2026-11-14 delta): the servers switched off for one session of this folder (names only); empty when none or when nothing is saved. */
   /**
-   * Spec 012 FR-524: the records of a session id that was replaced follow the new one: a skip of the rules, the user's name, and
-   * the old id leaves the open sessions. Returns the name to hand to the agent app again (it had it, or was waiting for it).
+   * Spec 012 FR-524: the records of session `from`, which was replaced, go to `to` in one write: the first-message record, the user's
+   * name, and the old id leaves the open sessions. A name or a record with a sent part that `to` already has is newer and stays.
+   * Returns the name to hand to the agent app again (it had it, or was waiting for it).
    */
   followSessionId(workspace: string, src: string, from: string, to: string): string | undefined {
-    if (from === to) return undefined;
-    if (this.firstSentOf(workspace, from)?.skipped && !this.firstSentOf(workspace, to) && this.skipFirstSent(workspace, to)) this.forgetSkippedFirstSent(workspace, from);
-    this.removeOpenSession(workspace, from);
-    const name = this.sessionNameOf(workspace, src, from);
-    if (!name) return undefined;
-    const forApp = !!(name.inApp || name.pending); // `pending`: confirmed by the app's title, as any waiting name
-    if (!this.setSessionName(workspace, src, to, name.name, { pending: forApp })) return undefined;
-    this.setSessionName(workspace, src, from, undefined);
-    return forApp ? name.name : undefined;
+    const cur = this.get(workspace);
+    if (!cur || from === to || !SESSION_ID.test(to)) return undefined;
+    const before = { firstSent: cur.firstSent, sessionNames: cur.sessionNames, openSessions: cur.openSessions, lastSession: cur.lastSession };
+    const sent = cur.firstSent?.find((x) => x.id === from);
+    const newer = cur.firstSent?.find((x) => x.id === to);
+    if (sent && !newer?.parts.length) cur.firstSent = [...(cur.firstSent ?? []).filter((x) => x !== sent && x !== newer), { ...sent, id: to, ...(newer?.skipped ? { skipped: true as const } : {}) }];
+    const names = cur.sessionNames ?? [];
+    const name = names.some((x) => x.src === src && x.id === to) ? undefined : names.find((x) => x.src === src && x.id === from);
+    const forApp = !!(name?.inApp || name?.pending); // `pending`: confirmed by the app's title, as any waiting name
+    if (name) cur.sessionNames = [...names.filter((x) => x !== name), { src, id: to, name: name.name, ...(forApp ? { pending: true as const } : {}) }];
+    const open = cur.openSessions?.filter((x) => x.id !== from);
+    cur.openSessions = open?.length ? open : undefined;
+    if (cur.lastSession?.id === from) cur.lastSession = undefined;
+    if (!this.save()) {
+      Object.assign(cur, before);
+      return undefined;
+    }
+    return forApp ? name?.name : undefined;
   }
 
+  /** Spec 058 (2026-11-14 delta): the servers switched off for one session of this folder (names only); empty when none or when nothing is saved. */
   sessionMcpOff(workspace: string, id: string): string[] {
     return [...(this.get(workspace)?.sessionMcpOff?.find((x) => x.id === id)?.off ?? [])];
   }

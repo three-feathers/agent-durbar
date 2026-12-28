@@ -860,7 +860,8 @@ function nudgeAgent(id: string, name: string): Promise<void> {
   const a = agents.get(id);
   return mcpNudgeOp({ agent: a, adapter: a ? router.forAgent(a.id) : undefined, agentState, toWindow: toRenderer, noteLastSession, now: () => Date.now() }, name);
 }
-const sessionMove: SessionMoveDeps = { adapter: (id) => router.forAgent(id), resumeIdFor: (id) => resumeIdFor(id), chat: (id) => { const a = agents.get(id); return a ? { ws: wsKey(a), src: srcOf(a) } : undefined; }, store: () => folderStore, notes: () => notesOps };
+const sessionMove: SessionMoveDeps = { adapter: (id) => router.forAgent(id), resumeIdFor: (id) => resumeIdFor(id), chat: (id) => { const a = agents.get(id); return a ? { ws: wsKey(a), src: srcOf(a) } : undefined; }, store: () => folderStore, notes: () => notesOps,
+  moveMemoryNote: (id, from, to) => { const app = appIdOf(id); const folder = noteStartRoots.of(id)[0]; if (app && folder) noteSentStore().move(fingerprint(app, from, folder), fingerprint(app, to, folder)); } };
 function noteLastSession(a: AgentInfo | undefined): void {
   if (!a) return;
   void followReplacedSession(sessionMove, a.id); // spec 012 FR-524: called after every send that went

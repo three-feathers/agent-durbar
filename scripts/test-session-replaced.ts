@@ -20,41 +20,76 @@ import { followReplacedSession } from '../src/main/sessionmove';
 import { FakeCodexServer } from './fakes/codex-app-server';
 import { tmpDir } from './test-tmp';
 
-type Mods = { FirstMessage: typeof FirstMessage; follow: typeof followReplacedSession; memorySource: typeof memorySource };
-const real: Mods = { FirstMessage, follow: followReplacedSession, memorySource };
+type Mods = { follow: typeof followReplacedSession; FolderStore: typeof FolderStore; NotesStore: typeof NotesStore; NoteSentStore: typeof NoteSentStore; CodexAdapter: typeof CodexAdapter };
+const real: Mods = { follow: followReplacedSession, FolderStore, NotesStore, NoteSentStore, CodexAdapter };
+type Rig = Awaited<ReturnType<typeof rig>>;
 
 async function rig(m: Mods) {
   const root = tmpDir('durbar-replaced-');
   const ws = path.join(root, 'work');
   fs.mkdirSync(ws);
   const server = new FakeCodexServer({});
-  const ad = new CodexAdapter({ spawn: server.spawn, locate: async () => ({ path: path.join(os.tmpdir(), 'fake-codex-bin'), version: '0.163.0' }), platform: 'linux', env: {}, appVersion: '9.9.9', closeGraceMs: 20, killGraceMs: 20 });
-  const sid = await ad.start({ workspace: ws, permissionMode: 'read-only', quiet: true });
-  const store = new FolderStore(path.join(root, 'folders.json'));
+  const ad = new m.CodexAdapter({ spawn: server.spawn, locate: async () => ({ path: path.join(os.tmpdir(), 'fake-codex-bin'), version: '0.163.0' }), platform: 'linux', env: {}, appVersion: '9.9.9', closeGraceMs: 20, killGraceMs: 20 });
+  const start = { workspace: ws, permissionMode: 'read-only' as const, quiet: true };
+  const sid = await ad.start(start);
+  const store = new m.FolderStore(path.join(root, 'folders.json'));
   store.load();
   store.upsert({ workspace: ws, permMode: 'read-only' });
-  const agents = new Map<string, AgentInfo>([[sid, { id: sid, cwd: ws, name: 'work', adapterId: 'codex' } as AgentInfo]]);
+  const agents = new Map<string, AgentInfo>();
+  for (const id of [sid, OTHER]) agents.set(id, { id, cwd: ws, name: 'work', adapterId: 'codex' } as AgentInfo);
   const resumeIdFor = (id: string): string => ad.resumeIdOf(id) ?? id;
   const target = sessionTarget<AgentInfo>({ agent: (id) => agents.get(id), wsKey: () => ws, resumeIdFor });
   const record = folderFirstSent({ store: () => store, target, keyId: () => '0123abcd' });
-  const sent = new NoteSentStore(path.join(root, 'note-sent.json'));
+  const sent = new m.NoteSentStore(path.join(root, 'note-sent.json'));
   const rules = rulesSources({ state: () => ({ general: { text: 'Be brief.', from: 'you', send: true }, floors: [] }) as never, floorOf: () => undefined, sent: record.sent, keyOf: record.keyOf, sameKey: record.sameKey });
-  const memory = m.memorySource({ roots: () => [root], startRoots: () => [root], names: () => [], keyOf: (id, dir) => fingerprint('codex', resumeIdFor(id), dir), sent });
-  const first = new m.FirstMessage([...rules, memory], { skipped: (id) => record.skipped(id) });
-  const notes = new NotesStore(path.join(root, 'notes'));
+  const memory = memorySource({ roots: () => [root], startRoots: () => [root], names: () => [], keyOf: (id, dir) => fingerprint('codex', resumeIdFor(id), dir), sent });
+  const first = new FirstMessage([...rules, memory], { skipped: (id) => record.skipped(id) });
+  const notes = new m.NotesStore(path.join(root, 'notes'));
   const ops = new NotesOps({ agents, store: () => notes, resumeIdFor, adapterIdOf: () => 'codex', folderValues: () => [], sessionValues: () => [] });
-  const follow = (): Promise<void> => m.follow({ adapter: () => ad, resumeIdFor, chat: () => ({ ws, src: 'codex' }), store: () => store, notes: () => ops }, sid);
-  return { root, ws, server, ad, sid, store, record, sent, first, ops, follow, resumeIdFor };
+  const noteKey = (id: string): string => fingerprint('codex', id, root);
+  const follow = (): Promise<void> => m.follow({ adapter: () => ad, resumeIdFor, chat: () => ({ ws, src: 'codex' }), store: () => store, notes: () => ops, moveMemoryNote: (_id, from, to) => sent.move(noteKey(from), noteKey(to)) }, sid);
+  /** the chat's message, after a mode switch reopened it */
+  const switchAndSend = async (mode: 'ask' | 'read-only' = 'ask', text = 'hi'): Promise<string> => {
+    ad.setPermMode(sid, mode);
+    await ad.send(sid, { text });
+    await server.flush();
+    return resumeIdFor(sid);
+  };
+  const renames = (): unknown[] => server.requests('thread/name/set').map((r) => (r.params as { name: string }).name);
+  return { root, ws, start, server, ad, sid, store, record, sent, first, ops, follow, resumeIdFor, noteKey, switchAndSend, renames };
+}
+
+const OTHER = 'thr_other';
+const GENERAL = 'a'.repeat(16);
+/** Another chat of the same folder with a record of every kind. */
+async function other(r: Rig): Promise<() => Promise<void>> {
+  assert.ok(r.store.setSessionName(r.ws, 'codex', OTHER, 'Theirs', { inApp: true }));
+  assert.ok(r.store.recordFirstSent(r.ws, OTHER, 'general', GENERAL));
+  r.store.addOpenSession(r.ws, OTHER, 'codex');
+  r.sent.commit(r.noteKey(OTHER));
+  assert.ok((await r.ops.save(OTHER, { role: 'user', ord: 0, text: 'their note' })).ok);
+  return async () => {
+    assert.strictEqual(r.store.sessionNameOf(r.ws, 'codex', OTHER)?.name, 'Theirs', 'another chat keeps its name');
+    assert.strictEqual(r.store.firstSentOf(r.ws, OTHER)?.parts[0]?.digest, GENERAL, 'another chat keeps its rules record');
+    assert.ok(r.store.load().some((f) => f.openSessions?.some((x) => x.id === OTHER)), 'another chat stays open');
+    assert.ok(r.sent.has(r.noteKey(OTHER)), 'another chat keeps its memory note record');
+    assert.deepStrictEqual(await linkOf(r, 'their note'), OTHER, 'another chat keeps its note');
+  };
+}
+async function linkOf(r: Rig, text: string): Promise<string | undefined> {
+  const list = await r.ops.list(r.sid);
+  assert.ok('notes' in list);
+  return list.notes.find((n) => n.text === text)?.source?.session;
 }
 
 /** The first message of a chat, after a mode switch: rules, memory note, a note and a name saved before it. */
 async function firstMessage(m: Mods): Promise<void> {
   const r = await rig(m);
   const { sid, ws, store } = r;
+  const othersKept = await other(r);
   assert.ok(store.setSessionName(ws, 'codex', sid, 'Mine', { inApp: true }));
   store.addOpenSession(ws, sid, 'codex');
-  const saved = await r.ops.save(sid, { role: 'user', ord: 0, text: 'remember this' });
-  assert.ok(saved.ok, 'a note saved before the first message');
+  assert.ok((await r.ops.save(sid, { role: 'user', ord: 0, text: 'remember this' })).ok, 'a note saved before the first message');
   const preview = r.first.preview(sid);
   assert.ok(preview && 'id' in preview);
   r.ad.setPermMode(sid, 'ask');
@@ -62,17 +97,21 @@ async function firstMessage(m: Mods): Promise<void> {
   await r.server.flush();
   const to = r.resumeIdFor(sid);
   assert.notStrictEqual(to, sid, 'the empty thread was replaced');
-  assert.strictEqual(store.firstSentOf(ws, to)?.parts.length, 1, 'the rules record is under the new thread');
-  assert.strictEqual(store.firstSentOf(ws, sid), undefined, 'none under the old one');
-  assert.ok(r.sent.has(fingerprint('codex', to, r.root)), 'the memory note record is under the new thread');
   await r.follow();
+  await r.server.flush();
+  await othersKept();
+  assert.strictEqual(store.firstSentOf(ws, to)?.parts.length, 1, 'the rules record is under the new thread');
+  assert.strictEqual(store.firstSentOf(ws, to)?.keyId, '0123abcd', 'the whole record');
+  assert.strictEqual(store.firstSentOf(ws, sid), undefined, 'none under the old one');
+  assert.ok(r.sent.has(r.noteKey(to)), 'the memory note record is under the new thread');
+  assert.ok(!r.sent.has(r.noteKey(sid)), 'no memory note record under the old one');
+  assert.strictEqual(r.first.preview(sid), undefined, 'nothing is offered a second time');
   assert.strictEqual(store.sessionNameOf(ws, 'codex', to)?.name, 'Mine', 'the name follows');
   assert.strictEqual(store.sessionNameOf(ws, 'codex', sid), undefined, 'the name leaves the old id');
   assert.strictEqual(r.server.names.get(to), 'Mine', 'the app is told the name of the new thread');
-  const list = await r.ops.list(sid);
-  assert.ok('notes' in list);
-  assert.strictEqual(list.notes[0].source?.session, to, 'the note links to the new thread');
+  assert.strictEqual(await linkOf(r, 'remember this'), to, 'the note links to the new thread');
   assert.ok(!store.load().some((f) => f.openSessions?.some((x) => x.id === sid)), 'the old id is not restored');
+  assert.strictEqual(store.firstSentOf(ws, to)?.parts.length, 1, 'the move is on disk');
   await r.ad.dispose();
 }
 
@@ -80,37 +119,126 @@ async function firstMessage(m: Mods): Promise<void> {
 async function skipped(m: Mods): Promise<void> {
   const r = await rig(m);
   assert.ok(r.record.skip(r.sid).ok);
-  r.ad.setPermMode(r.sid, 'ask');
-  await r.ad.send(r.sid, { text: 'hi' });
-  await r.server.flush();
+  await r.switchAndSend();
   await r.follow();
   assert.strictEqual(r.store.firstSentOf(r.ws, r.resumeIdFor(r.sid))?.skipped, true, 'the skip follows');
   assert.deepStrictEqual(r.ad.takeReplacedResumeIds(r.sid), [], 'taken once');
   await r.ad.dispose();
 }
 
+/** What the new id got while the send ran is newer: it stays, and the old name is not handed to the app. */
+async function newerKept(m: Mods): Promise<void> {
+  const r = await rig(m);
+  assert.ok(r.store.setSessionName(r.ws, 'codex', r.sid, 'Old', { inApp: true }));
+  assert.ok(r.store.recordFirstSent(r.ws, r.sid, 'general', GENERAL));
+  const to = await r.switchAndSend();
+  assert.ok(r.store.setSessionName(r.ws, 'codex', to, 'New', { inApp: true }));
+  assert.ok(r.store.recordFirstSent(r.ws, to, 'general', 'b'.repeat(16)));
+  await r.follow();
+  await r.server.flush();
+  assert.strictEqual(r.store.sessionNameOf(r.ws, 'codex', to)?.name, 'New', 'a newer name stays');
+  assert.deepStrictEqual(r.renames(), [], 'the old name is not handed to the app');
+  assert.strictEqual(r.store.firstSentOf(r.ws, to)?.parts[0]?.digest, 'b'.repeat(16), 'a record of the new id stays');
+  await r.ad.dispose();
+}
+
+/** A skip chosen for the new id while the rules were on their way: the rules went, and the record says both. */
+async function skipDuringSend(m: Mods): Promise<void> {
+  const r = await rig(m);
+  assert.ok(r.store.recordFirstSent(r.ws, r.sid, 'general', GENERAL));
+  const to = await r.switchAndSend();
+  assert.ok(r.store.skipFirstSent(r.ws, to));
+  await r.follow();
+  const e = r.store.firstSentOf(r.ws, to);
+  assert.strictEqual(e?.parts[0]?.digest, GENERAL, 'the rules that went are on the record of a skipped id');
+  assert.strictEqual(e?.skipped, true, 'and the skip stays');
+  await r.ad.dispose();
+}
+
+/** Two replacements before a message went: the latest name wins and both ids' notes follow. */
+async function twice(m: Mods): Promise<void> {
+  const r = await rig(m);
+  assert.ok(r.store.setSessionName(r.ws, 'codex', r.sid, 'First', { inApp: true }));
+  assert.ok((await r.ops.save(r.sid, { role: 'user', ord: 0, text: 'one' })).ok);
+  await r.ad.stop(r.sid);
+  await r.ad.start({ ...r.start, sessionId: r.sid });
+  const mid = r.resumeIdFor(r.sid);
+  assert.ok(r.store.setSessionName(r.ws, 'codex', mid, 'Second', { inApp: true }));
+  assert.ok((await r.ops.save(r.sid, { role: 'user', ord: 1, text: 'two' })).ok);
+  const to = await r.switchAndSend();
+  assert.strictEqual(new Set([r.sid, mid, to]).size, 3, 'replaced twice');
+  await r.follow();
+  await r.server.flush();
+  assert.strictEqual(r.store.sessionNameOf(r.ws, 'codex', to)?.name, 'Second', 'the latest name wins');
+  assert.deepStrictEqual(r.renames(), ['Second'], 'only the latest name is handed to the app');
+  assert.deepStrictEqual([await linkOf(r, 'one'), await linkOf(r, 'two')], [to, to], 'the notes of both ids follow');
+  await r.ad.dispose();
+}
+
+/** The chat is opened on another existing thread: nothing was replaced, so nothing moves to that thread. */
+async function otherThread(m: Mods): Promise<void> {
+  const r = await rig(m);
+  await r.ad.stop(r.sid);
+  r.server.threads.set('thr_old', r.server.threads.get(r.sid) as string);
+  await r.ad.start({ ...r.start, sessionId: r.sid, resumeSessionId: 'thr_old' });
+  assert.strictEqual(r.resumeIdFor(r.sid), 'thr_old');
+  assert.deepStrictEqual(r.ad.takeReplacedResumeIds(r.sid), [], 'a session opened on another thread is not a replacement');
+  await r.ad.dispose();
+}
+
+/** The folder file cannot be written: nothing is moved, in memory either. */
+async function notWritten(m: Mods): Promise<void> {
+  const r = await rig(m);
+  assert.ok(r.store.setSessionName(r.ws, 'codex', r.sid, 'Mine', { inApp: true }));
+  assert.ok(r.store.recordFirstSent(r.ws, r.sid, 'general', GENERAL));
+  (r.store as unknown as { save(): boolean }).save = () => false;
+  assert.strictEqual(r.store.followSessionId(r.ws, 'codex', r.sid, 'thr_9'), undefined);
+  assert.strictEqual(r.store.sessionNameOf(r.ws, 'codex', r.sid)?.name, 'Mine', 'a failed write leaves the old records');
+  assert.strictEqual(r.store.firstSentOf(r.ws, 'thr_9'), undefined);
+  await r.ad.dispose();
+}
+
 async function main(): Promise<void> {
-  for (const check of [firstMessage, skipped]) await check(real);
-  const mutant = (module: string, name: string, from: string, to: string): Record<string, unknown> => {
-    const file = require.resolve(`../src/main/${module}`);
+  for (const check of [firstMessage, skipped, newerKept, skipDuringSend, twice, otherThread, notWritten]) await check(real);
+  let copies = 0;
+  const killed = async (module: string, key: keyof Mods, from: string, to: string, check: (m: Mods) => Promise<void>, re: RegExp): Promise<void> => {
+    const file = require.resolve(`../src/${module}`);
     const src = fs.readFileSync(file, 'utf8');
-    assert.strictEqual(src.split(from).length, 2, `the anchor of the mutant is there once: ${name}`);
-    const copy = file.replace(/\.js$/, `.mutant-t729-${process.pid}.js`);
+    assert.strictEqual(src.split(from).length, 2, `the anchor of the mutant is there once: ${from}`);
+    const copy = file.replace(/\.js$/, `.mutant-t730-${process.pid}-${copies++}.js`);
     try {
       fs.writeFileSync(copy, src.replace(from, () => to));
       // eslint-disable-next-line @typescript-eslint/no-require-imports
-      return require(copy) as Record<string, unknown>;
+      const mod = require(copy) as Record<string, unknown>;
+      await assert.rejects(check({ ...real, [key]: mod[key === 'follow' ? 'followReplacedSession' : key] }), re, `mutant: ${from} -> ${to}`);
     } finally {
-      delete require.cache[copy];
       fs.rmSync(copy, { force: true });
     }
   };
-  await assert.rejects(firstMessage({ ...real, FirstMessage: mutant('firstmessage', 'commit', '=> followKey(agentId, k)', '=> 0').FirstMessage as typeof FirstMessage }), /the rules record is under the new thread/);
-  await assert.rejects(firstMessage({ ...real, memorySource: mutant('memorynote', 'memory key', 'keyFor(agentId, folder); }', 'keyFor("x", folder); }').memorySource as typeof memorySource }), /memory note record is under the new thread/);
-  await assert.rejects(firstMessage({ ...real, follow: (async () => undefined) }), /the name follows/);
-  // main calls it after every send that went (typed, scheduled and automatic sends all end in `noteLastSession`)
+  await assert.rejects(firstMessage({ ...real, follow: async () => undefined }), /the rules record is under the new thread/);
+  const F = 'main/folders', S = 'main/sessionmove';
+  // records of other chats
+  await killed(F, 'FolderStore', 'const sent = cur.firstSent?.find((x) => x.id === from)', 'const sent = cur.firstSent?.[0]', firstMessage, /another chat keeps its rules record/);
+  await killed(F, 'FolderStore', 'names.find((x) => x.src === src && x.id === from)', 'names[0]', firstMessage, /another chat keeps its name/);
+  await killed(F, 'FolderStore', 'cur.openSessions?.filter((x) => x.id !== from)', '[]', firstMessage, /another chat stays open/);
+  await killed('main/notesent', 'NoteSentStore', '...this.list.filter((x) => x !== from && x !== to), to', 'to', firstMessage, /another chat keeps its memory note record/);
+  await killed('main/notesstore', 'NotesStore', 'n.source?.app === app && n.source.session === from', 'n.source?.app === app', firstMessage, /another chat keeps its note/);
+  // each record moves
+  await killed(S, 'follow', 'd.moveMemoryNote(agentId, old, to);', '', firstMessage, /memory note record is under the new thread/);
+  await killed(S, 'follow', 'void ad.renameSession?.(to, name)', 'void Promise.resolve()', firstMessage, /the app is told the name/);
+  await killed(S, 'follow', 'moveSession(agentId, old, to)', 'moveSession(agentId, to, to)', firstMessage, /the note links to the new thread/);
+  // what the new id has is newer
+  await killed(F, 'FolderStore', 'names.some((x) => x.src === src && x.id === to) ? undefined : ', '', newerKept, /the old name is not handed to the app/);
+  await killed(F, 'FolderStore', 'if (sent && !newer?.parts.length)', 'if (sent)', newerKept, /a record of the new id stays/);
+  await killed(F, 'FolderStore', 'if (sent && !newer?.parts.length)', 'if (sent && !newer)', skipDuringSend, /the rules that went are on the record/);
+  await killed(S, 'follow', '.reverse()', '', twice, /the latest name wins/);
+  await killed(F, 'FolderStore', 'Object.assign(cur, before);', '', notWritten, /a failed write leaves the old records/);
+  // only a replaced thread is one
+  await killed('adapters/codex', 'CodexAdapter', 'if (emptied !== undefined)', 'if ((emptied ??= this.threadOf.get(live.sid)) !== undefined && emptied !== live.threadId)', otherThread, /is not a replacement/);
+  // main calls it after every send that went (typed, scheduled and automatic sends all end in `noteLastSession`), the memory note's key as the chain builds it
   const mainTs = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
   assert.match(mainTs, /function noteLastSession\([^\n]*\n\s*if \(!a\) return;\n\s*void followReplacedSession\(sessionMove, a\.id\);/);
+  assert.match(mainTs, /moveMemoryNote: [^\n]*appIdOf\(id\)[^\n]*noteStartRoots\.of\(id\)\[0\][^\n]*move\(fingerprint\(app, from, folder\), fingerprint\(app, to, folder\)\)/);
   console.log('session replaced: ok');
 }
 

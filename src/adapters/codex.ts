@@ -655,6 +655,7 @@ export class CodexAdapter implements AgentAdapter {
     if (!this.capabilities.permissionModes.includes(mode)) throw new ShownError(`Codex cannot run in ${mode} mode.`);
     // FR-093: a known thread is resumed on a fresh child (below), never silently replaced by a new one.
     let resumeId = options.resumeSessionId;
+    let emptied: string | undefined; // FR-524: the empty thread this start replaces
     if (resumeId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(resumeId)) throw new ShownError('That is not a Codex session id.');
     const { cwd, folders } = resolveWorkspaceCwd(options.workspace);
     const roots = codexWorkspaceRoots([cwd, ...folders], this.realpath);
@@ -786,6 +787,7 @@ export class CodexAdapter implements AgentAdapter {
           this.unsaved.delete(resumeId); // FR-523: found
         } catch (e) {
           if (!this.unsaved.has(resumeId) || !isNotFound(e)) throw new ShownError(`That Codex session could not be found: ${reasonOf(e)}`);
+          emptied = resumeId;
           resumeId = undefined; // FR-523: nothing was ever said on it, so a new thread loses nothing
         }
         if (resumeId !== undefined) codexResumeCheck(isObj(stored) && isObj(stored.thread) ? { cwd: stored.thread.cwd } : {}, { cwd: (limited ? realCwd : cwd) as string, limited: false, realpath: this.realpath, required: true });
@@ -840,8 +842,7 @@ export class CodexAdapter implements AgentAdapter {
     live.muted = false;
     this.sessions.set(live.sid, live);
     this.known.add(live.sid);
-    const was = this.threadOf.get(live.sid);
-    if (was !== undefined && was !== live.threadId && this.unsaved.has(was)) this.replaced.set(live.sid, [...(this.replaced.get(live.sid) ?? []), was]); // FR-524
+    if (emptied !== undefined) this.replaced.set(live.sid, [...(this.replaced.get(live.sid) ?? []), emptied]); // FR-524
     this.threadOf.set(live.sid, live.threadId);
     if (live.rpc.exited) {
       // The child died between the response and now: report it like any crash.

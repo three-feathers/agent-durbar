@@ -82,7 +82,7 @@ const MUTANTS: Record<string, Mut> = {
   rulesDropped: { kind: 'src', file: 'src/main/main.ts', from: 'const sources = rulesSources(src);', to: 'const sources: FirstSource[] = [];', section: 'wiring' },
   rulesSwitchBack: { kind: 'src', file: 'src/main/main.ts', from: 'if (SIMULATOR || !rulesStore) return undefined;', to: 'if (SIMULATOR || !SEND_RULES || !rulesStore) return undefined;', section: 'wiring' },
   refreshTooLate: { kind: 'src', file: 'src/renderer/app.js', from: 'const MEM_NOTE_REFRESH_MS=5*60*1000;', to: 'const MEM_NOTE_REFRESH_MS=15*60*1000;', section: 'wiring' },
-  keyFromSecondLookup: { kind: 'js', mod: 'main/memorynote', from: 'key: (agentId, part) => { const folder = made.get(part); return folder === undefined ? undefined : keyFor(agentId, folder); },', to: 'key: (agentId, part) => locate(agentId)?.key,', section: 'firstkeyfolder' },
+  keyFromSecondLookup: { kind: 'js', mod: 'main/memorynote', from: 'key: (_agentId, part) => made.get(part),', to: 'key: (agentId, part) => locate(agentId)?.key,', section: 'firstkeyfolder' },
   updatedClearsPending: { kind: 'js', mod: 'main/firstmessage', from: 'this.drop(slot); // only its own kind', to: 'this.drop(agentId); // only its own kind', section: 'firstupdated' },
   memoryOffNoPreview: { kind: 'js', mod: 'main/firstmessage', from: 'continue; // off, nothing to say', to: 'return undefined; // off, nothing to say', section: 'firstmemoff' },
   mainGatesOnMemory: { kind: 'src', file: 'src/main/main.ts', from: '(SIMULATOR ? undefined : (firstMessage ??= new FirstMessage([', to: '(SIMULATOR || !getMemoryOps() ? undefined : (firstMessage ??= new FirstMessage([', section: 'wiring' },

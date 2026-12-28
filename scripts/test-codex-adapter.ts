@@ -1840,6 +1840,22 @@ async function main(): Promise<void> {
       assert.strictEqual(c.count('thread/start'), 1, `${method} without an answer: no new thread`);
       await c.ad.dispose();
     };
+    const goalAccepted = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      // no notification here: only the accepted `thread/goal/set` says it
+      (c.ad as unknown as { onNotification(l: unknown, m: string, p: unknown): void }).onNotification = () => undefined;
+      const o = { ...startOpts(), permissionMode: 'allow' as const };
+      const sid = await c.ad.start(o);
+      (c.server as unknown as { opts: { goals?: boolean } }).opts.goals = true;
+      await c.ad.setAutopilot(sid, { limit: 5 });
+      await c.ad.send(sid, { text: 'one' });
+      assert.strictEqual(c.count('thread/goal/set'), 1);
+      c.server.threads.delete(sid);
+      await c.ad.stop(sid);
+      await assert.rejects(c.ad.start({ ...o, sessionId: sid, quiet: true }), /could not be found/, 'after an accepted goal a lost thread is not replaced');
+      assert.strictEqual(c.count('thread/start'), 1, 'after an accepted goal: no new thread');
+      await c.ad.dispose();
+    };
     const otherError = async (C: Ad): Promise<void> => {
       const c = open(C);
       const sid = await c.ad.start(startOpts());
@@ -1861,7 +1877,7 @@ async function main(): Promise<void> {
       assert.strictEqual(c.count('thread/start'), 0, 'a resumed session: no new thread');
       await c.ad.dispose();
     };
-    for (const check of [modeSwitch, mcpSwitch, ended, saved, afterReply, ownTurn, refused, previous, noAnswer, found, unknown('turn/start'), unknown('thread/goal/set'), otherError, resumedThenLost]) await check(CodexAdapter);
+    for (const check of [modeSwitch, mcpSwitch, ended, saved, afterReply, ownTurn, refused, previous, noAnswer, found, unknown('turn/start'), unknown('thread/goal/set'), goalAccepted, otherError, resumedThenLost]) await check(CodexAdapter);
     const file = require.resolve('../src/adapters/codex');
     const src = fs.readFileSync(file, 'utf8');
     const mutants: [string, string, string, (C: Ad) => Promise<void>, RegExp][] = [
@@ -1872,6 +1888,7 @@ async function main(): Promise<void> {
       ['any error of the read replaces', ' || !isNotFound(e)', '', otherError, /another error of the read/],
       ['a failed read without an answer replaces', ' || !isNotFound(e)', '', noAnswer, /no answer to the read/],
       ['a found thread stays empty', 'this.unsaved.delete(resumeId); // FR-523: found', ';', found, /after the read found it/],
+      ['an accepted goal does not count', 'this.unsaved.delete(live.threadId); // FR-523: the goal', ';  //', goalAccepted, /after an accepted goal/],
       ['a turn with no answer stays empty', 'this.unsaved.delete(params.threadId); // FR-523: no answer', '; //', unknown('turn/start'), /turn\/start without an answer/],
       ['a goal with no answer stays empty', 'this.unsaved.delete(live.threadId); // FR-523: no answer', '; //', unknown('thread/goal/set'), /goal\/set without an answer/],
       ['a resumed thread counts as empty', 'if (resumeId === undefined)\n                this.unsaved.add', 'this.unsaved.add', resumedThenLost, /a resumed session/],

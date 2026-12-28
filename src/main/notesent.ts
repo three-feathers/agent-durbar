@@ -49,6 +49,12 @@ export class NoteSentStore {
     if (this.list.length > MAX_SENT) this.list = this.list.slice(-MAX_SENT);
     this.write();
   }
+  /** Spec 012 FR-524: the record of a session id that was replaced is the new id's (both are keys, `fingerprint`); nothing when `from` has none. */
+  move(from: string, to: string): void {
+    if (from === to || !this.list.includes(from)) return;
+    this.list = [...this.list.filter((x) => x !== from && x !== to), to];
+    this.write();
+  }
   /** Spec 060 FR-515 (#1620): the shared atomic helper (FR-482): a temp file beside the store (created new, mode 0600, flushed), renamed over it, removed on any failure; the temp name keeps the injected `rand` (16 hex). A failure keeps the key in memory only. */
   private write(): void {
     const tmp = `${this.file}.${this.rand()}.tmp`;
