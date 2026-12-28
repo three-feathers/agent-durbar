@@ -1003,13 +1003,13 @@ export class FolderStore {
 
   /**
    * Spec 012 FR-524: the records of session `from`, which was replaced, go to `to` in one write: the first-message record, the user's
-   * name, and the old id leaves the open sessions. A name or a record with a sent part that `to` already has is newer and stays.
+   * name. The old id leaves the open sessions, the saved modes and the MCP switches (main writes those under `to` right after). A name or a record with a sent part that `to` already has is newer and stays.
    * Returns the name to hand to the agent app again (it had it, or was waiting for it).
    */
   followSessionId(workspace: string, src: string, from: string, to: string): string | undefined {
     const cur = this.get(workspace);
     if (!cur || from === to || !SESSION_ID.test(to)) return undefined;
-    const before = { firstSent: cur.firstSent, sessionNames: cur.sessionNames, openSessions: cur.openSessions, lastSession: cur.lastSession };
+    const before = { firstSent: cur.firstSent, sessionNames: cur.sessionNames, openSessions: cur.openSessions, sessionModes: cur.sessionModes, sessionMcpOff: cur.sessionMcpOff };
     const sent = cur.firstSent?.find((x) => x.id === from);
     const newer = cur.firstSent?.find((x) => x.id === to);
     if (sent && !newer?.parts.length) cur.firstSent = [...(cur.firstSent ?? []).filter((x) => x !== sent && x !== newer), { ...sent, id: to, ...(newer?.skipped ? { skipped: true as const } : {}) }];
@@ -1017,9 +1017,10 @@ export class FolderStore {
     const name = names.some((x) => x.src === src && x.id === to) ? undefined : names.find((x) => x.src === src && x.id === from);
     const forApp = !!(name?.inApp || name?.pending); // `pending`: confirmed by the app's title, as any waiting name
     if (name) cur.sessionNames = [...names.filter((x) => x !== name), { src, id: to, name: name.name, ...(forApp ? { pending: true as const } : {}) }];
-    const open = cur.openSessions?.filter((x) => x.id !== from);
-    cur.openSessions = open?.length ? open : undefined;
-    if (cur.lastSession?.id === from) cur.lastSession = undefined;
+    const without = <T extends { id: string }>(list: T[] | undefined): T[] | undefined => { const out = list?.filter((x) => x.id !== from); return out?.length ? out : undefined; };
+    cur.openSessions = without(cur.openSessions);
+    cur.sessionModes = without(cur.sessionModes);
+    cur.sessionMcpOff = without(cur.sessionMcpOff);
     if (!this.save()) {
       Object.assign(cur, before);
       return undefined;

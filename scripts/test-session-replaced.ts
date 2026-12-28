@@ -66,12 +66,16 @@ async function other(r: Rig): Promise<() => Promise<void>> {
   assert.ok(r.store.setSessionName(r.ws, 'codex', OTHER, 'Theirs', { inApp: true }));
   assert.ok(r.store.recordFirstSent(r.ws, OTHER, 'general', GENERAL));
   r.store.addOpenSession(r.ws, OTHER, 'codex');
+  assert.ok(r.store.setSessionMode(r.ws, OTHER, 'ask'));
+  assert.ok(r.store.setSessionMcpOff(r.ws, OTHER, ['theirs']));
   r.sent.commit(r.noteKey(OTHER));
   assert.ok((await r.ops.save(OTHER, { role: 'user', ord: 0, text: 'their note' })).ok);
   return async () => {
     assert.strictEqual(r.store.sessionNameOf(r.ws, 'codex', OTHER)?.name, 'Theirs', 'another chat keeps its name');
     assert.strictEqual(r.store.firstSentOf(r.ws, OTHER)?.parts[0]?.digest, GENERAL, 'another chat keeps its rules record');
     assert.ok(r.store.load().some((f) => f.openSessions?.some((x) => x.id === OTHER)), 'another chat stays open');
+    assert.deepStrictEqual(r.store.get(r.ws)?.sessionModes, [{ id: OTHER, mode: 'ask' }], 'only the old id leaves the saved modes');
+    assert.deepStrictEqual(r.store.get(r.ws)?.sessionMcpOff, [{ id: OTHER, off: ['theirs'] }], 'only the old id leaves the saved MCP switches');
     assert.ok(r.sent.has(r.noteKey(OTHER)), 'another chat keeps its memory note record');
     assert.deepStrictEqual(await linkOf(r, 'their note'), OTHER, 'another chat keeps its note');
   };
@@ -89,6 +93,8 @@ async function firstMessage(m: Mods): Promise<void> {
   const othersKept = await other(r);
   assert.ok(store.setSessionName(ws, 'codex', sid, 'Mine', { inApp: true }));
   store.addOpenSession(ws, sid, 'codex');
+  assert.ok(store.setSessionMode(ws, sid, 'ask'));
+  assert.ok(store.setSessionMcpOff(ws, sid, ['echo']));
   assert.ok((await r.ops.save(sid, { role: 'user', ord: 0, text: 'remember this' })).ok, 'a note saved before the first message');
   const preview = r.first.preview(sid);
   assert.ok(preview && 'id' in preview);
@@ -107,6 +113,7 @@ async function firstMessage(m: Mods): Promise<void> {
   assert.ok(!r.sent.has(r.noteKey(sid)), 'no memory note record under the old one');
   assert.strictEqual(r.first.preview(sid), undefined, 'nothing is offered a second time');
   assert.strictEqual(store.sessionNameOf(ws, 'codex', to)?.name, 'Mine', 'the name follows');
+  assert.strictEqual(store.sessionNameOf(ws, 'codex', to)?.pending, true, 'the name waits for the title of the app');
   assert.strictEqual(store.sessionNameOf(ws, 'codex', sid), undefined, 'the name leaves the old id');
   assert.strictEqual(r.server.names.get(to), 'Mine', 'the app is told the name of the new thread');
   assert.strictEqual(await linkOf(r, 'remember this'), to, 'the note links to the new thread');
@@ -119,8 +126,13 @@ async function firstMessage(m: Mods): Promise<void> {
 async function skipped(m: Mods): Promise<void> {
   const r = await rig(m);
   assert.ok(r.record.skip(r.sid).ok);
+  assert.ok(r.store.setSessionName(r.ws, 'codex', r.sid, 'Only here'));
   await r.switchAndSend();
   await r.follow();
+  await r.server.flush();
+  assert.ok(!r.sent.has(r.noteKey(r.resumeIdFor(r.sid))), 'a chat that never got the memory note has no record of it');
+  assert.deepStrictEqual(r.store.sessionNameOf(r.ws, 'codex', r.resumeIdFor(r.sid)), { src: 'codex', id: r.resumeIdFor(r.sid), name: 'Only here' }, 'a name only Durbar has waits for nothing');
+  assert.deepStrictEqual(r.renames(), [], 'a name only Durbar has is not handed to the app');
   assert.strictEqual(r.store.firstSentOf(r.ws, r.resumeIdFor(r.sid))?.skipped, true, 'the skip follows');
   assert.deepStrictEqual(r.ad.takeReplacedResumeIds(r.sid), [], 'taken once');
   await r.ad.dispose();
@@ -215,18 +227,24 @@ async function main(): Promise<void> {
       fs.rmSync(copy, { force: true });
     }
   };
-  await assert.rejects(firstMessage({ ...real, follow: async () => undefined }), /the rules record is under the new thread/);
+  await assert.rejects(firstMessage({ ...real, follow: async () => undefined }), /only the old id leaves the saved modes/);
   const F = 'main/folders', S = 'main/sessionmove';
   // records of other chats
   await killed(F, 'FolderStore', 'const sent = cur.firstSent?.find((x) => x.id === from)', 'const sent = cur.firstSent?.[0]', firstMessage, /another chat keeps its rules record/);
   await killed(F, 'FolderStore', 'names.find((x) => x.src === src && x.id === from)', 'names[0]', firstMessage, /another chat keeps its name/);
-  await killed(F, 'FolderStore', 'cur.openSessions?.filter((x) => x.id !== from)', '[]', firstMessage, /another chat stays open/);
+  await killed(F, 'FolderStore', 'without(cur.openSessions)', 'undefined', firstMessage, /another chat stays open/);
+  await killed(F, 'FolderStore', 'cur.sessionModes = without(cur.sessionModes);', '', firstMessage, /leaves the saved modes/);
+  await killed(F, 'FolderStore', 'cur.sessionMcpOff = without(cur.sessionMcpOff);', '', firstMessage, /leaves the saved MCP switches/);
   await killed('main/notesent', 'NoteSentStore', '...this.list.filter((x) => x !== from && x !== to), to', 'to', firstMessage, /another chat keeps its memory note record/);
   await killed('main/notesstore', 'NotesStore', 'n.source?.app === app && n.source.session === from', 'n.source?.app === app', firstMessage, /another chat keeps its note/);
   // each record moves
+  await killed(F, 'FolderStore', 'if (sent && !newer?.parts.length)', 'if (false)', firstMessage, /the rules record is under the new thread/);
   await killed(S, 'follow', 'd.moveMemoryNote(agentId, old, to);', '', firstMessage, /memory note record is under the new thread/);
   await killed(S, 'follow', 'void ad.renameSession?.(to, name)', 'void Promise.resolve()', firstMessage, /the app is told the name/);
   await killed(S, 'follow', 'moveSession(agentId, old, to)', 'moveSession(agentId, to, to)', firstMessage, /the note links to the new thread/);
+  await killed(F, 'FolderStore', '...(forApp ? { pending: true } : {})', '', firstMessage, /the name waits for the title/);
+  await killed(F, 'FolderStore', 'forApp ? { pending: true } : {}', '{ pending: true }', skipped, /waits for nothing/);
+  await killed('main/notesent', 'NoteSentStore', ' || !this.list.includes(from)', '', skipped, /never got the memory note/);
   // what the new id has is newer
   await killed(F, 'FolderStore', 'names.some((x) => x.src === src && x.id === to) ? undefined : ', '', newerKept, /the old name is not handed to the app/);
   await killed(F, 'FolderStore', 'if (sent && !newer?.parts.length)', 'if (sent)', newerKept, /a record of the new id stays/);

@@ -1704,11 +1704,12 @@ async function main(): Promise<void> {
       assert.strictEqual(c.ad.resumeIdOf(sid), 'thr_2', `${what}: the new thread is the one to remember`);
     };
     // a mode switch before the first message: mode, model and effort are kept, one "Ready"
-    const modeSwitch = async (C: Ad): Promise<void> => {
+    const modeSwitch = async (C: Ad, readError?: string): Promise<void> => {
       const c = open(C);
       const sid = await c.ad.start(startOpts());
+      c.server.readError = readError;
       c.ad.setPermMode(sid, 'ask');
-      await c.ad.send(sid, { text: 'hi' });
+      await c.ad.send(sid, { text: 'hi' }).catch((e: Error) => assert.fail(`mode switch: the first message must go (${readError ?? 'the default answer'}): ${e.message}`));
       await c.server.flush();
       newThread(c, sid, 'mode switch');
       const fresh = c.last('thread/start');
@@ -1720,6 +1721,7 @@ async function main(): Promise<void> {
       assert.ok(c.events.every((e) => e.sessionId === sid), 'mode switch: the same Durbar session');
       await c.ad.dispose();
     };
+    const noRollout = (C: Ad): Promise<void> => modeSwitch(C, 'no rollout found for thread id thr_1'); // Codex's other words for it
     const mcpSwitch = async (C: Ad): Promise<void> => {
       const c = open(C);
       const sid = await c.ad.start(startOpts());
@@ -1877,11 +1879,13 @@ async function main(): Promise<void> {
       assert.strictEqual(c.count('thread/start'), 0, 'a resumed session: no new thread');
       await c.ad.dispose();
     };
-    for (const check of [modeSwitch, mcpSwitch, ended, saved, afterReply, ownTurn, refused, previous, noAnswer, found, unknown('turn/start'), unknown('thread/goal/set'), goalAccepted, otherError, resumedThenLost]) await check(CodexAdapter);
+    for (const check of [(C: Ad) => modeSwitch(C), noRollout, mcpSwitch, ended, saved, afterReply, ownTurn, refused, previous, noAnswer, found, unknown('turn/start'), unknown('thread/goal/set'), goalAccepted, otherError, resumedThenLost]) await check(CodexAdapter);
     const file = require.resolve('../src/adapters/codex');
     const src = fs.readFileSync(file, 'utf8');
     const mutants: [string, string, string, (C: Ad) => Promise<void>, RegExp][] = [
-      ['an unsaved thread is resumed', 'this.unsaved.add(live.threadId)', 'void 0', modeSwitch, /could not be found/],
+      ['an unsaved thread is resumed', 'this.unsaved.add(live.threadId)', 'void 0', modeSwitch, /the first message must go/],
+      ['"thread not loaded" is not known', 'thread not loaded|no rollout found/i', 'no rollout found/i', modeSwitch, /the first message must go \(the default answer\)/],
+      ['"no rollout found" is not known', 'thread not loaded|no rollout found/i', 'thread not loaded/i', noRollout, /the first message must go \(no rollout found/],
       ['an accepted turn does not count', 'this.unsaved.delete(params.threadId); // FR-523: accepted', ';', afterReply, /after an accepted turn/],
       ['a turn Codex started does not count', 'this.unsaved.delete(live.threadId); // FR-523: started', ';', ownTurn, /after a turn Codex started/],
       ['any thread is replaced', '!this.unsaved.has(resumeId) || ', '', previous, /a previous session that cannot be read is not replaced/],
