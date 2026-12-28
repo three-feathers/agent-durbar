@@ -135,6 +135,15 @@ const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
       for (const at of [`Password=${pw}`.length, `Password=${pw}${sep}`.length - 1, `Password=${pw}${sep}`.length]) assert.ok(!(m.toolArgsAsSent(`x ${env.slice(0, at)}\u200b${env.slice(at)} y`, values) as string).includes(tail), `OVERLAP an env value split beside its separator ${JSON.stringify(sep)}`);
     }
     assert.ok(!(m.toolArgsAsSent(`${header} then Bearer ${tok}\u200b,${suf} y`, both) as string).includes(suf), 'OVERLAP a value written whole and split');
+    /* two strings of one call, each with its own pair: the searched-together words are kept by which values they are */
+    const other = `oth${hex(4)}`, rest = `rst-${hex(5)}`;
+    const pairs = [...both, `Bearer ${other}`, `Bearer ${other},${rest}`, other];
+    const two = JSON.stringify(m.toolArgsAsSent({ a: `x Bearer ${tok}\u200b,${suf} y`, b: `x Bearer ${other}\u200b,${rest} y` }, pairs));
+    assert.ok(!two.includes(suf) && !two.includes(rest), 'OVERLAP two pairs of values in one call');
+    /* the read is cut inside an encoded blank after the longer value */
+    assert.strictEqual(m.toolArgsAsSent(`${'word '.repeat(60)}${tok}\u200b${suf}%2`, [tok, `${tok}+${suf} ${other}`]), HELD_MARK, 'OVERLAP a text cut inside an encoded blank');
+    /* a blank of the shorter value is a tab inside the longer one, which has none there */
+    assert.strictEqual(m.toolArgsAsSent(`x PRE${tok}foo\tbarSUF${suf} y`, ['foo bar', `PRE${tok}foobarSUF${suf}`]), HELD_MARK, 'OVERLAP a blank of one value inside the other');
     const near = { command: `a\u200bb ${tok}\x1b[0m ${tok}\u200b${tok}\nend` };
     assert.deepStrictEqual(m.toolArgsAsSent(near, [tok]), { command: near.command.split(tok).join(HELD_MARK) }, 'OVERLAP junk beside a hidden value alone hides nothing more');
     assert.deepStrictEqual(m.toolArgsAsSent(['run', `Bearer ${tok}`, 'end'], both), ['run', HELD_MARK, 'end'], 'OVERLAP a value inside one word hides that word only');
@@ -401,6 +410,9 @@ const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies
   { name: 'argsOverlapUnchecked', file: 'mcpshown', from: 'if (asSent !== raw && splitOverlap(', to: 'if (false && splitOverlap(', dies: 'OVERLAP no part of a longer value stays' },
   { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitHeld(text, union', to: 'splitHeld((0, heldvalues_1.hideForms)(text, call.asSent), union', dies: 'OVERLAP no part of a longer value stays' },
   { name: 'argsOverlapWholeAndSplit', file: 'mcpshown', from: 'else if (splitHeld(own[i]', to: 'else if (false && splitHeld(own[i]', dies: 'OVERLAP a value written whole and split' },
+  { name: 'argsOverlapOneUnion', file: 'mcpshown', from: 'const key = rest.map((o) => ones.indexOf(o)).join();', to: "const key = '';", dies: 'OVERLAP two pairs of values' },
+  { name: 'argsOverlapTailUnchecked', file: 'mcpshown', from: '|| (asSent !== raw && splitOverlap(md, raw.slice(0, -tail)', to: '|| (false && splitOverlap(md, raw.slice(0, -tail)', dies: 'OVERLAP a text cut inside' },
+  { name: 'argsOverlapBlanksKept', file: 'mcpshown', from: "w.replace(/ /g, '')", to: 'w', dies: 'OVERLAP a blank of one value' },
   { name: 'argsOverlapContainedOnly', file: 'mcpshown', from: ' || meets(x, y) || meets(y, x)', to: '', dies: 'OVERLAP a longer value split by' },
   { name: 'memoStaleValues', from: 'last.reads.every(', to: '[].every(', dies: 'MEMO a value held since' },
   { name: 'memoFailureAsEmpty', from: 'catch {\n        return undefined;', to: 'catch {\n        return [];', dies: 'MEMO a reader that fails after it gave no values' },

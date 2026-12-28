@@ -1223,6 +1223,21 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
   }],
   // acceptance B, D and E: every source, app, lock, switch and kind of start, before and after a rotation (last: the slowest)
   ['matrix', (m) => { const states = matrix(m); assert.strictEqual(states, 3 * 3 * 2 * 3, 'matrix: every state ran'); }],
+  // issue #2443: `failText` hides the values in an op's own sentence before the sinks read it; a longer value split around a shorter one is found on the message as thrown
+  ['opsSplitHidden', async (m) => {
+    const tok = 'tok' + hex(5), suf = 'suf-' + hex(5);
+    const values = [`Bearer ${tok}`, `Bearer ${tok},${suf}`, tok];
+    const text = `Codex said: Bearer ${tok}\u200b,${suf}`;
+    const signIn = async (idle: boolean): Promise<string> => {
+      let live = !idle;
+      const ad = { displayName: 'Fake', capabilities: {}, isLive: () => live, startMcpSignIn: async () => { throw new ShownError(text); } };
+      const d = { agents, router: { forAgent: () => ad }, live: () => [{ name: 'notes', status: 'needs-auth' }], secrets: () => values, blocked: () => idle, ensureLive: async () => { throw new ShownError(text); } };
+      const r = await m.signin.mcpSignInOp(d as never, new m.signin.McpSignInStore(() => 0, async () => undefined), 'a1', 'notes');
+      return r.ok ? '' : r.error;
+    };
+    const got = [...await opsErrors(m, text, values), await signIn(false), await signIn(true)];
+    for (const [i, e] of got.entries()) assert.strictEqual(e, HELD_MARK, 'opsSplitHidden');
+  }],
 ];
 
 
@@ -1431,11 +1446,11 @@ async function list(m: Mods, tools: { name: string; description?: string }[]): P
 }
 
 /** the restart, end and resume errors of one text (`mcpRestartOp`, `mcpRestartSessionOp` ending and resuming) */
-async function opsErrors(m: Mods, text: string): Promise<string[]> {
+async function opsErrors(m: Mods, text: string, values: readonly string[] = SECRETS): Promise<string[]> {
   const ad = failing(text);
   const router = { forAgent: () => ad } as never;
-  const restart = await m.session.mcpRestartOp({ agents, router, live: () => [{ name: 'notes', status: 'failed' }], off: () => new Set(), secrets: () => SECRETS }, new Map(), 'a1', 'notes');
-  const sd = { agents, router, busy: () => false, secrets: () => SECRETS };
+  const restart = await m.session.mcpRestartOp({ agents, router, live: () => [{ name: 'notes', status: 'failed' }], off: () => new Set(), secrets: () => values }, new Map(), 'a1', 'notes');
+  const sd = { agents, router, busy: () => false, secrets: () => values };
   const end = await m.session.mcpRestartSessionOp({ ...sd, endSession: async () => { throw new ShownError(text); }, resume: async () => undefined } as never, new Set(), 'a1', true);
   const resume = await m.session.mcpRestartSessionOp({ ...sd, endSession: async () => undefined, resume: async () => { throw new ShownError(text); } } as never, new Set(), 'a1', true);
   return [restart.error ?? '', end.error ?? '', resume.error ?? ''];
@@ -1461,6 +1476,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // the tool list: the first line before the hide
   { name: 'mcpToolListLineFirst', file: 'mcptoolsop', from: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', to: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, String(t.description.split(/\\r?\\n/).find((l) => l.trim()) ?? \'\'), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', dies: 'toolListLineSplitHidden' },
   // the context name: the held values not hidden
+  { name: 'mcpOpThrownUnread', file: SH, from: 'err instanceof shownerror_1.ShownError && shownError(err.message, values) === heldvalues_1.HELD_MARK', to: 'false', dies: 'opsSplitHidden' },
   { name: 'mcpContextNameNotHidden', file: 'mcpcontextop', from: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)((0, heldvalues_1.hideHeld)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ), secrets)), secrets,', to: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ)), [],', dies: 'ctxNameHeldHidden' },
   // the context name: no last hide over the stripped name
   { name: 'mcpContextLastHideDropped', file: 'mcpcontextop', from: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)((0, heldvalues_1.hideHeld)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ), secrets)), secrets,', to: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)((0, heldvalues_1.hideHeld)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ), secrets)), [],', dies: 'ctxNameLastHide' },

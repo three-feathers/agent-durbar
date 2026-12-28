@@ -9,6 +9,7 @@ import type { AgentEvent } from '../adapters/types';
 import { classifyMcpCall } from '../shared/mcpcall';
 import type { EditInfo } from '../shared/edits';
 import { HIDDEN_CHARS, cut } from '../shared/redact';
+import { ShownError } from '../shared/shownerror';
 import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, NEVER_SECRET, echoForms, heldForms, hideForms, looksCut, shownForms, type HeldForms } from './heldvalues';
 import { rendererScript } from './convsearch';
 
@@ -328,8 +329,11 @@ interface OneValue { value: string; exact: HeldForms; split: SplitWords; shares:
 function shares(a: OneValue, b: OneValue): boolean {
   const known = a.shares.get(b);
   if (known !== undefined) return known;
+  // compared without blanks: a blank of one value matches junk or a tab inside the other, which has none there
+  const bare = (o: OneValue): string[] => o.split.words.map((w) => w.replace(/ /g, ''));
+  const other = bare(b);
   const meets = (x: string, y: string): boolean => { for (let k = Math.min(x.length, y.length); k > 0; k--) if (x.endsWith(y.slice(0, k))) return true; return false; };
-  const yes = a.split.words.some((x) => b.split.words.some((y) => x.length + y.length > 2000 || x.includes(y) || y.includes(x) || meets(x, y) || meets(y, x)));
+  const yes = bare(a).some((x) => other.some((y) => x.length + y.length > 2000 || x.includes(y) || y.includes(x) || meets(x, y) || meets(y, x)));
   a.shares.set(b, yes);
   return yes;
 }
@@ -439,6 +443,14 @@ export function shownError(text: unknown, values: readonly string[] | (() => rea
 export function shownOpError(text: unknown, values: readonly string[] | (() => readonly string[]), own: string): string {
   const t = shownError(text, values)?.trim();
   return !t || t === HELD_UNCHECKED_NEUTRAL ? own : t;
+}
+
+/**
+ * The error of an operation on a server (restart, end, resume, sign in). `failText` hides the held values in Durbar's own sentences (a `ShownError`), which quote the app's text,
+ * and that hide can break a longer value that is split (issue #2443): so the message is asked first as it was thrown. `text`: `failText`'s text, shown as `shownOpError` does.
+ */
+export function shownFailure(err: unknown, text: string, values: readonly string[] | (() => readonly string[]), own: string): string {
+  return err instanceof ShownError && shownError(err.message, values) === HELD_MARK ? HELD_MARK : shownOpError(text, values, own);
 }
 
 /** A file edit's paths and diffs, each shown (`shownText`), the held values hidden; the same object when there are no values (the adapter's own `redact()` already ran). */
