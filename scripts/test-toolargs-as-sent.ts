@@ -134,6 +134,7 @@ const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
       const env = `Password=${pw}${sep}tail-${tail}`, values = [...heldOfServers({ a: { env: { DB_PASSWORD: env } } }), pw];
       for (const at of [`Password=${pw}`.length, `Password=${pw}${sep}`.length - 1, `Password=${pw}${sep}`.length]) assert.ok(!(m.toolArgsAsSent(`x ${env.slice(0, at)}\u200b${env.slice(at)} y`, values) as string).includes(tail), `OVERLAP an env value split beside its separator ${JSON.stringify(sep)}`);
     }
+    assert.ok(!(m.toolArgsAsSent(`${header} then Bearer ${tok}\u200b,${suf} y`, both) as string).includes(suf), 'OVERLAP a value written whole and split');
     const near = { command: `a\u200bb ${tok}\x1b[0m ${tok}\u200b${tok}\nend` };
     assert.deepStrictEqual(m.toolArgsAsSent(near, [tok]), { command: near.command.split(tok).join(HELD_MARK) }, 'OVERLAP junk beside a hidden value alone hides nothing more');
     assert.deepStrictEqual(m.toolArgsAsSent(['run', `Bearer ${tok}`, 'end'], both), ['run', HELD_MARK, 'end'], 'OVERLAP a value inside one word hides that word only');
@@ -397,8 +398,9 @@ const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies
   { name: 'argsListObjectOpen', from: 'markList(x, mark, h) : hideIn(x, h)', to: 'markList(x, mark, h) : x', dies: 'OBJECT an object in a hidden list' },
   { name: 'argsJoinAlwaysRead', from: '!h.crosses(t, sep) &&', to: 'false &&', dies: 'READS a joined text is not read' },
   { name: 'argsCrossJunkSkipped', file: 'mcpshown', from: 'return JUNK_ANY.test(text) || [', to: 'return [', dies: 'READS with junk' },
-  { name: 'argsOverlapUnchecked', file: 'mcpshown', from: 'asSent !== text && splitOverlap(', to: 'false && splitOverlap(', dies: 'OVERLAP no part of a longer value stays' },
-  { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitHeld(own[i], o.split', to: 'splitHeld((0, heldvalues_1.hideForms)(text, call.asSent), o.split', dies: 'OVERLAP no part of a longer value stays' },
+  { name: 'argsOverlapUnchecked', file: 'mcpshown', from: 'if (asSent !== raw && splitOverlap(', to: 'if (false && splitOverlap(', dies: 'OVERLAP no part of a longer value stays' },
+  { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitHeld(text, union', to: 'splitHeld((0, heldvalues_1.hideForms)(text, call.asSent), union', dies: 'OVERLAP no part of a longer value stays' },
+  { name: 'argsOverlapWholeAndSplit', file: 'mcpshown', from: 'else if (splitHeld(own[i]', to: 'else if (false && splitHeld(own[i]', dies: 'OVERLAP a value written whole and split' },
   { name: 'argsOverlapContainedOnly', file: 'mcpshown', from: ' || meets(x, y) || meets(y, x)', to: '', dies: 'OVERLAP a longer value split by' },
   { name: 'memoStaleValues', from: 'last.reads.every(', to: '[].every(', dies: 'MEMO a value held since' },
   { name: 'memoFailureAsEmpty', from: 'catch {\n        return undefined;', to: 'catch {\n        return [];', dies: 'MEMO a reader that fails after it gave no values' },

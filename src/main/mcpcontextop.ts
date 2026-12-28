@@ -15,8 +15,8 @@ import { hasFigures, safeTokens, stripUnsafe } from '../shared/mcpcost';
 import type { McpContextReport, McpContextServer } from '../shared/mcpcost';
 import { createHash, createHmac, randomBytes } from 'crypto';
 import { cut } from '../shared/redact';
-import { hideHeld } from './heldvalues';
-import { newSplitBudget, shownMd, shownText } from './mcpshown';
+import { HELD_MARK, hideHeld } from './heldvalues';
+import { newSplitBudget, shownMd, heldOverlap, shownText } from './mcpshown';
 import { MCP_NAME_READ } from './mcptoolsop';
 
 export const MCP_CONTEXT_OPEN_GAP_MS = 60_000;
@@ -88,6 +88,8 @@ export function cleanName(raw: string, secretsOf: readonly string[] | (() => rea
     secrets = typeof secretsOf === 'function' ? secretsOf() : secretsOf; // a getter that throws: the name is not shown (below)
     const md = shownMd();
     masked = shownText(md, stripUnsafe(hideHeld(raw.slice(0, MCP_NAME_READ), secrets)), secrets, Infinity, MCP_NAME_READ, newSplitBudget());
+    // issue #2443: the hide before the strip can break a longer value that is split; asked on the name as reported
+    if (heldOverlap(raw.slice(0, MCP_NAME_READ), md, secrets, newSplitBudget())) masked = HELD_MARK;
     unchanged = masked === md.markHidden(shown); // nothing was hidden: the marks alone are the window's (a soft hyphen or a joiner in a name stays as written)
   } catch {
     return `unnamed #${createHash('sha256').update(raw).digest('hex').slice(0, 8)}`;

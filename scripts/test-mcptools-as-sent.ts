@@ -351,6 +351,16 @@ const checks: [string, (op: Op) => Promise<void>][] = [
   ['encTailLong', async (op) => assert.deepStrictEqual(['x%e2%80%8', 'x%e3%80%8', 'x\\\\u300'].map((t) => op.encTail(t)), [8, 8, 6], 'encTailLong')],
   // Ruben's round-5 delta: in any case (`%C2%A`, `\\u00A`)
   ['encTailCase', async (op) => assert.deepStrictEqual(['x%C2%A', 'x\\u00A', 'x%E'].map((t) => op.encTail(t)), [5, 5, 2], 'encTailCase')],
+  // issue #2443: a held value that holds a shorter held one, split: name, description and the tool list's own error
+  ['descOverlapHidden', async (op) => {
+    for (const junk of ['\x1b', '\u200b']) {
+      const t = `use Bearer ${BEARER_TOK}${junk},${HELD_SHORT} tail`, v = [HELD_BEARER, `${HELD_BEARER},${HELD_SHORT}`, BEARER_TOK];
+      const r = await list(op, [{ name: t, description: t }], undefined, BASE, v);
+      assert.ok(r.ok && !JSON.stringify(r).includes(HELD_SHORT), 'descOverlapHidden');
+      const e = await list(op, [], t, BASE, v);
+      assert.ok(!JSON.stringify(e).includes(HELD_SHORT), 'descOverlapHidden error');
+    }
+  }],
 ];
 
 async function firstFailure(op: Op): Promise<string | undefined> {
@@ -570,7 +580,7 @@ async function main(): Promise<void> {
   }
   assert.strictEqual(killed, 73);
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 65);
+  assert.strictEqual(checks.length, 66);
   fs.rmSync(BARE_TREE, { recursive: true, force: true });
   console.log(`test-mcptools-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }

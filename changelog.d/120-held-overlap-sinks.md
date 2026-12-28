@@ -1,0 +1,2 @@
+- **A saved value inside another no longer leaves the rest readable** (spec 120): in MCP server errors, tool cards, file edits, tool lists and context server names, when one saved MCP value contains a shorter one and arrives split by an invisible or control character, the whole text now shows as `••••••` instead of the part outside the shorter value. Checked with tests; no real agent run.
+  Security: yes
