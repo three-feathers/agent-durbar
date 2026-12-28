@@ -157,7 +157,7 @@ async function main(): Promise<void> {
     ];
     const scan = (text: string): string[] => text.split('\n').flatMap((l, i) => (MARK.test(l) ? [] : RAW.filter(([re]) => re.test(l)).map(([, what]) => `${i + 1}: ${what}`)));
     // everywhere in src/ (adapters, shared, preload, main): an `error:` value built from a caught error, raw or through a function that is not a known mask
-    const SAFE = new Set(['failText', 'windowText', 'errCode', 'listReason', 'cleanRemoteError', 'shortReason', 'safeGenerateError', 'signInErrorText', 'fromApp', 'fromAppFrame']); // masks, fixed classifications, and the IPC event's sender check
+    const SAFE = new Set(['failText', 'windowText', 'errCode', 'listReason', 'cleanRemoteError', 'shortReason', 'safeGenerateError', 'signInErrorText', 'shownFailure', 'fromApp', 'fromAppFrame']); // masks (`shownFailure` returns `failText`'s text or the fixed mark), fixed classifications, and the IPC event's sender check
     const errorValue = (l: string): boolean => {
       if (!/\berror\s*:/.test(l)) return false;
       if (RAW.slice(1).some(([re]) => re.test(l))) return true;

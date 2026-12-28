@@ -8,8 +8,8 @@ import type { OrgVerdict } from '../shared/orgpolicy';
 import type { AdapterRouter } from '../adapters/router';
 import type { AgentInfo, McpToolsResult } from '../shared/api';
 import { cut } from '../shared/redact';
-import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, hideHeld } from './heldvalues';
-import { MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, TRUNCATED_END, newSplitBudget, shownText, type MdPlainApi } from './mcpshown';
+import { HELD_UNCHECKED_NEUTRAL, heldNow } from './heldvalues';
+import { MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, TRUNCATED_END, hideHeldText, newSplitBudget, shownText, type MdPlainApi } from './mcpshown';
 export { SPLIT_STEPS_MAX, encTail, newSplitBudget, splitWork } from './mcpshown';
 import { rendererScript } from './convsearch';
 import { failText } from './ipcerror';
@@ -77,9 +77,8 @@ export async function mcpToolsOp(d: McpToolsDeps, id: unknown, name: unknown): P
       // the held values are hidden, and the split check made, on the error's own message BEFORE `failText`'s masks: its `maskHomePaths` rewrites a held
       // `/home/<user>/<token>` so it no longer matches (Ruben's review of PR 2415); `failText` logs the class and code only, the same for the copy
       const msg = err instanceof ShownError ? err.message : undefined; // FR-066: shown masked (held values hidden here, then failText's own masks and shownText)
-      const own = msg !== undefined && shownText(md, msg, secrets, Infinity, MCP_ERROR_READ, budget) === HELD_MARK;
-      const source = msg !== undefined ? new ShownError(hideHeld(msg, secrets)) : err;
-      error = own ? HELD_MARK : shownText(md, failText(source, 'mcp tools'), secrets, MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, budget); // failText's own masks stay until its slice
+      const source = msg !== undefined ? new ShownError(hideHeldText(msg, [...secrets, ...heldNow()], d.baseDir)) : err;
+      error = shownText(md, failText(source, 'mcp tools'), secrets, MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, budget); // failText's own masks stay until its slice
     } catch {
       error = HELD_UNCHECKED_NEUTRAL; // the marker or the held values could not be read: no text
     }

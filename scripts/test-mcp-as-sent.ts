@@ -36,14 +36,16 @@ import type * as HeldMod from '../src/main/heldvalues';
 import type * as StoreMod from '../src/main/mcpstore';
 import type * as IpcMod from '../src/main/mcpipc';
 import type * as ArgsMod from '../src/main/toolargs';
+import type * as ErrMod from '../src/main/ipcerror';
+import type * as OpsMod from '../src/main/agentops';
 import { tmpDir } from './test-tmp';
 import * as os from 'os';
 
 /** the compiled modules under test; a mutant run loads copies of them */
-interface Mods { shown: typeof ShownMod; tools: typeof ToolsMod; session: typeof SessionMod; signin: typeof SignInMod; context: typeof ContextMod; token: typeof TokenMod; held: typeof HeldMod; store: typeof StoreMod; ipc: typeof IpcMod; args: typeof ArgsMod }
-const NAMES = ['mcpshown', 'mcptoolsop', 'mcpsession', 'mcpsignin', 'mcpcontextop', 'mcptoken', 'heldvalues', 'mcpstore', 'mcpipc', 'toolargs'] as const;
+interface Mods { shown: typeof ShownMod; tools: typeof ToolsMod; session: typeof SessionMod; signin: typeof SignInMod; context: typeof ContextMod; token: typeof TokenMod; held: typeof HeldMod; store: typeof StoreMod; ipc: typeof IpcMod; args: typeof ArgsMod; err: typeof ErrMod; ops: typeof OpsMod }
+const NAMES = ['mcpshown', 'mcptoolsop', 'mcpsession', 'mcpsignin', 'mcpcontextop', 'mcptoken', 'heldvalues', 'mcpstore', 'mcpipc', 'toolargs', 'ipcerror', 'agentops'] as const;
 const DIR = path.join(__dirname, '..', 'src', 'main');
-const KEY: Record<(typeof NAMES)[number], keyof Mods> = { mcpshown: 'shown', mcptoolsop: 'tools', mcpsession: 'session', mcpsignin: 'signin', mcpcontextop: 'context', mcptoken: 'token', heldvalues: 'held', mcpstore: 'store', mcpipc: 'ipc', toolargs: 'args' };
+const KEY: Record<(typeof NAMES)[number], keyof Mods> = { mcpshown: 'shown', mcptoolsop: 'tools', mcpsession: 'session', mcpsignin: 'signin', mcpcontextop: 'context', mcptoken: 'token', heldvalues: 'held', mcpstore: 'store', mcpipc: 'ipc', toolargs: 'args', ipcerror: 'err', agentops: 'ops' };
 
 /** every console line of the run (`failText` logs the class of each error it shows), read by the matrix: no value may be in one */
 const logged: string[] = [];
@@ -105,6 +107,12 @@ function ordinary(n: number): string {
   }
   return o.slice(0, n);
 }
+
+/** issue #2443: a held value that contains a shorter held one */
+const overlapping = (): { tok: string; suf: string; values: string[] } => {
+  const tok = 'tok' + hex(5), suf = 'suf-' + hex(5);
+  return { tok, suf, values: [`Bearer ${tok}`, `Bearer ${tok},${suf}`, tok] };
+};
 
 const info = { id: 'a1', name: 'Ana', cwd: '/w', permMode: 'ask', model: 'auto' } as AgentInfo;
 const agents = new Map([['a1', info]]);
@@ -1238,6 +1246,66 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const got = [...await opsErrors(m, text, values), await signIn(false), await signIn(true)];
     for (const [i, e] of got.entries()) assert.strictEqual(e, HELD_MARK, 'opsSplitHidden');
   }],
+  // issue #2443: resume and a sign-in on an idle session start it through the real `startGuardOp` (main's `ensureLive`), which hides the message before those ops read it
+  ['startSplitHidden', async (m) => {
+    const { tok, suf, values } = overlapping();
+    const viaGuard = (text: string, held: readonly string[], opts: object) => async (): Promise<void> => {
+      await m.ops.startGuardOp({ refusal: async () => undefined, held: () => held } as never, { id: 'codex', start: async () => { throw new ShownError(text); } } as never, opts as never);
+    };
+    const ways = async (start: () => Promise<void>): Promise<string[]> => {
+      const router = (live: boolean) => ({ forAgent: () => ({ displayName: 'Fake', capabilities: { resume: true }, isLive: () => live, startMcpSignIn: async () => { throw new Error('not reached'); } }) });
+      const resume = await m.session.mcpRestartSessionOp({ agents, router: router(true), busy: () => false, secrets: () => values, endSession: async () => undefined, resume: start } as never, new Set(), 'a1', true);
+      const signIn = await m.signin.mcpSignInOp({ agents, router: router(false), live: () => [{ name: 'notes', status: 'needs-auth' }], secrets: () => values, blocked: () => true, ensureLive: start } as never, new m.signin.McpSignInStore(() => 0, async () => undefined), 'a1', 'notes');
+      const plain = await start().then(() => '', (e: unknown) => m.err.failText(e, 'agents')); // an ordinary start
+      return [resume.error ?? '', signIn.ok ? '' : signIn.error, plain];
+    };
+    const sent = { mcpServers: { a: { type: 'http', url: 'https://example.invalid', headers: { Authorization: `Bearer ${tok},${suf}` } }, b: { type: 'http', url: 'https://example.invalid', headers: { Authorization: `Bearer ${tok}` } } } };
+    m.held.setHeldSource(() => values);
+    try {
+      for (const junk of ['\u200b', '\x1b', '\x1b[0m', '\t\u200b']) for (const text of [`Codex said: Bearer ${tok}${junk},${suf}`, `Codex said: Bearer ${tok},${junk}${suf} and more`]) {
+        for (const start of [viaGuard(text, values, {}), viaGuard(text, [], sent)]) assert.deepStrictEqual(await ways(start), [HELD_MARK, HELD_MARK, HELD_MARK], 'startSplitHidden');
+      }
+      // no more than that: junk elsewhere in the message leaves the rest as sent
+      for (const e of await ways(viaGuard(`Codex\u200b said: Bearer ${tok} is refused`, values, {}))) assert.ok(e.includes('is refused') && e.includes(HELD_MARK) && !e.includes(tok), 'startSplitHidden: only the value');
+    } finally { m.held.setHeldSource(undefined); }
+  }],
+  // issue #2443: every other caught error (`failText`: the send reply, the switch reply), with a value that is split hidden whole
+  ['failTextSplitHidden', async (m) => {
+    const { tok, suf, values } = overlapping();
+    const text = `Claude Code said: Bearer ${tok}\u200b,${suf}`;
+    m.held.setHeldSource(() => values);
+    try {
+      assert.strictEqual(m.err.failText(new ShownError(text), '"agents:send"'), HELD_MARK, 'failTextSplitHidden');
+      const ad = { capabilities: {}, isLive: () => true, setMcpEnabled: async () => { throw new ShownError(text); } };
+      const r = await m.ops.setMcpOp({ agents, router: { forAgent: () => ad } } as never, new Map(), 'a1', 'notes', true);
+      assert.ok(r.error?.includes(`(${HELD_MARK})`) && !r.error.includes(suf), 'failTextSplitHidden: the switch reply');
+      // a big hostile message ends (a loose limit) and shows nothing of the value
+      const t0 = Date.now();
+      const big = m.err.failText(new ShownError(`${`Bearer ${tok} \u200b`.repeat(10_000).slice(0, 200_000)} Bearer ${tok}\u200b,${suf}`), 'agents');
+      assert.ok(!big.includes(suf) && !big.includes(tok) && Date.now() - t0 < 10_000, 'failTextSplitHidden: a big message');
+    } finally { m.held.setHeldSource(undefined); }
+  }],
+  // issue #2443: the error texts of events (a status error, a failed subagent, the remote and sandbox reasons); the activity line keeps slice 1's rule
+  ['eventTextSplitHidden', (m) => {
+    const { tok, suf, values } = overlapping();
+    const text = `Codex said: Bearer ${tok}\u200b,${suf}`;
+    const out = (e: object): string => JSON.stringify(m.args.createOutward({ of: () => [...values], ofMcp: () => [...values], ofError: () => [...values] })({ sessionId: 's1', timestamp: 1, ...e } as never));
+    for (const e of [{ type: 'status', status: 'error', intent: text }, { type: 'subagent', phase: 'failed', error: text }, { type: 'remote', on: false, reason: text }, { type: 'sandbox', sandbox: { reason: text }, notice: { text } }]) {
+      const s = out(e);
+      assert.ok(s.includes(HELD_MARK) && !s.includes(suf) && !s.includes('Codex said'), 'eventTextSplitHidden');
+    }
+    assert.ok(out({ type: 'status', status: 'working', intent: `Reading\u200b Bearer ${tok} now` }).includes(`Bearer`) === false, 'eventTextSplitHidden: the activity line hides the exact value');
+  }],
+  // issue #2443: the tool list's error, when only another session holds the longer value
+  ['toolsErrorOtherHeld', async (m) => {
+    const { tok, suf, values } = overlapping();
+    const ad = { capabilities: {}, isLive: () => true, listMcpTools: async () => { throw new ShownError(`Codex said: Bearer ${tok}\u200b,${suf}`); } };
+    m.held.setHeldSource(() => values);
+    try {
+      const r = await m.tools.mcpToolsOp({ agents, router: { forAgent: () => ad }, secrets: () => [`Bearer ${tok}`], baseDir: BASE } as never, 'a1', 'notes');
+      assert.strictEqual(r.ok ? '' : r.error, HELD_MARK, 'toolsErrorOtherHeld');
+    } finally { m.held.setHeldSource(undefined); }
+  }],
 ];
 
 
@@ -1477,6 +1545,12 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpToolListLineFirst', file: 'mcptoolsop', from: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', to: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, String(t.description.split(/\\r?\\n/).find((l) => l.trim()) ?? \'\'), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', dies: 'toolListLineSplitHidden' },
   // the context name: the held values not hidden
   { name: 'mcpOpThrownUnread', file: SH, from: 'err instanceof shownerror_1.ShownError && shownError(err.message, values) === heldvalues_1.HELD_MARK', to: 'false', dies: 'opsSplitHidden' },
+  // the hide before the split check, at each place that hides a message another reader may read again
+  { name: 'startHideBeforeSplit', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [', to: '(0, heldvalues_1.hideHeld)(err.message, [', dies: 'startSplitHidden' },
+  { name: 'failTextHideBeforeSplit', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, (0, heldvalues_1.heldNow)())', to: '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', dies: 'failTextSplitHidden' },
+  { name: 'eventTextHideBeforeSplit', file: 'toolargs', from: 'v.text, v.error, mcpshown_1.hideHeldText)', to: 'v.text, v.error)', dies: 'eventTextSplitHidden' },
+  { name: 'toolsErrorHideBeforeSplit', file: 'mcptoolsop', from: '(0, mcpshown_1.hideHeldText)(msg, [...secrets, ...(0, heldvalues_1.heldNow)()], d.baseDir)', to: "require('./heldvalues').hideHeld(msg, secrets)", dies: 'toolsErrorOtherHeld' },
+  { name: 'hideTextOverlapDropped', file: SH, from: 'return heldvalues_1.HELD_MARK;\n    return (0, heldvalues_1.hideHeld)(text, values);', to: 'void 0;\n    return (0, heldvalues_1.hideHeld)(text, values);', dies: 'startSplitHidden' },
   { name: 'mcpContextNameNotHidden', file: 'mcpcontextop', from: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)((0, heldvalues_1.hideHeld)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ), secrets)), secrets,', to: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ)), [],', dies: 'ctxNameHeldHidden' },
   // the context name: no last hide over the stripped name
   { name: 'mcpContextLastHideDropped', file: 'mcpcontextop', from: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)((0, heldvalues_1.hideHeld)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ), secrets)), secrets,', to: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)((0, heldvalues_1.hideHeld)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ), secrets)), [],', dies: 'ctxNameLastHide' },
@@ -1656,7 +1730,7 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpTwoDigits', file: 'heldvalues', from: '\\d{1,3}$/.test(w)', to: '\\d{1,2}$/.test(w)', dies: 'threeDigits' },
   { name: 'mcpErrorEventsOpen', file: 'heldvalues', from: '|| d.restorable?.(id) === true)', to: ')', dies: 'resumedUnread' },
   { name: 'mcpUnknownErrorOpen', file: 'heldvalues', from: 'd.folderKeyOf(id) === undefined || d.restorable?.(id) === true', to: 'd.restorable?.(id) === true', dies: 'unknownErrorClosed' },
-  { name: 'mcpErrorStatusOpen', file: 'heldvalues', from: "x.type === 'status' && x.status !== 'error' ? valuesFor", to: "x.type === 'status' ? valuesFor", dies: 'resumedUnread' },
+  { name: 'mcpErrorStatusOpen', file: 'heldvalues', from: 'const values = activity ? valuesFor', to: "const values = x.type === 'status' ? valuesFor", dies: 'resumedUnread' },
   { name: 'mcpRestorableUnwired', file: 'mcpipc', from: 'restorable: d.mcp.restorable,', to: '', dies: 'resumedUnread' },
   { name: 'mcpNoPassphrase', file: 'heldvalues', from: 'passphrase(v) || ', to: '', dies: 'passphrases' },
   { name: 'mcpPassphrasePath', file: 'heldvalues', from: '!/[\\\\/]/.test(v) && ', to: '', dies: 'passphrases' },
@@ -1723,7 +1797,7 @@ function cleanup(files: string[]): void {
 
 async function main(): Promise<void> {
   // the real modules: every assert passes
-  const real: Mods = { shown: require(path.join(DIR, 'mcpshown.js')), tools: require(path.join(DIR, 'mcptoolsop.js')), session: require(path.join(DIR, 'mcpsession.js')), signin: require(path.join(DIR, 'mcpsignin.js')), context: require(path.join(DIR, 'mcpcontextop.js')), token: require(path.join(DIR, 'mcptoken.js')), held: require(path.join(DIR, 'heldvalues.js')), store: require(path.join(DIR, 'mcpstore.js')), ipc: require(path.join(DIR, 'mcpipc.js')), args: require(path.join(DIR, 'toolargs.js')) };
+  const real: Mods = { shown: require(path.join(DIR, 'mcpshown.js')), tools: require(path.join(DIR, 'mcptoolsop.js')), session: require(path.join(DIR, 'mcpsession.js')), signin: require(path.join(DIR, 'mcpsignin.js')), context: require(path.join(DIR, 'mcpcontextop.js')), token: require(path.join(DIR, 'mcptoken.js')), held: require(path.join(DIR, 'heldvalues.js')), store: require(path.join(DIR, 'mcpstore.js')), ipc: require(path.join(DIR, 'mcpipc.js')), args: require(path.join(DIR, 'toolargs.js')), err: require(path.join(DIR, 'ipcerror.js')), ops: require(path.join(DIR, 'agentops.js')) };
   for (const [, fn] of checks) await fn(real);
 
   let killed = 0;

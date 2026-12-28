@@ -10,7 +10,7 @@ import { classifyMcpCall } from '../shared/mcpcall';
 import type { EditInfo } from '../shared/edits';
 import { HIDDEN_CHARS, cut } from '../shared/redact';
 import { ShownError } from '../shared/shownerror';
-import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, NEVER_SECRET, echoForms, heldForms, hideForms, looksCut, shownForms, type HeldForms } from './heldvalues';
+import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, NEVER_SECRET, echoForms, heldForms, hideForms, hideHeld, looksCut, shownForms, type HeldForms } from './heldvalues';
 import { rendererScript } from './convsearch';
 
 /** the 300 characters an error shows (spec 019 FR-021) */
@@ -381,6 +381,19 @@ export function heldOverlap(text: string, md: MdPlainApi, values: readonly strin
 }
 
 /**
+ * Issue #2443: `hideHeld` for an error or other text of a server or agent app that is hidden as sent and may be read again later (a start's error, `failText`, a status error):
+ * the split check runs on the text BEFORE the hide, because the hide can break a longer value that is split, and no later reader could find the rest. A text with a split value
+ * is `••••••` whole, any other is what `hideHeld` gives. Only a text with a junk character or an encoded blank (also one cut at the end) can hold a split value; the others cost
+ * nothing more. Throws when the window's marker cannot be loaded (callers fail closed).
+ */
+export function hideHeldText(text: string, values: readonly string[], baseDir?: string): string {
+  ENC_ANY.lastIndex = 0;
+  const maySplit = JUNK_ANY.test(text) || ENC_ANY.test(text) || encTail(text) > 0;
+  if (maySplit && values.some((v) => typeof v === 'string' && v.length >= 4) && shownText(shownMd(baseDir), text, values, Infinity, Infinity, newSplitBudget()) === HELD_MARK) return HELD_MARK;
+  return hideHeld(text, values);
+}
+
+/**
  * Spec 120 T560 slice 6 (FR-441, FR-449): a tool call's argument string as it was sent, only the held values `••••••`: no mark is added and nothing is stripped (the
  * window makes its own). The exact values are hidden in the text as sent (`asSent`, also inside a terminal sequence: the chip does not strip one). `shownText` must then
  * account for nothing more, in the marked form the chip shows (sequences kept) and, for a text with sequences, in the stripped form too; otherwise (a value split by junk,
@@ -450,7 +463,7 @@ export function shownOpError(text: unknown, values: readonly string[] | (() => r
  * and that hide can break a longer value that is split (issue #2443): so the message is asked first as it was thrown. `text`: `failText`'s text, shown as `shownOpError` does.
  */
 export function shownFailure(err: unknown, text: string, values: readonly string[] | (() => readonly string[]), own: string): string {
-  return err instanceof ShownError && shownError(err.message, values) === HELD_MARK ? HELD_MARK : shownOpError(text, values, own);
+  return err instanceof ShownError && shownError(err.message, values) === HELD_MARK ? HELD_MARK : shownOpError(text, values, own); // FR-066: shown masked (only asked here, never returned)
 }
 
 /** A file edit's paths and diffs, each shown (`shownText`), the held values hidden; the same object when there are no values (the adapter's own `redact()` already ran). */

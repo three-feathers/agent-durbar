@@ -380,8 +380,7 @@ const SHOWN = path.join(__dirname, '..', 'src', 'main', 'mcpshown.js');
 const DESC = '(0, mcpshown_1.shownText)(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget)';
 const NAME = '(0, mcpshown_1.shownText)(md, String(t.name), secrets, exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget, true)';
 const ERR_MD = "(0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)";
-const ERR_SOURCE = "const source = msg !== undefined ? new shownerror_1.ShownError((0, heldvalues_1.hideHeld)(msg, secrets)) : err;";
-const ERR_OWN = "const own = msg !== undefined && (0, mcpshown_1.shownText)(md, msg, secrets, Infinity, mcpshown_1.MCP_ERROR_READ, budget) === heldvalues_1.HELD_MARK;";
+const ERR_SOURCE = "const source = msg !== undefined ? new shownerror_1.ShownError((0, mcpshown_1.hideHeldText)(msg, [...secrets, ...(0, heldvalues_1.heldNow)()], d.baseDir)) : err;";
 const MAP = 'const tools = all.slice(0, exports.MCP_TOOLS_MAX).map((t, i) => {';
 const LAST = 'const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });';
 const CHECK = 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))';
@@ -445,7 +444,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // the same in the name and error cut
   { name: 'halfMarkKeptError', from: "return (0, redact_1.cut)(out, max).replace(exports.TRUNCATED_END, '');", to: 'return (0, redact_1.cut)(out, max);', dies: 'errorWholeMark' },
   // the held values not hidden in the error (no held source is set here, so `failText` hides none)
-  { name: 'errorHeldSkipped', from: `${ERR_SOURCE}\n            error = own ? heldvalues_1.HELD_MARK : ${ERR_MD}`, to: "const source = err;\n            error = own ? heldvalues_1.HELD_MARK : (0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, 'mcp tools'), [], mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorHeldHidden' },
+  { name: 'errorHeldSkipped', from: `${ERR_SOURCE}\n            error = ${ERR_MD}`, to: "const source = err;\n            error = (0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, 'mcp tools'), [], mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorHeldHidden' },
   // the error not marked
   { name: 'errorNoMarks', from: ERR_MD, to: "(0, mcpshown_1.shownText)({ ...md, markHidden: (t) => String(t) }, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorMarked' },
   // the error not cut
@@ -484,10 +483,10 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'junkUnmemoized', from: 'if (ks)\n            return ks;', to: 'if (false)\n            return ks;', dies: 'junkReadOnce' },
   // the first version's half-mark rule: any `⟦` to the cut
   { name: 'anyBracketCut', from: 'exports.TRUNCATED_END = /⟦(?:E(?:SC?)?|L(?:F)?|C(?:R)?|T(?:AB?)?|U(?:\\+[0-9A-F]{0,6})?)?(?= \\[truncated\\]$)/;', to: 'exports.TRUNCATED_END = /⟦[^⟧]*(?= \\[truncated\\]$)/;', dies: 'serverBracketKept' },
-  // the error checked only after failText's masks
-  { name: 'errorCheckedAfter', from: ERR_OWN, to: 'const own = false;', dies: 'errorPathSplitHidden' },
-  // the error's message given to failText as it came
-  { name: 'errorSourceRaw', from: ERR_SOURCE, to: 'const source = err;', dies: 'errorPathExactHidden' },
+  // the error hidden before its split check (then checked only after failText's masks)
+  { name: 'errorCheckedAfter', from: ERR_SOURCE, to: "const source = msg !== undefined ? new shownerror_1.ShownError(require('./heldvalues').hideHeld(msg, secrets)) : err;", dies: 'errorPathSplitHidden' },
+  // the error's message given to failText as it came, with only the split check made
+  { name: 'errorSourceRaw', from: ERR_SOURCE, to: 'const source = msg !== undefined && (0, mcpshown_1.hideHeldText)(msg, secrets, d.baseDir) === "••••••" ? new shownerror_1.ShownError("••••••") : err;', dies: 'errorPathExactHidden' },
   // review of PR 2419: an encoded blank not a blank in the text
   { name: 'encNotBlank', from: 'ENC_ONE.lastIndex = p;', to: 'ENC_ONE.lastIndex = t.length + 1;', dies: 'encBlankHidden' },
   // an encoded blank not a blank in the split words

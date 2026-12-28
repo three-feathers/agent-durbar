@@ -10,7 +10,8 @@
 import { maskHomePaths, redact } from '../shared/redact';
 import { errorFacts } from '../shared/errorfacts';
 import { ShownError } from '../shared/shownerror';
-import { HELD_UNCHECKED, HELD_UNCHECKED_NEUTRAL, heldNow, heldOfServers, hideHeld } from './heldvalues';
+import { HELD_UNCHECKED, HELD_UNCHECKED_NEUTRAL, heldNow, heldOfServers } from './heldvalues';
+import { hideHeldText } from './mcpshown';
 import type { StartOptions } from '../adapters/types';
 
 /** What the window gets for any error that is not a `ShownError`. Fixed: nothing of the thrown value. */
@@ -21,7 +22,7 @@ export function failText(err: unknown, where: string, fallback: string = IPC_FAI
   logFailed(`[ipc] ${where} failed`, err);
   if (!(err instanceof ShownError)) return fallback;
   try {
-    return maskHomePaths(redact(hideHeld(err.message, heldNow()))); // spec 120 FR-449: the exact held values of every session, `••••••`
+    return maskHomePaths(redact(hideHeldText(err.message, heldNow()))); // spec 120 FR-449: the exact held values of every session, `••••••`; one that is split hides the text (issue #2443)
   } catch {
     return HELD_UNCHECKED_NEUTRAL; // a throw from the held source: the text is not shown (a store that cannot be read makes `secretValuesFor` throw)
   }
@@ -39,7 +40,7 @@ export function logFailed(line: string, err: unknown): void {
 export function hideStartError(err: unknown, opts: StartOptions, held?: () => readonly string[]): unknown {
   if (!(err instanceof ShownError)) return err; // any other error reaches the window as a fixed text (`failText`)
   try {
-    return new ShownError(hideHeld(err.message, [...heldOfServers(opts.mcpServers), ...(held?.() ?? [])])); // FR-449: what this start sent, and the user's lists
+    return new ShownError(hideHeldText(err.message, [...heldOfServers(opts.mcpServers), ...(held?.() ?? [])])); // FR-449: what this start sent, and the user's lists; the split check is made here, on the message as thrown (issue #2443)
   } catch {
     return new ShownError(HELD_UNCHECKED);
   }

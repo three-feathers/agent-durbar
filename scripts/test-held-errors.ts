@@ -5,6 +5,7 @@
  * Each site has a mutant (a copy of its compiled file with the site removed) that must fail at the site's own assert.
  * `npm run test:held-errors`. No Electron, no network, no credits.
  */
+import './mcpshown-base';
 import * as assert from 'assert';
 import { randomInt } from 'crypto';
 import * as fs from 'fs';
@@ -253,6 +254,11 @@ async function checkRemoteOps(held: Mods['held'], create: typeof createRemoteOps
   try {
     const r1 = await opsFor(`remote failed: ${v}`).setRemote('a', true);
     assert.ok(!String(r1.error).includes(v) && String(r1.error).includes(MARK), `${who}: remoteOpsSkip: the remote reply shows a held value: ${r1.error}`);
+    // issue #2443: a longer held value split around a shorter one hides the whole reply
+    held.setHeldSource(() => [v, `${v},${home}`]);
+    const r5 = await opsFor(`remote failed: ${v}\u200b,${home}`).setRemote('a', true);
+    assert.strictEqual(r5.error, MARK, `${who}: remoteSplit: the remote reply shows a part of a split value`);
+    held.setHeldSource(() => [v, home]);
     const r2 = await opsFor(`remote failed: ${home}`).setRemote('a', true);
     assert.ok(!String(r2.error).includes(home.slice(-12)), `${who}: remoteOpsSkip: a held home path is shown (cleaned before it was hidden): ${r2.error}`);
     const objOps = create({ known: () => true, open: async () => undefined, adapterOf: () => ({ capabilities: { remote: true }, isLive: () => true, setRemote: async () => ({ ok: false, error: new Error(`boom ${v}`) }) }) as never });
@@ -309,6 +315,8 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
   for (const s of ['const outward = createOutward(held);', 'setHeldSource(allHeldValues)', 'held: () => allHeldValues()']) assert.ok(main.includes(s), `main.ts keeps ${s}`);
   assert.ok(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'toolargs.ts'), 'utf8').includes('hideHeldInEvent(hideMcpEvent('), 'createOutward (toolargs.ts) keeps hideHeldInEvent(hideMcpEvent(');
+  // issue #2443: the replies that hide without a session ask the split check too (these modules need Electron, so their source is read)
+  for (const [f, call] of [['ipc/model.ts', 'hideHeldNow(result.message, hideHeldText)'], ['ipc/characters.ts', 'hideHeldText(s, heldNow())']]) assert.ok(readSrc(`main/${f}`).includes(call), `${f} keeps ${call}`);
   await mutant('startNoHide', 'agentops.js', 'throw (0, ipcerror_1.hideStartError)(err, opts, d.held)', 'throw err', /start error shows/);
   await mutant('optsValuesSkipped', 'ipcerror.js', '...(0, heldvalues_1.heldOfServers)(opts.mcpServers), ', '', /start error shows the (env|header) value/, true);
   await mutant('statusNotHidden', 'heldvalues.js', "x.type === 'status' ? 'intent'", "x.type === 'status' ? undefined", /status intent is not hidden/);
@@ -325,8 +333,8 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   await mutant('cacheNeverExpires', 'heldvalues.js', 't - hit.at < 2000', 'true', /cacheNeverExpires/);
   await mutant('allHeldEmpty', 'heldvalues.js', 'all: () => [...d.agentIds()].flatMap(read)', 'all: () => []', /allHeldEmpty/);
   await mutant('outwardGetterEmpty', 'heldvalues.js', 'return { of,', 'return { of: () => [],', /outwardGetterEmpty/);
-  await mutant('failTextNoHide', 'ipcerror.js', '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
-  await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
+  await mutant('failTextNoHide', 'ipcerror.js', '(0, mcpshown_1.hideHeldText)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
+  await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, mcpshown_1.hideHeldText)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
   await mutant('cutPrefixShown', 'heldvalues.js', 'const q = cutPrefix(n, cutN, f, tableOf(f));', 'const q = 0;', /cutPrefixShown/);
   const INVISIBLE_JS = 'const INVISIBLE = new RegExp(`^(?:\\\\s|${redact_1.HIDDEN_CHARS.source})$`, \'u\');';
   await mutant('invisibleNotSkipped', 'heldvalues.js', INVISIBLE_JS, 'const INVISIBLE = /^[\\s]$/u;', /invisibleAfterCut/);
@@ -336,9 +344,9 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   { // remoteOpsSkip: a copy of remoteops.js that does not hide the reply
     const f = path.join(__dirname, '..', 'src', 'main', 'remoteops.js');
     const src = fs.readFileSync(f, 'utf8');
-    assert.strictEqual(src.split('(0, heldvalues_1.hideHeldNow)(r.error)').length, 2, 'mutant remoteOpsSkip applies once');
+    assert.strictEqual(src.split('(0, heldvalues_1.hideHeldNow)(r.error, mcpshown_1.hideHeldText)').length, 2, 'mutant remoteOpsSkip applies once');
     const copy = path.join(path.dirname(f), 'remoteops.remoteOpsSkip.js');
-    fs.writeFileSync(copy, src.replace('(0, heldvalues_1.hideHeldNow)(r.error)', 'r.error'));
+    fs.writeFileSync(copy, src.replace('(0, heldvalues_1.hideHeldNow)(r.error, mcpshown_1.hideHeldText)', 'r.error'));
     try {
       await assert.rejects(checkRemoteOps((await real()).held, require(copy).createRemoteOps, 'remoteOpsSkip'), (e: Error) => /remoteOpsSkip/.test(e.message), 'mutant remoteOpsSkip survived');
     } finally {
@@ -360,7 +368,7 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   }
   await mutant('suffixBack', 'heldvalues.js', 'if (!spans.length)\n        return text;', 'if (text.startsWith(forms[0].slice(-4))) spans.push([0, 4]);\n    if (!spans.length)\n        return text;', /suffixBack/);
   await mutant('prefixOnShort', 'heldvalues.js', 'return text.length >= exports.CUT_MIN_TEXT ||', 'return true ||', /prefixOnShort/);
-  await mutant('nowCatchRaw', 'heldvalues.js', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return exports.HELD_UNCHECKED_NEUTRAL;', 'try {\n        return hideHeld(text, heldNow());\n    }\n    catch {\n        return text;', /nowCatchRaw/);
+  await mutant('nowCatchRaw', 'heldvalues.js', 'try {\n        return hideText(text, heldNow());\n    }\n    catch {\n        return exports.HELD_UNCHECKED_NEUTRAL;', 'try {\n        return hideText(text, heldNow());\n    }\n    catch {\n        return text;', /nowCatchRaw/);
   console.log('held-errors: ok');
 })().catch((e) => { console.error(e); process.exit(1); });
 

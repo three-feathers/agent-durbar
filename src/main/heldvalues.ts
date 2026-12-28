@@ -229,13 +229,16 @@ export function heldNow(): readonly string[] { return source ? source() : []; }
 
 /**
  * The window's copy of a `status` event (`intent`) or a failed `subagent` (`error`) with the session's held values hidden; fail closed:
- * values that cannot be read replace the text with `HELD_UNCHECKED_NEUTRAL`. Other events are returned as they are.
+ * values that cannot be read replace the text with `HELD_UNCHECKED_NEUTRAL`. Other events are returned as they are. `hideText`: how an app's text is hidden; main gives
+ * `hideHeldText` (`mcpshown.ts`, which this file cannot import), so a split value hides it whole (issue #2443). The activity line keeps the plain hide: there a value in
+ * pieces is shown with marks (slices 1 and 2).
  */
-export function hideHeldInEvent<E extends { type: string; sessionId: string }>(e: E, valuesFor: (sessionId: string) => readonly string[], errorValuesFor = valuesFor): E {
+export function hideHeldInEvent<E extends { type: string; sessionId: string }>(e: E, valuesFor: (sessionId: string) => readonly string[], errorValuesFor = valuesFor, hideText: (t: string, values: readonly string[]) => string = hideHeld): E {
   const x = e as unknown as { type: string; status?: unknown; intent?: unknown; error?: unknown; reason?: unknown; sandbox?: { reason?: unknown } | null; notice?: { text?: unknown } };
-  const values = x.type === 'status' && x.status !== 'error' ? valuesFor : errorValuesFor; // an error's text can quote a server; the activity line cannot close with it
+  const activity = x.type === 'status' && x.status !== 'error';
+  const values = activity ? valuesFor : errorValuesFor; // an error's text can quote a server; the activity line cannot close with it
   const hide = (t: string): string => {
-    try { return hideHeld(t, values(e.sessionId)); } catch { return HELD_UNCHECKED_NEUTRAL; }
+    try { return (activity ? hideHeld : hideText)(t, values(e.sessionId)); } catch { return HELD_UNCHECKED_NEUTRAL; }
   };
   if (x.type === 'sandbox') { // Copilot's sandbox state and notice carry the runtime's own warning text (the same reason in `sandbox.reason` and `notice.text`)
     let out: Record<string, unknown> = e as unknown as Record<string, unknown>;
@@ -314,9 +317,9 @@ export function createHeldReader(d: HeldReaderDeps): { of(id: string): string[];
   return { of, ofMcp, ofHistory, ofError, all: () => [...d.agentIds()].flatMap(read) };
 }
 
-/** One call for a text that goes to the window from a handler that has no session at hand: every session's held values, or the neutral sentence when they cannot be read. */
-export function hideHeldNow(text: string): string {
-  try { return hideHeld(text, heldNow()); } catch { return HELD_UNCHECKED_NEUTRAL; }
+/** One call for a text that goes to the window from a handler that has no session at hand: every session's held values, or the neutral sentence when they cannot be read. `hideText` as in `hideHeldInEvent`. */
+export function hideHeldNow(text: string, hideText: (t: string, values: readonly string[]) => string = hideHeld): string {
+  try { return hideText(text, heldNow()); } catch { return HELD_UNCHECKED_NEUTRAL; }
 }
 
 /** The joiners `markHidden` marks or keeps by their neighbours (U+200C, U+200D, U+FE0F), at the start or end of a value. */
