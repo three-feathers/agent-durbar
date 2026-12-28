@@ -8,11 +8,11 @@ import type { OrgVerdict } from '../shared/orgpolicy';
 import type { AdapterRouter } from '../adapters/router';
 import type { AgentInfo, McpToolsResult } from '../shared/api';
 import { cut } from '../shared/redact';
-import { HELD_UNCHECKED_NEUTRAL, heldNow } from './heldvalues';
-import { MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, TRUNCATED_END, hideHeldText, newSplitBudget, shownText, type MdPlainApi } from './mcpshown';
+import { HELD_UNCHECKED_NEUTRAL } from './heldvalues';
+import { MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, TRUNCATED_END, newSplitBudget, shownText, type MdPlainApi } from './mcpshown';
 export { SPLIT_STEPS_MAX, encTail, newSplitBudget, splitWork } from './mcpshown';
 import { rendererScript } from './convsearch';
-import { failText } from './ipcerror';
+import { IPC_FAILED, failTextWith } from './ipcerror';
 import { ShownError } from '../shared/shownerror';
 
 export const MCP_TOOLS_MAX = 500;
@@ -75,10 +75,8 @@ export async function mcpToolsOp(d: McpToolsDeps, id: unknown, name: unknown): P
       const md = rendererScript<MdPlainApi>('mdplain.js', d.baseDir);
       const budget = newSplitBudget();
       // the held values are hidden, and the split check made, on the error's own message BEFORE `failText`'s masks: its `maskHomePaths` rewrites a held
-      // `/home/<user>/<token>` so it no longer matches (Ruben's review of PR 2415); `failText` logs the class and code only, the same for the copy
-      const msg = err instanceof ShownError ? err.message : undefined; // FR-066: shown masked (held values hidden here, then failText's own masks and shownText)
-      const source = msg !== undefined ? new ShownError(hideHeldText(msg, [...secrets, ...heldNow()], d.baseDir)) : err;
-      error = shownText(md, failText(source, 'mcp tools'), secrets, MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, budget); // failText's own masks stay until its slice
+      // `/home/<user>/<token>` so it no longer matches (Ruben's review of PR 2415)
+      error = shownText(md, failTextWith(err, 'mcp tools', () => secrets, IPC_FAILED, d.baseDir), secrets, MCP_ERROR_MAX_CHARS, MCP_ERROR_READ, budget);
     } catch {
       error = HELD_UNCHECKED_NEUTRAL; // the marker or the held values could not be read: no text
     }

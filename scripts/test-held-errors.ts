@@ -359,8 +359,8 @@ async function checkSplitReplies(model: typeof import('../src/main/ipc/model'), 
   await mutant('cacheNeverExpires', 'heldvalues.js', 't - hit.at < 2000', 'true', /cacheNeverExpires/);
   await mutant('allHeldEmpty', 'heldvalues.js', 'all: () => [...d.agentIds()].flatMap(read)', 'all: () => []', /allHeldEmpty/);
   await mutant('outwardGetterEmpty', 'heldvalues.js', 'return { of,', 'return { of: () => [],', /outwardGetterEmpty/);
-  await mutant('failTextNoHide', 'ipcerror.js', '(0, mcpshown_1.hideHeldText)(err.message, (0, heldvalues_1.heldNow)())', 'err.message', /failText shows a held value/);
-  await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, mcpshown_1.hideHeldText)(err.message, (0, heldvalues_1.heldNow)())))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
+  await mutant('failTextNoHide', 'ipcerror.js', '(0, mcpshown_1.hideHeldText)(err.message, [...more(), ...(0, heldvalues_1.heldNow)()], baseDir, cap)', 'err.message', /failText shows a held value/);
+  await mutant('hideAfterRedact', 'ipcerror.js', '(0, redact_1.maskHomePaths)((0, redact_1.redact)((0, mcpshown_1.hideHeldText)(err.message, [...more(), ...(0, heldvalues_1.heldNow)()], baseDir, cap)))', '(0, heldvalues_1.hideHeld)((0, redact_1.maskHomePaths)((0, redact_1.redact)(err.message)), (0, heldvalues_1.heldNow)())', /hideAfterRedact/);
   await mutant('cutPrefixShown', 'heldvalues.js', 'const q = cutPrefix(n, cutN, f, tableOf(f));', 'const q = 0;', /cutPrefixShown/);
   const INVISIBLE_JS = 'const INVISIBLE = new RegExp(`^(?:\\\\s|${redact_1.HIDDEN_CHARS.source})$`, \'u\');';
   await mutant('invisibleNotSkipped', 'heldvalues.js', INVISIBLE_JS, 'const INVISIBLE = /^[\\s]$/u;', /invisibleAfterCut/);
