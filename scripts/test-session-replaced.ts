@@ -20,8 +20,8 @@ import { followReplacedSession } from '../src/main/sessionmove';
 import { FakeCodexServer } from './fakes/codex-app-server';
 import { tmpDir } from './test-tmp';
 
-type Mods = { follow: typeof followReplacedSession; FolderStore: typeof FolderStore; NotesStore: typeof NotesStore; NoteSentStore: typeof NoteSentStore; CodexAdapter: typeof CodexAdapter };
-const real: Mods = { follow: followReplacedSession, FolderStore, NotesStore, NoteSentStore, CodexAdapter };
+type Mods = { follow: typeof followReplacedSession; FolderStore: typeof FolderStore; NotesStore: typeof NotesStore; NoteSentStore: typeof NoteSentStore; CodexAdapter: typeof CodexAdapter; NotesOps: typeof NotesOps };
+const real: Mods = { follow: followReplacedSession, FolderStore, NotesStore, NoteSentStore, CodexAdapter, NotesOps };
 type Rig = Awaited<ReturnType<typeof rig>>;
 
 async function rig(m: Mods) {
@@ -45,7 +45,7 @@ async function rig(m: Mods) {
   const memory = memorySource({ roots: () => [root], startRoots: () => [root], names: () => [], keyOf: (id, dir) => fingerprint('codex', resumeIdFor(id), dir), sent });
   const first = new FirstMessage([...rules, memory], { skipped: (id) => record.skipped(id) });
   const notes = new m.NotesStore(path.join(root, 'notes'));
-  const ops = new NotesOps({ agents, store: () => notes, resumeIdFor, adapterIdOf: () => 'codex', folderValues: () => [], sessionValues: () => [] });
+  const ops = new m.NotesOps({ agents, store: () => notes, resumeIdFor, adapterIdOf: () => 'codex', folderValues: () => [], sessionValues: () => [] });
   const noteKey = (id: string): string => fingerprint('codex', id, root);
   const follow = (): Promise<void> => m.follow({ adapter: () => ad, resumeIdFor, chat: () => ({ ws, src: 'codex' }), store: () => store, notes: () => ops, moveMemoryNote: (_id, from, to) => sent.move(noteKey(from), noteKey(to)) }, sid);
   /** the chat's message, after a mode switch reopened it */
@@ -198,6 +198,22 @@ async function otherThread(m: Mods): Promise<void> {
   await r.ad.dispose();
 }
 
+/** Codex answers `thread/start` with an id that is not a session id: saved notes, names and rules records are not moved to it. */
+async function badId(m: Mods): Promise<void> {
+  const r = await rig(m);
+  assert.ok((await r.ops.save(r.sid, { role: 'user', ord: 0, text: 'keep my link' })).ok);
+  assert.ok(r.store.setSessionName(r.ws, 'codex', r.sid, 'Mine', { inApp: true }));
+  const bad = '../thr 2';
+  r.server.nextThreadId = bad;
+  assert.strictEqual(await r.switchAndSend(), bad, 'the fake answered with the malformed id');
+  await r.follow();
+  await r.server.flush();
+  assert.strictEqual(await linkOf(r, 'keep my link'), r.sid, 'a saved note is not linked to a malformed thread id');
+  assert.strictEqual(r.store.sessionNameOf(r.ws, 'codex', r.sid)?.name, 'Mine', 'a name is not moved to a malformed thread id');
+  assert.deepStrictEqual(r.renames(), [], 'no name is handed to the app for a malformed thread id');
+  await r.ad.dispose();
+}
+
 /** The folder file cannot be written: nothing is moved, in memory either. */
 async function notWritten(m: Mods): Promise<void> {
   const r = await rig(m);
@@ -211,7 +227,7 @@ async function notWritten(m: Mods): Promise<void> {
 }
 
 async function main(): Promise<void> {
-  for (const check of [firstMessage, skipped, newerKept, skipDuringSend, twice, otherThread, notWritten]) await check(real);
+  for (const check of [firstMessage, skipped, newerKept, skipDuringSend, twice, otherThread, badId, notWritten]) await check(real);
   let copies = 0;
   const killed = async (module: string, key: keyof Mods, from: string, to: string, check: (m: Mods) => Promise<void>, re: RegExp): Promise<void> => {
     const file = require.resolve(`../src/${module}`);
@@ -245,6 +261,9 @@ async function main(): Promise<void> {
   await killed(F, 'FolderStore', '...(forApp ? { pending: true } : {})', '', firstMessage, /the name waits for the title/);
   await killed(F, 'FolderStore', 'forApp ? { pending: true } : {}', '{ pending: true }', skipped, /waits for nothing/);
   await killed('main/notesent', 'NoteSentStore', ' || !this.list.includes(from)', '', skipped, /never got the memory note/);
+  // a malformed id gets nothing
+  await killed('main/notesops', 'NotesOps', 'if (!(0, sessionid_1.sessionIdOk)(app, to))', 'if (false)', badId, /a saved note is not linked to a malformed thread id/);
+  await killed(F, 'FolderStore', 'if (!cur || from === to || !exports.SESSION_ID.test(to))', 'if (!cur || from === to)', badId, /a name is not moved to a malformed thread id/);
   // what the new id has is newer
   await killed(F, 'FolderStore', 'names.some((x) => x.src === src && x.id === to) ? undefined : ', '', newerKept, /the old name is not handed to the app/);
   await killed(F, 'FolderStore', 'if (sent && !newer?.parts.length)', 'if (sent)', newerKept, /a record of the new id stays/);

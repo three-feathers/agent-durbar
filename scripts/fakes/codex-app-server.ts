@@ -186,6 +186,8 @@ export class FakeCodexServer {
   }
   /** The child dies on this method, before it does anything (no RPC answer). */
   exitOn?: string;
+  /** The next `thread/start` answers with this thread id. */
+  nextThreadId?: string;
   /** `thread/read` answers with this RPC error. */
   readError?: string;
   /** spec 059: thread names set with `thread/name/set`, shared by all children. */
@@ -312,7 +314,8 @@ export class FakeCodexServer {
           this.configMcpNames = [...(this.configMcpNames ?? []), ...this.untrustedMcpNames];
           this.untrustedMcpNames = undefined;
         }
-        const tid = `thr_${this.nextThread++}`;
+        const tid = this.nextThreadId ?? `thr_${this.nextThread++}`;
+        this.nextThreadId = undefined;
         const cwd = isObj(params) && typeof params.cwd === 'string' ? params.cwd : '';
         this.threads.set(tid, cwd);
         this.threadChild.set(tid, child);
