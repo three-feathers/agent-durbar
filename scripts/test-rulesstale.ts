@@ -36,6 +36,7 @@ const MUTANTS: Record<string, { mod?: string; file?: string; from: string; to: s
   renamedAsChanged: { mod: 'main/rulesstale', from: 'isRenameOnly(agentId, was, had, fresh)', to: 'false', section: 'rename' },
   noRulesWhileMasked: { mod: 'main/rulesstale', from: '...(blocks.length || hadDropped.length ? [] : neverHad)]', to: ']', section: 'masked' },
   droppedInUpdatedBody: { mod: 'main/rulesstale', from: '[...blocks, ...hadDropped,', to: '[...blocks,', section: 'masked' },
+  currentReadAtCommit: { mod: 'main/rulesstale', from: 'd.record.replace(p.agentId, p.fresh, p.digest)', to: 'd.record.replace(p.agentId, freshOf(p.agentId), p.digest)', section: 'duringsend' },
   noteEveryRepaint: { mod: 'main/rulesstale', from: 'if (notified.get(id) === s.sig)', to: 'if (false)', section: 'once' },
   keyIdIgnored: { mod: 'main/rulesstale', from: 'e.keyId !== key', to: 'false', section: 'unknown' },
 };
@@ -312,6 +313,17 @@ const digestsOf = (r: Rig, id: string): string => JSON.stringify(r.store.firstSe
       ok(e.current && e.current.length === 2 && e.parts.some((x: { kind: string }) => x.kind === 'general') && e.parts.some((x: { kind: string }) => x.kind === 'updated'), 'after a restart the record holds the first frames, the updated frame and the current digests');
       r.stale.check();
       ok(r.pushes.filter((x) => x.kind !== 'none').length === 1, 'the stale compare uses the current digests: no second note');
+    });
+
+    await section('duringsend', () => {
+      const r = rig(dir, 'duringsend');
+      sendFirst(r, 'A');
+      r.rules.general = 'Second words.'; r.stale.check();
+      const u = r.first.preview('A', { updated: true });
+      const t = r.first.take('A', u.id);
+      r.rules.general = 'Third words, written while the send runs.';
+      t.commit();
+      eq0(r.pushes[r.pushes.length - 1].kind, 'changed', 'rules edited while an Updated send runs: the note stays, the chat got the older words');
     });
 
     await section('norules', () => {

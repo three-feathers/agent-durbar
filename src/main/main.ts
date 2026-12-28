@@ -88,6 +88,7 @@ import { configureDevClaudeBin, detectorFor, nodeDetectEnv, setLoginPath } from 
 import { missingChecker } from './mcpcmdcheck';
 import { mergeLoginPath, nodeLoginPathDeps, readLoginShellPath } from './loginpath';
 import { renameOp, titleSyncOf } from './sessionnames';
+import { followReplacedSession, type SessionMoveDeps } from './sessionmove';
 import { adapterForAdd, createRouter, previousSessionsOf } from '../adapters/router';
 import { hideHeldInEvent, sessionMaskValues, setHeldSource } from './heldvalues';
 import { assistedOnEvent, endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithFirstMessage, startGuardOp, stopTurnOp, validMode } from './agentops';
@@ -859,8 +860,11 @@ function nudgeAgent(id: string, name: string): Promise<void> {
   const a = agents.get(id);
   return mcpNudgeOp({ agent: a, adapter: a ? router.forAgent(a.id) : undefined, agentState, toWindow: toRenderer, noteLastSession, now: () => Date.now() }, name);
 }
+const sessionMove: SessionMoveDeps = { adapter: (id) => router.forAgent(id), resumeIdFor: (id) => resumeIdFor(id), chat: (id) => { const a = agents.get(id); return a ? { ws: wsKey(a), src: srcOf(a) } : undefined; }, store: () => folderStore, notes: () => notesOps,
+  moveMemoryNote: (id, from, to) => { const app = appIdOf(id); const folder = noteStartRoots.of(id)[0]; if (app && folder) noteSentStore().move(fingerprint(app, from, folder), fingerprint(app, to, folder)); } };
 function noteLastSession(a: AgentInfo | undefined): void {
   if (!a) return;
+  void followReplacedSession(sessionMove, a.id); // spec 012 FR-524: called after every send that went
   const rid = resumeIdFor(a.id); // Codex: its thread id
   folderStore?.setLastSession(wsKey(a), rid, router.adapterIdOf(a.id));
   folderStore?.addOpenSession(wsKey(a), rid, router.adapterIdOf(a.id)); // spec 052 FR-088: every open session comes back, not only the last

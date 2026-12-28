@@ -342,6 +342,10 @@ export class CodexAdapter implements AgentAdapter {
   private mcpContextLimitMs = MCP_CONTEXT_TIMEOUT_MS;
   /** Ids this run has used, live or not: a stopped one cannot be silently restarted as a new thread (resume is T043b). */
   private known = new Set<string>();
+  /** FR-523: threads known to be empty (started here, nothing said). Codex writes a thread at its first turn, so a fresh child cannot resume these. */
+  private readonly unsaved = new Set<string>();
+  /** FR-524: Durbar session id -> the empty threads replaced since main last asked. */
+  private readonly replaced = new Map<string, string[]>();
   /** FR-143: Durbar session id -> Codex thread id, so a known session restarts by resuming its thread. */
   private threadOf = new Map<string, string>();
   /** Bumped by `dispose`: a start that began earlier closes its child and rejects. */
@@ -650,7 +654,8 @@ export class CodexAdapter implements AgentAdapter {
     const mode = startModeOf(options);
     if (!this.capabilities.permissionModes.includes(mode)) throw new ShownError(`Codex cannot run in ${mode} mode.`);
     // FR-093: a known thread is resumed on a fresh child (below), never silently replaced by a new one.
-    const resumeId = options.resumeSessionId;
+    let resumeId = options.resumeSessionId;
+    let emptied: string | undefined; // FR-524: the empty thread this start replaces
     if (resumeId !== undefined && !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(resumeId)) throw new ShownError('That is not a Codex session id.');
     const { cwd, folders } = resolveWorkspaceCwd(options.workspace);
     const roots = codexWorkspaceRoots([cwd, ...folders], this.realpath);
@@ -779,10 +784,13 @@ export class CodexAdapter implements AgentAdapter {
         let stored: unknown;
         try {
           stored = await child.rpc.request('thread/read', { threadId: resumeId, includeTurns: false });
+          this.unsaved.delete(resumeId); // FR-523: found
         } catch (e) {
-          throw new ShownError(`That Codex session could not be found: ${reasonOf(e)}`);
+          if (!this.unsaved.has(resumeId) || !isNotFound(e)) throw new ShownError(`That Codex session could not be found: ${reasonOf(e)}`);
+          emptied = resumeId;
+          resumeId = undefined; // FR-523: nothing was ever said on it, so a new thread loses nothing
         }
-        codexResumeCheck(isObj(stored) && isObj(stored.thread) ? { cwd: stored.thread.cwd } : {}, { cwd: (limited ? realCwd : cwd) as string, limited: false, realpath: this.realpath, required: true });
+        if (resumeId !== undefined) codexResumeCheck(isObj(stored) && isObj(stored.thread) ? { cwd: stored.thread.cwd } : {}, { cwd: (limited ? realCwd : cwd) as string, limited: false, realpath: this.realpath, required: true });
       }
       try {
         // FR-093: resume on this fresh child, so the thread is never already loaded with an older profile
@@ -798,6 +806,7 @@ export class CodexAdapter implements AgentAdapter {
       const threadId = thread && typeof thread.id === 'string' && thread.id ? thread.id : undefined;
       if (!threadId) throw new ShownError('Codex did not return a thread id.');
       live.threadId = threadId;
+      if (resumeId === undefined) this.unsaved.add(live.threadId);
       cancelled();
       // Spec 019 T726: a full-access thread/start makes Codex trust a folder it had no setting for and load the project's config after the read above. A switch
       // that can be sent only now: start over with a new thread (this one has no message, so Codex has not saved it and could not resume it).
@@ -833,6 +842,7 @@ export class CodexAdapter implements AgentAdapter {
     live.muted = false;
     this.sessions.set(live.sid, live);
     this.known.add(live.sid);
+    if (emptied !== undefined) this.replaced.set(live.sid, [...(this.replaced.get(live.sid) ?? []), emptied]); // FR-524
     this.threadOf.set(live.sid, live.threadId);
     if (live.rpc.exited) {
       // The child died between the response and now: report it like any crash.
@@ -959,6 +969,7 @@ export class CodexAdapter implements AgentAdapter {
     if (own) live.ownStarting = (live.ownStarting ?? 0) + 1;
     try {
       const res = await live.rpc.request('turn/start', params);
+      this.unsaved.delete(params.threadId); // FR-523: accepted
       const id = isObj(res) && isObj(res.turn) && typeof res.turn.id === 'string' ? res.turn.id : undefined;
       if (own) this.ownTurnReply(live, id);
       if (id && live.turnId === undefined && !live.doneTurns.includes(id)) live.turnId = id;
@@ -966,6 +977,7 @@ export class CodexAdapter implements AgentAdapter {
       if (live.pendingInterrupt && live.turnId) await this.fireInterrupt(live, live.turnId);
     } catch (e) {
       if (own) this.ownTurnReply(live, undefined); // FR-058: a failed reply counts the held turn, which errs toward stopping
+      if (!isRpcError(e)) this.unsaved.delete(params.threadId); // FR-523: no answer, so it may hold the message
       live.turnStarting = false;
       live.pendingInterrupt = false;
       if (isRpcError(e) || (e as { kind?: string }).kind === 'timeout') this.emit(sessionId, { type: 'status', status: 'error', intent: `Codex refused the message: ${reasonOf(e)}`.slice(0, 300) });
@@ -1095,7 +1107,9 @@ export class CodexAdapter implements AgentAdapter {
     const run = auto.begin();
     try {
       await live.rpc.request('thread/goal/set', { threadId: live.threadId, objective, tokenBudget: auto.settings?.cap ?? null, origin: 'user' });
+      this.unsaved.delete(live.threadId); // FR-523: the goal is on the thread
     } catch (e) {
+      if (!isRpcError(e)) this.unsaved.delete(live.threadId); // FR-523: no answer, so it may be on the thread
       auto.finish('error');
       await run.whenStopped();
       if (isRpcError(e) || (e as { kind?: string }).kind === 'timeout') this.emit(live.sid, { type: 'status', status: 'error', intent: `Codex refused the message: ${reasonOf(e)}`.slice(0, 300) });
@@ -1289,6 +1303,13 @@ export class CodexAdapter implements AgentAdapter {
   }
 
   /** End the session: pending permissions are denied, the turn interrupted, the thread unsubscribed, the child closed. */
+  /** FR-524: the empty threads this session had before its present one, once. */
+  takeReplacedResumeIds(sessionId: string): string[] {
+    const ids = this.replaced.get(sessionId) ?? [];
+    this.replaced.delete(sessionId);
+    return ids;
+  }
+
   /** FR-143: the Codex thread behind a Durbar session, the id to remember for a resume after a restart (spec 006 FR-020). */
   resumeIdOf(sessionId: string): string | undefined {
     return this.sessions.get(sessionId)?.threadId ?? this.threadOf.get(sessionId);
@@ -1456,6 +1477,7 @@ export class CodexAdapter implements AgentAdapter {
     if (isObj(params) && (params.threadId === undefined || params.threadId === live.threadId)) {
       const turn = isObj(params.turn) ? params.turn : undefined;
       if (method === 'turn/started' && turn && typeof turn.id === 'string') {
+        this.unsaved.delete(live.threadId); // FR-523: started
         if (!live.doneTurns.includes(turn.id)) {
           live.turnId = turn.id;
           live.turnStarting = false;
@@ -1843,6 +1865,11 @@ export class CodexAdapter implements AgentAdapter {
       this.emit(live.sid, { type: 'status', status: 'error', intent: `Codex stopped unexpectedly (exit ${code ?? signal ?? 'unknown'})` });
     }
   }
+}
+
+/** FR-523: Codex's answer for a thread it has neither loaded nor stored (`read:` 0.163.0). */
+function isNotFound(e: unknown): boolean {
+  return isRpcError(e) && /thread not loaded|no rollout found/i.test((e as Error).message);
 }
 
 function isRpcError(e: unknown): boolean {

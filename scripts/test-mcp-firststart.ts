@@ -267,6 +267,7 @@ async function main(): Promise<void> {
       const run = setup();
       const c = codexOf(C, ['mine']);
       const sid = await c.start((await firstStart(run, 'codex')).sent as unknown as Opts);
+      c.server.save(sid); // a chat with a message: it is resumed (spec 012 FR-523)
       await settle(40);
       await c.ad.setMcpEnabled(sid, 'mine', false);
       assert.strictEqual(c.rows().mine, 'disabled', 'switched off here: the row says so at once');
@@ -288,6 +289,7 @@ async function main(): Promise<void> {
       run.store.setAmbientDisabled('later', true);
       const c = codexOf(C, ['mine', 'plug']);
       const sid = await c.start((await firstStart(run, 'codex')).sent as unknown as Opts);
+      c.server.save(sid); // a chat with a message: it is resumed (spec 012 FR-523)
       await settle(40);
       c.server.configMcpNames = ['mine', 'later'];
       await c.ad.setMcpEnabled(sid, 'mine', false);

@@ -326,3 +326,10 @@ T133 verification (2026-10-25, review on #698): typecheck, build and the offline
 ## Changes 2026-12-06 (network path lead on Markdown surfaces: issue #2113)
 
 - [ ] T713 (2026-12-06, issue #2113, from PR #2141) FR-513: the display `unesc` in `src/renderer/mdplain.js` keeps the doubled lead of a Windows network path; the `#2113` asserts in `scripts/test-window-as-sent.ts` (display reading, desk readout, monitor, helper card, `deskText`) and `check-015-bg-helper`. Built in spec 120 stage 2 slice 2a-1.
+
+## Changes 2026-12-27 (Codex chat without a first message: issue #2430)
+
+- [x] T728 (2026-12-27, issue #2430) FR-523: the fake Codex server keeps a new thread unsaved until its first turn; `src/adapters/codex.ts` starts a new thread instead of resuming an unsaved one that `thread/read` does not find; tests with mutants in `scripts/test-codex-adapter.ts`.
+- [x] T729 (2026-12-27, issue #2430, review of T728) FR-523 amended, FR-524: empty-thread bookkeeping and the not-found error only; records follow the new thread id (`src/main/sessionmove.ts`, `firstmessage.ts`); `scripts/test-session-replaced.ts`.
+- [x] T730 (2026-12-28, issue #2430, second review of T729) FR-524 rewritten: one move of the whole records after the send (`src/main/sessionmove.ts`, `FolderStore.followSessionId`, `NoteSentStore.move`); the re-keying in `firstmessage.ts` and `memorynote.ts` is removed; a newer name or record of the new id is kept; tests with mutants for other sessions' records and an accepted goal; `scripts/test-rulesstale.ts` section `duringsend`, a regression test for spec 114 FR-026: T729's re-keying overwrote the plan of an Updated rules send, so rules edited while it ran got no note.
+- [x] T731 (2026-12-28, issue #2430, review of PR #2436) FR-524: the old id leaves `sessionModes` and `sessionMcpOff`; `test:sessionreplaced` is in `scripts/test-suites.txt`; asserts and mutants for the moved name's waiting mark and for a chat without a memory note record; the "not found" mutants of `scripts/test-codex-adapter.ts` die on the test's own assert; nothing is moved to a malformed thread id (asserts and mutants).

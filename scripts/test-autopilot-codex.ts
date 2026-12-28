@@ -30,6 +30,7 @@ async function rig(o: FakeCodexOptions = {}, tuning?: AutopilotTuning, mode: 'al
   const { ad, srv, events } = make(o, tuning);
   const sid = await ad.start({ workspace: os.tmpdir(), permissionMode: mode, quiet: true });
   const tid = ad.resumeIdOf(sid) as string;
+  srv.save(tid); // as a chat with a message: a fresh child resumes it (spec 012 FR-523)
   return view(ad, srv, events, sid, tid);
 }
 function view(ad: CodexAdapter, srv: FakeCodexServer, events: AgentEvent[], sid: string, tid: string): Rig {
@@ -490,6 +491,7 @@ async function main(): Promise<void> {
     const m = make({}, { wired: true });
     const first = await m.ad.start({ workspace: os.tmpdir(), permissionMode: 'allow', quiet: true });
     const tid = m.ad.resumeIdOf(first) as string;
+    m.srv.save(tid);
     await m.ad.stop(first);
     const n = m.events.length;
     const sid = await m.ad.start({ workspace: os.tmpdir(), resumeSessionId: tid, permissionMode: 'allow', quiet: true });
@@ -499,6 +501,7 @@ async function main(): Promise<void> {
     const old = make({ goals: false }, { wired: true });
     const f2 = await old.ad.start({ workspace: os.tmpdir(), permissionMode: 'allow', quiet: true });
     const t2 = old.ad.resumeIdOf(f2) as string;
+    old.srv.save(t2);
     await old.ad.stop(f2);
     const s2 = await old.ad.start({ workspace: os.tmpdir(), resumeSessionId: t2, permissionMode: 'allow', quiet: true });
     assert.ok(old.ad.isLive(s2), 'method not found: no goal can exist');
@@ -506,6 +509,7 @@ async function main(): Promise<void> {
     const off = make({}, { wired: false });
     const f3 = await off.ad.start({ workspace: os.tmpdir(), permissionMode: 'allow', quiet: true });
     const t3 = off.ad.resumeIdOf(f3) as string;
+    off.srv.save(t3);
     await off.ad.stop(f3);
     const s3 = await off.ad.start({ workspace: os.tmpdir(), resumeSessionId: t3, permissionMode: 'allow', quiet: true });
     assert.strictEqual(off.srv.requests('thread/goal/clear').length, 0, '`wired` false (the default build): nothing new on a resume');

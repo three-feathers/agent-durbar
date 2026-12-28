@@ -903,6 +903,11 @@ export interface AgentAdapter {
   /** The vendor's own id to resume this session later, when it differs from Durbar's session id (spec 006 FR-020; Codex's thread id). */
   resumeIdOf?(sessionId: string): string | undefined;
   /**
+   * Spec 012 FR-524: resume ids this session was filed under and that were replaced because the app had saved nothing for them, each
+   * returned once. Main moves its records to `resumeIdOf`'s id.
+   */
+  takeReplacedResumeIds?(sessionId: string): string[];
+  /**
    * Spec 087 FR-007a: the person chose *Continue without the OS sandbox* for this session (`always`: also *Always continue on this
    * computer*, FR-007c). Durbar's own checks stay; nothing is sent. Rejects with a plain sentence when the policy requires the sandbox
    * (FR-007d) or `always` is not offered here. Optional (`capabilities.osSandbox`).

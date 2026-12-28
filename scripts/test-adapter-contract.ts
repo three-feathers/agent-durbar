@@ -375,6 +375,7 @@ const NOT_IN_FAKE = [
   'generateImage', // spec 096 FR-001: declared only so far; no adapter has it until T030 and T031 (probes P2, P8), which add its C2 line
   'mcpContext', // spec 100: real adapters only (C2 below)
   'mcpStartedOff', // spec 019 T726: Codex only (test-mcp-firststart)
+  'takeReplacedResumeIds', // spec 012 FR-524: Codex only (test-session-replaced)
   'setAssisted', // spec 003 FR-121: Copilot only (C2 below)
 ];
 
