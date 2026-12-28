@@ -282,7 +282,7 @@ async function main(): Promise<void> {
   // only a replaced thread is one
   await killed('adapters/codex', 'CodexAdapter', 'if (emptied !== undefined)', 'if ((emptied ??= this.threadOf.get(live.sid)) !== undefined && emptied !== live.threadId)', otherThread, /is not a replacement/);
   // main calls it after every send that went (typed, scheduled and automatic sends all end in `noteLastSession`), the memory note's key as the chain builds it
-  const mainTs = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
+  const mainTs = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8').replace(/\r\n/g, '\n');
   assert.match(mainTs, /function noteLastSession\([^\n]*\n\s*if \(!a\) return;\n\s*void followReplacedSession\(sessionMove, a\.id\);/);
   assert.match(mainTs, /moveMemoryNote: [^\n]*appIdOf\(id\)[^\n]*noteStartRoots\.of\(id\)\[0\][^\n]*move\(fingerprint\(app, from, folder\), fingerprint\(app, to, folder\)\)/);
   console.log('session replaced: ok');
