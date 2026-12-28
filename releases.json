@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.46": {
+      "breaking": false,
+      "notes": "Daily release: a new or resumed session starts with your MCP servers and switched-off servers and tools, a refused keychain no longer costs you saved MCP secrets, and MCP errors, tool results and file edits are shown as the server sent them, with held MCP secrets still as dots. Nothing to do before or after you update.",
+      "action": ""
+    },
     "0.1.45": {
       "breaking": false,
       "notes": "Daily release: an MCP server's tool list, the Tools view's all-time names and a team member's role brief are shown and kept as sent or written, with held MCP secrets still as dots; the team's pre-review bot checks its sandbox before it sends anything. Nothing to do before or after you update.",
