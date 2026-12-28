@@ -374,6 +374,15 @@ export class NotesStore {
     return this.add(folderKey, folderName, { text: input.text, from: input.from, source: input.source, values: input.values });
   }
 
+  /** Spec 012 FR-524: links to session `from` of `app` point to `to`. The note itself is not edited (`rev` only, so a merge keeps the new link). */
+  moveSession(folderKey: string, folderName: string, app: string, from: string, to: string): Promise<NotesWrote> {
+    return this.mutate(folderKey, folderName, (doc) => {
+      const mine = (n: Note): boolean => n.source?.app === app && n.source.session === from;
+      if (!doc.notes.some(mine)) return { ok: true, existing: true };
+      return { ok: true, doc: { ...doc, notes: doc.notes.map((n) => (n.source && mine(n) ? { ...n, rev: n.rev + 1, source: { ...n.source, session: to } } : n)) } };
+    });
+  }
+
   /** FR-012: a note typed by hand (`from: typed`, no source), or a saved message when `from` and `source` are given. */
   add(folderKey: string, folderName: string, input: { text: string; title?: string; from?: 'agent' | 'user' | 'selection' | 'typed'; source?: NoteSource; values?: readonly string[] }): Promise<NotesWrote> {
     if (typeof input.text !== 'string' || input.text.length > NOTES_LIMITS.inputChars) {

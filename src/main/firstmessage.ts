@@ -242,12 +242,20 @@ export function partDropped(part: ChainPart): boolean {
 const slotOf = (agentId: string, updated: boolean): string => (updated ? agentId + '\u0000updated' : agentId);
 const noNonce = (): string => { throw new Error('no nonce is drawn at send'); };
 
-interface Built { kept: Array<{ s: FirstSource; key: string; kind: string; block: string }>; text: string; nonces: string[]; ids: string[]; dropped: Array<{ kind: string; reason: string }> }
+interface Built { kept: Array<{ s: FirstSource; key: string; part: ChainPart; kind: string; block: string }>; text: string; nonces: string[]; ids: string[]; dropped: Array<{ kind: string; reason: string }> }
 /** `byKind`: the nonce each previewed part was built with (the key is the part's kind, so a part that vanished does not shift the others' codes); `blocks` and `keys` are the kept parts one by one (T012: compared part by part) */
 interface Pending { id: string; updated: boolean; byKind: Map<string, string>; text: string; keys: string[]; kinds: string[]; blocks: string[]; expires: number }
 /** a rules part (general, floor, updated) must go exactly as previewed or the send is refused; the memory note and the role brief that changed are left out of a send (FR-024) */
 /** a part's key is the one previewed, or the same with only the session id resolved since (`FirstSource.same`, spec 114 T015) */
 const keyKept = (s: FirstSource, agentId: string, previewed: string, now: string): boolean => previewed === now || s.same?.(agentId, previewed, now) === true;
+/** spec 012 FR-524: the session's id can change while the send runs, so a part is recorded under the key it has now */
+function followKey(agentId: string, k: Built['kept'][number]): void {
+  let now: string | undefined;
+  try { now = k.s.key(agentId, k.part); } catch { now = undefined; }
+  if (now === undefined || now === k.key) return;
+  k.s.release(k.key);
+  k.key = now;
+}
 const isRules = (kind: string): boolean => kind === 'general' || kind === 'floor' || kind === 'updated';
 
 export class FirstMessage {
@@ -289,7 +297,7 @@ export class FirstMessage {
       const nonce = chain.nonces[n];
       const why = changedByMask(chain.blocks[n], i.part.open(nonce), i.part.body, i.part.close(nonce));
       if (why !== undefined) { dropped.push({ kind: i.id, reason: why }); return; }
-      kept.push({ s: i.s, key: i.key, kind: i.id, block: chain.blocks[n] });
+      kept.push({ s: i.s, key: i.key, part: i.part, kind: i.id, block: chain.blocks[n] });
       blocks.push(chain.blocks[n]);
     });
     return { kept, text: blocks.join('\n\n'), nonces: chain.nonces, ids: ordered.map((i) => i.id), dropped };
@@ -387,7 +395,7 @@ export class FirstMessage {
       return {
         text,
         parts: goes.map((k) => k.kind),
-        commit: () => { this.flying.delete(id); this.gone.delete(id); const done = held.splice(0); done.forEach((k) => k.s.commit(k.key)); if (done.length && this.pending.get(slot)?.id === id) this.pending.delete(slot); },
+        commit: () => { this.flying.delete(id); this.gone.delete(id); const done = held.splice(0); done.forEach((k) => followKey(agentId, k)); done.forEach((k) => k.s.commit(k.key)); if (done.length && this.pending.get(slot)?.id === id) this.pending.delete(slot); },
         release: () => { this.flying.delete(id); held.splice(0).forEach((k) => k.s.release(k.key)); if (rules && this.pending.get(slot)?.id !== id) this.tomb(id); }, // a preview replaced while the send ran is a dropped id now
       };
     } catch {

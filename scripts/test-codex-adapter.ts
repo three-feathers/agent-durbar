@@ -1808,13 +1808,60 @@ async function main(): Promise<void> {
     const noAnswer = async (C: Ad): Promise<void> => {
       const c = open(C);
       const sid = await c.ad.start(startOpts());
-      c.server.exitOnThreadRead = true;
+      c.server.exitOn = 'thread/read';
       c.ad.setPermMode(sid, 'ask');
       await assert.rejects(c.ad.send(sid, { text: 'one' }), /could not be found/, 'no answer to the read: nothing is replaced');
       assert.strictEqual(c.count('thread/start'), 1, 'no answer to the read: no new thread');
       await c.ad.dispose();
     };
-    for (const check of [modeSwitch, mcpSwitch, ended, saved, afterReply, ownTurn, refused, previous, noAnswer]) await check(CodexAdapter);
+    // the read found it: from then on it is a saved thread
+    const found = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const o = startOpts();
+      const sid = await c.ad.start(o);
+      c.server.save(sid);
+      await c.ad.stop(sid);
+      await c.ad.start({ ...o, sessionId: sid, quiet: true }); // the read finds it
+      await lost(c, sid, 'after the read found it a lost thread is not replaced');
+    };
+    // `turn/start` or `thread/goal/set` with no answer: it may hold the message, so it is never replaced
+    const unknown = (method: 'turn/start' | 'thread/goal/set') => async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const o = { ...startOpts(), permissionMode: 'allow' as const };
+      const sid = await c.ad.start(o);
+      if (method === 'thread/goal/set') await c.ad.setAutopilot(sid, { limit: 5 });
+      c.server.exitOn = method;
+      await assert.rejects(c.ad.send(sid, { text: 'one' }));
+      await c.server.flush();
+      await settle(40);
+      c.server.exitOn = undefined;
+      await c.ad.stop(sid);
+      await assert.rejects(c.ad.start({ ...o, sessionId: sid, quiet: true }), /could not be found/, `${method} without an answer: not replaced`);
+      assert.strictEqual(c.count('thread/start'), 1, `${method} without an answer: no new thread`);
+      await c.ad.dispose();
+    };
+    const otherError = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      const sid = await c.ad.start(startOpts());
+      c.server.readError = 'failed to read thread: disk';
+      c.ad.setPermMode(sid, 'ask');
+      await assert.rejects(c.ad.send(sid, { text: 'one' }), /could not be found/, 'another error of the read replaces nothing');
+      assert.strictEqual(c.count('thread/start'), 1, 'another error of the read: no new thread');
+      await c.ad.dispose();
+    };
+    // resumed from previous sessions, then a mode switch whose read fails
+    const resumedThenLost = async (C: Ad): Promise<void> => {
+      const c = open(C);
+      c.server.threads.set('thr_old', dir());
+      const cwd = c.server.threads.get('thr_old')!;
+      const sid = await c.ad.start({ ...startOpts(), workspace: cwd, resumeSessionId: 'thr_old', quiet: true });
+      c.server.threads.delete('thr_old');
+      c.ad.setPermMode(sid, 'ask');
+      await assert.rejects(c.ad.send(sid, { text: 'one' }), /could not be found/, 'a resumed session is never replaced');
+      assert.strictEqual(c.count('thread/start'), 0, 'a resumed session: no new thread');
+      await c.ad.dispose();
+    };
+    for (const check of [modeSwitch, mcpSwitch, ended, saved, afterReply, ownTurn, refused, previous, noAnswer, found, unknown('turn/start'), unknown('thread/goal/set'), otherError, resumedThenLost]) await check(CodexAdapter);
     const file = require.resolve('../src/adapters/codex');
     const src = fs.readFileSync(file, 'utf8');
     const mutants: [string, string, string, (C: Ad) => Promise<void>, RegExp][] = [
@@ -1822,7 +1869,12 @@ async function main(): Promise<void> {
       ['an accepted turn does not count', 'this.unsaved.delete(params.threadId); // FR-523: accepted', ';', afterReply, /after an accepted turn/],
       ['a turn Codex started does not count', 'this.unsaved.delete(live.threadId); // FR-523: started', ';', ownTurn, /after a turn Codex started/],
       ['any thread is replaced', '!this.unsaved.has(resumeId) || ', '', previous, /a previous session that cannot be read is not replaced/],
-      ['a failed read without an answer replaces', ' || !isRpcError(e)', '', noAnswer, /no answer to the read/],
+      ['any error of the read replaces', ' || !isNotFound(e)', '', otherError, /another error of the read/],
+      ['a failed read without an answer replaces', ' || !isNotFound(e)', '', noAnswer, /no answer to the read/],
+      ['a found thread stays empty', 'this.unsaved.delete(resumeId); // FR-523: found', ';', found, /after the read found it/],
+      ['a turn with no answer stays empty', 'this.unsaved.delete(params.threadId); // FR-523: no answer', '; //', unknown('turn/start'), /turn\/start without an answer/],
+      ['a goal with no answer stays empty', 'this.unsaved.delete(live.threadId); // FR-523: no answer', '; //', unknown('thread/goal/set'), /goal\/set without an answer/],
+      ['a resumed thread counts as empty', 'if (resumeId === undefined)\n                this.unsaved.add', 'this.unsaved.add', resumedThenLost, /a resumed session/],
     ];
     for (const [k, [name, from, to, check, re]] of mutants.entries()) {
       assert.strictEqual(src.split(from).length, 2, `the anchor of the mutant is there once: ${name}`);

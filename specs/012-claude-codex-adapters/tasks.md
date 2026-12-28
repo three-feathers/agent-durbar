@@ -329,5 +329,5 @@ T133 verification (2026-10-25, review on #698): typecheck, build and the offline
 
 ## Changes 2026-12-27 (Codex chat without a first message: issue #2430)
 
-- [ ] T728 (2026-12-27, issue #2430) FR-523: the fake Codex server keeps a new thread unsaved until its first turn; `src/adapters/codex.ts` starts a new thread instead of resuming an unsaved one that `thread/read` does not find; tests with mutants in `scripts/test-codex-adapter.ts`.
-- [ ] T729 (2026-12-27, issue #2430, review of T728) FR-523 amended, FR-524: empty-thread bookkeeping and the not-found error only; records follow the new thread id (`src/main/sessionmove.ts`, `firstmessage.ts`); `scripts/test-session-replaced.ts`.
+- [x] T728 (2026-12-27, issue #2430) FR-523: the fake Codex server keeps a new thread unsaved until its first turn; `src/adapters/codex.ts` starts a new thread instead of resuming an unsaved one that `thread/read` does not find; tests with mutants in `scripts/test-codex-adapter.ts`.
+- [x] T729 (2026-12-27, issue #2430, review of T728) FR-523 amended, FR-524: empty-thread bookkeeping and the not-found error only; records follow the new thread id (`src/main/sessionmove.ts`, `firstmessage.ts`); `scripts/test-session-replaced.ts`.

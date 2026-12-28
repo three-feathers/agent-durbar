@@ -184,8 +184,10 @@ export class FakeCodexServer {
   save(tid: string): void {
     this.unsaved.delete(tid);
   }
-  /** The child dies on `thread/read` (no RPC answer). */
-  exitOnThreadRead = false;
+  /** The child dies on this method, before it does anything (no RPC answer). */
+  exitOn?: string;
+  /** `thread/read` answers with this RPC error. */
+  readError?: string;
   /** spec 059: thread names set with `thread/name/set`, shared by all children. */
   names = new Map<string, string>();
   private nextThread = 1;
@@ -299,6 +301,7 @@ export class FakeCodexServer {
       return this.reply(child, id, { userAgent: 'fake-codex/0.0.0' });
     }
     if (!child.initializeSeen || !child.initializedSeen) return this.fail(child, id, -32002, 'Not initialized');
+    if (method === this.exitOn) return void child.exit(1, null);
     switch (method) {
       case 'thread/start': {
         if (this.opts.refusePermissions && isObj(params) && params.permissions !== undefined) return this.fail(child, id, -32602, this.opts.threadStartError ?? 'permissions is not supported here');
@@ -384,7 +387,7 @@ export class FakeCodexServer {
           { id: 'gpt-6.1-sol', model: 'gpt-6.1-sol', displayName: 'GPT-6.1-Sol', supportedReasoningEfforts: [{ reasoningEffort: 'low' }], defaultReasoningEffort: 'low', isDefault: true, hidden: false },
         ] });
       case 'thread/read': {
-        if (this.exitOnThreadRead) return void child.exit(1, null);
+        if (this.readError) return this.fail(child, id, -32603, this.readError);
         const tid = isObj(params) && typeof params.threadId === 'string' ? params.threadId : '';
         const cwd = this.threads.get(tid);
         if (this.unsaved.has(tid) && this.unsaved.get(tid) !== child) return this.fail(child, id, -32600, `thread not loaded: ${tid}`);

@@ -234,6 +234,16 @@ export class NotesOps {
     return this.changed(agentId, await t.store.save(t.key, t.name, { text, from: kind, source, values: this.values(t.key, t.a.id) }));
   }
 
+  /** Spec 012 FR-524: the chat's notes linked to a replaced session id link to the new one. */
+  async moveSession(agentId: unknown, from: string, to: string): Promise<void> {
+    const t = this.target(agentId);
+    if ('ok' in t) return;
+    const app = this.d.adapterIdOf(t.a.id) ?? t.a.adapterId ?? 'copilot';
+    if (!sessionIdOk(app, to)) return;
+    const r = await t.store.moveSession(t.key, t.name, app, from, to);
+    if (r.ok) this.changed(agentId, r);
+  }
+
   /** FR-012: a note typed by hand. */
   async add(agentId: unknown, input: unknown): Promise<NotesWrote | Refusal> {
     const t = this.target(agentId);
