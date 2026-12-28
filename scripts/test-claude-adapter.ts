@@ -2,6 +2,7 @@
  * ClaudeAdapter (spec 012 FR-111, FR-112, T091) over the real CLI transport and a scripted fake `claude` child:
  * `npm run test:claudeadapter`. No claude, no account, no credits.
  */
+import './mcpshown-base'; // first: copies the window marker (mdplain.js) the MCP context names load (spec 120 delta 2026-12-28)
 import * as assert from 'assert';
 import { McpContextTracker } from '../src/main/mcpcontextop';
 import * as fs from 'fs';
