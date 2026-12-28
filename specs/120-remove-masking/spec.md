@@ -1000,3 +1000,12 @@ Written before the code. No new FR, task or question number. Within FR-441, FR-4
   - **Numbers** outside lists are read as `String(n)`; one that holds a held value is `••••••` whole. A number of under 4 characters is none.
   - **Object keys** are hidden like texts; keys that become equal, or equal to one that is there, get ` (2)`, ` (3)`, so no entry is lost. `PLAIN_KEYS` are never hidden. All keys of one call: 65,536 characters (`ARGS_KEYS_MAX`), past it the neutral sentence.
   - `[KNOWN GAP]` a held number too long for a JavaScript number (over about 15 digits) is changed by the JSON parse before main sees it, so it is not found and most of its digits can show. Cost: 4,000 keys 0.3 to 1.2 s, 4,096 numbers up to 2.1 s when a held value is itself a number (one loaded server).
+
+### 2026-12-28: a held value split around a shorter one, in every reader (issue #2443)
+
+Closes the last gap of the T560 slice 6 entries: what `splitOverlap` does for tool arguments applies to every text `shownText` reads. No new requirement (FR-441, FR-449).
+
+- **Rule**: when a held value was hidden exactly and the text as sent holds, split by junk, another held value that shares characters with it, the whole text is `••••••`. It holds for MCP errors, tool-card output (live and replayed), an edit's paths and diffs, a server's tool names and descriptions, and the names of the context report (which hides the values itself first, so it asks the same check on the name as reported).
+- **Where**: inside `shownText` (`src/main/mcpshown.ts`), so `heldAsSent` no longer asks it a second time.
+- **No more hiding than that**: junk beside a hidden value alone hides only the value. The check's split searches spend the call's split budget, as before.
+- **Accept**: each sink has a test with values from the real collector, split by control and hidden characters, also in a cut card output.
