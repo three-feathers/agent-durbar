@@ -3,7 +3,7 @@
  * `••••••`; the old secret masks of the arguments are gone. Kept and not masks: file content next to its path is empty, an argument string over `ARGS_STRING_MAX` is empty
  * (never cut), and depth, nodes, strings and characters are bounded. Work is counted, never timed. `npm run test:toolargs-as-sent`. No credits, no Electron, no network.
  *
- * Each assert has a name. Each MUTANT is a text replacement on the compiled `toolargs.js` (written beside it as a temporary copy) and must fail at its own named assert.
+ * Each assert has a name. Each MUTANT is a text replacement on the compiled `toolargs.js` (written beside it as a temporary copy) and must fail at the assert whose text starts with its `dies`.
  * Held values and token-shaped data are built at run time.
  */
 import './mcpshown-base';
@@ -53,7 +53,8 @@ function windowFns(): { chipArg(t: string, r: unknown): { label: string; full: s
   return (win as unknown as { P: ReturnType<typeof windowFns> }).P;
 }
 
-const checks: [string, (m: Mod) => void][] = [
+/** `work`: the counters of the `mcpshown` module that `m` loads (a mutant of `mcpshown.js` has its own) */
+const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
   ['GONE', () => {
     const names = [['toolargs', 'mask'], ['maskTool', 'Args'], ['createToolArgs', 'Masker'], ['maskEvent', 'Args']].map((p) => p.join(''));
     const bad: string[] = [];
@@ -154,26 +155,26 @@ const checks: [string, (m: Mod) => void][] = [
     const long = 'w '.repeat(120) + 'main';
     assert.deepStrictEqual(m.toolArgsAsSent(['run', long, ENV, 'end'], [value, ENV]), ['run', 'w '.repeat(120) + HELD_MARK, HELD_MARK, 'end'], 'CUTLIST a long word that can be a cut one hides its own end only');
   }],
-  ['READS', (m) => {
+  ['READS', (m, work) => {
     const words = Array.from({ length: 200 }, (_, i) => `word${i}`), chars = words.join('').length;
-    const read = (v: string): number => { splitWork.read = 0; m.toolArgsAsSent(words, [v]); return splitWork.read; };
+    const read = (v: string): number => { work.read = 0; m.toolArgsAsSent(words, [v]); return work.read; };
     assert.strictEqual(read('held-value-1'), chars, 'READS a joined text is not read when no value has its separator and there is no junk');
     assert.strictEqual(read('held,value-1'), chars * 2 + words.length - 1, 'READS one joined text for a value with a comma');
     const v = 'abcdefgh1234';
     for (const list of [['abcd\x1b]0;t', 'u\x07efgh1234'], ['abcd\u200b', 'efgh1234']]) assert.deepStrictEqual(m.toolArgsAsSent(list, [v]), [HELD_MARK, HELD_MARK], 'READS with junk the joined text is read: a sequence or a split goes over the separator');
   }],
-  ['SHARED', (m) => {
+  ['SHARED', (m, work) => {
     /* each word alone stays within the split budget, all of them together do not: one budget per event hides the last and stops counting */
     const value = 'a'.repeat(16) + 'b';
     const words = Array.from({ length: 12 }, () => 'a\u200b'.repeat(4_000));
     const args = Object.fromEntries(words.map((w, i) => [`k${i}`, w]));
-    splitWork.steps = 0;
+    work.steps = 0;
     m.toolArgsAsSent({ k: words[0] }, [value]);
-    const one = splitWork.steps;
+    const one = work.steps;
     assert.ok(one < SPLIT_STEPS_MAX && one * words.length > SPLIT_STEPS_MAX * 1.5, `SHARED the words are sized for the test: ${one}`);
-    splitWork.steps = 0;
+    work.steps = 0;
     const out = m.toolArgsAsSent(args, [value]) as Record<string, string>;
-    assert.ok(splitWork.steps <= SPLIT_STEPS_MAX * 1.05, `SHARED one split budget for the event: ${splitWork.steps}`);
+    assert.ok(work.steps <= SPLIT_STEPS_MAX * 1.05, `SHARED one split budget for the event: ${work.steps}`);
     assert.strictEqual(out.k11, HELD_MARK, 'SHARED with the budget spent a word with junk is hidden whole');
   }],
   ['STRIPPED', (m) => {
@@ -225,7 +226,7 @@ const checks: [string, (m: Mod) => void][] = [
       }
     }
   }],
-  ['UNCHANGED', (m) => {
+  ['UNCHANGED', (m, work) => {
     const args = [{ command: HIDDEN, path: 'src/a.ts' }, { command: ['x', HIDDEN], n: 3, b: false, z: null }, { url: 'https://example.invalid/?a=1' }, HIDDEN, JSON.parse('{"__proto__":{"command":"echo"},"a":1}') as unknown];
     for (const a of args) for (const values of [[], HELD, ['abc'], () => HELD]) {
       const out = m.toolArgsAsSent(a, values);
@@ -235,9 +236,9 @@ const checks: [string, (m: Mod) => void][] = [
     const p = m.toolArgsAsSent(JSON.parse('{"__proto__":{"command":"echo"},"a":1}'), HELD) as object;
     assert.deepStrictEqual(Object.keys(p), ['__proto__', 'a'], 'UNCHANGED an own __proto__ key stays a key');
     assert.strictEqual(Object.getPrototypeOf(p), Object.prototype, 'UNCHANGED the copy is a plain object');
-    const read = splitWork.read;
+    const read = work.read;
     m.toolArgsAsSent({ command: HIDDEN }, ['abc', '']);
-    assert.strictEqual(splitWork.read, read, 'UNCHANGED with no value of 4+ characters no string is read');
+    assert.strictEqual(work.read, read, 'UNCHANGED with no value of 4+ characters no string is read');
   }],
   ['CLOSED', (m) => {
     const a = { command: `echo ${ENV}`, list: ['one', ENV], n: 2 };
@@ -287,13 +288,40 @@ const checks: [string, (m: Mod) => void][] = [
       assert.strictEqual((m.toolArgsAsSent({ x: new Map([['k', 'v']]) }, values) as { x: unknown }).x, HELD_UNCHECKED_NEUTRAL, 'BUDGET a non-plain object is the neutral sentence');
     }
   }],
-  ['ORDINARY', (m) => {
+  ['ORDINARY', (m, work) => {
     const values = Array.from({ length: 20 }, (_, i) => `kv${i}-${hex(10)}`);
     let cmd = '';
     for (let i = 0; cmd.length < 99_900; i++) cmd += `for f in src/*.ts; do\n\techo "file $f ${i}"  # kv note\n    wc -l "$f" | sort\ndone\r\n`;
-    splitWork.steps = 0;
+    work.steps = 0;
     assert.deepStrictEqual(m.toolArgsAsSent({ command: cmd }, values), { command: cmd }, 'ORDINARY a long multi-line command is shown unchanged');
-    assert.ok(splitWork.steps < SPLIT_STEPS_MAX, `ORDINARY within the split budget: ${splitWork.steps}`);
+    assert.ok(work.steps < SPLIT_STEPS_MAX, `ORDINARY within the split budget: ${work.steps}`);
+  }],
+  ['MEMO', (m) => {
+    /* main's composition with counted readers: the window's listener, then the log's, for one event */
+    let held: readonly string[] = [ENV], fail = false, made = 0;
+    const end: (() => void)[] = [];
+    const args = (_id: string): readonly string[] => { if (fail) throw new Error('locked'); return [...held]; };
+    const outward = m.oncePerEvent({ args }, (e, v) => { made++; return m.argsAsSentEvent(e, () => v.args(e.sessionId)); }, (f) => end.push(f));
+    const e = ev('start', { command: `echo ${ENV} ${HEADER}` }), text = (o: AgentEvent): string => JSON.stringify((o as Ev).args);
+    const first = outward(e);
+    assert.ok(text(first).includes(HEADER) && !text(first).includes(ENV), 'MEMO the first copy hides what is held now');
+    assert.ok(outward(e) === first && made === 1, 'MEMO the second listener of one event gets the same copy');
+    held = [ENV, HEADER];
+    assert.ok(!text(outward(e)).includes(HEADER), 'MEMO a value held since the first listener is hidden for the second');
+    fail = true;
+    assert.strictEqual((outward(e) as Ev).args && text(outward(e)), JSON.stringify({ command: HELD_UNCHECKED_NEUTRAL }), 'MEMO a reader that fails since then leaves no copy made before');
+    fail = false;
+    assert.ok(!text(outward(e)).includes(HELD_UNCHECKED_NEUTRAL), 'MEMO nor does a failed copy stay once the values can be read');
+    (e as { args: unknown }).args = { command: 'other' };
+    assert.strictEqual(text(outward(e)), '{"command":"other"}', 'MEMO an event whose arguments were replaced is read again');
+    const before = made;
+    outward(ev('start', { command: 'other' })); outward(e);
+    assert.strictEqual(made, before + 2, 'MEMO only the last event is kept');
+    for (const f of end) f();
+    outward(e);
+    assert.strictEqual(made, before + 3, 'MEMO nothing is kept after the event\'s listeners');
+    const plain = { type: 'status', sessionId: 's1', status: 'idle' } as unknown as AgentEvent;
+    assert.strictEqual(outward(plain), plain, 'MEMO another event passes through');
   }],
   ['WIRE', (m) => {
     const done = ev('complete', undefined);
@@ -301,38 +329,43 @@ const checks: [string, (m: Mod) => void][] = [
     const other = { type: 'status', sessionId: 's1', status: 'idle' } as unknown as AgentEvent;
     assert.strictEqual(m.argsAsSentEvent(other, HELD), other, 'WIRE another event is the same object');
     const main = fs.readFileSync(path.join(ROOT, 'src', 'main', 'main.ts'), 'utf8');
-    assert.ok(main.includes('hideMcpEvent(argsAsSentEvent(e, () => mcp.maskValuesFor(e.sessionId)),'), 'WIRE main\'s outward runs the arguments\' step');
+    assert.ok(main.includes('const outward = oncePerEvent({ args: (id: string) => mcp.maskValuesFor(id),') && main.includes('hideMcpEvent(argsAsSentEvent(e, () => v.args(e.sessionId)),'), 'WIRE main\'s outward runs the arguments\' step');
   }],
 ];
 
 const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies: string }[] = [
-  { name: 'argsNotHidden', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: 's', dies: 'HELD' },
-  { name: 'argsSplitCheckSkipped', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: "require('./heldvalues').hideHeld(s, vs)", dies: 'SPLIT' },
-  { name: 'argsUnheldChanged', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: '(0, mcpshown_1.shownMcp)(s, vs, Infinity, Infinity, budget, baseDir)', dies: 'UNCHANGED' },
-  { name: 'argsContentKept', from: "skippedContent(o, k) ? '' :", to: 'skippedContent(o, k) ? o[k] :', dies: 'CONTENT' },
-  { name: 'argsBudgetOff', from: 'if (w[key] + k > max)', to: 'if (false)', dies: 'BUDGET' },
-  { name: 'argsGetterOpen', from: 'catch {\n        return heldvalues_1.HELD_UNCHECKED_NEUTRAL;', to: 'catch {\n        return args;', dies: 'CLOSED' },
-  { name: 'argsLimitCut', from: "return overLimit(v) ? '' :", to: 'return overLimit(v) ? v.slice(0, exports.ARGS_STRING_MAX) :', dies: 'LIMIT' },
-  { name: 'argsJoinUnchecked', from: 'inList ? undefined : acrossWords(v, h)', to: 'undefined', dies: 'LIST' },
-  { name: 'argsBlankJoinUnchecked', from: "[',', ' ']", to: "[',']", dies: 'LIST' },
-  { name: 'argsBudgetPerString', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: '(0, mcpshown_1.heldAsSent)(s, vs, (0, mcpshown_1.newSplitBudget)(), baseDir)', dies: 'SHARED' },
-  { name: 'argsFourSkipped', from: 'v.length >= 4', to: 'v.length >= 5', dies: 'FOUR' },
-  { name: 'argsStartOnly', from: 'e.args === undefined)', to: "e.args === undefined || e.phase === 'complete' || e.phase === 'failed')", dies: 'HELD' },
-  { name: 'argsJoinOfHidden', from: 'const t = joined(list, sep);', to: 'const t = joined(list, sep, (s) => h.hide(s, true));', dies: 'OVERLAP' },
-  { name: 'argsJoinCut', from: 'const hidden = h.hide(t, true);', to: 'const hidden = h.hide(t);', dies: 'CUTLIST' },
-  { name: 'argsJoinWordCut', from: '(s) => h.hide(s, true)', to: '(s) => h.hide(s)', dies: 'CUTLIST' },
-  { name: 'argsNumberUnread', from: "!(sep === ',' && hasNumber(list))", to: 'true', dies: 'NUMBER' },
-  { name: 'argsNumberKept', from: "typeof x === 'string' || typeof x === 'number' ? mark", to: "typeof x === 'string' ? mark", dies: 'NUMBER' },
-  { name: 'argsListObjectOpen', from: 'markList(x, mark, h) : hideIn(x, h)', to: 'markList(x, mark, h) : x', dies: 'OBJECT' },
-  { name: 'argsJoinAlwaysRead', from: '!h.crosses(t, sep) &&', to: 'false &&', dies: 'READS' },
-  { name: 'argsCrossJunkSkipped', file: 'mcpshown', from: 'return JUNK_ANY.test(text) || [', to: 'return [', dies: 'READS' },
-  { name: 'argsOverlapUnchecked', file: 'mcpshown', from: 'asSent !== text && splitOverlap(', to: 'false && splitOverlap(', dies: 'OVERLAP' },
-  { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitHeld(own[i], o.split', to: 'splitHeld((0, heldvalues_1.hideForms)(text, call.asSent), o.split', dies: 'OVERLAP' },
-  { name: 'argsOverlapContainedOnly', file: 'mcpshown', from: ' || meets(x, y) || meets(y, x)', to: '', dies: 'OVERLAP' },
-  { name: 'argsStrippedUnchecked', file: 'mcpshown', from: '(md.stripTerminal(asSent) !== asSent && !nothingMore(false))', to: 'false', dies: 'STRIPPED' },
+  { name: 'argsNotHidden', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: 's', dies: 'HELD no held value arrives' },
+  { name: 'argsSplitCheckSkipped', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: "require('./heldvalues').hideHeld(s, vs)", dies: 'SPLIT chip line does not' },
+  { name: 'argsUnheldChanged', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: '(0, mcpshown_1.shownMcp)(s, vs, Infinity, Infinity, budget, baseDir)', dies: 'UNCHANGED arguments are' },
+  { name: 'argsContentKept', from: "skippedContent(o, k) ? '' :", to: 'skippedContent(o, k) ? o[k] :', dies: 'CONTENT next to a path' },
+  { name: 'argsBudgetOff', from: 'if (w[key] + k > max)', to: 'if (false)', dies: 'BUDGET one node more' },
+  { name: 'argsGetterOpen', from: 'catch {\n        return heldvalues_1.HELD_UNCHECKED_NEUTRAL;', to: 'catch {\n        return args;', dies: 'CLOSED a throwing argument' },
+  { name: 'argsLimitCut', from: "return overLimit(v) ? '' :", to: 'return overLimit(v) ? v.slice(0, exports.ARGS_STRING_MAX) :', dies: 'LIMIT a longer one is empty' },
+  { name: 'argsJoinUnchecked', from: 'inList ? undefined : acrossWords(v, h)', to: 'undefined', dies: 'LIST a held value across' },
+  { name: 'argsBlankJoinUnchecked', from: "[',', ' ']", to: "[',']", dies: 'LIST a held value across' },
+  { name: 'argsBudgetPerString', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: '(0, mcpshown_1.heldAsSent)(s, vs, (0, mcpshown_1.newSplitBudget)(), baseDir)', dies: 'SHARED one split budget' },
+  { name: 'argsFourSkipped', from: 'v.length >= 4', to: 'v.length >= 5', dies: 'FOUR a held value of 4' },
+  { name: 'argsStartOnly', from: 'e.args === undefined)', to: "e.args === undefined || e.phase === 'complete' || e.phase === 'failed')", dies: 'HELD no held value arrives (complete)' },
+  { name: 'argsJoinOfHidden', from: 'const t = joined(list, sep);', to: 'const t = joined(list, sep, (s) => h.hide(s, true));', dies: 'OVERLAP no part of a longer value' },
+  { name: 'argsJoinCut', from: 'const hidden = h.hide(t, true);', to: 'const hidden = h.hide(t);', dies: 'CUTLIST an ordinary list' },
+  { name: 'argsJoinWordCut', from: '(s) => h.hide(s, true)', to: '(s) => h.hide(s)', dies: 'CUTLIST a long word' },
+  { name: 'argsNumberUnread', from: "!(sep === ',' && hasNumber(list))", to: 'true', dies: 'NUMBER a held number in a list' },
+  { name: 'argsNumberKept', from: "typeof x === 'string' || typeof x === 'number' ? mark", to: "typeof x === 'string' ? mark", dies: 'NUMBER a held number in a list' },
+  { name: 'argsListObjectOpen', from: 'markList(x, mark, h) : hideIn(x, h)', to: 'markList(x, mark, h) : x', dies: 'OBJECT an object in a hidden list' },
+  { name: 'argsJoinAlwaysRead', from: '!h.crosses(t, sep) &&', to: 'false &&', dies: 'READS a joined text is not read' },
+  { name: 'argsCrossJunkSkipped', file: 'mcpshown', from: 'return JUNK_ANY.test(text) || [', to: 'return [', dies: 'READS with junk' },
+  { name: 'argsOverlapUnchecked', file: 'mcpshown', from: 'asSent !== text && splitOverlap(', to: 'false && splitOverlap(', dies: 'OVERLAP no part of a longer value stays' },
+  { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitHeld(own[i], o.split', to: 'splitHeld((0, heldvalues_1.hideForms)(text, call.asSent), o.split', dies: 'OVERLAP no part of a longer value stays' },
+  { name: 'argsOverlapContainedOnly', file: 'mcpshown', from: ' || meets(x, y) || meets(y, x)', to: '', dies: 'OVERLAP a longer value split by' },
+  { name: 'memoStaleValues', from: 'last.reads.every(', to: '[].every(', dies: 'MEMO a value held since' },
+  { name: 'memoStaleFields', from: 'sameFields(last.fields, e) &&', to: '', dies: 'MEMO an event whose arguments were replaced' },
+  { name: 'memoOff', from: 'last && last.e === e &&', to: 'false &&', dies: 'MEMO the second listener' },
+  { name: 'memoAnyEvent', from: 'last && last.e === e && sameFields(last.fields, e) &&', to: 'last &&', dies: 'MEMO an event whose' },
+  { name: 'memoKept', from: 'if (last === mine)', to: 'if (false)', dies: 'MEMO nothing is kept' },
+  { name: 'argsStrippedUnchecked', file: 'mcpshown', from: '(md.stripTerminal(asSent) !== asSent && !nothingMore(false))', to: 'false', dies: 'STRIPPED a value that only' },
 ];
 
-for (const [, fn] of checks) fn(Real);
+for (const [, fn] of checks) fn(Real, splitWork);
 const compiled = (name: string): string => fs.readFileSync(path.join(DIR, `${name}.js`), 'utf8').replace(/\r\n/g, '\n');
 for (const mu of mutants) {
   const src = compiled(mu.file ?? 'toolargs');
@@ -344,8 +377,11 @@ for (const mu of mutants) {
   fs.writeFileSync(file, mu.file ? compiled('toolargs').replace('require("./mcpshown")', `require("./mcpshown${tag}")`) : changed);
   try {
     const m = require(file) as Mod;
-    const check = checks.find(([n]) => n === mu.dies) as (typeof checks)[number];
-    assert.throws(() => check[1](m), (e: unknown) => e instanceof assert.AssertionError && e.message.startsWith(mu.dies), `mutant ${mu.name} must die at ${mu.dies}`);
+    const check = checks.find(([n]) => n === mu.dies.split(' ')[0]) as (typeof checks)[number];
+    const work = mu.file ? (require(shown) as { splitWork: typeof splitWork }).splitWork : splitWork;
+    let died = 'nowhere';
+    try { check[1](m, work); } catch (e) { if (!(e instanceof assert.AssertionError)) throw e; died = e.message; }
+    assert.ok(died.startsWith(mu.dies), `mutant ${mu.name} must die at "${mu.dies}", died at: ${died.slice(0, 200)}`);
   } finally { for (const f of [file, shown]) { fs.rmSync(f, { force: true }); delete require.cache[f]; } }
 }
 console.log(`test-toolargs-as-sent: ${checks.length} checks passed, ${mutants.length} mutants killed, each at its own assert`);

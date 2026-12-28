@@ -133,3 +133,31 @@ export function argsAsSentEvent<E extends AgentEvent>(e: E, values: HeldValues =
   if (e.type !== 'toolCall' || e.args === undefined) return e;
   return { ...e, args: toolArgsAsSent(e.args, values, baseDir) };
 }
+
+type Reader = (sessionId: string) => readonly string[];
+const sameList = (a: readonly string[] | undefined, b: readonly string[] | undefined): boolean => a === b || (!!a && !!b && a.length === b.length && a.every((x, i) => x === b[i]));
+
+/**
+ * `make` (main's `outward`) run once for a tool call that several listeners send on (the window and the `DURBAR_LOG` sink): the hide can be slow for a hostile text. Only the
+ * last event is kept, and only until its listeners are done (`later`, a microtask). It is used again only when every held-value reader `make` asked now gives the same values
+ * (or throws again) and the event's own fields are the same objects, so a value that became held in between is hidden. A single listener pays no extra read.
+ */
+export function oncePerEvent<R extends Record<string, Reader>>(readers: R, make: (e: AgentEvent, r: R) => AgentEvent, later: (f: () => void) => void = queueMicrotask): (e: AgentEvent) => AgentEvent {
+  let last: { e: AgentEvent; fields: AgentEvent; out: AgentEvent; reads: { of: Reader; id: string; v: readonly string[] | undefined }[] } | undefined;
+  const again = (of: Reader, id: string): readonly string[] | undefined => { try { return of(id); } catch { return undefined; } };
+  const sameFields = (a: object, b: object): boolean => { const x = Object.entries(a), y = b as Record<string, unknown>; return x.length === Object.keys(b).length && x.every(([k, v]) => y[k] === v); };
+  return (e) => {
+    if (e.type !== 'toolCall') return make(e, readers);
+    if (last && last.e === e && sameFields(last.fields, e) && last.reads.every((x) => sameList(x.v, again(x.of, x.id)))) return last.out;
+    const reads: NonNullable<typeof last>['reads'] = [];
+    const noted = Object.fromEntries(Object.entries(readers).map(([k, of]) => [k, (id: string) => {
+      const read: (typeof reads)[number] = { of, id, v: undefined }; // stays undefined when the reader throws
+      reads.push(read);
+      return (read.v = [...of(id)]);
+    }])) as unknown as R;
+    const fields = { ...e };
+    const mine = (last = { e, fields, out: make(e, noted), reads });
+    later(() => { if (last === mine) last = undefined; });
+    return mine.out;
+  };
+}

@@ -117,7 +117,7 @@ import type { ChatFileRef } from '../adapters/vscodeChat';
 import { McpStore } from './mcpstore';
 import { AgentStateTracker } from './mcp/agentstate';
 import { hideMcpEvent, hideMcpHistory } from './mcpshown';
-import { argsAsSentEvent } from './toolargs';
+import { argsAsSentEvent, oncePerEvent } from './toolargs';
 import { savedMcpOff } from './mcpsavedoff';
 import { heldReaderFor, registerMcpIpc, safeStorageCodec } from './mcpipc';
 import { MCP_SIGNIN_REFRESH_DEFAULT } from './mcpsigninrefresh';
@@ -332,8 +332,8 @@ const toRenderer = (channel: string, payload: unknown): void => {
 const held = heldReaderFor({ agents, store: () => mcpStore, mcp });
 const allHeldValues = (): string[] => held.all();
 setHeldSource(allHeldValues);
-/** Spec 120 T560: the arguments as sent with the held values hidden (slice 6; `maskValuesFor`: no event is lost when the store cannot be read), then MCP errors, card output and edits the same way (`hideMcpEvent`); FR-449: status and subagent error text. */
-const outward = (e: AgentEvent): AgentEvent => hideHeldInEvent(hideMcpEvent(argsAsSentEvent(e, () => mcp.maskValuesFor(e.sessionId)), (id) => held.ofMcp(id)), (id) => held.of(id), (id) => held.ofError(id));
+/** Spec 120 T560: the arguments as sent with the held values hidden (slice 6; `maskValuesFor`: no event is lost when the store cannot be read), then MCP errors, card output and edits the same way (`hideMcpEvent`); FR-449: status and subagent error text. Once per tool call for its listeners (`oncePerEvent`). */
+const outward = oncePerEvent({ args: (id: string) => mcp.maskValuesFor(id), mcp: (id: string) => held.ofMcp(id), text: (id: string) => held.of(id), error: (id: string) => held.ofError(id) }, (e, v) => hideHeldInEvent(hideMcpEvent(argsAsSentEvent(e, () => v.args(e.sessionId)), v.mcp), v.text, v.error));
 /**
  * Spec 099: main's Autopilot. `AUTOPILOT_WIRED` is false, so in the default build it refuses to turn on and no surface offers it (spec *Changes*, Phase 3 gate).
  * The other half is the test-only switch, which a packaged build cannot open.
