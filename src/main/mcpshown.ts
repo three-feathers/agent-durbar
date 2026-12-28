@@ -40,10 +40,6 @@ const ODD_CHARS = '\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3
 const ODD_ONE = new RegExp(`[${ODD_CHARS}]|\\p{M}`, 'uy');
 /** any character a junk token starts with: a text with none needs no split search */
 const JUNK_ANY = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M}`, 'u');
-/** a junk character that is not a tab or a line end (those are the text's own layout) */
-const JUNK_NOT_LINE = `(?![\\t\\r\\n])(?:(?:${HIDDEN_CHARS.source})|[\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M})`;
-/** a run of junk with the ordinary blanks in it (`bareText`): it starts at a junk character, so a long run of blanks is read once */
-const JUNK_RUN = new RegExp(`(?:${JUNK_NOT_LINE})(?:${JUNK_NOT_LINE}|[ \\t\\r\\n])*`, 'gu');
 /** the places a match's first junk or blank can be at (an encoded blank is one too, through `ENC_ANY`, for a value's blank only) */
 const ANCHOR = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\s\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M}`, 'gu');
 /** Review of PR 2419 (Paco 1): a blank as a URL or JSON echo spells it (`+`, `%20`, `%09`, `%C2%A0`, `\t`, `\u0009`, one or two backslashes); in a split word it is a blank */
@@ -66,8 +62,8 @@ interface CallForms {
   shown: Map<boolean, HeldForms>;
   /** the split search's words and where a match can start */
   split: SplitWords;
-  /** the values as sent and without their junk, for `heldAsSent`'s last check (made when first needed) */
-  bare?: HeldForms;
+  /** each value alone, for `splitOverlap` (made when first needed) */
+  ones?: OneValue[];
 }
 /** One call's budget, shared by its texts (and the forms it built once). */
 export interface SplitBudget { left: number; forms?: CallForms }
@@ -320,16 +316,36 @@ export function shownText(md: MdPlainApi, text: string, values: readonly string[
 }
 
 
-const MARKS = new RegExp(`(?:${HELD_MARK})+`, 'g');
-/** A text without its terminal sequences and junk, and without the blanks beside junk (what a reader joins); its other blanks stay. Linear. */
-const bareText = (md: MdPlainApi, t: string): string => { const p = md.stripTerminal(t).split(JUNK_RUN); return p.map((x, i) => (i < p.length - 1 ? x.trimEnd() : x)).join(''); };
+/** One held value alone: its exact forms, its split words, and which other values share characters with it (`shares`, asked once per pair). */
+interface OneValue { exact: HeldForms; split: SplitWords; shares: Map<OneValue, boolean> }
+/** Whether two values can share characters of a text: one form in the other, or the end of one is the start of the other (long forms are taken as sharing: it only costs work). */
+function shares(a: OneValue, b: OneValue): boolean {
+  const known = a.shares.get(b);
+  if (known !== undefined) return known;
+  const meets = (x: string, y: string): boolean => { for (let k = Math.min(x.length, y.length); k > 0; k--) if (x.endsWith(y.slice(0, k))) return true; return false; };
+  const yes = a.split.words.some((x) => b.split.words.some((y) => x.length + y.length > 2000 || x.includes(y) || y.includes(x) || meets(x, y) || meets(y, x)));
+  a.shares.set(b, yes);
+  return yes;
+}
+/**
+ * The exact hide of one value breaks the match of another that shares its characters and is split by junk (`Bearer x` in a split `Bearer x,y`), and the rest of that one would
+ * stay readable. So each value that shares characters with one found in the text is searched alone, after only its own exact matches are hidden (`splitHeld`, the call's budget).
+ */
+function splitOverlap(md: MdPlainApi, text: string, call: CallForms, budget: SplitBudget): boolean {
+  ENC_ANY.lastIndex = 0;
+  if (!JUNK_ANY.test(text) && !ENC_ANY.test(text)) return false;
+  const ones = (call.ones ??= [...new Set(call.values)].filter((v) => typeof v === 'string' && v.length >= 4).map((v) => ({ exact: heldForms([v]), split: splitWords([v]), shares: new Map() })));
+  const own = ones.map((o) => hideForms(text, o.exact, { cut: false }));
+  const found = ones.filter((_o, i) => own[i] !== text);
+  return ones.some((o, i) => found.some((g) => g !== o && shares(o, g)) && splitHeld(own[i], o.split, md.TERMINAL, budget));
+}
 
 /**
  * Spec 120 T560 slice 6 (FR-441, FR-449): a tool call's argument string as it was sent, only the held values `••••••`: no mark is added and nothing is stripped (the
  * window makes its own). The exact values are hidden in the text as sent (`asSent`, also inside a terminal sequence: the chip does not strip one). `shownText` must then
  * account for nothing more, in the marked form the chip shows (sequences kept) and, for a text with sequences, in the stripped form too; otherwise (a value split by junk,
- * or one only a shown form holds) the whole string is `••••••`. A shorter held value inside a longer one that junk splits is hidden first and would break the longer one's
- * match, so when something was hidden the text without its junk must hide the same places too. `whole`: Durbar joined the text itself, so the rule for a text an adapter
+ * or one only a shown form holds) the whole string is `••••••`. So is one with a split value that shares characters with a value
+ * hidden exactly (`splitOverlap`). `whole`: Durbar joined the text itself, so the rule for a text an adapter
  * cut (`looksCut`) is off. Fails closed: `HELD_UNCHECKED_NEUTRAL`.
  */
 export function heldAsSent(text: string, values: readonly string[], budget: SplitBudget, baseDir?: string, whole = false): string {
@@ -344,13 +360,7 @@ export function heldAsSent(text: string, values: readonly string[], budget: Spli
       return shown === md.markHidden(keep ? asSent : md.stripTerminal(asSent)).replace(TRUNCATED_END, '');
     };
     if (!nothingMore(true) || (md.stripTerminal(asSent) !== asSent && !nothingMore(false))) return HELD_MARK;
-    if (asSent === text) return text;
-    const bare = bareText(md, text);
-    if (bare === text) return asSent;
-    const call = callForms(md, values, budget);
-    call.bare ??= heldForms(values.filter((v) => typeof v === 'string').flatMap((v) => [v, bareText(md, v)]));
-    const oneMark = (t: string): string => t.replace(MARKS, HELD_MARK);
-    return oneMark(hideForms(bare, call.bare, { cut: false })) === oneMark(bareText(md, hideForms(text, forms, { cut: false }))) ? asSent : HELD_MARK;
+    return asSent !== text && splitOverlap(md, text, callForms(md, values, budget), budget) ? HELD_MARK : asSent;
   } catch {
     return HELD_UNCHECKED_NEUTRAL;
   }

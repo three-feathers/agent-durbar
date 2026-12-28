@@ -123,6 +123,16 @@ const checks: [string, (m: Mod) => void][] = [
       const out = m.toolArgsAsSent({ command: `x Bearer ${tok}${junk},${suf} y` }, both) as { command: string };
       assert.ok(!out.command.includes(suf), `OVERLAP nor in one string, split by ${JSON.stringify(junk)}`);
     }
+    const three = [...both, `${header},more-${tail}`];
+    for (const junk of ['\x1b', '\x1b[0m', '\u200b', '\x07']) for (const [values, text, part] of [
+      [both, `x Bearer ${tok}${junk},${suf} y`, suf], [both, `x Bearer ${tok},${junk}${suf} y`, suf],
+      [three, `x ${header}${junk},more-${tail} y`, tail], [[`Xy${tok}`, `${tok}${suf}`], `x Xy${tok}${junk}${suf} y`, suf],
+    ] as [string[], string, string][]) assert.ok(!(m.toolArgsAsSent(text, values) as string).includes(part), `OVERLAP a longer value split by ${JSON.stringify(junk)} in one string`);
+    for (const junk of ['\x1b', '\x07']) assert.ok(!JSON.stringify(m.toolArgsAsSent(['run', `Bearer ${tok}${junk}`, suf], both)).includes(suf), 'OVERLAP nor in a list, a lone control character before the separator');
+    for (const sep of [', ', ',', ' ']) {
+      const env = `Password=${pw}${sep}tail-${tail}`, values = [...heldOfServers({ a: { env: { DB_PASSWORD: env } } }), pw];
+      for (const at of [`Password=${pw}`.length, `Password=${pw}${sep}`.length - 1, `Password=${pw}${sep}`.length]) assert.ok(!(m.toolArgsAsSent(`x ${env.slice(0, at)}\u200b${env.slice(at)} y`, values) as string).includes(tail), `OVERLAP an env value split beside its separator ${JSON.stringify(sep)}`);
+    }
     const near = { command: `a\u200bb ${tok}\x1b[0m ${tok}\u200b${tok}\nend` };
     assert.deepStrictEqual(m.toolArgsAsSent(near, [tok]), { command: near.command.split(tok).join(HELD_MARK) }, 'OVERLAP junk beside a hidden value alone hides nothing more');
     assert.deepStrictEqual(m.toolArgsAsSent(['run', `Bearer ${tok}`, 'end'], both), ['run', HELD_MARK, 'end'], 'OVERLAP a value inside one word hides that word only');
@@ -316,7 +326,9 @@ const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies
   { name: 'argsListObjectOpen', from: 'markList(x, mark, h) : hideIn(x, h)', to: 'markList(x, mark, h) : x', dies: 'OBJECT' },
   { name: 'argsJoinAlwaysRead', from: '!h.crosses(t, sep) &&', to: 'false &&', dies: 'READS' },
   { name: 'argsCrossJunkSkipped', file: 'mcpshown', from: 'return JUNK_ANY.test(text) || [', to: 'return [', dies: 'READS' },
-  { name: 'argsBareUnchecked', file: 'mcpshown', from: 'if (bare === text)', to: 'if (true)', dies: 'OVERLAP' },
+  { name: 'argsOverlapUnchecked', file: 'mcpshown', from: 'asSent !== text && splitOverlap(', to: 'false && splitOverlap(', dies: 'OVERLAP' },
+  { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitHeld(own[i], o.split', to: 'splitHeld((0, heldvalues_1.hideForms)(text, call.asSent), o.split', dies: 'OVERLAP' },
+  { name: 'argsOverlapContainedOnly', file: 'mcpshown', from: ' || meets(x, y) || meets(y, x)', to: '', dies: 'OVERLAP' },
   { name: 'argsStrippedUnchecked', file: 'mcpshown', from: '(md.stripTerminal(asSent) !== asSent && !nothingMore(false))', to: 'false', dies: 'STRIPPED' },
 ];
 
