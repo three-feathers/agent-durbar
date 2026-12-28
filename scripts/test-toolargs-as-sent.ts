@@ -144,6 +144,36 @@ const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
     assert.deepStrictEqual(m.toolArgsAsSent(['run', [48151, 'k'], 9], ['48151,k,9']), [HELD_MARK, [HELD_MARK, HELD_MARK], HELD_MARK], 'NUMBER as a part of a value over the words');
     assert.deepStrictEqual(m.toolArgsAsSent(['run', 7, [8]], ['48151623']), ['run', 7, [8]], 'NUMBER other numbers stay numbers');
   }],
+  ['SCALAR', (m) => {
+    const P = windowFns(), n = 73519264, held = [String(n)];
+    for (const key of ['query', 'path', 'other']) {
+      const out = (m.argsAsSentEvent(ev('start', { [key]: n, limit: 200, on: true }), held) as Ev).args as Record<string, unknown>;
+      assert.deepStrictEqual(out, { [key]: HELD_MARK, limit: 200, on: true }, 'SCALAR a held number outside a list is hidden, other values keep their type');
+      assert.ok(!P.chipArg('bash', String(out[key])).full.includes(String(n)), 'SCALAR the chip does not show it');
+    }
+    assert.strictEqual(m.toolArgsAsSent(n, held), HELD_MARK, 'SCALAR arguments that are the number');
+    for (const v of [`${n}\u200b`, ` ${n} `, '1.5e+30', '-7351.9264']) assert.strictEqual(m.toolArgsAsSent(Number(v.replace(/\u200b/g, '')), ['some-word', v]), HELD_MARK, `SCALAR a held ${JSON.stringify(v)} is found in the number`);
+    assert.deepStrictEqual(m.toolArgsAsSent({ a: Number(`9${n}1`), b: BigInt(n), c: -n }, held), { a: HELD_MARK, b: HELD_MARK, c: HELD_MARK }, 'SCALAR a number that holds it is hidden whole');
+  }],
+  ['KEYS', (m) => {
+    const k2 = `x-${ENV}`;
+    const sent = { env: { [ENV]: 'x', [HEADER]: 'y', [HELD_MARK]: 'z', [k2]: 'w', PLAIN: '1' }, list: ['a', { [ENV]: 2 }] };
+    const out = m.toolArgsAsSent(sent, HELD);
+    assert.ok(![ENV, HEADER].some((v) => JSON.stringify(out).includes(v)), 'KEYS no held value arrives as an object key');
+    assert.deepStrictEqual(out, { env: { [`${HELD_MARK} (2)`]: 'x', [`${HELD_MARK} (3)`]: 'y', [HELD_MARK]: 'z', [`x-${HELD_MARK}`]: 'w', PLAIN: '1' }, list: ['a', { [HELD_MARK]: 2 }] }, 'KEYS hidden keys that meet are numbered: no entry is lost or replaced');
+    assert.ok(!JSON.stringify(m.toolArgsAsSent({ [`${ENV.slice(0, 6)}\u200b${ENV.slice(6)}`]: 1 }, HELD)).includes(ENV.slice(6)), 'KEYS a split value in a key hides the key');
+    assert.deepStrictEqual(m.toolArgsAsSent({ path: 'src/a.ts', command: 'ls' }, () => { throw new Error('locked'); }), { path: HELD_UNCHECKED_NEUTRAL, command: HELD_UNCHECKED_NEUTRAL }, 'KEYS the tools\' own argument names stay when the values cannot be read');
+    const many = Object.fromEntries(Array.from({ length: 2000 }, (_, i) => [`${ENV}${'\u200b'.repeat(i % 7)}${i}`, i]));
+    assert.strictEqual(Object.keys(m.toolArgsAsSent(many, HELD) as object).length, 2000, 'KEYS thousands of hidden keys all stay');
+    const wide = { ['k'.repeat(m.ARGS_KEYS_MAX)]: 1 };
+    assert.deepStrictEqual(m.toolArgsAsSent(wide, HELD), wide, 'KEYS key characters at the limit are kept');
+    assert.strictEqual(m.toolArgsAsSent({ ...wide, k: 1 }, HELD), HELD_UNCHECKED_NEUTRAL, 'KEYS one key character more is the neutral sentence');
+  }],
+  ['OUTWARD', (m) => {
+    const reader = { of: () => HELD, ofMcp: (): string[] => { throw new Error('locked'); }, ofError: () => HELD };
+    const e = ev('start', { command: 'curl https://bob:pw@h.example.invalid', query: 73519264 });
+    assert.deepStrictEqual((m.createOutward(reader)(e) as Ev).args, { command: HELD_UNCHECKED_NEUTRAL, query: HELD_UNCHECKED_NEUTRAL }, 'OUTWARD the arguments close when the MCP texts\' reader does');
+  }],
   ['OBJECT', (m) => {
     assert.deepStrictEqual(m.toolArgsAsSent(['abcd1', 'efgh2', { c: `echo ${ENV}`, k: 'plain' }], ['abcd1,efgh2', ENV]), [HELD_MARK, HELD_MARK, { c: `echo ${HELD_MARK}`, k: 'plain' }], 'OBJECT an object in a hidden list is hidden by its own texts');
   }],
@@ -241,10 +271,10 @@ const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
     assert.strictEqual(work.read, read, 'UNCHANGED with no value of 4+ characters no string is read');
   }],
   ['CLOSED', (m) => {
-    const a = { command: `echo ${ENV}`, list: ['one', ENV], n: 2 };
+    const a = { command: `echo ${ENV}`, list: ['one', ENV], n: 2, q: 73519264, [HEADER]: 1, other: 1 };
     const bad = m.toolArgsAsSent(a, () => { throw new Error('vault'); });
-    assert.deepStrictEqual(bad, { command: HELD_UNCHECKED_NEUTRAL, list: [HELD_UNCHECKED_NEUTRAL, HELD_UNCHECKED_NEUTRAL], n: 2 }, 'CLOSED an unreadable held reader leaves no raw string');
-    const noMd = m.toolArgsAsSent(a, HELD, path.join(__dirname, 'no-such-folder'));
+    assert.deepStrictEqual(bad, { command: HELD_UNCHECKED_NEUTRAL, [HELD_UNCHECKED_NEUTRAL]: [HELD_UNCHECKED_NEUTRAL, HELD_UNCHECKED_NEUTRAL], n: 2, q: HELD_UNCHECKED_NEUTRAL, [`${HELD_UNCHECKED_NEUTRAL} (2)`]: 1, [`${HELD_UNCHECKED_NEUTRAL} (3)`]: 1 }, 'CLOSED an unreadable held reader leaves no raw string');
+    const noMd = m.toolArgsAsSent(a, [...HELD, '73519264'], path.join(__dirname, 'no-such-folder'));
     assert.deepStrictEqual(noMd, bad, 'CLOSED a marker that cannot load leaves no raw string');
     const evil = { command: `echo ${ENV}`, get boom(): string { throw new Error('boom'); } };
     assert.strictEqual(m.toolArgsAsSent(evil, HELD), HELD_UNCHECKED_NEUTRAL, 'CLOSED a throwing argument gives the neutral sentence, not the arguments');
@@ -329,7 +359,7 @@ const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
     const other = { type: 'status', sessionId: 's1', status: 'idle' } as unknown as AgentEvent;
     assert.strictEqual(m.argsAsSentEvent(other, HELD), other, 'WIRE another event is the same object');
     const main = fs.readFileSync(path.join(ROOT, 'src', 'main', 'main.ts'), 'utf8');
-    assert.ok(main.includes('const outward = oncePerEvent({ args: (id: string) => mcp.maskValuesFor(id),') && main.includes('hideMcpEvent(argsAsSentEvent(e, () => v.args(e.sessionId)),'), 'WIRE main\'s outward runs the arguments\' step');
+    assert.ok(main.includes('\nconst outward = createOutward(held);'), 'WIRE main\'s outward runs the arguments\' step');
   }],
 ];
 
@@ -350,7 +380,12 @@ const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies
   { name: 'argsJoinCut', from: 'const hidden = h.hide(t, true);', to: 'const hidden = h.hide(t);', dies: 'CUTLIST an ordinary list' },
   { name: 'argsJoinWordCut', from: '(s) => h.hide(s, true)', to: '(s) => h.hide(s)', dies: 'CUTLIST a long word' },
   { name: 'argsNumberUnread', from: "!(sep === ',' && hasNumber(list))", to: 'true', dies: 'NUMBER a held number in a list' },
-  { name: 'argsNumberKept', from: "typeof x === 'string' || typeof x === 'number' ? mark", to: "typeof x === 'string' ? mark", dies: 'NUMBER a held number in a list' },
+  { name: 'argsNumberKept', from: "typeof x === 'string' || isNumber(x) ? mark", to: "typeof x === 'string' ? mark", dies: 'NUMBER as a part of a value' },
+  { name: 'argsScalarNumberKept', from: 'return inList ? v : hideNumber(v, h);', to: 'return v;', dies: 'SCALAR a held number outside a list' },
+  { name: 'argsKeysUnread', from: 'hideIn(o[k], h), keyNames(o, h))', to: 'hideIn(o[k], h))', dies: 'KEYS no held value arrives as' },
+  { name: 'argsKeysCollide', from: 'while (taken.has(name))', to: 'while (false)', dies: 'KEYS hidden keys that meet' },
+  { name: 'argsPlainKeysHidden', from: '|| PLAIN_KEYS.has(k)', to: '', dies: 'KEYS the tools' },
+  { name: 'argsLenientReader', from: '() => v.mcp(e.sessionId)', to: '() => v.text(e.sessionId)', dies: 'OUTWARD the arguments close' },
   { name: 'argsListObjectOpen', from: 'markList(x, mark, h) : hideIn(x, h)', to: 'markList(x, mark, h) : x', dies: 'OBJECT an object in a hidden list' },
   { name: 'argsJoinAlwaysRead', from: '!h.crosses(t, sep) &&', to: 'false &&', dies: 'READS a joined text is not read' },
   { name: 'argsCrossJunkSkipped', file: 'mcpshown', from: 'return JUNK_ANY.test(text) || [', to: 'return [', dies: 'READS with junk' },

@@ -266,7 +266,7 @@ export function registerMcpIpc(deps: {
     if (lockedFor(agentId)) throw new Error('a value of this folder could not be read');
     return v;
   };
-  /** Review round 2 (R6): for the two masks that must not lose an event or a note (the arguments' step, notes): when the store cannot be read, the values that never need it. */
+  /** Review round 2 (R6): for the notes' mask, which must not lose a note (a tool call's arguments use the held reader, `createOutward`): when the store cannot be read, the values that never need it. */
   const maskValuesFor = (agentId: string): string[] => { try { return secretValuesFor(agentId); } catch { return appValuesFor(agentId); } };
   /** FR-070 (second review of #1650): a Copilot agent's Copilot CLI list values on their own, never the folder store: for notes and search while the vault would prompt. */
   const copilotValuesFor = (agentId: string): string[] => {

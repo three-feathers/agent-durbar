@@ -90,7 +90,7 @@ import { mergeLoginPath, nodeLoginPathDeps, readLoginShellPath } from './loginpa
 import { renameOp, titleSyncOf } from './sessionnames';
 import { followReplacedSession, type SessionMoveDeps } from './sessionmove';
 import { adapterForAdd, createRouter, previousSessionsOf } from '../adapters/router';
-import { hideHeldInEvent, sessionMaskValues, setHeldSource } from './heldvalues';
+import { sessionMaskValues, setHeldSource } from './heldvalues';
 import { assistedOnEvent, endSessionOp, mcpNudgeOp, restorable, scheduledSendOp, sendWithFirstMessage, startGuardOp, stopTurnOp, validMode } from './agentops';
 import type { OpsDeps, StartGuardDeps } from './agentops';
 import { adapterOf } from './folders';
@@ -116,8 +116,8 @@ import { navigationAllowed, permissionAllowed } from './hardening';
 import type { ChatFileRef } from '../adapters/vscodeChat';
 import { McpStore } from './mcpstore';
 import { AgentStateTracker } from './mcp/agentstate';
-import { hideMcpEvent, hideMcpHistory } from './mcpshown';
-import { argsAsSentEvent, oncePerEvent } from './toolargs';
+import { hideMcpHistory } from './mcpshown';
+import { createOutward } from './toolargs';
 import { savedMcpOff } from './mcpsavedoff';
 import { heldReaderFor, registerMcpIpc, safeStorageCodec } from './mcpipc';
 import { MCP_SIGNIN_REFRESH_DEFAULT } from './mcpsigninrefresh';
@@ -332,8 +332,8 @@ const toRenderer = (channel: string, payload: unknown): void => {
 const held = heldReaderFor({ agents, store: () => mcpStore, mcp });
 const allHeldValues = (): string[] => held.all();
 setHeldSource(allHeldValues);
-/** Spec 120 T560: the arguments as sent with the held values hidden (slice 6; `maskValuesFor`: no event is lost when the store cannot be read), then MCP errors, card output and edits the same way (`hideMcpEvent`); FR-449: status and subagent error text. Once per tool call for its listeners (`oncePerEvent`). */
-const outward = oncePerEvent({ args: (id: string) => mcp.maskValuesFor(id), mcp: (id: string) => held.ofMcp(id), text: (id: string) => held.of(id), error: (id: string) => held.ofError(id) }, (e, v) => hideHeldInEvent(hideMcpEvent(argsAsSentEvent(e, () => v.args(e.sessionId)), v.mcp), v.text, v.error));
+/** Spec 120 T560, FR-449: every event's copy for the window and the debug log, the held values hidden (`createOutward`: arguments, MCP texts, status and subagent errors). */
+const outward = createOutward(held);
 /**
  * Spec 099: main's Autopilot. `AUTOPILOT_WIRED` is false, so in the default build it refuses to turn on and no surface offers it (spec *Changes*, Phase 3 gate).
  * The other half is the test-only switch, which a packaged build cannot open.

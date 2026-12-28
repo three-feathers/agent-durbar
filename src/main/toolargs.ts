@@ -4,13 +4,15 @@
  * only plain objects and arrays are walked, and depth, nodes, strings and characters are bounded. Pure: no Electron, so it is unit tested.
  */
 import type { AgentEvent } from '../adapters/types';
-import { HELD_MARK, HELD_UNCHECKED_NEUTRAL } from './heldvalues';
-import { canCross, heldAsSent, newSplitBudget, type SplitBudget } from './mcpshown';
+import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, hideHeldInEvent } from './heldvalues';
+import { canCross, heldAsSent, hideMcpEvent, newSplitBudget, type SplitBudget } from './mcpshown';
 
 /** the longest argument string the window gets (as `TOOL_COPY_MAX_CHARS` and `MCP_EDIT_READ`); a longer one is sent empty */
 export const ARGS_STRING_MAX = 100_000;
 /** the characters of all the strings of one call's arguments (an over-long string, sent empty, is not counted) */
 export const ARGS_CHARS_MAX = 200_000;
+/** the characters of all the object keys of one call's arguments */
+export const ARGS_KEYS_MAX = 65_536;
 export const ARGS_NODES_MAX = 4096;
 export const ARGS_STRINGS_MAX = 256;
 /** a value deeper is not read: it is replaced by the neutral sentence */
@@ -25,7 +27,7 @@ const overLimit = (s: string): boolean => s.length > ARGS_STRING_MAX;
 const plainObject = (v: object): boolean => { const p = Object.getPrototypeOf(v); return p === Object.prototype || p === null; };
 const ownKeys = (o: object): string[] => { const ks: string[] = []; for (const k in o) if (Object.prototype.hasOwnProperty.call(o, k)) ks.push(k); return ks; };
 
-interface Work { nodes: number; strings: number; chars: number }
+interface Work { nodes: number; strings: number; chars: number; keys: number }
 class OverBudget extends Error {}
 const spend = (w: Work, key: keyof Work, k: number, max: number): void => { if (w[key] + k > max) throw new OverBudget(); w[key] += k; };
 
@@ -42,6 +44,7 @@ function scanArgs(v: unknown, depth: number, w: Work): void {
   const o = v as Record<string, unknown>;
   for (const k of ownKeys(v)) {
     spend(w, 'nodes', 1, ARGS_NODES_MAX);
+    spend(w, 'keys', k.length, ARGS_KEYS_MAX);
     if (skippedContent(o, k)) spend(w, 'strings', 1, ARGS_STRINGS_MAX);
     else scanArgs(o[k], depth + 1, w);
   }
@@ -57,21 +60,41 @@ function bounded(v: unknown, depth: number): unknown {
   const o = v as Record<string, unknown>;
   return copyOf(o, (k) => (skippedContent(o, k) ? '' : bounded(o[k], depth + 1)));
 }
-/** defineProperty: an own `__proto__` key (JSON.parse makes one) stays a key, not the copy's prototype */
-function copyOf(o: Record<string, unknown>, of: (k: string) => unknown): Record<string, unknown> {
+/** defineProperty: an own `__proto__` key (JSON.parse makes one) stays a key, not the copy's prototype. `name`: the key in the copy. */
+function copyOf(o: Record<string, unknown>, of: (k: string) => unknown, name: (k: string) => string = (k) => k): Record<string, unknown> {
   const out: Record<string, unknown> = {};
-  for (const k of ownKeys(o)) Object.defineProperty(out, k, { value: of(k), enumerable: true, writable: true, configurable: true });
+  for (const k of ownKeys(o)) Object.defineProperty(out, name(k), { value: of(k), enumerable: true, writable: true, configurable: true });
   return out;
+}
+/** Argument names the window reads (the chip, the Brain dock, a helper's block): the tools' own words, never hidden, so a chat whose values cannot be read keeps its chips. */
+const PLAIN_KEYS = new Set(['path', 'file_path', 'filePath', 'file', 'filename', 'filepath', 'target_file', 'notebook_path', 'pattern', 'command', 'script', 'input', 'query', 'search',
+  'description', 'prompt', 'agent_type', 'subagent_type', 'name', 'content']);
+/** The keys of one object as the window gets them: a key that holds a held value is hidden like a text; two that become the same (or an existing key) are numbered, so no entry is lost. */
+function keyNames(o: Record<string, unknown>, h: Hider): (k: string) => string {
+  const taken = new Set(ownKeys(o)), next = new Map<string, number>();
+  return (k) => {
+    if (k.length < 4 || PLAIN_KEYS.has(k)) return k;
+    const hidden = h.hide(k);
+    if (hidden === k) return k;
+    let name = hidden, n = next.get(hidden) ?? 1;
+    while (taken.has(name)) name = `${hidden} (${++n})`;
+    next.set(hidden, n);
+    taken.add(name);
+    return name;
+  };
 }
 
 /** How one text is hidden (`whole`: Durbar joined it), and whether a held value can sit across a joined text's separator. */
-interface Hider { hide(s: string, whole?: boolean): string; crosses(t: string, sep: string): boolean }
+interface Hider { hide(s: string, whole?: boolean): string; crosses(t: string, sep: string): boolean; /** a value can be in a number's text (`inNumber`) */ numbers: boolean }
+/** Whether a value can be in a number's text: it has no printable ASCII character that a number's text lacks. Only a cost filter. */
+const inNumber = (v: string): boolean => !/[!-*,/:-DF-`a-df-~]/.test(v);
 /** A list as one text (`String(list)` with `sep` a comma; nested lists flattened), each string through `of`. */
 const joined = (list: readonly unknown[], sep: string, of: (s: string) => string = (s) => s): string =>
   list.map((x) => (typeof x === 'string' ? of(x) : x === null || x === undefined ? '' : Array.isArray(x) ? joined(x, sep, of) : typeof x === 'object' ? '[object Object]' : String(x))).join(sep);
+const isNumber = (x: unknown): boolean => typeof x === 'number' || typeof x === 'bigint';
 /** Every text and number of a list, nested lists too, replaced by `mark`; an object in it is hidden by its own texts. */
-const markList = (list: readonly unknown[], mark: string, h: Hider): unknown[] => list.map((x) => (typeof x === 'string' || typeof x === 'number' ? mark : Array.isArray(x) ? markList(x, mark, h) : hideIn(x, h)));
-const hasNumber = (list: readonly unknown[]): boolean => list.some((x) => typeof x === 'number' || (Array.isArray(x) && hasNumber(x)));
+const markList = (list: readonly unknown[], mark: string, h: Hider): unknown[] => list.map((x) => (typeof x === 'string' || isNumber(x) ? mark : Array.isArray(x) ? markList(x, mark, h) : hideIn(x, h)));
+const hasNumber = (list: readonly unknown[]): boolean => list.some((x) => isNumber(x) || (Array.isArray(x) && hasNumber(x)));
 /**
  * What replaces every word of a list, or undefined. A held value can sit across the words (`a,b` as `a` and `b`), and the window shows the list as one text: with commas (the
  * chip) or blanks (the Brain dock). So the joined text of the words AS SENT is hidden too, and must give what the hidden words joined give; when it does not, a value goes
@@ -90,37 +113,45 @@ function acrossWords(list: readonly unknown[], h: Hider): string | undefined {
   return undefined;
 }
 
+/** A number as the window shows it (`String`): one that holds a held value is hidden whole. A value has 4+ characters, so a shorter number is none. */
+function hideNumber(v: number | bigint, h: Hider): unknown {
+  const s = String(v);
+  const hidden = s.length < 4 || !h.numbers ? s : h.hide(s);
+  return hidden === s ? v : hidden === HELD_UNCHECKED_NEUTRAL ? hidden : HELD_MARK;
+}
+
 /** `inList`: this value is an element of a list, whose joined text already holds it. */
 function hideIn(v: unknown, h: Hider, inList = false): unknown {
   if (typeof v === 'string') return h.hide(v);
+  if (typeof v === 'number' || typeof v === 'bigint') return inList ? v : hideNumber(v, h);
   if (v === null || typeof v !== 'object') return v;
   if (Array.isArray(v)) {
     const mark = inList ? undefined : acrossWords(v, h);
     return mark === undefined ? v.map((x) => hideIn(x, h, true)) : markList(v, mark, h);
   }
   const o = v as Record<string, unknown>;
-  return copyOf(o, (k) => hideIn(o[k], h));
+  return copyOf(o, (k) => hideIn(o[k], h), keyNames(o, h));
 }
 
 /** The held values of the session, or a reader of them (called once, never when the arguments are over a budget). */
 export type HeldValues = readonly string[] | (() => readonly string[]);
 
 /**
- * The arguments as the window may hold them. Same shape, keys and numbers not read. With no held value of 4+ characters no string is read. One split budget per call.
- * Never throws: past a budget or on a failure the arguments are `HELD_UNCHECKED_NEUTRAL`; unreadable held values replace every string by it.
+ * The arguments as the window may hold them. Same shape; numbers and keys are read too (`hideNumber`, `keyNames`). With no held value of 4+ characters no string is read. One split budget per call.
+ * Never throws: past a budget or on a failure the arguments are `HELD_UNCHECKED_NEUTRAL`; unreadable held values replace every string, every number of 4+ characters and every key that is not a `PLAIN_KEYS` one by it.
  */
 export function toolArgsAsSent(args: unknown, values: HeldValues = [], baseDir?: string): unknown {
   try {
-    scanArgs(args, 0, { nodes: 0, strings: 0, chars: 0 });
+    scanArgs(args, 0, { nodes: 0, strings: 0, chars: 0, keys: 0 });
     const plain = bounded(args, 0);
     let h: Hider;
     try {
       const vs = typeof values === 'function' ? values() : values;
       if (!vs.some((v) => typeof v === 'string' && v.length >= 4)) return plain;
       const budget: SplitBudget = newSplitBudget();
-      h = { hide: (s, whole) => heldAsSent(s, vs, budget, baseDir, whole), crosses: (t, sep) => canCross(t, sep, vs, budget, baseDir) };
+      h = { hide: (s, whole) => heldAsSent(s, vs, budget, baseDir, whole), crosses: (t, sep) => canCross(t, sep, vs, budget, baseDir), numbers: vs.some((v) => typeof v === 'string' && inNumber(v)) };
     } catch {
-      h = { hide: () => HELD_UNCHECKED_NEUTRAL, crosses: () => true };
+      h = { hide: () => HELD_UNCHECKED_NEUTRAL, crosses: () => true, numbers: true };
     }
     return hideIn(plain, h);
   } catch {
@@ -160,4 +191,14 @@ export function oncePerEvent<R extends Record<string, Reader>>(readers: R, make:
     later(() => { if (last === mine) last = undefined; });
     return mine.out;
   };
+}
+
+/**
+ * Main's one masked copy of an event (`outward`), for the window and the debug log: the arguments as sent, then MCP errors, card output and edits (`hideMcpEvent`), then status
+ * and subagent error text (`hideHeldInEvent`). The arguments use the same reader as the MCP texts (`ofMcp`): it never unlocks the vault, and it throws while a value of the chat
+ * could not be read (`lockedFor`), so they close with them.
+ */
+export function createOutward(held: { of: Reader; ofMcp: Reader; ofError: Reader }): (e: AgentEvent) => AgentEvent {
+  return oncePerEvent({ mcp: (id: string) => held.ofMcp(id), text: (id: string) => held.of(id), error: (id: string) => held.ofError(id) },
+    (e, v) => hideHeldInEvent(hideMcpEvent(argsAsSentEvent(e, () => v.mcp(e.sessionId)), v.mcp), v.text, v.error));
 }

@@ -307,7 +307,8 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   fails('addedShortCut', () => checkCutSites(held, withSrc('adapters/map.ts', (s) => `${s}\nconst x = (y: string) => y.slice(0, 150);\n`)), /head cuts/);
   // main wires the choke points (main.ts cannot run here: no Electron)
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
-  for (const s of ['hideHeldInEvent(hideMcpEvent(', 'setHeldSource(allHeldValues)', 'held: () => allHeldValues()']) assert.ok(main.includes(s), `main.ts keeps ${s}`);
+  for (const s of ['const outward = createOutward(held);', 'setHeldSource(allHeldValues)', 'held: () => allHeldValues()']) assert.ok(main.includes(s), `main.ts keeps ${s}`);
+  assert.ok(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'toolargs.ts'), 'utf8').includes('hideHeldInEvent(hideMcpEvent('), 'createOutward (toolargs.ts) keeps hideHeldInEvent(hideMcpEvent(');
   await mutant('startNoHide', 'agentops.js', 'throw (0, ipcerror_1.hideStartError)(err, opts, d.held)', 'throw err', /start error shows/);
   await mutant('optsValuesSkipped', 'ipcerror.js', '...(0, heldvalues_1.heldOfServers)(opts.mcpServers), ', '', /start error shows the (env|header) value/, true);
   await mutant('statusNotHidden', 'heldvalues.js', "x.type === 'status' ? 'intent'", "x.type === 'status' ? undefined", /status intent is not hidden/);
