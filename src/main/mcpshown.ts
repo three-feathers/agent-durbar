@@ -9,8 +9,7 @@ import type { AgentEvent } from '../adapters/types';
 import { classifyMcpCall } from '../shared/mcpcall';
 import type { EditInfo } from '../shared/edits';
 import { HIDDEN_CHARS, cut } from '../shared/redact';
-import { ShownError } from '../shared/shownerror';
-import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, NEVER_SECRET, echoForms, heldForms, hideForms, hideHeld, looksCut, shownForms, type HeldForms } from './heldvalues';
+import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, NEVER_SECRET, echoForms, heldForms, hideForms, hideHeld, cutEndOf, looksCut, shownForms, type HeldForms } from './heldvalues';
 import { rendererScript } from './convsearch';
 
 /** the 300 characters an error shows (spec 019 FR-021) */
@@ -23,6 +22,8 @@ export const MCP_ERROR_READ = 4096;
 export const MCP_CARD_READ = MCP_CARD_MAX_CHARS + 4096;
 /** One path or diff of an edit (the adapter cuts each diff at 20,000 characters). */
 export const MCP_EDIT_READ = 100_000;
+/** The longest error text searched for a split value (`hideHeldText`). */
+export const HIDE_TEXT_READ = 100_000;
 
 /** The window's own marker (`mdplain.js`, through `rendererScript`: one definition, as slices 1 and 2). */
 export interface MdPlainApi {
@@ -118,9 +119,10 @@ function junkAt(t: string, i: number, term: RegExp): number[] {
  * value matches any non-empty run of blanks and junk. `sw`: `splitWords`. A search starts only at a junk or blank place whose text before it is the start of a value
  * (plain text costs nothing); the junk tokens of each place are read once (a table). Every step comes out of the call's shared `budget`, and when it runs out the answer
  * is yes (fail closed). `cutEnd`: the text is a cut read, so a match of 4+ characters still open at its end counts too (a value's start before the cut), and an unfinished
- * `\x9d` or `\x9b` sequence at the end is junk up to the end.
+ * `\x9d` or `\x9b` sequence at the end is junk up to the end. `exact`: the values' exact forms, for a text an adapter cut: a match open at its end that those forms hide
+ * themselves (a value's start with no junk in it) is no split.
  */
-export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: SplitBudget, cutEnd = false): boolean {
+export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: SplitBudget, cutEnd = false, exact?: HeldForms): boolean {
   ENC_ANY.lastIndex = 0;
   if (!JUNK_ANY.test(t) && !ENC_ANY.test(t)) return false; // no junk and no encoded blank at all: the exact hides already ran
   if (budget.left <= 0) return true; // the call's budget is spent: hidden whole
@@ -179,19 +181,27 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
     }
     return new Set<number>([...from, ...seen[2], ...seen[3]]);
   };
+  const openEnds = new Map<number, boolean>();
+  /** whether the exact forms hide everything from `s` to the cut end */
+  const hiddenEnd = (s: number): boolean => {
+    if (!exact) return false;
+    let yes = openEnds.get(s);
+    if (yes === undefined) { yes = !spend(t.length - s) && hideForms(t.slice(s), exact, { cut: true }) === HELD_MARK; openEnds.set(s, yes); }
+    return yes;
+  };
   /** from `q`, the value's first `k` characters matched before it */
   const from = (w: string, q: number, k: number): boolean => {
     let states: Set<number> | undefined = new Set<number>([q]);
     for (let j = k; j < w.length && states.size; j++) {
       if (w[j] === ' ') { // a blank of the value: one or more blanks, junk tokens or encoded blanks
-        if (cutEnd && j >= 4 && states.has(t.length)) return true; // the value runs past the cut read right before its blank (Ruben's review of PR 2419, round 3)
+        if (cutEnd && j >= 4 && states.has(t.length) && !hiddenEnd(q - k)) return true; // the value runs past the cut read right before its blank (Ruben's review of PR 2419, round 3)
         states = blankRun(states);
         if (!states) return true;
         continue;
       }
       states = closure(states);
       if (!states) return true;
-      if (cutEnd && j >= 4 && states.has(t.length)) return true; // the value runs past the cut read
+      if (cutEnd && j >= 4 && states.has(t.length) && !hiddenEnd(q - k)) return true; // the value runs past the cut read
       const next = new Set<number>();
       for (const p of states) if (t[p] === w[j]) next.add(p + 1);
       if (spend(states.size)) return true;
@@ -257,6 +267,13 @@ export function splitHeld(t: string, sw: SplitWords, terminal: RegExp, budget: S
   return false;
 }
 
+/** How a text ends: whole; `read`: it goes on after what was read; `cut`: an adapter may have cut it (`looksCut`). */
+type TextEnd = false | 'read' | 'cut';
+/** `splitHeld` for a text with that end. A `cut` text is searched up to its cut (`cutEndOf`: before a last ellipsis and what shows nothing), as `hideForms` does (issue #2443). */
+function splitAt(md: MdPlainApi, t: string, sw: SplitWords, exact: HeldForms, budget: SplitBudget, end: TextEnd): boolean {
+  return end === 'cut' ? splitHeld(t.slice(0, cutEndOf(t).end), sw, md.TERMINAL, budget, true, exact) : splitHeld(t, sw, md.TERMINAL, budget, end === 'read');
+}
+
 /** The forms of the call (built once, kept with its budget; built again only for other values or another marker). */
 function callForms(md: MdPlainApi, values: readonly string[], budget: SplitBudget): CallForms {
   const f = budget.forms;
@@ -300,22 +317,24 @@ export function shownText(md: MdPlainApi, text: string, values: readonly string[
   splitWork.read += raw.length;
   const cutTail = text.length > raw.length;
   const cutRaw = cutTail || (!whole && looksCut(raw)); // `whole`: the caller made the text itself (a joined list), so no adapter cut it
+  const end: TextEnd = cutTail ? 'read' : cutRaw ? 'cut' : false;
   const forms = callForms(md, values, budget);
   let last = forms.shown.get(keepTerminal);
   if (!last) { last = heldForms(shownForms(values, view)); forms.shown.set(keepTerminal, last); }
   const opts = whole ? { cut: false } : {};
   const asSent = hideForms(raw, forms.asSent, opts);
   // the split check first: a text hidden whole needs no shown form (review of PR 2419, Ruben 4: hostile lists spent seconds on marks they then hid)
-  if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail)) return HELD_MARK;
+  if (splitAt(md, asSent, forms.split, forms.asSent, budget, end)) return HELD_MARK;
   // issue #2443: a hide above may have broken a longer value that is split, so that the check just made no longer sees it
-  if (asSent !== raw && splitOverlap(md, raw, forms, budget, opts, cutTail)) return HELD_MARK;
+  if (asSent !== raw && splitOverlap(md, raw, forms, budget, opts, end)) return HELD_MARK;
   // a cut inside an encoded blank (`%2`, `\\`, `\\u00` at the end of a cut read): the text before it ends where the value's blank was, so it is checked as a cut read
   // that ends there, by the split check and by the exact forms (Ruben's review of PR 2419, round 4)
-  const tail = cutRaw ? encTail(asSent) : 0;
+  const body = (t: string): string => (end === 'cut' ? t.slice(0, cutEndOf(t).end) : t);
+  const tail = cutRaw ? encTail(body(asSent)) : 0;
   if (tail) {
-    const head = asSent.slice(0, -tail);
+    const head = body(asSent).slice(0, -tail);
     if (splitHeld(head, forms.split, md.TERMINAL, budget, true) || hideForms(head, forms.asSent, { cut: true }) !== head
-      || (asSent !== raw && splitOverlap(md, raw.slice(0, -tail), forms, budget, { cut: true }, true))) return HELD_MARK;
+      || (asSent !== raw && splitOverlap(md, body(raw).slice(0, -tail), forms, budget, { cut: true }, 'read'))) return HELD_MARK;
   }
   splitWork.views++;
   const out = hideForms(view(asSent), last, { cut: cutRaw });
@@ -348,7 +367,7 @@ function mayHold(text: string, o: OneValue, cut: boolean): boolean {
  * stay readable. So each value that shares characters with one found in the text is searched in the text as sent (`splitHeld`, the call's budget): one that also occurs exactly
  * by itself, after only its own exact matches are hidden; all the others, which have none, in one search together.
  */
-function splitOverlap(md: MdPlainApi, text: string, call: CallForms, budget: SplitBudget, opts: { cut?: boolean }, cutEnd: boolean): boolean {
+function splitOverlap(md: MdPlainApi, text: string, call: CallForms, budget: SplitBudget, opts: { cut?: boolean }, end: TextEnd): boolean {
   ENC_ANY.lastIndex = 0;
   if (!JUNK_ANY.test(text) && !ENC_ANY.test(text)) return false;
   const ones = (call.ones ??= [...new Set(call.values)].filter((v) => typeof v === 'string' && v.length >= 4).map((value) => ({ value, exact: heldForms([value]), split: splitWords([value]), shares: new Map() })));
@@ -361,14 +380,14 @@ function splitOverlap(md: MdPlainApi, text: string, call: CallForms, budget: Spl
     const o = ones[i];
     if (!found.some((g) => g !== o && shares(o, g))) continue;
     if (own[i] === text) rest.push(o);
-    else if (splitHeld(own[i], o.split, md.TERMINAL, budget, cutEnd)) return true;
+    else if (splitAt(md, own[i], o.split, call.asSent, budget, end)) return true;
   }
   if (!rest.length) return false;
   const key = rest.map((o) => ones.indexOf(o)).join();
   const unions = (call.unions ??= new Map());
   let union = unions.get(key);
   if (!union) { union = splitWords(rest.map((o) => o.value)); unions.set(key, union); }
-  return splitHeld(text, union, md.TERMINAL, budget, cutEnd);
+  return splitAt(md, text, union, call.asSent, budget, end);
 }
 
 /**
@@ -377,19 +396,23 @@ function splitOverlap(md: MdPlainApi, text: string, call: CallForms, budget: Spl
  */
 export function heldOverlap(text: string, md: MdPlainApi, values: readonly string[], budget: SplitBudget): boolean {
   const forms = callForms(md, values, budget);
-  return hideForms(text, forms.asSent) !== text && splitOverlap(md, text, forms, budget, {}, false);
+  return hideForms(text, forms.asSent) !== text && splitOverlap(md, text, forms, budget, {}, looksCut(text) ? 'cut' : false);
 }
 
 /**
  * Issue #2443: `hideHeld` for an error or other text of a server or agent app that is hidden as sent and may be read again later (a start's error, `failText`, a status error):
  * the split check runs on the text BEFORE the hide, because the hide can break a longer value that is split, and no later reader could find the rest. A text with a split value
  * is `••••••` whole, any other is what `hideHeld` gives. Only a text with a junk character or an encoded blank (also one cut at the end) can hold a split value; the others cost
- * nothing more. Throws when the window's marker cannot be loaded (callers fail closed).
+ * nothing more. Such a text over `HIDE_TEXT_READ` characters is not searched and not shown (`HELD_UNCHECKED_NEUTRAL`): the search would hold main for seconds. Throws when the
+ * window's marker cannot be loaded (callers fail closed).
  */
 export function hideHeldText(text: string, values: readonly string[], baseDir?: string): string {
   ENC_ANY.lastIndex = 0;
-  const maySplit = JUNK_ANY.test(text) || ENC_ANY.test(text) || encTail(text) > 0;
-  if (maySplit && values.some((v) => typeof v === 'string' && v.length >= 4) && shownText(shownMd(baseDir), text, values, Infinity, Infinity, newSplitBudget()) === HELD_MARK) return HELD_MARK;
+  const maySplit = JUNK_ANY.test(text) || ENC_ANY.test(text) || encTail(text.slice(0, cutEndOf(text).end)) > 0;
+  if (maySplit && values.some((v) => typeof v === 'string' && v.length >= 4)) {
+    if (text.length > HIDE_TEXT_READ) return HELD_UNCHECKED_NEUTRAL;
+    if (shownText(shownMd(baseDir), text, values, Infinity, Infinity, newSplitBudget()) === HELD_MARK) return HELD_MARK;
+  }
   return hideHeld(text, values);
 }
 
@@ -456,14 +479,6 @@ export function shownError(text: unknown, values: readonly string[] | (() => rea
 export function shownOpError(text: unknown, values: readonly string[] | (() => readonly string[]), own: string): string {
   const t = shownError(text, values)?.trim();
   return !t || t === HELD_UNCHECKED_NEUTRAL ? own : t;
-}
-
-/**
- * The error of an operation on a server (restart, end, resume, sign in). `failText` hides the held values in Durbar's own sentences (a `ShownError`), which quote the app's text,
- * and that hide can break a longer value that is split (issue #2443): so the message is asked first as it was thrown. `text`: `failText`'s text, shown as `shownOpError` does.
- */
-export function shownFailure(err: unknown, text: string, values: readonly string[] | (() => readonly string[]), own: string): string {
-  return err instanceof ShownError && shownError(err.message, values) === HELD_MARK ? HELD_MARK : shownOpError(text, values, own); // FR-066: shown masked (only asked here, never returned)
 }
 
 /** A file edit's paths and diffs, each shown (`shownText`), the held values hidden; the same object when there are no values (the adapter's own `redact()` already ran). */

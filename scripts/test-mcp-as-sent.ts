@@ -110,9 +110,67 @@ function ordinary(n: number): string {
 
 /** issue #2443: a held value that contains a shorter held one */
 const overlapping = (): { tok: string; suf: string; values: string[] } => {
-  const tok = 'tok' + hex(5), suf = 'suf-' + hex(5);
+  const tok = 'tok' + hex(5) + 'Z', suf = 'suf-' + hex(5) + 'Z'; // no end is the start of another value
   return { tok, suf, values: [`Bearer ${tok}`, `Bearer ${tok},${suf}`, tok] };
 };
+
+/** issue #2443: starts through the real guard, and the three ways a start's error reaches the window */
+const viaGuard = (m: Mods, text: string, held: readonly string[], opts: object) => async (): Promise<void> => {
+  await m.ops.startGuardOp({ refusal: async () => undefined, held: () => held } as never, { id: 'codex', start: async () => { throw new ShownError(text); } } as never, opts as never);
+};
+function startWays(m: Mods, start: () => Promise<void>, values: readonly string[]): (() => Promise<string>)[] {
+  const router = (live: boolean) => ({ forAgent: () => ({ displayName: 'Fake', capabilities: { resume: true }, isLive: () => live, startMcpSignIn: async () => { throw new Error('not reached'); } }) });
+  return [
+    async () => (await m.session.mcpRestartSessionOp({ agents, router: router(true), busy: () => false, secrets: () => values, endSession: async () => undefined, resume: start } as never, new Set(), 'a1', true)).error ?? '',
+    async () => {
+      const r = await m.signin.mcpSignInOp({ agents, router: router(false), live: () => [{ name: 'notes', status: 'needs-auth' }], secrets: () => values, blocked: () => true, ensureLive: start } as never, new m.signin.McpSignInStore(() => 0, async () => undefined), 'a1', 'notes');
+      return r.ok ? '' : r.error;
+    },
+    () => start().then(() => '', (e: unknown) => m.err.failText(e, 'agents')),
+  ];
+}
+type Overlap = ReturnType<typeof overlapping>;
+function withHeld(m: Mods, fn: (o: Overlap) => void): void {
+  const o = overlapping();
+  m.held.setHeldSource(() => o.values);
+  try { fn(o); } finally { m.held.setHeldSource(undefined); }
+}
+/** the same pair as the real collector gives it: the whole header value and its parts, and the same credential alone */
+function collected(m: Mods): Overlap {
+  const { tok, suf } = overlapping();
+  const header = `Bearer ${tok},${suf}`;
+  const values = [`Bearer ${tok}`, ...m.held.heldOfServers({ a: { headers: { Authorization: header } } }), ...m.held.heldOfServers({ b: { headers: { Authorization: `Bearer ${tok}` } } })];
+  if (!values.includes(header) || !values.includes(tok)) throw new Error('the collector must hold the whole value and the shorter one');
+  return { tok, suf, values };
+}
+const outwardOf = (m: Mods, values: readonly string[]) => (e: object): AgentEvent => m.args.createOutward({ of: () => [...values], ofMcp: () => [...values], ofError: () => [...values] })({ sessionId: 's1', timestamp: 1, ...e } as never);
+/** check name to an event with an app's text in one field */
+const EVENT_TEXTS: Record<string, (text: string) => object> = {
+  eventStatusSplit: (text) => ({ type: 'status', status: 'error', intent: text }),
+  eventSubagentSplit: (text) => ({ type: 'subagent', phase: 'failed', error: text }),
+  eventRemoteSplit: (text) => ({ type: 'remote', on: false, reason: text }),
+  eventSandboxSplit: (text) => ({ type: 'sandbox', sandbox: { reason: text } }),
+  eventNoticeSplit: (text) => ({ type: 'sandbox', notice: { text } }),
+};
+const overlapSinks = (m: Mods, values: readonly string[]): [string, (t: string) => string][] => [
+  ['server error', (t) => m.shown.shownError(t, values) as string],
+  ['op error', (t) => m.shown.shownOpError(t, values, 'own')],
+  ['event error', (t) => errOf(m.shown.hideMcpEvent(status(t), () => values))],
+  ['card output', (t) => outOf(m.shown.hideMcpEvent(card(t), () => values))],
+  ['history output', (t) => m.shown.hideMcpHistory({ items: [{ type: 'tool', failed: true, output: t }] }, values).items[0].output],
+  ['edit diff', (t) => m.shown.shownEdit({ files: [{ path: 'a.txt', diff: t }] } as never, values).files[0].diff as string],
+  ['edit path', (t) => m.shown.shownEdit({ files: [{ path: t }] } as never, values).files[0].path],
+  ['edit movedTo', (t) => m.shown.shownEdit({ files: [{ path: 'a', movedTo: t }] } as never, values).files[0].movedTo as string],
+];
+/** `end` at the end of what is read of a card's output */
+const padTo = (m: Mods, end: string): string => 'word '.repeat(m.shown.MCP_CARD_READ).slice(0, m.shown.MCP_CARD_READ - end.length) + end;
+const cutReaders = (m: Mods, values: readonly string[]): [string, (t: string) => string][] => [
+  ['failText', (t) => m.err.failText(new ShownError(t), 'agents')],
+  ['start error', (t) => (m.err.hideStartError(new ShownError(t), {} as never, () => values) as Error).message],
+  ['reply', (t) => m.held.hideHeldNow(t, m.shown.hideHeldText)],
+  ...Object.entries(EVENT_TEXTS).map(([name, make]): [string, (t: string) => string] => [name, (t) => JSON.stringify(outwardOf(m, values)(make(t)))]),
+  ...overlapSinks(m, values),
+];
 
 const info = { id: 'a1', name: 'Ana', cwd: '/w', permMode: 'ask', model: 'auto' } as AgentInfo;
 const agents = new Map([['a1', info]]);
@@ -1244,59 +1302,67 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
       return r.ok ? '' : r.error;
     };
     const got = [...await opsErrors(m, text, values), await signIn(false), await signIn(true)];
-    for (const [i, e] of got.entries()) assert.strictEqual(e, HELD_MARK, 'opsSplitHidden');
+    for (const [i, op] of ['restart', 'end', 'resume', 'sign-in', 'idle sign-in'].entries()) assert.strictEqual(got[i], HELD_MARK, `opsSplitHidden: ${op}`);
   }],
-  // issue #2443: resume and a sign-in on an idle session start it through the real `startGuardOp` (main's `ensureLive`), which hides the message before those ops read it
-  ['startSplitHidden', async (m) => {
+  // resume, a sign-in on an idle session and an ordinary start, through the real `startGuardOp` (main's `ensureLive`), which hides the message before those ops read it
+  ...(['startSplitResume', 'startSplitSignIn', 'startSplitPlain'] as const).map((name, way): [string, (m: Mods) => Promise<void>] => [name, async (m) => {
     const { tok, suf, values } = overlapping();
-    const viaGuard = (text: string, held: readonly string[], opts: object) => async (): Promise<void> => {
-      await m.ops.startGuardOp({ refusal: async () => undefined, held: () => held } as never, { id: 'codex', start: async () => { throw new ShownError(text); } } as never, opts as never);
-    };
-    const ways = async (start: () => Promise<void>): Promise<string[]> => {
-      const router = (live: boolean) => ({ forAgent: () => ({ displayName: 'Fake', capabilities: { resume: true }, isLive: () => live, startMcpSignIn: async () => { throw new Error('not reached'); } }) });
-      const resume = await m.session.mcpRestartSessionOp({ agents, router: router(true), busy: () => false, secrets: () => values, endSession: async () => undefined, resume: start } as never, new Set(), 'a1', true);
-      const signIn = await m.signin.mcpSignInOp({ agents, router: router(false), live: () => [{ name: 'notes', status: 'needs-auth' }], secrets: () => values, blocked: () => true, ensureLive: start } as never, new m.signin.McpSignInStore(() => 0, async () => undefined), 'a1', 'notes');
-      const plain = await start().then(() => '', (e: unknown) => m.err.failText(e, 'agents')); // an ordinary start
-      return [resume.error ?? '', signIn.ok ? '' : signIn.error, plain];
-    };
     const sent = { mcpServers: { a: { type: 'http', url: 'https://example.invalid', headers: { Authorization: `Bearer ${tok},${suf}` } }, b: { type: 'http', url: 'https://example.invalid', headers: { Authorization: `Bearer ${tok}` } } } };
     m.held.setHeldSource(() => values);
     try {
       for (const junk of ['\u200b', '\x1b', '\x1b[0m', '\t\u200b']) for (const text of [`Codex said: Bearer ${tok}${junk},${suf}`, `Codex said: Bearer ${tok},${junk}${suf} and more`]) {
-        for (const start of [viaGuard(text, values, {}), viaGuard(text, [], sent)]) assert.deepStrictEqual(await ways(start), [HELD_MARK, HELD_MARK, HELD_MARK], 'startSplitHidden');
+        for (const start of [viaGuard(m, text, values, {}), viaGuard(m, text, [], sent)]) assert.strictEqual(await startWays(m, start, values)[way](), HELD_MARK, name);
       }
-      // no more than that: junk elsewhere in the message leaves the rest as sent
-      for (const e of await ways(viaGuard(`Codex\u200b said: Bearer ${tok} is refused`, values, {}))) assert.ok(e.includes('is refused') && e.includes(HELD_MARK) && !e.includes(tok), 'startSplitHidden: only the value');
     } finally { m.held.setHeldSource(undefined); }
-  }],
-  // issue #2443: every other caught error (`failText`: the send reply, the switch reply), with a value that is split hidden whole
-  ['failTextSplitHidden', async (m) => {
-    const { tok, suf, values } = overlapping();
-    const text = `Claude Code said: Bearer ${tok}\u200b,${suf}`;
+  }]),
+  // no more than that: junk elsewhere in the message leaves the rest as sent
+  ['startOnlyValue', async (m) => {
+    const { tok, values } = overlapping();
     m.held.setHeldSource(() => values);
     try {
-      assert.strictEqual(m.err.failText(new ShownError(text), '"agents:send"'), HELD_MARK, 'failTextSplitHidden');
-      const ad = { capabilities: {}, isLive: () => true, setMcpEnabled: async () => { throw new ShownError(text); } };
-      const r = await m.ops.setMcpOp({ agents, router: { forAgent: () => ad } } as never, new Map(), 'a1', 'notes', true);
-      assert.ok(r.error?.includes(`(${HELD_MARK})`) && !r.error.includes(suf), 'failTextSplitHidden: the switch reply');
-      // a big hostile message ends (a loose limit) and shows nothing of the value
-      const t0 = Date.now();
-      const big = m.err.failText(new ShownError(`${`Bearer ${tok} \u200b`.repeat(10_000).slice(0, 200_000)} Bearer ${tok}\u200b,${suf}`), 'agents');
-      assert.ok(!big.includes(suf) && !big.includes(tok) && Date.now() - t0 < 10_000, 'failTextSplitHidden: a big message');
+      for (const way of startWays(m, viaGuard(m, `Codex\u200b said: Bearer ${tok} is refused`, values, {}), values)) {
+        const e = await way();
+        assert.ok(e.includes('is refused') && e.includes(HELD_MARK) && !e.includes(tok), 'startOnlyValue');
+      }
     } finally { m.held.setHeldSource(undefined); }
   }],
-  // issue #2443: the error texts of events (a status error, a failed subagent, the remote and sandbox reasons); the activity line keeps slice 1's rule
-  ['eventTextSplitHidden', (m) => {
+  // every other caught error (`failText`): the send reply, the switch reply, a big message
+  ['failTextSplitHidden', (m) => withHeld(m, ({ tok, suf }) => {
+    assert.strictEqual(m.err.failText(new ShownError(`Claude Code said: Bearer ${tok}\u200b,${suf}`), '"agents:send"'), HELD_MARK, 'failTextSplitHidden');
+  })],
+  ['switchReplySplit', async (m) => {
     const { tok, suf, values } = overlapping();
-    const text = `Codex said: Bearer ${tok}\u200b,${suf}`;
-    const out = (e: object): string => JSON.stringify(m.args.createOutward({ of: () => [...values], ofMcp: () => [...values], ofError: () => [...values] })({ sessionId: 's1', timestamp: 1, ...e } as never));
-    for (const e of [{ type: 'status', status: 'error', intent: text }, { type: 'subagent', phase: 'failed', error: text }, { type: 'remote', on: false, reason: text }, { type: 'sandbox', sandbox: { reason: text }, notice: { text } }]) {
-      const s = out(e);
-      assert.ok(s.includes(HELD_MARK) && !s.includes(suf) && !s.includes('Codex said'), 'eventTextSplitHidden');
-    }
-    assert.ok(out({ type: 'status', status: 'working', intent: `Reading\u200b Bearer ${tok} now` }).includes(`Bearer`) === false, 'eventTextSplitHidden: the activity line hides the exact value');
+    m.held.setHeldSource(() => values);
+    try {
+      const ad = { capabilities: {}, isLive: () => true, setMcpEnabled: async () => { throw new ShownError(`Claude Code said: Bearer ${tok}\u200b,${suf}`); } };
+      const r = await m.ops.setMcpOp({ agents, router: { forAgent: () => ad } } as never, new Map(), 'a1', 'notes', true);
+      assert.ok(r.error?.includes(`(${HELD_MARK})`) && !r.error.includes(suf), 'switchReplySplit');
+    } finally { m.held.setHeldSource(undefined); }
   }],
-  // issue #2443: the tool list's error, when only another session holds the longer value
+  // the search of one text is bounded: at the cap it is searched, past it the text is not searched and not shown (counted, never timed)
+  ['failTextBig', (m) => withHeld(m, ({ tok, suf }) => {
+    const end = ` Bearer ${tok}\u200b,${suf}`, cap = m.shown.HIDE_TEXT_READ;
+    const big = (n: number): string => `Bearer ${tok} \u200b`.repeat(n).slice(0, n - end.length) + end;
+    assert.strictEqual(m.err.failText(new ShownError(big(cap)), 'agents'), HELD_MARK, 'failTextBig: at the cap');
+    const read = m.shown.splitWork.read;
+    assert.strictEqual(m.err.failText(new ShownError(big(cap + 1)), 'agents'), HELD_UNCHECKED_NEUTRAL, 'failTextBig: past the cap');
+    assert.strictEqual(m.shown.splitWork.read, read, 'failTextBig: past the cap');
+    const plain = 'word '.repeat(cap / 4);
+    assert.strictEqual(m.err.failText(new ShownError(plain), 'agents'), plain, 'failTextBig: a plain text');
+  })],
+  // the error texts of events, each field
+  ...Object.entries(EVENT_TEXTS).map(([name, make]): [string, (m: Mods) => void] => [name, (m) => {
+    const { tok, suf, values } = overlapping();
+    const s = JSON.stringify(outwardOf(m, values)(make(`Codex said: Bearer ${tok}\u200b,${suf}`)));
+    assert.ok(s.includes(HELD_MARK) && !s.includes(suf) && !s.includes('Codex said'), name);
+  }]),
+  // the activity line keeps slice 1's rule: only the exact value is hidden, the words stay
+  ['activityLineExact', (m) => {
+    const { tok, suf, values } = overlapping();
+    const s = JSON.stringify(outwardOf(m, values)({ type: 'status', status: 'working', intent: `Reading Bearer ${tok}\u200b,${suf} now` }));
+    assert.ok(s.includes('Reading') && s.includes(HELD_MARK) && !s.includes(tok), 'activityLineExact');
+  }],
+  // the tool list's error, when only another session holds the longer value
   ['toolsErrorOtherHeld', async (m) => {
     const { tok, suf, values } = overlapping();
     const ad = { capabilities: {}, isLive: () => true, listMcpTools: async () => { throw new ShownError(`Codex said: Bearer ${tok}\u200b,${suf}`); } };
@@ -1305,6 +1371,98 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
       const r = await m.tools.mcpToolsOp({ agents, router: { forAgent: () => ad }, secrets: () => [`Bearer ${tok}`], baseDir: BASE } as never, 'a1', 'notes');
       assert.strictEqual(r.ok ? '' : r.error, HELD_MARK, 'toolsErrorOtherHeld');
     } finally { m.held.setHeldSource(undefined); }
+  }],
+  // every sink of `shownText`, with values as the real collector gives them
+  ['overlapSinks', (m) => {
+    const { tok, suf, values } = collected(m);
+    for (const junk of ['\x1b', '\x07', '\u200b', '\ufeff', '\x1b[0m', ' \u200b ']) for (const [name, sink] of overlapSinks(m, values)) {
+      for (const text of [`x Bearer ${tok}${junk},${suf} y`, `x Bearer ${tok},${junk}${suf} y`, `line\nx Bearer ${tok}${junk},${suf} y`]) {
+        const out = sink(text);
+        assert.ok(!out.includes(suf.slice(2)) && !out.includes(tok), `overlapSinks: ${name}, split by ${JSON.stringify(junk)}`); // a terminal sequence can eat a first letter
+      }
+    }
+  }],
+  // the context report's names: the values are hidden before the control characters are stripped
+  ['overlapContextName', (m) => {
+    const { tok, suf, values } = collected(m);
+    for (const junk of ['\x1b', '\x07', '\u200b', '\x1b[0m']) for (const text of [`x Bearer ${tok}${junk},${suf} y`, `Bearer ${tok},${suf} then Bearer ${tok}${junk},${suf} y`]) {
+      const out = m.context.cleanName(text, values);
+      assert.ok(!out.includes(suf.slice(2)) && !out.includes(tok), 'overlapContextName');
+    }
+  }],
+  ['overlapContextNameCut', (m) => {
+    const { tok, suf, values } = collected(m);
+    assert.ok(!m.context.cleanName(`Bearer ${tok}\u200b,${suf.slice(0, 9)}…`, values).includes(suf.slice(0, 9)), 'overlapContextNameCut');
+  }],
+  ['overlapOnlyValue', (m) => {
+    const { tok, values } = collected(m);
+    for (const [name, sink] of overlapSinks(m, values)) {
+      const out = sink(`a\u200bb Bearer ${tok} end\nnext line`);
+      assert.ok(out.includes('end') && out.includes('next line') && out.includes(HELD_MARK) && !out.includes(tok), `overlapOnlyValue: ${name}`);
+    }
+  }],
+  // a cut read: the longer value runs past the end of what is read (the card's output goes on after it)
+  ['overlapCutRead', (m) => {
+    const { tok, suf, values } = collected(m);
+    for (const junk of ['\u200b', '\x07']) assert.strictEqual(outOf(m.shown.hideMcpEvent(card(padTo(m, `Bearer ${tok}${junk},${suf.slice(0, 5)}`) + suf.slice(5)), () => values)), HELD_MARK, 'overlapCutRead');
+  }],
+  ['overlapEndToStart', (m) => {
+    const tok = 'tok' + hex(5) + 'Z', more = 'more-' + hex(5);
+    assert.ok(!(m.shown.shownError(`x Xy${tok}\u200b${more} y`, [`Xy${tok}`, `${tok}${more}`]) as string).includes(more), 'overlapEndToStart');
+  }],
+  // the longer value also written whole: it is searched after only its own exact matches are hidden
+  ['overlapWholeAndSplit', (m) => {
+    const { tok, suf, values } = collected(m);
+    for (const [name, sink] of overlapSinks(m, values)) assert.ok(!sink(`Bearer ${tok},${suf} then Bearer ${tok}\u200b,${suf} y`).includes(suf.slice(2)), `overlapWholeAndSplit: ${name}`);
+  }],
+  // the shorter value is only begun at the end of a cut read, hidden by the cut rule, and that breaks the longer one
+  ['overlapFoundByCut', (m) => {
+    const { tok, suf } = overlapping();
+    assert.strictEqual(outOf(m.shown.hideMcpEvent(card(padTo(m, `${tok}\u200b,${suf.slice(0, 6)}`) + suf.slice(6)), () => [`${tok},${suf}`, suf])), HELD_MARK, 'overlapFoundByCut');
+  }],
+  // the split work of the check comes out of the event's budget, also for big inputs (counted, never timed)
+  ['overlapCost', (m) => {
+    const { tok, values } = collected(m);
+    const many = [...values, ...Array.from({ length: 40 }, (_x, i) => `Bearer ${tok},part${i}-${hex(4)}`)];
+    const big = `x Bearer ${tok}\u200b \n`.repeat(12_000).slice(0, 100_000);
+    const before = m.shown.splitWork.steps;
+    m.shown.shownEdit({ files: [{ path: 'a', diff: big }, { path: 'b', diff: big }] } as never, many);
+    assert.ok(m.shown.splitWork.steps - before < 1_100_000, 'overlapCost');
+  }],
+  // Vikram's review of PR 2446: a text an ADAPTER cut (200+ characters, a last `…`, or `cut`'s ` [truncated]`), with a longer value split before the cut: with the shorter value held too, and alone
+  ...(['cutLongSplit', 'cutEllipsisSplit', 'cutTruncatedSplit', 'cutLongOverlap', 'cutEllipsisOverlap', 'cutTruncatedOverlap'] as const).map((name): [string, (m: Mods) => void] => [name, (m) => {
+    const tok = 'tok-' + hex(5) + 'Z', suf = 'xyz9' + hex(5), long = `Bearer ${tok}-${suf}`;
+    const values = name.endsWith('Overlap') ? [tok, long] : [long];
+    const body = name.startsWith('cutEllipsis') ? 'Could not start: ' : `Server said: ${'y'.repeat(300)} `;
+    const ends = name.startsWith('cutLong') ? ['', '\n', '\u200b'] : name.startsWith('cutEllipsis') ? ['…', ' …', '…\u200b'] : [' [truncated]', '\n… 12 more lines not shown'];
+    m.held.setHeldSource(() => values);
+    try {
+      for (const junk of ['\u200b', '\x07', '\x1b[0m']) for (const end of ends) {
+        const text = `${body}Bea${junk}rer ${tok}-${suf.slice(0, 6)}${end}`;
+        for (const [reader, read] of cutReaders(m, values)) {
+          const out = read(text);
+          assert.ok(!out.includes(suf.slice(0, 6)) && !out.includes('rer '), `${name}: ${reader}`);
+        }
+      }
+    } finally { m.held.setHeldSource(undefined); }
+  }]),
+  // a cut text that only ends with a value, or with the start of one, with junk elsewhere: only that is hidden
+  ['cutOnlyValue', (m) => {
+    const { tok, values } = overlapping();
+    for (const last of [`Bearer ${tok}`, `Bearer ${tok}\n`, `Bearer ${tok},su`, `Bearer ${tok.slice(0, 5)}`]) {
+      const out = m.shown.hideHeldText(`first line\n\u200b${'word '.repeat(50)}${last}`, values);
+      assert.ok(out.startsWith('first line') && out.includes(HELD_MARK) && !out.includes(tok.slice(0, 5)), 'cutOnlyValue');
+    }
+  }],
+  // a text cut inside an encoded blank (`%0` of `%0A`), and no other junk: what comes before it is a value's start
+  ['cutBlankHidden', (m) => {
+    const word = 'tokx' + hex(5);
+    for (const end of ['%0', '%0\n']) assert.strictEqual(m.shown.hideHeldText(`${'word '.repeat(50)}${word}${end}`, [`${word} rest-of-it`]), HELD_MARK, 'cutBlankHidden');
+    assert.strictEqual(m.shown.hideHeldText(`${'y '.repeat(150)}auth Bearer\\u00`, ['Bearer ' + word]), HELD_MARK, 'cutBlankHidden');
+  }],
+  ['cutBlankEllipsis', (m) => {
+    const word = 'tokx' + hex(5);
+    assert.strictEqual(m.shown.hideHeldText(`could not start: ${word}%0…`, [`${word} rest-of-it`]), HELD_MARK, 'cutBlankEllipsis');
   }],
 ];
 
@@ -1544,13 +1702,47 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   // the tool list: the first line before the hide
   { name: 'mcpToolListLineFirst', file: 'mcptoolsop', from: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', to: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, String(t.description.split(/\\r?\\n/).find((l) => l.trim()) ?? \'\'), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', dies: 'toolListLineSplitHidden' },
   // the context name: the held values not hidden
-  { name: 'mcpOpThrownUnread', file: SH, from: 'err instanceof shownerror_1.ShownError && shownError(err.message, values) === heldvalues_1.HELD_MARK', to: 'false', dies: 'opsSplitHidden' },
-  // the hide before the split check, at each place that hides a message another reader may read again
-  { name: 'startHideBeforeSplit', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [', to: '(0, heldvalues_1.hideHeld)(err.message, [', dies: 'startSplitHidden' },
-  { name: 'failTextHideBeforeSplit', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, (0, heldvalues_1.heldNow)())', to: '(0, heldvalues_1.hideHeld)(err.message, (0, heldvalues_1.heldNow)())', dies: 'failTextSplitHidden' },
-  { name: 'eventTextHideBeforeSplit', file: 'toolargs', from: 'v.text, v.error, mcpshown_1.hideHeldText)', to: 'v.text, v.error)', dies: 'eventTextSplitHidden' },
-  { name: 'toolsErrorHideBeforeSplit', file: 'mcptoolsop', from: '(0, mcpshown_1.hideHeldText)(msg, [...secrets, ...(0, heldvalues_1.heldNow)()], d.baseDir)', to: "require('./heldvalues').hideHeld(msg, secrets)", dies: 'toolsErrorOtherHeld' },
-  { name: 'hideTextOverlapDropped', file: SH, from: 'return heldvalues_1.HELD_MARK;\n    return (0, heldvalues_1.hideHeld)(text, values);', to: 'void 0;\n    return (0, heldvalues_1.hideHeld)(text, values);', dies: 'startSplitHidden' },
+  // issue #2443: one mutant per place
+  { name: 'mcpOpThrownUnread', file: 'ipcerror', from: 'err instanceof shownerror_1.ShownError && (0, mcpshown_1.shownError)(err.message, values) === heldvalues_1.HELD_MARK', to: 'false', dies: 'opsSplitHidden: restart' },
+  { name: 'opUnread restart', file: 'mcpsession', from: '(0, ipcerror_1.shownFailure)(err, \'mcp session\', () => d.secrets(a.id), \'Could not restart it.\')', to: '(0, ipcerror_1.failText)(err, \'mcp session\')', dies: 'opsSplitHidden: restart' },
+  { name: 'opUnread end', file: 'mcpsession', from: '(0, ipcerror_1.shownFailure)(err, \'mcp session\', () => d.secrets(a.id), \'Could not end the session.\')', to: '(0, ipcerror_1.failText)(err, \'mcp session\')', dies: 'opsSplitHidden: end' },
+  { name: 'opUnread resume', file: 'mcpsession', from: '(0, ipcerror_1.shownFailure)(err, \'mcp session\', () => d.secrets(a.id), \'Could not resume the session.\')', to: '(0, ipcerror_1.failText)(err, \'mcp session\')', dies: 'opsSplitHidden: resume' },
+  { name: 'opUnread sign-in', file: 'mcpsignin', from: 'signInErrorText(err, () => d.secrets(a.id), \'Could not start the sign-in.\')', to: '(0, ipcerror_1.failText)(err, \'x\')', dies: 'opsSplitHidden: sign-in' },
+  { name: 'opUnread idle sign-in', file: 'mcpsignin', from: 'signInErrorText(err, () => d.secrets(a.id), NOT_RUNNING)', to: '(0, ipcerror_1.failText)(err, \'x\')', dies: 'opsSplitHidden: idle sign-in' },
+  { name: 'startHideBeforeSplit startSplitResume', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [', to: 'require(\'./heldvalues\').hideHeld(err.message, [', dies: 'startSplitResume' },
+  { name: 'startHideBeforeSplit startSplitSignIn', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [', to: 'require(\'./heldvalues\').hideHeld(err.message, [', dies: 'startSplitSignIn' },
+  { name: 'startHideBeforeSplit startSplitPlain', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [', to: 'require(\'./heldvalues\').hideHeld(err.message, [', dies: 'startSplitPlain' },
+  { name: 'hideTextAlwaysWhole', file: 'mcpshown', from: '(0, exports.newSplitBudget)()) === heldvalues_1.HELD_MARK)', to: '(0, exports.newSplitBudget)()) !== \'\')', dies: 'startOnlyValue' },
+  { name: 'failTextHideBeforeSplit failTextSplitHidden', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, (0, heldvalues_1.heldNow)())', to: 'require(\'./heldvalues\').hideHeld(err.message, (0, heldvalues_1.heldNow)())', dies: 'failTextSplitHidden' },
+  { name: 'hideTextUncapped', file: 'mcpshown', from: 'if (text.length > exports.HIDE_TEXT_READ)', to: 'if (false)', dies: 'failTextBig: past the cap' },
+  { name: 'hideTextCapsPlain', file: 'mcpshown', from: 'if (maySplit && values.some(', to: 'if (values.some(', dies: 'failTextBig: a plain text' },
+  { name: 'switchReplyRaw', file: 'agentops', from: '(0, ipcerror_1.failText)(err, \'mcp toggle\', \'it was not accepted\')', to: 'String(err.message)', dies: 'switchReplySplit' },
+  { name: 'eventHideBeforeSplit', file: 'toolargs', from: 'v.text, v.error, mcpshown_1.hideHeldText)', to: 'v.text, v.error)', dies: 'eventStatusSplit' },
+  { name: 'eventSubagentRaw', file: 'heldvalues', from: 'x.type === \'subagent\' ? \'error\'', to: 'x.type === \'subagent\' ? undefined', dies: 'eventSubagentSplit' },
+  { name: 'eventRemoteRaw', file: 'heldvalues', from: 'x.type === \'remote\' ? \'reason\'', to: 'x.type === \'remote\' ? undefined', dies: 'eventRemoteSplit' },
+  { name: 'eventSandboxRaw', file: 'heldvalues', from: 'hide(x.sandbox.reason)', to: 'x.sandbox.reason', dies: 'eventSandboxSplit' },
+  { name: 'eventNoticeRaw', file: 'heldvalues', from: 'hide(x.notice.text)', to: 'x.notice.text', dies: 'eventNoticeSplit' },
+  { name: 'activityLineWhole', file: 'heldvalues', from: '(activity ? hideHeld : hideText)(t,', to: 'hideText(t,', dies: 'activityLineExact' },
+  { name: 'toolsErrorHideBeforeSplit', file: 'mcptoolsop', from: '(0, mcpshown_1.hideHeldText)(msg, [...secrets, ...(0, heldvalues_1.heldNow)()], d.baseDir)', to: 'require(\'./heldvalues\').hideHeld(msg, secrets)', dies: 'toolsErrorOtherHeld' },
+  { name: 'overlapUnchecked', file: 'mcpshown', from: 'if (asSent !== raw && splitOverlap(', to: 'if (false && splitOverlap(', dies: 'overlapSinks: server error' },
+  { name: 'contextNameUnchecked', file: 'mcpcontextop', from: 'if ((0, mcpshown_1.heldOverlap)(', to: 'if (false && (0, mcpshown_1.heldOverlap)(', dies: 'overlapContextName' },
+  { name: 'contextNameCutWhole', file: 'mcpshown', from: 'forms, budget, {}, (0, heldvalues_1.looksCut)(text) ? \'cut\' : false)', to: 'forms, budget, {}, false)', dies: 'overlapContextNameCut' },
+  { name: 'overlapAlwaysWhole', file: 'mcpshown', from: 'return splitAt(md, text, union,', to: 'return true || splitAt(md, text, union,', dies: 'overlapOnlyValue: server error' },
+  { name: 'overlapReadWhole', file: 'mcpshown', from: 'cutTail ? \'read\' :', to: 'cutTail ? false :', dies: 'overlapCutRead' },
+  { name: 'overlapContainedOnly', file: 'mcpshown', from: ' || meets(x, y) || meets(y, x)', to: '', dies: 'overlapEndToStart' },
+  { name: 'overlapOwnSkipped', file: 'mcpshown', from: 'else if (splitAt(md, own[i]', to: 'else if (false && splitAt(md, own[i]', dies: 'overlapWholeAndSplit: server error' },
+  { name: 'overlapCutNotFound', file: 'mcpshown', from: ' || (cut && mayHold(text, o, true) && (0, heldvalues_1.hideForms)(text, o.exact, opts) !== text)', to: '', dies: 'overlapFoundByCut' },
+  { name: 'overlapBudgetNotShared', file: 'mcpshown', from: 'budget.left -= k;', to: 'budget.left -= 0;', dies: 'overlapCost' },
+  { name: 'adapterCutWhole cutLongSplit', file: 'mcpshown', from: 'cutRaw ? \'cut\' : false;', to: 'false;', dies: 'cutLongSplit: start error' },
+  { name: 'adapterCutWhole cutEllipsisSplit', file: 'mcpshown', from: 'cutRaw ? \'cut\' : false;', to: 'false;', dies: 'cutEllipsisSplit: start error' },
+  { name: 'ellipsisNotBefore', file: 'mcpshown', from: 'splitHeld(t.slice(0, (0, heldvalues_1.cutEndOf)(t).end), sw,', to: 'splitHeld(t, sw,', dies: 'cutEllipsisSplit: start error' },
+  { name: 'truncatedNotACut', file: 'heldvalues', from: 'const t = CUT_SUFFIX.exec(text.slice(Math.max(0, end - 48), end));', to: 'const t = null;', dies: 'cutTruncatedSplit: start error' },
+  { name: 'adapterCutOverlapWhole cutTruncatedOverlap', file: 'mcpshown', from: 'forms, budget, opts, end)', to: 'forms, budget, opts, false)', dies: 'cutTruncatedOverlap: failText' },
+  { name: 'adapterCutOverlapWhole cutLongOverlap', file: 'mcpshown', from: 'forms, budget, opts, end)', to: 'forms, budget, opts, false)', dies: 'cutLongOverlap: failText' },
+  { name: 'adapterCutOverlapWhole cutEllipsisOverlap', file: 'mcpshown', from: 'forms, budget, opts, end)', to: 'forms, budget, opts, false)', dies: 'cutEllipsisOverlap: failText' },
+  { name: 'cutStartIsSplit', file: 'mcpshown', from: 'if (!exact)\n            return false;', to: 'if (exact || !exact)\n            return false;', dies: 'cutOnlyValue' },
+  { name: 'encTailGateDropped', file: 'mcpshown', from: ' || encTail(text.slice(0, (0, heldvalues_1.cutEndOf)(text).end)) > 0;', to: ';', dies: 'cutBlankHidden' },
+  { name: 'encTailAtTheEnd', file: 'mcpshown', from: '(end === \'cut\' ? t.slice(0, (0, heldvalues_1.cutEndOf)(t).end) : t)', to: 't', dies: 'cutBlankEllipsis' },
   { name: 'mcpContextNameNotHidden', file: 'mcpcontextop', from: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)((0, heldvalues_1.hideHeld)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ), secrets)), secrets,', to: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ)), [],', dies: 'ctxNameHeldHidden' },
   // the context name: no last hide over the stripped name
   { name: 'mcpContextLastHideDropped', file: 'mcpcontextop', from: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)((0, heldvalues_1.hideHeld)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ), secrets)), secrets,', to: 'masked = (0, mcpshown_1.shownText)(md, (0, mcpcost_1.stripUnsafe)((0, heldvalues_1.hideHeld)(raw.slice(0, mcptoolsop_1.MCP_NAME_READ), secrets)), [],', dies: 'ctxNameLastHide' },
@@ -1757,14 +1949,15 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
 
 /** runs the one check a mutant must die at (every check for every mutant took minutes; the real modules run them all): its name when it fails at its own assert */
 async function failureOf(m: Mods, dies: string): Promise<string | undefined> {
-  assert.ok(checks.some(([name]) => name === dies), `no check named ${dies}`);
+  const check = dies.split(':')[0]; // `dies` is the check's name, or its name and the one assert's own words
+  assert.strictEqual(checks.filter(([name]) => name === check).length, 1, `one check named ${check}`);
   for (const [name, fn] of checks) {
-    if (name !== dies) continue;
+    if (name !== check) continue;
     try { await fn(m); } catch (e) {
       if (!(e instanceof assert.AssertionError)) throw new Error(`check ${name} threw ${e instanceof Error ? e.name + ': ' + e.message : typeof e}, not an assertion`);
       const said = String(e.message).split(/[\s:]/)[0];
       if (said !== name) throw new Error(`check ${name} failed with another message: ${String(e.message).slice(0, 200)}`);
-      return name;
+      return dies.includes(':') && String(e.message).split('\n')[0].startsWith(dies) ? dies : name;
     }
   }
   return undefined;
@@ -1810,6 +2003,8 @@ async function main(): Promise<void> {
     } finally { cleanup(files); }
   }
   assert.strictEqual(killed, mutants.length);
+  assert.strictEqual(checks.length, 181);
+  assert.strictEqual(mutants.length, 214);
   console.log(`test-mcp-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }
 

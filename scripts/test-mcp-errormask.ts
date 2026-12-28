@@ -6,13 +6,10 @@
 import './mcpshown-base';
 import * as assert from 'assert';
 import { MCP_CARD_MAX_CHARS, MCP_ERROR_MAX_CHARS, hideMcpEvent, hideMcpHistory, shownError } from '../src/main/mcpshown';
-import { HELD_MARK, heldOfServers, mcpSecretValues } from '../src/main/heldvalues';
-import { cleanName } from '../src/main/mcpcontextop';
-import { shownEdit, shownOpError, splitWork } from '../src/main/mcpshown';
+import { HELD_MARK, mcpSecretValues } from '../src/main/heldvalues';
 import type { AgentEvent } from '../src/adapters/types';
 import * as fs from 'fs';
 import * as path from 'path';
-import { randomBytes } from 'crypto';
 import { assertLinearShape } from './redact-growth-lib';
 
 const GH = 'ghp_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8';
@@ -125,66 +122,5 @@ assert.strictEqual(shownError(undefined, []), undefined);
   assert.ok(main.includes('mcp.noteStarted(id, draft)'), 'a new session files what its first start sent under the id it was given (issue #2423)');
   assert.ok(main.includes('mcp.noteFolderSetup(a, appId, fs61.mcpServers)'), "a start notes the folder's accepted .mcp.json servers");
   assert.ok(/maskHistory = .*hideMcpHistory\(gateFirstParts\(id, h, firstSentLookup\), \(\) => held\.ofHistory\(id\)\)/.test(main), 'history is hidden with the held reader');
-}
-// issue #2443: a held value that contains a shorter held one and is split by a hidden or control character shows nothing of its other part, in every sink
-{
-  const tok = `tok${randomBytes(4).toString('hex')}`, suf = `suf-${randomBytes(5).toString('hex')}`, more = `more-${randomBytes(5).toString('hex')}`;
-  const header = `Bearer ${tok},${suf}`;
-  // values as the real collector gives them: the whole header value and its parts, and the same credential alone
-  const values = [`Bearer ${tok}`, ...heldOfServers({ a: { headers: { Authorization: header } } }), ...heldOfServers({ b: { headers: { Authorization: `Bearer ${tok}` } } })];
-  assert.ok(values.includes(header) && values.includes(tok), 'the collector holds the whole value and the shorter one');
-  const sinks: [string, (t: string) => string][] = [
-    ['server error', (t) => shownError(t, values) as string],
-    ['op error', (t) => shownOpError(t, values, 'own')],
-    ['event error', (t) => (maskMcpEvent({ type: 'mcp', sessionId: 's1', timestamp: 1, servers: [{ name: 'x', status: 'failed', error: t }] } as unknown as AgentEvent, values) as unknown as { servers: { error: string }[] }).servers[0].error],
-    ['card output', (t) => (maskMcpEvent({ type: 'toolCall', sessionId: 's1', timestamp: 1, callId: 'c', tool: 't', phase: 'complete', mcpServer: 'srv', output: t } as unknown as AgentEvent, values) as unknown as { output: string }).output],
-    ['history output', (t) => (hideMcpHistory({ items: [{ type: 'tool', failed: true, output: t }] }, values).items[0] as { output: string }).output],
-    ['edit diff', (t) => shownEdit({ files: [{ path: 'a.txt', diff: t }] } as never, values).files[0].diff as string],
-    ['edit path', (t) => shownEdit({ files: [{ path: t }] } as never, values).files[0].path],
-    ['edit movedTo', (t) => shownEdit({ files: [{ path: 'a', movedTo: t }] } as never, values).files[0].movedTo as string],
-    ['context name', (t) => cleanName(t, values)],
-  ];
-  for (const junk of ['\x1b', '\x07', '\u200b', '\ufeff', '\x1b[0m', ' \u200b ']) for (const [name, sink] of sinks) {
-    for (const text of [`x Bearer ${tok}${junk},${suf} y`, `x Bearer ${tok},${junk}${suf} y`, `line\nx Bearer ${tok}${junk},${suf} y`]) {
-      const out = sink(text);
-      assert.ok(!out.includes(suf.slice(2)) && !out.includes(tok), // a terminal sequence can eat a first letter
-         `OVERLAP ${name}: nothing of the longer value, split by ${JSON.stringify(junk)}: ${JSON.stringify(out).slice(0, 80)}`);
-    }
-  }
-  // nothing more is hidden: junk beside a hidden value alone, a shorter value without the longer one, a multi-line text
-  for (const [name, sink] of sinks.filter(([n]) => n !== 'context name')) {
-    const out = sink(`a\u200bb Bearer ${tok} end\nnext line`);
-    assert.ok(out.includes('end') && out.includes('next line') && out.includes(HELD_MARK) && !out.includes(tok), `OVERLAP ${name}: only the value is hidden: ${JSON.stringify(out).slice(0, 80)}`);
-  }
-  // a cut read: the longer value runs past the end of what is read
-  for (const junk of ['\u200b', '\x07']) {
-    const head = `Bearer ${tok}${junk},${suf.slice(0, 5)}`;
-    const pad = 'word '.repeat(MCP_CARD_MAX_CHARS).slice(0, MCP_CARD_MAX_CHARS + 4096 - head.length);
-    const out = (maskMcpEvent({ type: 'toolCall', sessionId: 's1', timestamp: 1, callId: 'c', tool: 't', phase: 'complete', mcpServer: 'srv', output: pad + head + suf.slice(5) } as unknown as AgentEvent, values) as unknown as { output: string }).output;
-    assert.strictEqual(out, HELD_MARK, `OVERLAP cut card output, split by ${JSON.stringify(junk)}`);
-  }
-  // a longer value that only shares an end with the shorter one
-  {
-    const chain = [`Xy${tok}`, `${tok}${more}`];
-    assert.ok(!(shownError(`x Xy${tok}\u200b${more} y`, chain) as string).includes(more), 'OVERLAP end to start');
-  }
-  // a longer value also written whole in the text: it is searched after only its own exact matches are hidden
-  for (const [name, sink] of sinks) assert.ok(!sink(`${header} then Bearer ${tok}\u200b,${suf} y`).includes(suf.slice(2)), `OVERLAP ${name}: whole once and split once`);
-  // the shorter value is only begun at the end of a cut read, hidden by the cut rule, and that breaks the longer one
-  {
-    const pair = [`${tok},${suf}`, suf];
-    const head = `${tok}\u200b,${suf.slice(0, 6)}`;
-    const pad = 'word '.repeat(MCP_CARD_MAX_CHARS).slice(0, MCP_CARD_MAX_CHARS + 4096 - head.length);
-    const out = (maskMcpEvent({ type: 'toolCall', sessionId: 's1', timestamp: 1, callId: 'c', tool: 't', phase: 'complete', mcpServer: 'srv', output: pad + head + suf.slice(6) } as unknown as AgentEvent, pair) as unknown as { output: string }).output;
-    assert.strictEqual(out, HELD_MARK, 'OVERLAP cut card output, the shorter value begun at the cut');
-  }
-  // the split work of the check comes out of the event's budget, and big inputs stay fast (a loose limit)
-  {
-    const many = [...values, ...Array.from({ length: 40 }, (_x, i) => `Bearer ${tok},part${i}-${randomBytes(4).toString('hex')}`)];
-    const big = `x Bearer ${tok} \n`.repeat(12_000).slice(0, 200_000);
-    const before = splitWork.steps, t0 = Date.now();
-    shownEdit({ files: [{ path: 'a', diff: big.slice(0, 100_000) }, { path: 'b', diff: big.slice(0, 100_000) }] } as never, many);
-    assert.ok(Date.now() - t0 < 5000 && splitWork.steps - before < 1_100_000, `OVERLAP cost: ${Date.now() - t0} ms, ${splitWork.steps - before} steps`);
-  }
 }
 console.log('mcp error text: held value hidden, as sent otherwise, hide-then-cut, event copy, history, wiring OK');

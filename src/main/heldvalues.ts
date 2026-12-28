@@ -58,7 +58,7 @@ const INVISIBLE = new RegExp(`^(?:\\s|${HIDDEN_CHARS.source})$`, 'u');
  * Where the cut part of a text ends: before trailing blanks, hidden characters (`HIDDEN_CHARS`), marks (`⟦U+FEFF⟧`, `⟦ESC⟧`: a mark made after the cut) and any
  * `…` among them; `ellipsis` says whether that `…` was there. Walked from the end, one step per character: linear.
  */
-function cutEndOf(text: string): { end: number; ellipsis: boolean } {
+export function cutEndOf(text: string): { end: number; ellipsis: boolean } {
   let end = text.length;
   let ellipsis = false;
   for (;;) {

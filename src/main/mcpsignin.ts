@@ -13,9 +13,8 @@ import type { McpServerStatus } from '../adapters/types';
 import type { AgentInfo, McpOpenSignInResult, McpSignInStartResult } from '../shared/api';
 import { validSignInEnd } from '../adapters/eventguard';
 import { SIGN_IN_MIN_TTL_MS, stepsHaveCommand } from '../shared/mcp';
-import { shownFailure } from './mcpshown';
 import { BLOCK_STATES, canSignInAgainStatus, needsSignIn, validServerName } from './mcpsession';
-import { failText } from './ipcerror';
+import { shownFailure } from './ipcerror';
 
 /** FR-065: how long main keeps an address at most; the runtime's own listener ends on its own. FR-180: an entry with a `ttlMs` keeps its own, shorter limit. */
 export const SIGN_IN_TTL_MS = 10 * 60 * 1000;
@@ -311,8 +310,7 @@ const NOT_RUNNING = 'This session is not running. Send a message to start it, th
 const UNKNOWN = 'Unknown agent or server.';
 /** An error text for the window: every address is hidden (the runtime may quote the authorization address), then the usual MCP masks. */
 export function signInErrorText(err: unknown, secrets: readonly string[] | (() => readonly string[]), fallback: string): string {
-  const s = failText(err, 'mcp sign-in').replace(/\b[a-z][a-z0-9+.-]{1,15}:\/\/\S+/gi, '[address hidden]');
-  return shownFailure(err, s, secrets, fallback);
+  return shownFailure(err, 'mcp sign-in', secrets, fallback, (t) => t.replace(/\b[a-z][a-z0-9+.-]{1,15}:\/\/\S+/gi, '[address hidden]'));
 }
 
 

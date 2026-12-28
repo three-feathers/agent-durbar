@@ -239,7 +239,7 @@ export async function folderFingerprint(dir: string, exec: GitExec = nodeGitExec
     status = await exec(['-C', dir, 'status', '--porcelain=v1', '--branch', '-z', '--untracked-files=all']);
   } catch (e) {
     // only git's own "not a repository" means not a git folder; a timeout, a missing git or a dubious owner says nothing (the caller counts that as not known)
-    if (/not a git repository/i.test(String((e as { message?: unknown } | undefined)?.message))) return null;
+    if (/not a git repository/i.test(String((e as { message?: unknown } | undefined)?.message))) return null; // FR-066: read, not shown (a classification)
     throw e;
   }
   if (!parsePorcelainZ(status).branch) throw new Error('git: a status with no branch line');

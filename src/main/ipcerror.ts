@@ -10,8 +10,8 @@
 import { maskHomePaths, redact } from '../shared/redact';
 import { errorFacts } from '../shared/errorfacts';
 import { ShownError } from '../shared/shownerror';
-import { HELD_UNCHECKED, HELD_UNCHECKED_NEUTRAL, heldNow, heldOfServers } from './heldvalues';
-import { hideHeldText } from './mcpshown';
+import { HELD_MARK, HELD_UNCHECKED, HELD_UNCHECKED_NEUTRAL, heldNow, heldOfServers } from './heldvalues';
+import { hideHeldText, shownError, shownOpError } from './mcpshown';
 import type { StartOptions } from '../adapters/types';
 
 /** What the window gets for any error that is not a `ShownError`. Fixed: nothing of the thrown value. */
@@ -26,6 +26,16 @@ export function failText(err: unknown, where: string, fallback: string = IPC_FAI
   } catch {
     return HELD_UNCHECKED_NEUTRAL; // a throw from the held source: the text is not shown (a store that cannot be read makes `secretValuesFor` throw)
   }
+}
+
+/**
+ * The error of an operation on a server (restart, end, resume, sign in): `failText`'s text, then `shownOpError` with the session's `values`. `failText` hides the values it knows,
+ * which can break a longer one only `values` holds (issue #2443), so the message is asked first as it was caught. It takes the error, never a text, so no caller can hand it a raw
+ * message; `shape` may change `failText`'s text (sign-in hides addresses). `own`: the op's fixed sentence.
+ */
+export function shownFailure(err: unknown, where: 'mcp session' | 'mcp sign-in', values: readonly string[] | (() => readonly string[]), own: string, shape: (t: string) => string = (t) => t): string {
+  const text = shape(failText(err, where));
+  return err instanceof ShownError && shownError(err.message, values) === HELD_MARK ? HELD_MARK : shownOpError(text, values, own);
 }
 
 /**

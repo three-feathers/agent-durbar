@@ -233,8 +233,8 @@ const checks: [string, (op: Op) => Promise<void>][] = [
     const r = await list(op, [{ name: 'n', description: 'returns nu\u200bll' }], undefined, BASE, ['null', ...SECRETS]);
     assert.strictEqual(r.tools?.[0].description, 'returns nu⟦U+200B⟧ll', 'neverSecretShown');
   }],
-  // a text that looks cut (200+ characters as sent) whose shown form is short: a value's start at its end, split by a terminal sequence, is hidden
-  ['descCutRawHidden', async (op) => assert.strictEqual((await one(op, { name: 'cr', description: '\x1b[0m'.repeat(50) + 'x ' + HELD.slice(0, 3) + '\x1b[0m' + HELD.slice(3, 9) })).description, 'x ' + HELD_MARK, 'descCutRawHidden')],
+  // a text that looks cut (200+ characters as sent) whose shown form is short: a value's start at its end, split by a terminal sequence, hides the text whole (issue #2443)
+  ['descCutRawHidden', async (op) => assert.strictEqual((await one(op, { name: 'cr', description: '\x1b[0m'.repeat(50) + 'x ' + HELD.slice(0, 3) + '\x1b[0m' + HELD.slice(3, 9) })).description, HELD_MARK, 'descCutRawHidden')],
   // a description is read from its first non-blank character: 5,000 line ends before it do not use up the read
   ['descLeadingBlankSkipped', async (op) => assert.strictEqual((await one(op, { name: 'lb', description: '\n'.repeat(5000) + 'Real text' })).description, 'Real text', 'descLeadingBlankSkipped')],
   // a name is read for MCP_NAME_READ characters (a value past the shown 128 is still read)
@@ -383,7 +383,7 @@ const ERR_MD = "(0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, '
 const ERR_SOURCE = "const source = msg !== undefined ? new shownerror_1.ShownError((0, mcpshown_1.hideHeldText)(msg, [...secrets, ...(0, heldvalues_1.heldNow)()], d.baseDir)) : err;";
 const MAP = 'const tools = all.slice(0, exports.MCP_TOOLS_MAX).map((t, i) => {';
 const LAST = 'const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });';
-const CHECK = 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))';
+const CHECK = 'if (splitAt(md, asSent, forms.split, forms.asSent, budget, end))';
 const ODD_PUSH = 'if (o)\n        out.push(o[0].length);';
 const WORDS_FILTER = ".filter((w) => w.length >= 4 && !heldvalues_1.NEVER_SECRET.test(w))";
 const CONTROL_PUSH = 'if (CONTROL_ONE.test(t))\n        out.push(1);';
@@ -417,13 +417,13 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // no work bound on the split search
   { name: 'splitUnbounded', from: 'budget.left -= k; return budget.left < 0;', to: 'budget.left -= k; return false;', dies: 'splitBudgetClosed' },
   // one budget per text again (the first version): a list of many such texts does many budgets of work
-  { name: 'perTextBudget', from: CHECK, to: 'if (splitHeld(asSent, forms.split, md.TERMINAL, (0, exports.newSplitBudget)(), cutTail))', dies: 'callBudgetShared' },
+  { name: 'perTextBudget', from: CHECK, to: 'if (splitAt(md, asSent, forms.split, forms.asSent, (0, exports.newSplitBudget)(), end))', dies: 'callBudgetShared' },
   // a spent budget shows the text instead of hiding it
   { name: 'budgetOutShown', from: 'if (budget.left <= 0)\n        return true;', to: 'if (budget.left <= 0)\n        return false;', dies: 'budgetOutHidden' },
   // the whole 64 KiB read again
   { name: 'descReadFull', from: 'exports.MCP_DESC_READ = 4096;', to: 'exports.MCP_DESC_READ = 65536;', dies: 'readBounded' },
   // a cut read not treated as cut: a value's start before the cut, in junk, shows
-  { name: 'cutEndIgnored', from: CHECK, to: 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, false))', dies: 'descCutSplitHidden' },
+  { name: 'cutEndIgnored', from: CHECK, to: 'if (splitAt(md, asSent, forms.split, forms.asSent, budget, false))', dies: 'descCutSplitHidden' },
   // a whole terminal sequence not junk: a value split by `\x1b[0m` in a name (kept as marks there) shows in pieces
   { name: 'junkNoTerminal', from: TERM_PUSH, to: 'if (false) out.push(0);', dies: 'nameEscHeldHidden' },
   // hidden characters not junk: a value split by a zero-width space
@@ -500,7 +500,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // an ESC at the read's end taken as a finished terminator
   { name: 'lastEscStops', from: "t.lastIndexOf('\\x1b', t.length - 2)", to: "t.lastIndexOf('\\x1b')", dies: 'descCutOpenC1Hidden' },
   // the cut read's end before a value's blank not counted
-  { name: 'blankCutIgnored', from: "if (cutEnd && j >= 4 && states.has(t.length))\n                    return true; // the value runs past the cut read right before its blank (Ruben's review of PR 2419, round 3)", to: 'if (false) return true;', dies: 'blankCutOpenHidden' },
+  { name: 'blankCutIgnored', from: "if (cutEnd && j >= 4 && states.has(t.length) && !hiddenEnd(q - k))\n                    return true; // the value runs past the cut read right before its blank (Ruben's review of PR 2419, round 3)", to: 'if (false) return true;', dies: 'blankCutOpenHidden' },
   // `%E3%80%80` (U+3000 URL-encoded) not an encoded blank
   { name: 'encNoIdeoUrl', from: '|[eE]3%80%80)', to: ')', dies: 'encBlankHidden' },
   // `\\u3000` not an encoded blank
@@ -532,11 +532,11 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // line ends alone no split (state 3 not an answer)
   { name: 'lineAloneShown', from: 'return new Set([...from, ...seen[2], ...seen[3]]);', to: 'return new Set([...from, ...seen[2]]);', dies: 'descFirstLineSplitHidden' },
   // a cut inside an encoded blank not checked
-  { name: 'encCutIgnored', from: 'const tail = cutRaw ? encTail(asSent) : 0;', to: 'const tail = 0;', dies: 'encCutHidden' },
+  { name: 'encCutIgnored', from: 'const tail = cutRaw ? encTail(body(asSent)) : 0;', to: 'const tail = 0;', dies: 'encCutHidden' },
   // the gate's position not reset
   { name: 'encGateNoReset', from: 'ENC_ANY.lastIndex = 0;\n    if (!JUNK_ANY.test(t)', to: 'if (!JUNK_ANY.test(t)', dies: 'encGateReset' },
   // the shown form made before the split check
-  { name: 'viewFirst', from: 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;', to: 'exports.splitWork.views++;\n    (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });\n    if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;', dies: 'hiddenNoView' },
+  { name: 'viewFirst', from: 'if (splitAt(md, asSent, forms.split, forms.asSent, budget, end))\n        return heldvalues_1.HELD_MARK;', to: 'exports.splitWork.views++;\n    (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });\n    if (splitAt(md, asSent, forms.split, forms.asSent, budget, end))\n        return heldvalues_1.HELD_MARK;', dies: 'hiddenNoView' },
   // a mask called on every name and its result dropped: no verdict changes while it works, the list fails when it throws
   { name: 'maskCalled', from: MAP, to: `${MAP} ${RD}.redact(String(t.name));`, dies: 'noMaskCalled' },
   // no fail-closed check of the shared list (the marker's own fallback list marks instead)

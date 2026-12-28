@@ -288,6 +288,19 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   }
 }
 
+/** The replies of modules under `ipc/`: a model switch's own reason, and a failed character picture. */
+async function checkSplitReplies(model: typeof import('../src/main/ipc/model'), chars: typeof import('../src/main/ipc/characters'), held: Mods['held'], who: string): Promise<void> {
+  const short = 'tok' + rnd(10) + 'Z', rest = 'suf-' + rnd(10);
+  const text = `the app said ${short}\u200b,${rest}`;
+  held.setHeldSource(() => [short, `${short},${rest}`]);
+  try {
+    const ad = { isLive: () => true, setModel: async () => ({ status: 'refused', model: 'm1', message: text }) };
+    const r = await model.setModelOp({ agents: new Map([['a', { id: 'a', adapterId: 'x' }]]), router: { forAgent: () => ad }, defaultId: 'x', models: async () => [{ id: 'm1', name: 'M' }], save: () => undefined } as never, 'a', { model: 'm1' });
+    assert.strictEqual(r.result?.message, MARK, `${who}: modelReplySplit: the model reply shows a part of a split value`);
+    assert.strictEqual(chars.safeGenerateError(new Error(text), []), MARK, `${who}: pictureErrorSplit: the picture error shows a part of a split value`);
+  } finally { held.setHeldSource(undefined); }
+}
+
 (async () => {
   await check(await real(), 'real');
   checkCutSites((await real()).held);
@@ -315,8 +328,21 @@ function checkSandboxBuilders(m: Mods, who: string): void {
   const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
   for (const s of ['const outward = createOutward(held);', 'setHeldSource(allHeldValues)', 'held: () => allHeldValues()']) assert.ok(main.includes(s), `main.ts keeps ${s}`);
   assert.ok(fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'toolargs.ts'), 'utf8').includes('hideHeldInEvent(hideMcpEvent('), 'createOutward (toolargs.ts) keeps hideHeldInEvent(hideMcpEvent(');
-  // issue #2443: the replies that hide without a session ask the split check too (these modules need Electron, so their source is read)
-  for (const [f, call] of [['ipc/model.ts', 'hideHeldNow(result.message, hideHeldText)'], ['ipc/characters.ts', 'hideHeldText(s, heldNow())']]) assert.ok(readSrc(`main/${f}`).includes(call), `${f} keeps ${call}`);
+  // issue #2443: the model reply and the picture error hide a split value whole, each with a mutant (a copy that hides with no split check)
+  await checkSplitReplies(await load('ipc/model.js'), await load('ipc/characters.js'), (await real()).held, 'real');
+  for (const [name, rel, from, to] of [
+    ['modelReplySplit', 'ipc/model.js', '(0, heldvalues_1.hideHeldNow)(result.message, mcpshown_1.hideHeldText)', '(0, heldvalues_1.hideHeldNow)(result.message)'],
+    ['pictureErrorSplit', 'ipc/characters.js', '(0, mcpshown_1.hideHeldText)(s, (0, heldvalues_1.heldNow)())', '(0, heldvalues_1.hideHeld)(s, (0, heldvalues_1.heldNow)())'],
+  ]) {
+    const src = fs.readFileSync(compiled(rel), 'utf8');
+    assert.strictEqual(src.split(from).length, 2, `mutant ${name} applies once`);
+    const copy = compiled(rel.replace(/\.js$/, `.${name}.js`));
+    fs.writeFileSync(copy, src.replace(from, to));
+    try {
+      const mod = require(copy);
+      await assert.rejects(checkSplitReplies(rel.includes('model') ? mod : await load('ipc/model.js'), rel.includes('model') ? await load('ipc/characters.js') : mod, (await real()).held, 'mutant'), (e: Error) => e.message.startsWith(`mutant: ${name}:`), `mutant ${name} survived`);
+    } finally { fs.rmSync(copy, { force: true }); }
+  }
   await mutant('startNoHide', 'agentops.js', 'throw (0, ipcerror_1.hideStartError)(err, opts, d.held)', 'throw err', /start error shows/);
   await mutant('optsValuesSkipped', 'ipcerror.js', '...(0, heldvalues_1.heldOfServers)(opts.mcpServers), ', '', /start error shows the (env|header) value/, true);
   await mutant('statusNotHidden', 'heldvalues.js', "x.type === 'status' ? 'intent'", "x.type === 'status' ? undefined", /status intent is not hidden/);
@@ -349,6 +375,18 @@ function checkSandboxBuilders(m: Mods, who: string): void {
     fs.writeFileSync(copy, src.replace('(0, heldvalues_1.hideHeldNow)(r.error, mcpshown_1.hideHeldText)', 'r.error'));
     try {
       await assert.rejects(checkRemoteOps((await real()).held, require(copy).createRemoteOps, 'remoteOpsSkip'), (e: Error) => /remoteOpsSkip/.test(e.message), 'mutant remoteOpsSkip survived');
+    } finally {
+      fs.rmSync(copy, { force: true });
+    }
+  }
+  { // remoteSplit: the reply is hidden with no split check
+    const f = path.join(__dirname, '..', 'src', 'main', 'remoteops.js');
+    const src = fs.readFileSync(f, 'utf8');
+    assert.strictEqual(src.split('(0, heldvalues_1.hideHeldNow)(r.error, mcpshown_1.hideHeldText)').length, 2, 'mutant remoteSplit applies once');
+    const copy = path.join(path.dirname(f), 'remoteops.remoteSplit.js');
+    fs.writeFileSync(copy, src.replace('(0, heldvalues_1.hideHeldNow)(r.error, mcpshown_1.hideHeldText)', '(0, heldvalues_1.hideHeldNow)(r.error)'));
+    try {
+      await assert.rejects(checkRemoteOps((await real()).held, require(copy).createRemoteOps, 'remoteSplit'), (e: Error) => /remoteSplit/.test(e.message), 'mutant remoteSplit survived');
     } finally {
       fs.rmSync(copy, { force: true });
     }

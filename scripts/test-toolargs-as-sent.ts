@@ -143,7 +143,7 @@ const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
     /* the read is cut inside an encoded blank after the longer value */
     assert.strictEqual(m.toolArgsAsSent(`${'word '.repeat(60)}${tok}\u200b${suf}%2`, [tok, `${tok}+${suf} ${other}`]), HELD_MARK, 'OVERLAP a text cut inside an encoded blank');
     /* a blank of the shorter value is a tab inside the longer one, which has none there */
-    assert.strictEqual(m.toolArgsAsSent(`x PRE${tok}foo\tbarSUF${suf} y`, ['foo bar', `PRE${tok}foobarSUF${suf}`]), HELD_MARK, 'OVERLAP a blank of one value inside the other');
+    assert.strictEqual(m.toolArgsAsSent('x PREtokfoo\tbarSUFsufZ y', ['foo bar', 'PREtokfoobarSUFsufZ']), HELD_MARK, 'OVERLAP a blank of one value inside the other'); // fixed values: a random end `f` met the start of `foo` 1 time in 16
     const near = { command: `a\u200bb ${tok}\x1b[0m ${tok}\u200b${tok}\nend` };
     assert.deepStrictEqual(m.toolArgsAsSent(near, [tok]), { command: near.command.split(tok).join(HELD_MARK) }, 'OVERLAP junk beside a hidden value alone hides nothing more');
     assert.deepStrictEqual(m.toolArgsAsSent(['run', `Bearer ${tok}`, 'end'], both), ['run', HELD_MARK, 'end'], 'OVERLAP a value inside one word hides that word only');
@@ -408,10 +408,10 @@ const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies
   { name: 'argsJoinAlwaysRead', from: '!h.crosses(t, sep) &&', to: 'false &&', dies: 'READS a joined text is not read' },
   { name: 'argsCrossJunkSkipped', file: 'mcpshown', from: 'return JUNK_ANY.test(text) || [', to: 'return [', dies: 'READS with junk' },
   { name: 'argsOverlapUnchecked', file: 'mcpshown', from: 'if (asSent !== raw && splitOverlap(', to: 'if (false && splitOverlap(', dies: 'OVERLAP no part of a longer value stays' },
-  { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitHeld(text, union', to: 'splitHeld((0, heldvalues_1.hideForms)(text, call.asSent), union', dies: 'OVERLAP no part of a longer value stays' },
-  { name: 'argsOverlapWholeAndSplit', file: 'mcpshown', from: 'else if (splitHeld(own[i]', to: 'else if (false && splitHeld(own[i]', dies: 'OVERLAP a value written whole and split' },
+  { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitAt(md, text, union', to: 'splitAt(md, (0, heldvalues_1.hideForms)(text, call.asSent), union', dies: 'OVERLAP no part of a longer value stays' },
+  { name: 'argsOverlapWholeAndSplit', file: 'mcpshown', from: 'else if (splitAt(md, own[i]', to: 'else if (false && splitAt(md, own[i]', dies: 'OVERLAP a value written whole and split' },
   { name: 'argsOverlapOneUnion', file: 'mcpshown', from: 'const key = rest.map((o) => ones.indexOf(o)).join();', to: "const key = '';", dies: 'OVERLAP two pairs of values' },
-  { name: 'argsOverlapTailUnchecked', file: 'mcpshown', from: '|| (asSent !== raw && splitOverlap(md, raw.slice(0, -tail)', to: '|| (false && splitOverlap(md, raw.slice(0, -tail)', dies: 'OVERLAP a text cut inside' },
+  { name: 'argsOverlapTailUnchecked', file: 'mcpshown', from: '|| (asSent !== raw && splitOverlap(md, body(raw).slice(0, -tail)', to: '|| (false && splitOverlap(md, body(raw).slice(0, -tail)', dies: 'OVERLAP a text cut inside' },
   { name: 'argsOverlapBlanksKept', file: 'mcpshown', from: "w.replace(/ /g, '')", to: 'w', dies: 'OVERLAP a blank of one value' },
   { name: 'argsOverlapContainedOnly', file: 'mcpshown', from: ' || meets(x, y) || meets(y, x)', to: '', dies: 'OVERLAP a longer value split by' },
   { name: 'memoStaleValues', from: 'last.reads.every(', to: '[].every(', dies: 'MEMO a value held since' },
@@ -443,4 +443,6 @@ for (const mu of mutants) {
     assert.ok(died.startsWith(mu.dies), `mutant ${mu.name} must die at "${mu.dies}", died at: ${died.slice(0, 200)}`);
   } finally { for (const f of [file, shown]) { fs.rmSync(f, { force: true }); delete require.cache[f]; } }
 }
+assert.strictEqual(checks.length, 26);
+assert.strictEqual(mutants.length, 40);
 console.log(`test-toolargs-as-sent: ${checks.length} checks passed, ${mutants.length} mutants killed, each at its own assert`);
