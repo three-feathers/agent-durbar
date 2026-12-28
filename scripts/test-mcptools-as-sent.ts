@@ -461,7 +461,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // the never-secret filter dropped
   { name: 'wordsNeverSecret', from: WORDS_FILTER, to: '.filter((w) => w.length >= 4)', dies: 'neverSecretShown' },
   // a text that looks cut not treated as cut in the last hide
-  { name: 'cutRawFalse', from: 'const cutRaw = cutTail || (0, heldvalues_1.looksCut)(raw);', to: 'const cutRaw = false;', dies: 'descCutRawHidden' },
+  { name: 'cutRawFalse', from: 'const cutRaw = cutTail || (!whole && (0, heldvalues_1.looksCut)(raw));', to: 'const cutRaw = false;', dies: 'descCutRawHidden' },
   // no leading-blank skip
   { name: 'noLeadingSkip', from: DESC, to: '(0, mcpshown_1.shownText)(md, t.description, secrets, Infinity, exports.MCP_DESC_READ, budget)', dies: 'descLeadingBlankSkipped' },
   // the name read as short as it is shown

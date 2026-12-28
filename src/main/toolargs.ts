@@ -5,7 +5,7 @@
  */
 import type { AgentEvent } from '../adapters/types';
 import { HELD_MARK, HELD_UNCHECKED_NEUTRAL } from './heldvalues';
-import { heldAsSent, newSplitBudget, type SplitBudget } from './mcpshown';
+import { canCross, heldAsSent, newSplitBudget, type SplitBudget } from './mcpshown';
 
 /** the longest argument string the window gets (as `TOOL_COPY_MAX_CHARS` and `MCP_EDIT_READ`); a longer one is sent empty */
 export const ARGS_STRING_MAX = 100_000;
@@ -47,41 +47,59 @@ function scanArgs(v: unknown, depth: number, w: Work): void {
   }
 }
 
-/** A list as the window shows it (`String(list)`: commas, nested lists flattened). */
-const joined = (list: readonly unknown[]): string => list.map((x) => (x === null || x === undefined ? '' : Array.isArray(x) ? joined(x) : typeof x === 'object' ? '[object Object]' : String(x))).join(',');
-/** Every text and number of a list, nested lists too, replaced by `mark`. */
-const markList = (list: readonly unknown[], mark: string): unknown[] => list.map((x) => (typeof x === 'string' || typeof x === 'number' ? mark : Array.isArray(x) ? markList(x, mark) : x));
-/**
- * A held value can sit across the words of a list (`a,b` as `a` and `b`): the joined text is checked too, as the chip shows it (commas) and, for a list of words only, as
- * the Brain dock joins it (blanks). When it holds more than the words showed, all the list's words are hidden (with the neutral sentence when the check failed).
- */
-function checkJoined(out: unknown[], hide: (s: string) => string): unknown[] {
-  if (out.length === 1 && !Array.isArray(out[0])) return out; // the joined text is the one word, already read
-  const texts = [joined(out), ...(out.every((x) => typeof x === 'string') ? [out.join(' ')] : [])];
-  for (const t of texts) {
-    const h = hide(t);
-    if (h !== t) return markList(out, h === HELD_UNCHECKED_NEUTRAL ? h : HELD_MARK);
-  }
+/** The copy the window may get before anything is hidden: over-long strings and file content empty, a value too deep or not plain data the neutral sentence. */
+function bounded(v: unknown, depth: number): unknown {
+  if (typeof v === 'string') return overLimit(v) ? '' : v;
+  if (v === null || typeof v !== 'object') return v;
+  if (depth >= ARGS_DEPTH) return HELD_UNCHECKED_NEUTRAL;
+  if (Array.isArray(v)) return Array.from(v, (x) => bounded(x, depth + 1));
+  if (!plainObject(v)) return HELD_UNCHECKED_NEUTRAL;
+  const o = v as Record<string, unknown>;
+  return copyOf(o, (k) => (skippedContent(o, k) ? '' : bounded(o[k], depth + 1)));
+}
+/** defineProperty: an own `__proto__` key (JSON.parse makes one) stays a key, not the copy's prototype */
+function copyOf(o: Record<string, unknown>, of: (k: string) => unknown): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const k of ownKeys(o)) Object.defineProperty(out, k, { value: of(k), enumerable: true, writable: true, configurable: true });
   return out;
 }
 
+/** How one text is hidden (`whole`: Durbar joined it), and whether a held value can sit across a joined text's separator. */
+interface Hider { hide(s: string, whole?: boolean): string; crosses(t: string, sep: string): boolean }
+/** A list as one text (`String(list)` with `sep` a comma; nested lists flattened), each string through `of`. */
+const joined = (list: readonly unknown[], sep: string, of: (s: string) => string = (s) => s): string =>
+  list.map((x) => (typeof x === 'string' ? of(x) : x === null || x === undefined ? '' : Array.isArray(x) ? joined(x, sep, of) : typeof x === 'object' ? '[object Object]' : String(x))).join(sep);
+/** Every text and number of a list, nested lists too, replaced by `mark`; an object in it is hidden by its own texts. */
+const markList = (list: readonly unknown[], mark: string, h: Hider): unknown[] => list.map((x) => (typeof x === 'string' || typeof x === 'number' ? mark : Array.isArray(x) ? markList(x, mark, h) : hideIn(x, h)));
+const hasNumber = (list: readonly unknown[]): boolean => list.some((x) => typeof x === 'number' || (Array.isArray(x) && hasNumber(x)));
+/**
+ * What replaces every word of a list, or undefined. A held value can sit across the words (`a,b` as `a` and `b`), and the window shows the list as one text: with commas (the
+ * chip) or blanks (the Brain dock). So the joined text of the words AS SENT is hidden too, and must give what the hidden words joined give; when it does not, a value goes
+ * over a separator (also one that overlaps a value inside a word) or is a number, and the whole list is hidden.
+ */
+function acrossWords(list: readonly unknown[], h: Hider): string | undefined {
+  if (list.length === 1 && typeof list[0] === 'string') return undefined; // the joined text is the one word
+  for (const sep of [',', ' ']) {
+    const t = joined(list, sep);
+    if (!h.crosses(t, sep) && !(sep === ',' && hasNumber(list))) continue; // a number is read only here
+    const hidden = h.hide(t, true);
+    if (hidden === t) continue;
+    if (hidden === HELD_UNCHECKED_NEUTRAL) return hidden;
+    if (hidden === HELD_MARK || hidden !== joined(list, sep, (s) => h.hide(s, true))) return HELD_MARK;
+  }
+  return undefined;
+}
+
 /** `inList`: this value is an element of a list, whose joined text already holds it. */
-function walk(v: unknown, depth: number, hide: (s: string) => string, inList = false): unknown {
-  if (typeof v === 'string') return overLimit(v) ? '' : hide(v);
+function hideIn(v: unknown, h: Hider, inList = false): unknown {
+  if (typeof v === 'string') return h.hide(v);
   if (v === null || typeof v !== 'object') return v;
-  if (depth >= ARGS_DEPTH) return HELD_UNCHECKED_NEUTRAL;
   if (Array.isArray(v)) {
-    const list = v.map((x) => walk(x, depth + 1, hide, true));
-    return inList ? list : checkJoined(list, hide);
+    const mark = inList ? undefined : acrossWords(v, h);
+    return mark === undefined ? v.map((x) => hideIn(x, h, true)) : markList(v, mark, h);
   }
-  if (!plainObject(v)) return HELD_UNCHECKED_NEUTRAL;
-  const out: Record<string, unknown> = {};
   const o = v as Record<string, unknown>;
-  for (const k of ownKeys(v)) {
-    // defineProperty: an own `__proto__` key (JSON.parse makes one) stays a key, not the copy's prototype
-    Object.defineProperty(out, k, { value: skippedContent(o, k) ? '' : walk(o[k], depth + 1, hide), enumerable: true, writable: true, configurable: true });
-  }
-  return out;
+  return copyOf(o, (k) => hideIn(o[k], h));
 }
 
 /** The held values of the session, or a reader of them (called once, never when the arguments are over a budget). */
@@ -94,17 +112,17 @@ export type HeldValues = readonly string[] | (() => readonly string[]);
 export function toolArgsAsSent(args: unknown, values: HeldValues = [], baseDir?: string): unknown {
   try {
     scanArgs(args, 0, { nodes: 0, strings: 0, chars: 0 });
-    let hide: (s: string) => string = (s) => s;
+    const plain = bounded(args, 0);
+    let h: Hider;
     try {
       const vs = typeof values === 'function' ? values() : values;
-      if (vs.some((v) => typeof v === 'string' && v.length >= 4)) {
-        const budget: SplitBudget = newSplitBudget();
-        hide = (s) => heldAsSent(s, vs, budget, baseDir);
-      }
+      if (!vs.some((v) => typeof v === 'string' && v.length >= 4)) return plain;
+      const budget: SplitBudget = newSplitBudget();
+      h = { hide: (s, whole) => heldAsSent(s, vs, budget, baseDir, whole), crosses: (t, sep) => canCross(t, sep, vs, budget, baseDir) };
     } catch {
-      hide = () => HELD_UNCHECKED_NEUTRAL;
+      h = { hide: () => HELD_UNCHECKED_NEUTRAL, crosses: () => true };
     }
-    return walk(args, 0, hide);
+    return hideIn(plain, h);
   } catch {
     return HELD_UNCHECKED_NEUTRAL;
   }

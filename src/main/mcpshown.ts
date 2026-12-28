@@ -40,6 +40,10 @@ const ODD_CHARS = '\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3
 const ODD_ONE = new RegExp(`[${ODD_CHARS}]|\\p{M}`, 'uy');
 /** any character a junk token starts with: a text with none needs no split search */
 const JUNK_ANY = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M}`, 'u');
+/** a junk character that is not a tab or a line end (those are the text's own layout) */
+const JUNK_NOT_LINE = `(?![\\t\\r\\n])(?:(?:${HIDDEN_CHARS.source})|[\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M})`;
+/** a run of junk with the ordinary blanks in it (`bareText`): it starts at a junk character, so a long run of blanks is read once */
+const JUNK_RUN = new RegExp(`(?:${JUNK_NOT_LINE})(?:${JUNK_NOT_LINE}|[ \\t\\r\\n])*`, 'gu');
 /** the places a match's first junk or blank can be at (an encoded blank is one too, through `ENC_ANY`, for a value's blank only) */
 const ANCHOR = new RegExp(`(?:${HIDDEN_CHARS.source})|[\\s\\u0000-\\u001f\\u007f-\\u009f${ODD_CHARS}]|\\p{M}`, 'gu');
 /** Review of PR 2419 (Paco 1): a blank as a URL or JSON echo spells it (`+`, `%20`, `%09`, `%C2%A0`, `\t`, `\u0009`, one or two backslashes); in a split word it is a blank */
@@ -62,6 +66,8 @@ interface CallForms {
   shown: Map<boolean, HeldForms>;
   /** the split search's words and where a match can start */
   split: SplitWords;
+  /** the values as sent and without their junk, for `heldAsSent`'s last check (made when first needed) */
+  bare?: HeldForms;
 }
 /** One call's budget, shared by its texts (and the forms it built once). */
 export interface SplitBudget { left: number; forms?: CallForms }
@@ -287,18 +293,18 @@ export function encTail(t: string): number {
  * keeps it hidden). Hide before the cut (a value across it leaves no head); a mark the cut splits is dropped whole. The forms are built once per call (`callForms`).
  * Throws when the marker has no shared list of hidden characters (the caller fails closed).
  */
-export function shownText(md: MdPlainApi, text: string, values: readonly string[], max: number, read: number, budget: SplitBudget, keepTerminal = false): string {
+export function shownText(md: MdPlainApi, text: string, values: readonly string[], max: number, read: number, budget: SplitBudget, keepTerminal = false, whole = false): string {
   if (typeof md.hasShared === 'function' && !md.hasShared()) throw new Error('no shared hidden-character list');
   const view = (t: string): string => md.markHidden(keepTerminal ? t : md.stripTerminal(t));
   let raw = text.slice(0, read); // at most `read` characters (a longer text is a cut read)
   if (raw.length < text.length && /[\ud800-\udbff]$/.test(raw)) raw = raw.slice(0, -1); // never half a surrogate pair (Ruben's review of PR 2415)
   splitWork.read += raw.length;
   const cutTail = text.length > raw.length;
-  const cutRaw = cutTail || looksCut(raw);
+  const cutRaw = cutTail || (!whole && looksCut(raw)); // `whole`: the caller made the text itself (a joined list), so no adapter cut it
   const forms = callForms(md, values, budget);
   let last = forms.shown.get(keepTerminal);
   if (!last) { last = heldForms(shownForms(values, view)); forms.shown.set(keepTerminal, last); }
-  const asSent = hideForms(raw, forms.asSent);
+  const asSent = hideForms(raw, forms.asSent, whole ? { cut: false } : {});
   // the split check first: a text hidden whole needs no shown form (review of PR 2419, Ruben 4: hostile lists spent seconds on marks they then hid)
   if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail)) return HELD_MARK;
   // a cut inside an encoded blank (`%2`, `\\`, `\\u00` at the end of a cut read): the text before it ends where the value's blank was, so it is checked as a cut read
@@ -314,21 +320,52 @@ export function shownText(md: MdPlainApi, text: string, values: readonly string[
 }
 
 
+const MARKS = new RegExp(`(?:${HELD_MARK})+`, 'g');
+/** A text without its terminal sequences and junk, and without the blanks beside junk (what a reader joins); its other blanks stay. Linear. */
+const bareText = (md: MdPlainApi, t: string): string => { const p = md.stripTerminal(t).split(JUNK_RUN); return p.map((x, i) => (i < p.length - 1 ? x.trimEnd() : x)).join(''); };
+
 /**
  * Spec 120 T560 slice 6 (FR-441, FR-449): a tool call's argument string as it was sent, only the held values `••••••`: no mark is added and nothing is stripped (the
  * window makes its own). The exact values are hidden in the text as sent (`asSent`, also inside a terminal sequence: the chip does not strip one). `shownText` must then
  * account for nothing more, in the marked form the chip shows (sequences kept) and, for a text with sequences, in the stripped form too; otherwise (a value split by junk,
- * or one only a shown form holds) the whole string is `••••••`. Fails closed: `HELD_UNCHECKED_NEUTRAL`.
+ * or one only a shown form holds) the whole string is `••••••`. A shorter held value inside a longer one that junk splits is hidden first and would break the longer one's
+ * match, so when something was hidden the text without its junk must hide the same places too. `whole`: Durbar joined the text itself, so the rule for a text an adapter
+ * cut (`looksCut`) is off. Fails closed: `HELD_UNCHECKED_NEUTRAL`.
  */
-export function heldAsSent(text: string, values: readonly string[], budget: SplitBudget, baseDir?: string): string {
+export function heldAsSent(text: string, values: readonly string[], budget: SplitBudget, baseDir?: string, whole = false): string {
   try {
     const md = shownMd(baseDir);
-    const asSent = hideForms(text, callForms(md, values, budget).asSent);
-    const nothingMore = (keep: boolean): boolean =>
-      shownText(md, text, values, Infinity, Infinity, budget, keep) === md.markHidden(keep ? asSent : md.stripTerminal(asSent)).replace(TRUNCATED_END, '');
-    return nothingMore(true) && (md.stripTerminal(asSent) === asSent || nothingMore(false)) ? asSent : HELD_MARK;
+    const forms = callForms(md, values, budget).asSent;
+    const opts = whole ? { cut: false } : {};
+    const asSent = hideForms(text, forms, opts);
+    const nothingMore = (keep: boolean): boolean => {
+      const shown = shownText(md, text, values, Infinity, Infinity, budget, keep, whole);
+      if (shown === HELD_MARK && asSent.length > HELD_MARK.length && keep) return false; // hidden whole: no marks to make
+      return shown === md.markHidden(keep ? asSent : md.stripTerminal(asSent)).replace(TRUNCATED_END, '');
+    };
+    if (!nothingMore(true) || (md.stripTerminal(asSent) !== asSent && !nothingMore(false))) return HELD_MARK;
+    if (asSent === text) return text;
+    const bare = bareText(md, text);
+    if (bare === text) return asSent;
+    const call = callForms(md, values, budget);
+    call.bare ??= heldForms(values.filter((v) => typeof v === 'string').flatMap((v) => [v, bareText(md, v)]));
+    const oneMark = (t: string): string => t.replace(MARKS, HELD_MARK);
+    return oneMark(hideForms(bare, call.bare, { cut: false })) === oneMark(bareText(md, hideForms(text, forms, { cut: false }))) ? asSent : HELD_MARK;
   } catch {
     return HELD_UNCHECKED_NEUTRAL;
+  }
+}
+
+/**
+ * Whether a held value can sit across the separator `sep` (a comma or a space) of a joined text at all: only when a form of a value has it, or when the text has junk (a
+ * terminal sequence can swallow the separator, and a space beside junk is part of a split). Otherwise reading the joined text finds only what each word already showed.
+ */
+export function canCross(text: string, sep: string, values: readonly string[], budget: SplitBudget, baseDir?: string): boolean {
+  try {
+    const { asSent, split } = callForms(shownMd(baseDir), values, budget);
+    return JUNK_ANY.test(text) || [asSent.blank, asSent.exact, split.words].some((l) => l.some((f) => f.includes(sep)));
+  } catch {
+    return true;
   }
 }
 
