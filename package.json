@@ -454,8 +454,8 @@
   },
   "dependencies": {
     "@github/copilot-sdk": "1.0.24",
-    "dompurify": "3.5.1",
-    "marked": "18.4.1"
+    "dompurify": "3.5.2",
+    "marked": "18.4.2"
   },
   "overrides": {
     "zod": "4.6.6",
