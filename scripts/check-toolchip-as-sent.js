@@ -9,7 +9,7 @@
  * (`__durbarSimEmit`, the path of its own events) the first agent gets tool calls whose argument holds one, at a call's start and in a later
  * update that brings the arguments. For each chip: its visible line and its `title` hold the argument's one-line form, the open chip's command
  * holds it with its line breaks, and Copy copies exactly that text at once, with no confirm (the window hid nothing; spec 005 FR-411's confirm
- * stays for main's own flag, `argsMasked`, which check-005-chip-copy drives). An argument longer than main's limit (12,288 characters) arrives
+ * stays for main's own flag, `argsMasked`, which check-005-chip-copy drives). An argument longer than main's limit (100,000 characters) arrives
  * empty, as main sends it, and the chip names its length only (spec 005 FR-438; the simulator applies main's rule). In Flat and in Real office,
  * at 1440x900. A miss prints DRIVER FAILED.
  */
@@ -28,7 +28,7 @@ const CASES = [
   { id: 'url', tool: 'web_fetch', args: { url: j('https://ana:', URLPW, '@db.example.test/admin?x=1') }, v: URLPW },
   { id: 'urlcmd', tool: 'bash', args: { command: j('git clone https://ana:', URLPW, '@git.example.test/acme/app.git') }, v: URLPW },
   { id: 'lines', tool: 'bash', args: { command: j('cd app &&\n  curl -H "Authorization', ': Bearer ', BEARER, '" \\\n  https://api.example.test/') }, v: BEARER },
-  { id: 'long', tool: 'bash', args: { command: j('echo ', 'ab '.repeat(4200), TOK) }, v: TOK, long: true }, // past main's limit: the simulator sends it empty with its length
+  { id: 'long', tool: 'bash', args: { command: j('echo ', 'ab '.repeat(34000), TOK) }, v: TOK, long: true }, // past main's limit: the simulator sends it empty with its length
 ];
 const argOf = (c) => String(c.args.command || c.args.url);
 

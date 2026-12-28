@@ -35,14 +35,15 @@ import type * as TokenMod from '../src/main/mcptoken';
 import type * as HeldMod from '../src/main/heldvalues';
 import type * as StoreMod from '../src/main/mcpstore';
 import type * as IpcMod from '../src/main/mcpipc';
+import type * as ArgsMod from '../src/main/toolargs';
 import { tmpDir } from './test-tmp';
 import * as os from 'os';
 
 /** the compiled modules under test; a mutant run loads copies of them */
-interface Mods { shown: typeof ShownMod; tools: typeof ToolsMod; session: typeof SessionMod; signin: typeof SignInMod; context: typeof ContextMod; token: typeof TokenMod; held: typeof HeldMod; store: typeof StoreMod; ipc: typeof IpcMod }
-const NAMES = ['mcpshown', 'mcptoolsop', 'mcpsession', 'mcpsignin', 'mcpcontextop', 'mcptoken', 'heldvalues', 'mcpstore', 'mcpipc'] as const;
+interface Mods { shown: typeof ShownMod; tools: typeof ToolsMod; session: typeof SessionMod; signin: typeof SignInMod; context: typeof ContextMod; token: typeof TokenMod; held: typeof HeldMod; store: typeof StoreMod; ipc: typeof IpcMod; args: typeof ArgsMod }
+const NAMES = ['mcpshown', 'mcptoolsop', 'mcpsession', 'mcpsignin', 'mcpcontextop', 'mcptoken', 'heldvalues', 'mcpstore', 'mcpipc', 'toolargs'] as const;
 const DIR = path.join(__dirname, '..', 'src', 'main');
-const KEY: Record<(typeof NAMES)[number], keyof Mods> = { mcpshown: 'shown', mcptoolsop: 'tools', mcpsession: 'session', mcpsignin: 'signin', mcpcontextop: 'context', mcptoken: 'token', heldvalues: 'held', mcpstore: 'store', mcpipc: 'ipc' };
+const KEY: Record<(typeof NAMES)[number], keyof Mods> = { mcpshown: 'shown', mcptoolsop: 'tools', mcpsession: 'session', mcpsignin: 'signin', mcpcontextop: 'context', mcptoken: 'token', heldvalues: 'held', mcpstore: 'store', mcpipc: 'ipc', toolargs: 'args' };
 
 /** every console line of the run (`failText` logs the class of each error it shows), read by the matrix: no value may be in one */
 const logged: string[] = [];
@@ -220,6 +221,22 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
   ['editSplitHidden', (m) => {
     const edit = { files: [{ path: '/w/a.ts', kind: 'edit' as const, diff: '@@\n+K=' + HELD.slice(0, 7) + '​' + HELD.slice(7) + '\n', added: 1, removed: 0 }] };
     assert.strictEqual(outOf0(m.shown.hideMcpEvent(card('', { phase: 'complete', mcpServer: undefined, output: undefined, edit } as Partial<Call>), () => SECRETS)).diff, HELD_MARK, 'editSplitHidden');
+  }],
+  // ---- a tool call's arguments (slice 6): main's `outward` on the real store, wiring and held reader; `maskValuesFor` is what they used before (review of PR 2442)
+  ['argsClosedTooLong', (m) => {
+    const pw = 'pw' + hex(9), url = `https://bob:${pw}@h.example.invalid/x`;
+    const r = feedEnv(m, 'claude', { BASE_ADDRESS: url, ...Object.fromEntries(Array.from({ length: 200 }, (_x, i) => ['PLAIN' + i, 'v' + i + ' ' + 'word '.repeat(100)])) }); // over PARTS_READ_MAX: the password in the URL is not read out of it
+    const e = { type: 'toolCall', sessionId: 's1', callId: 'c1', tool: 'bash', phase: 'start', timestamp: 1, args: { command: `curl https://bob:${pw}@other.example.invalid/y`, n: 73519264 } } as unknown as AgentEvent;
+    assert.ok(JSON.stringify(m.args.argsAsSentEvent(e, () => r.mcp.maskValuesFor('s1'))).includes(pw), 'argsClosedTooLongControl');
+    assert.ok(!JSON.stringify(m.args.createOutward(r.held)(e)).includes(pw), 'argsClosedTooLong');
+  }],
+  ['argsNeverUnlock', (m) => {
+    const r = rig(m); r.agents.set('s1', r.agent);
+    const e = { type: 'toolCall', sessionId: 's1', callId: 'c1', tool: 'bash', phase: 'start', timestamp: 1, args: { command: `echo ${r.V}` } } as unknown as AgentEvent;
+    const out = JSON.stringify(m.args.createOutward(r.held)(e));
+    assert.deepStrictEqual([r.prompts.n, out.includes(r.V)], [0, false], 'argsNeverUnlock');
+    r.store.forSession(r.ws);
+    assert.deepStrictEqual((m.args.createOutward(r.held)(e) as unknown as { args: unknown }).args, { command: `echo ${HELD_MARK}` }, 'argsOpenAfterUnlock');
   }],
   ['editUnreadable', (m) => {
     const edit = { files: [{ path: '/w/a.ts', kind: 'edit' as const, diff: '@@\n+K=' + HELD + '\n', added: 1, removed: 0 }] };
@@ -809,7 +826,9 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     assert.deepStrictEqual([caps('claude.js', 'CLAUDE_CAPABILITIES'), caps('copilot.js', 'COPILOT_CAPABILITIES'), caps('codex.js', 'CODEX_CAPABILITIES')], [true, undefined, undefined], 'resumedUnread: who says so');
     const main = fs.readFileSync(path.join(__dirname, '..', '..', 'src', 'main', 'main.ts'), 'utf8');
     assert.ok(main.includes('const earlier = a.resumeLast ? a.id : undefined;') && main.includes('...startOptionsFor(a, earlier), ...(resume ?'), 'resumedUnread: a restored chat is named to the start');
-    assert.ok(main.includes('(id) => held.of(id), (id) => held.ofError(id));'), 'resumedUnread: the window gets the closing reader');
+    const failed = { type: 'status', sessionId: 's1', status: 'error', intent: 'bad ' + HELD } as unknown as AgentEvent;
+    const sent = m.args.createOutward({ of: () => [], ofMcp: () => [], ofError: throwing })(failed) as unknown as { intent: string };
+    assert.ok(main.includes('const outward = createOutward(held);') && !sent.intent.includes(HELD), 'resumedUnread: the window gets the closing reader');
   }],
   // round 5: a joined argument is one name and value, blanks and all; `+` in a query is a blank
   ['joinedArgs', (m) => {
@@ -1428,6 +1447,9 @@ const RD = 'require("../shared/redact")';
 const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: string; dies: string }[] = [
   // the status error not hidden
   { name: 'mcpStatusNotHidden', file: SH, from: 'error: shownError(x.error, values, budget, baseDir)', to: 'error: x.error', dies: 'statusHeldHidden' },
+  // the arguments read by the reader that is not closed by a locked value
+  { name: 'argsLenientReader', file: 'toolargs', from: '() => v.mcp(e.sessionId)', to: '() => v.text(e.sessionId)', dies: 'argsClosedTooLong' },
+  { name: 'argsReaderUnlocks', file: 'heldvalues', from: 'd.noPrompt() ? d.secretValuesFor(id) :', to: 'true ? d.secretValuesFor(id) :', dies: 'argsNeverUnlock' },
   // the card output not hidden
   { name: 'mcpCardNotHidden', file: SH, from: 'output: shownMcp(e.output, values, exports.MCP_CARD_MAX_CHARS, exports.MCP_CARD_READ, budget, baseDir)', to: 'output: e.output', dies: 'cardHeldHidden' },
   // history not hidden
@@ -1685,7 +1707,7 @@ function cleanup(files: string[]): void {
 
 async function main(): Promise<void> {
   // the real modules: every assert passes
-  const real: Mods = { shown: require(path.join(DIR, 'mcpshown.js')), tools: require(path.join(DIR, 'mcptoolsop.js')), session: require(path.join(DIR, 'mcpsession.js')), signin: require(path.join(DIR, 'mcpsignin.js')), context: require(path.join(DIR, 'mcpcontextop.js')), token: require(path.join(DIR, 'mcptoken.js')), held: require(path.join(DIR, 'heldvalues.js')), store: require(path.join(DIR, 'mcpstore.js')), ipc: require(path.join(DIR, 'mcpipc.js')) };
+  const real: Mods = { shown: require(path.join(DIR, 'mcpshown.js')), tools: require(path.join(DIR, 'mcptoolsop.js')), session: require(path.join(DIR, 'mcpsession.js')), signin: require(path.join(DIR, 'mcpsignin.js')), context: require(path.join(DIR, 'mcpcontextop.js')), token: require(path.join(DIR, 'mcptoken.js')), held: require(path.join(DIR, 'heldvalues.js')), store: require(path.join(DIR, 'mcpstore.js')), ipc: require(path.join(DIR, 'mcpipc.js')), args: require(path.join(DIR, 'toolargs.js')) };
   for (const [, fn] of checks) await fn(real);
 
   let killed = 0;

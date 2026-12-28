@@ -1,12 +1,12 @@
 /**
  * Spec 005 FR-411 (issue #2060 item 4): Copy on a tool chip copies the real argument text, written to the clipboard by main; the window never
- * receives the real value (FR-342 stays). Main keeps, per session and call, the raw text of the one argument the chip shows, and tells the
+ * receives a held value (FR-449). Main keeps, per session and call, the raw text of the one argument the chip shows, and tells the
  * window only whether its masking changed it (`argsMasked`). Pure: no Electron (the clipboard is handed in), so it is unit tested.
  * Memory only; never written, never logged.
  */
 import type { AgentEvent } from '../adapters/types';
 import { SESSION_ID_RE } from './schedules';
-import { MASK_INPUT_MAX } from '../shared/redact';
+import { ARGS_STRING_MAX } from './toolargs';
 
 /** The keys the chip reads first, in order (`toolArg` in `src/renderer/app.js`; `test:toolargcopy` pins the two together). */
 const ARG_KEYS = ['path', 'pattern', 'command', 'url', 'query', 'file_path'] as const;
@@ -23,7 +23,7 @@ export function toolArgKey(args: unknown): string | undefined {
   return undefined;
 }
 
-/** A value longer than this is kept only as "too long" (main's masks send any argument over 12,288 characters empty, so a chip never shows one). */
+/** A value longer than this is kept only as "too long" (main sends a longer argument empty, `ARGS_STRING_MAX`, so a chip never shows one). */
 export const TOOL_COPY_MAX_CHARS = 100_000;
 /** At most this many calls are kept, and this many characters in all; the oldest go first. */
 export const TOOL_COPY_CALLS_MAX = 2000;
@@ -42,10 +42,10 @@ export type ToolCopyResult = { ok: true } | { ok: false; reason: 'unknown' | 'to
 export type Kept = { sid: string; callId: string; text: string | null; masked: boolean };
 
 export interface ToolArgCopies {
-  /** The window's copy of an event (`out`, already masked by `outward`) with `argsMasked` added when the raw event (`raw`) carries arguments; else `out` unchanged. */
+  /** The window's copy of an event (`out`, already through `outward`) with `argsMasked` added when the raw event (`raw`) carries arguments; else `out` unchanged. */
   see(raw: AgentEvent, out: AgentEvent): AgentEvent;
   /**
-   * Writes the kept text of that session's call to the clipboard. The answer never holds the text. A value main's masking changed is written
+   * Writes the kept text of that session's call to the clipboard. The answer never holds the text. A value main changed (a held value hidden) is written
    * only with `confirmed === true` (the person pressed Copy anyway); else the answer is `ask` and nothing is written (the window's hint on the
    * event can be out of date, so main enforces the question itself).
    */
@@ -110,8 +110,8 @@ export function createToolArgCopies(deps: { write(text: string): void; limits?: 
       const mv = (out.args as Record<string, unknown>)[key as string];
       const masked = mv !== rv;
       keep(k, { sid: raw.sessionId, callId: raw.callId, text: text.length > MAX ? null : text, masked });
-      /* spec 005 FR-438: main sent this argument empty because the masks do not take its length (FR-342 main half): the window gets the length, a number only */
-      const long = typeof rv === 'string' && mv === '' && rv.length > MASK_INPUT_MAX ? rv.length : 0;
+      /* spec 005 FR-438: main sent this argument empty because it is over `ARGS_STRING_MAX`: the window gets the length, a number only */
+      const long = typeof rv === 'string' && mv === '' && rv.length > ARGS_STRING_MAX ? rv.length : 0;
       return long ? { ...out, argsMasked: masked, argsLong: long } : { ...out, argsMasked: masked };
     },
     copy(sessionId, callId, confirmed) {

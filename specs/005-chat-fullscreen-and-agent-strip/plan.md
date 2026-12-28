@@ -235,7 +235,7 @@ specs/005-chat-fullscreen-and-agent-strip/
 
 **Constitution check.** I: spec first (this delta), code after. III: no secret leaves main except to the clipboard on the person's own press, after a confirm when anything was masked; main enforces the confirm; the masks are unchanged; nothing is logged. V (calm UI): the confirm is the existing dialog; no layout change in the chat. Parity: Electron's clipboard on every OS; no shell, no path.
 
-**Tests.** `test:toolargcopy` (unit, fake clipboard, the real removal handlers on a stand-in electron), `test:ipcchannels`, `test:simguard`, `test:toolargs-mask`; PR 2: `check-005-chip-copy` (simulator), `check-toolchip-mask` (updated). Not verified: macOS, Windows, a real session.
+**Tests.** `test:toolargcopy` (unit, fake clipboard, the real removal handlers on a stand-in electron), `test:ipcchannels`, `test:simguard`, `test:toolargs-as-sent` (spec 120 T560 slice 6; before it the masks' own suite); PR 2: `check-005-chip-copy` (simulator), `check-toolchip-mask` (updated). Not verified: macOS, Windows, a real session.
 
 ## 2026-11-24 delta: long tool arguments say how much more there is (issue #2060 item 3 part A, FR-438)
 

@@ -1,10 +1,10 @@
 /**
  * Unit test (spec 005 FR-411, T503, issue #2060 item 4): Copy on a tool chip copies the real argument text; main writes the clipboard and the
- * window never receives the real value. `npm run test:toolargcopy`. No credits, no Electron (the clipboard is a fake). Every secret-like value
+ * window never receives a held value (FR-449). `npm run test:toolargcopy`. No credits, no Electron (the clipboard is a fake). Every held value
  * below is invented and built from pieces.
  *
- * Checks: the choice of argument equals the window's `toolArg` (read from `src/renderer/app.js`) on a corpus; a masked argument is flagged
- * `argsMasked: true` and an unmasked one `false`, and the window's event never holds the raw value; Copy writes the raw text with its line
+ * Checks: the choice of argument equals the window's `toolArg` (read from `src/renderer/app.js`) on a corpus; an argument with a held value is flagged
+ * `argsMasked: true` and one without `false`, and the window's event never holds the raw value; Copy writes the raw text with its line
  * breaks and answers `{ ok: true }` only (no text); an unknown id, another session's call and malformed ids answer `unknown`; a value over the
  * size answers `too-long` and writes nothing; the store stays within its bounds; a failing clipboard answers `failed` and logs nothing; an
  * adapter's own `argsMasked` never reaches the window; the IPC module checks the owner frame and returns the store's answer. Review round 1:
@@ -12,15 +12,16 @@
  * and is wired where main forgets a removed session (FORGET-WIRE). Review round 2: every path that removes or replaces a session (Remove
  * session, Remove folder, Resume with replace) forgets its values on the real handlers, and End keeps them (FORGET-REMOVE, FORGET-FOLDER,
  * FORGET-REPLACE, END-KEEPS). T504 (the window side) replaced PR 1's NO-CALLER-YET guard with the strong form: the chip's Copy is the
- * one caller (CALLERS). Review of PR 2099: the argument is chosen on the masked copy (PICK-MASKED); ids of the app's shapes when
+ * one caller (CALLERS). Review of PR 2099: the argument is chosen on the window's copy (PICK-MASKED); ids of the app's shapes when
  * storing and copying (ID-STORE, ID-SHAPE); no read across sessions (KEY-UNAMBIGUOUS, STORED-IDS, CROSS-SESSION, PROTO-IDS); eviction
  * stops on an empty map (GUARD-EMPTY, BUDGET-ONE); a model fuzz with small bounds (FUZZ). Spec 005 FR-438 (T539): an argument main sent empty
- * because the masks do not take its length gets its length as `argsLong`, a number only (LONG-PRESENT, LONG-SET, LONG-EDGE, LONG-ONLY-EMPTIED, LONG-ADAPTER).
+ * because it is over `ARGS_STRING_MAX` gets its length as `argsLong`, a number only (LONG-PRESENT, LONG-SET, LONG-EDGE, LONG-ONLY-EMPTIED, LONG-ADAPTER).
  */
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
-import { createToolArgsMasker, maskEventArgs } from '../src/main/toolargsmask';
+import './mcpshown-base';
+import { ARGS_STRING_MAX, argsAsSentEvent } from '../src/main/toolargs';
 import * as vm from 'vm';
 import { TOOL_COPY_CALLS_MAX, TOOL_COPY_MAX_CHARS, TOOL_COPY_TOTAL_MAX, createToolArgCopies, keptFor, toolArgKey, toolCopyKey } from '../src/main/toolargcopy';
 import type { Kept } from '../src/main/toolargcopy';
@@ -38,9 +39,8 @@ const PLAIN_CMD = 'for f in src/*.ts; do\n  wc -l "$f"\ndone';
 
 type Ev = Extract<AgentEvent, { type: 'toolCall' }>;
 const ev = (args: unknown, o: Partial<Ev> = {}): Ev => ({ type: 'toolCall', sessionId: 's1', callId: 'c1', tool: 'bash', phase: 'start', timestamp: 1, args, ...o } as Ev);
-/** main's own path: `outward` masks (FR-342 main half), then the store sees the raw event and the masked copy */
-const masker = createToolArgsMasker();
-const outward = (e: AgentEvent): AgentEvent => maskEventArgs(e, [], masker);
+/** main's own path: `outward` hides the held values, then the store sees the raw event and that copy */
+const outward = (e: AgentEvent): AgentEvent => argsAsSentEvent(e, [BEARER, OPTV]);
 const fake = (): { writes: string[]; store: ReturnType<typeof createToolArgCopies> } => {
   const writes: string[] = [];
   return { writes, store: createToolArgCopies({ write: (t) => { writes.push(t); } }) };
@@ -186,9 +186,9 @@ ok('STALE a removed session\'s values are dropped; other sessions keep theirs', 
 // ---- review of PR 2099, item 1: the argument is chosen on the window's masked copy, not on the raw arguments
 ok('PICK-MASKED the kept text is the one the chip shows, chosen on the masked copy', () => {
   const { writes, store } = fake();
-  const raw = ev({ path: 'p/'.repeat(10_000), command: 'ls' });
+  const raw = ev({ path: 'p/'.repeat(60_000), command: 'ls' });
   const out = outward(raw) as Ev;
-  assert.strictEqual((out.args as Record<string, unknown>).path, '', 'main\'s mask sends the over-long path empty (the chip shows the command)');
+  assert.strictEqual((out.args as Record<string, unknown>).path, '', 'main sends the over-long path empty (the chip shows the command)');
   store.see(raw, out);
   assert.deepStrictEqual(store.copy('s1', 'c1', true), { ok: true });
   assert.deepStrictEqual(writes, ['ls'], 'PICK-MASKED Copy writes what the chip shows (ls), not the raw arguments\' first value');
@@ -362,18 +362,19 @@ ok('ADAPTER an adapter\'s own argsMasked never reaches the window; other events 
   assert.deepStrictEqual(store.copy('s1', 'c1'), { ok: false, reason: 'unknown' });
 });
 
-// ---- spec 005 FR-438 (T539): an argument main sent empty because the masks do not take its length gets its length, a number only
+// ---- spec 005 FR-438 (T539): an argument main sent empty because it is over `ARGS_STRING_MAX` gets its length, a number only
 ok('LONG an over-limit argument arrives empty with its length; at or under the limit, none', () => {
   const { store } = fake();
   const words = (k: number): string => { let s = 'echo'; while (s.length < k) s += ' word' + (s.length % 97); return s.slice(0, k); };
   const blob = (k: number): string => 'echo ' + 'a'.repeat(k - 5);
-  for (const k of [400, 401, 12287, 12288, 12289, 13000, 20000, 24577, 100000, 100001]) {
+  assert.strictEqual(ARGS_STRING_MAX, TOOL_COPY_MAX_CHARS, 'LONG-EDGE the window and Copy take the same length');
+  for (const k of [400, 401, 12288, 12289, 20000, 99999, 100000, 100001, 150000]) {
     for (const [kind, make] of [['words', words], ['blob', blob]] as const) {
       const raw = make(k);
       const e = ev({ command: raw }, { callId: `c-${kind}-${k}` });
       const win = store.see(e, outward(e)) as Ev;
       const got = (win.args as Record<string, unknown>).command as string;
-      if (k > 12288) {
+      if (k > ARGS_STRING_MAX) {
         assert.ok(!JSON.stringify(win).includes(raw.slice(0, 200)), `LONG-SET ${kind} ${k}: no text of an over-limit argument reaches the window`);
         assert.strictEqual(got, '', `LONG-SET ${kind} ${k}: main sends it empty`);
         assert.ok(typeof win.argsLong === 'number', `LONG-PRESENT ${kind} ${k}: main says the argument was too long`);
@@ -389,9 +390,9 @@ ok('LONG an over-limit argument arrives empty with its length; at or under the l
 
 ok('LONG-ONLY-EMPTIED only the argument the chip shows, and only when main emptied it', () => {
   const { store } = fake();
-  const long = 'echo ' + 'b'.repeat(20000);
+  const long = 'echo ' + 'b'.repeat(ARGS_STRING_MAX);
   const cases: [unknown, number | undefined][] = [
-    [{ command: long, description: 'Encode the fixture' }, 20005], // the chip picks the emptied command (the first text value)
+    [{ command: long, description: 'Encode the fixture' }, 100005], // the chip picks the emptied command (the first text value)
     [{ path: long, command: 'ls' }, undefined], // the chip shows `ls` (PICK-MASKED): nothing to say
     [{ description: 'Encode the fixture', command: long }, undefined], // the chip shows the description
     [{ command: 'ls', note: long }, undefined],
@@ -411,8 +412,8 @@ ok('LONG-ADAPTER an adapter\'s own argsLong never reaches the window', () => {
   assert.ok(!('argsLong' in store.see(forged, forged)), 'LONG-ADAPTER dropped on an event without arguments');
   const short = { ...ev({ command: 'ls' }), argsLong: 99999 } as Ev;
   assert.ok(!('argsLong' in store.see(short, outward(short))), 'LONG-ADAPTER dropped on an argument main did not empty');
-  const lie = { ...ev({ command: 'x'.repeat(13000) }), argsLong: 5 } as Ev;
-  assert.strictEqual((store.see(lie, outward(lie)) as Ev).argsLong, 13000, 'LONG-ADAPTER main\'s count replaces it');
+  const lie = { ...ev({ command: 'x'.repeat(ARGS_STRING_MAX + 1) }), argsLong: 5 } as Ev;
+  assert.strictEqual((store.see(lie, outward(lie)) as Ev).argsLong, 100001, 'LONG-ADAPTER main\'s count replaces it');
   const bad = { ...ev(undefined, { callId: 'bad id' }), argsLong: 7 } as Ev;
   assert.ok(!('argsLong' in store.see(bad, bad)), 'LONG-ADAPTER dropped on an event main does not keep');
 });

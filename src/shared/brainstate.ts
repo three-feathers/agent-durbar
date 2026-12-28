@@ -65,6 +65,8 @@ export const TRAIL_MAX = 24;
 export const HISTORY_MAX = 20;
 export const RUNS_MAX = 40;
 export const PREVIEW_MAX = 200;
+/** A target (command, path, URL or query; a list of words counted whole) longer than this is not given to the masks (they run in the window's thread; spec 120 T560 slice 6 sends up to 100,000 characters). */
+export const TARGET_INPUT_MAX = 12288;
 export const WHY_MAX = 140;
 const BUF_MAX = 600;
 const NAME_MAX = 40;
@@ -244,7 +246,11 @@ function pickString(args: unknown, keys: readonly string[]): string | string[] {
   }
   return '';
 }
-const asText = (v: string | string[], mask: BrainMask): string => (Array.isArray(v) ? safe(() => mask.maskSecretArgs(v).join(' ')) : v);
+/** A target's text, a list masked as arguments. Over `TARGET_INPUT_MAX` characters (a list: all its words and the blanks between them) it is the mark before any mask reads it, never a head: a head of a token could pass the masks. */
+const asText = (v: string | string[], mask: BrainMask): string => {
+  const long = (Array.isArray(v) ? v.reduce((n, x) => n + x.length + 1, -1) : v.length) > TARGET_INPUT_MAX;
+  return long ? '[redacted]' : Array.isArray(v) ? safe(() => mask.maskSecretArgs(v).join(' ')) : v;
+};
 
 /** The program of a masked command: its first word without leading `VAR=value`, a path or quotes. Letters, digits and `._+-[]` only. */
 export function programOf(maskedCommand: string): string {
