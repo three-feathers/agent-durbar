@@ -19,7 +19,7 @@ import path from 'path';
 import { randomBytes, randomUUID } from 'crypto';
 import { pathToFileURL } from 'url';
 import { BASE } from './mcpshown-base';
-import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, hideHeld } from '../src/main/heldvalues';
+import { HELD_MARK, HELD_UNCHECKED, HELD_UNCHECKED_NEUTRAL, hideHeld } from '../src/main/heldvalues';
 import { GlobalLists, sessionGlobalFor } from '../src/main/mcpglobalio';
 import { globalFiles } from '../src/main/mcpglobal';
 import { ShownError } from '../src/shared/shownerror';
@@ -164,6 +164,8 @@ const overlapSinks = (m: Mods, values: readonly string[]): [string, (t: string) 
 ];
 /** `end` at the end of what is read of a card's output */
 const padTo = (m: Mods, end: string): string => 'word '.repeat(m.shown.MCP_CARD_READ).slice(0, m.shown.MCP_CARD_READ - end.length) + end;
+/** what follows a cut, by name */
+const CUT_ENDS: Record<string, string> = { Truncated: ' [truncated]', Hidden: '…\u200b', Lines: '\n… 12 more lines not shown' };
 const cutReaders = (m: Mods, values: readonly string[]): [string, (t: string) => string][] => [
   ['failText', (t) => m.err.failText(new ShownError(t), 'agents')],
   ['start error', (t) => (m.err.hideStartError(new ShownError(t), {} as never, () => values) as Error).message],
@@ -1346,7 +1348,7 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     assert.strictEqual(m.err.failText(new ShownError(big(cap)), 'agents'), HELD_MARK, 'failTextBig: at the cap');
     const read = m.shown.splitWork.read;
     assert.strictEqual(m.err.failText(new ShownError(big(cap + 1)), 'agents'), HELD_UNCHECKED_NEUTRAL, 'failTextBig: past the cap');
-    assert.strictEqual(m.shown.splitWork.read, read, 'failTextBig: past the cap');
+    assert.strictEqual(m.shown.splitWork.read, read, 'failTextBig: not searched');
     const plain = 'word '.repeat(cap / 4);
     assert.strictEqual(m.err.failText(new ShownError(plain), 'agents'), plain, 'failTextBig: a plain text');
   })],
@@ -1459,6 +1461,38 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     const word = 'tokx' + hex(5);
     for (const end of ['%0', '%0\n']) assert.strictEqual(m.shown.hideHeldText(`${'word '.repeat(50)}${word}${end}`, [`${word} rest-of-it`]), HELD_MARK, 'cutBlankHidden');
     assert.strictEqual(m.shown.hideHeldText(`${'y '.repeat(150)}auth Bearer\\u00`, ['Bearer ' + word]), HELD_MARK, 'cutBlankHidden');
+  }],
+  // the same, before what an earlier cut wrote after it: alone, and as the rest of a longer value broken by a shorter one
+  ...Object.entries(CUT_ENDS).flatMap(([end, tail]): [string, (m: Mods) => void][] => [
+    [`cutBlankTail${end}`, (m) => {
+      assert.strictEqual(m.shown.hideHeldText(`could not start: tokxA1b2c%0${tail}`, ['tokxA1b2c rest-of-it']), HELD_MARK, `cutBlankTail${end}`);
+      assert.strictEqual(m.shown.hideHeldText(`${'y '.repeat(150)}auth Bearer\\u00${tail}`, ['Bearer tokxA1b2c']), HELD_MARK, `cutBlankTail${end}`);
+    }],
+    [`cutBlankOverlap${end}`, (m) => assert.strictEqual(m.shown.hideHeldText(`Could not start: tokA1b2\u200bsuf-c3d4e%2${tail}`, ['tokA1b2', 'tokA1b2+suf-c3d4e othX9y8']), HELD_MARK, `cutBlankOverlap${end}`)],
+  ]),
+  // a cut text that ends right before a longer value's blank, with no junk in that part: only that part is hidden
+  ['cutBeforeBlank', (m) => {
+    const out = m.shown.hideHeldText(`first line\n${'word '.repeat(50)}Bearer tokA1b2`, ['tokA1b2', 'Bearer tokA1b2 suf-c3d4e']);
+    assert.ok(out.startsWith('first line') && out.endsWith(`word ${HELD_MARK}`), 'cutBeforeBlank');
+  }],
+  // the whole message is read, not only its first 4,096 characters: long values before it shrink to marks, so what follows them is shown
+  ['opsSplitLate', (m) => {
+    const big = 'Q' + 'k9'.repeat(600) + 'Z', short = 'tok-' + hex(5) + 'Z', rest = 'xyz9' + hex(5);
+    m.held.setHeldSource(() => [short, big]);
+    try {
+      const out = m.err.shownFailure(new ShownError(`Could not restart: ${(big + ' ').repeat(4)}and Bea\u200brer ${short}-${rest} end`), 'mcp session', [short, `Bearer ${short}-${rest}`, big], 'own');
+      assert.strictEqual(out, HELD_MARK, 'opsSplitLate');
+    } finally { m.held.setHeldSource(undefined); }
+  }],
+  // a longer value only the session holds, written whole: the shorter one every session holds does not break it
+  ['opsExactOtherHeld', (m) => withHeld(m, ({ tok }) => {
+    const out = m.err.shownFailure(new ShownError(`no Bearer ${tok}-rest9 here`), 'mcp session', [`Bearer ${tok}-rest9`], 'own');
+    assert.strictEqual(out, `no ${HELD_MARK} here`, 'opsExactOtherHeld');
+  })],
+  // a start's error too long to check keeps the sentence that says what failed
+  ['startPastCap', (m) => {
+    const e = m.err.hideStartError(new ShownError('a\u200b'.repeat(m.shown.HIDE_TEXT_READ)), {} as never, () => [HELD]) as Error;
+    assert.strictEqual(e.message, HELD_UNCHECKED, 'startPastCap');
   }],
   ['cutBlankEllipsis', (m) => {
     const word = 'tokx' + hex(5);
@@ -1703,15 +1737,26 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpToolListLineFirst', file: 'mcptoolsop', from: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', to: 'const whole = typeof t.description === \'string\' ? (0, mcpshown_1.shownText)(md, String(t.description.split(/\\r?\\n/).find((l) => l.trim()) ?? \'\'), secrets, Infinity, exports.MCP_DESC_READ, budget) : undefined;', dies: 'toolListLineSplitHidden' },
   // the context name: the held values not hidden
   // issue #2443: one mutant per place
-  { name: 'mcpOpThrownUnread', file: 'ipcerror', from: 'err instanceof shownerror_1.ShownError && (0, mcpshown_1.shownError)(err.message, values) === heldvalues_1.HELD_MARK', to: 'false', dies: 'opsSplitHidden: restart' },
+  { name: 'mcpOpThrownUnread', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [...vs, ...(0, heldvalues_1.heldNow)()])', to: 'err.message', dies: 'opsSplitHidden: restart' },
+  { name: 'opReadCapped', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [...vs, ...(0, heldvalues_1.heldNow)()])', to: '(0, mcpshown_1.shownError)(err.message, vs) === \'••••••\' ? \'••••••\' : err.message', dies: 'opsSplitLate' },
+  { name: 'opOwnListLeftOut', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [...vs, ...(0, heldvalues_1.heldNow)()])', to: '(0, mcpshown_1.hideHeldText)(err.message, (0, heldvalues_1.heldNow)())', dies: 'opsExactOtherHeld' },
+  { name: 'startPastCapNeutral', file: 'ipcerror', from: 't === heldvalues_1.HELD_UNCHECKED_NEUTRAL ? heldvalues_1.HELD_UNCHECKED : t', to: 't', dies: 'startPastCap' },
+  { name: 'bigSearched', file: 'mcpshown', from: 'if (text.length > exports.HIDE_TEXT_READ)\n            return', to: 'if (text.length > exports.HIDE_TEXT_READ && shownText((0, exports.shownMd)(baseDir), text, values, Infinity, Infinity, (0, exports.newSplitBudget)()))\n            return', dies: 'failTextBig: not searched' },
+  { name: 'blankEndIsSplit', file: 'mcpshown', from: '&& !hiddenEnd(q - k))\n                    return true; // the value runs past the cut read right before', to: ')\n                    return true; // the value runs past the cut read right before', dies: 'cutBeforeBlank' },
+  { name: 'blankTailWhole Truncated', file: 'mcpshown', from: 'body(asSent).slice(0, -tail)', to: 'asSent.slice(0, -tail)', dies: 'cutBlankTailTruncated' },
+  { name: 'blankOverlapWhole Truncated', file: 'mcpshown', from: 'body(raw).slice(0, -tail)', to: 'raw.slice(0, -tail)', dies: 'cutBlankOverlapTruncated' },
+  { name: 'blankTailWhole Hidden', file: 'mcpshown', from: 'body(asSent).slice(0, -tail)', to: 'asSent.slice(0, -tail)', dies: 'cutBlankTailHidden' },
+  { name: 'blankOverlapWhole Hidden', file: 'mcpshown', from: 'body(raw).slice(0, -tail)', to: 'raw.slice(0, -tail)', dies: 'cutBlankOverlapHidden' },
+  { name: 'blankTailWhole Lines', file: 'mcpshown', from: 'body(asSent).slice(0, -tail)', to: 'asSent.slice(0, -tail)', dies: 'cutBlankTailLines' },
+  { name: 'blankOverlapWhole Lines', file: 'mcpshown', from: 'body(raw).slice(0, -tail)', to: 'raw.slice(0, -tail)', dies: 'cutBlankOverlapLines' },
   { name: 'opUnread restart', file: 'mcpsession', from: '(0, ipcerror_1.shownFailure)(err, \'mcp session\', () => d.secrets(a.id), \'Could not restart it.\')', to: '(0, ipcerror_1.failText)(err, \'mcp session\')', dies: 'opsSplitHidden: restart' },
   { name: 'opUnread end', file: 'mcpsession', from: '(0, ipcerror_1.shownFailure)(err, \'mcp session\', () => d.secrets(a.id), \'Could not end the session.\')', to: '(0, ipcerror_1.failText)(err, \'mcp session\')', dies: 'opsSplitHidden: end' },
   { name: 'opUnread resume', file: 'mcpsession', from: '(0, ipcerror_1.shownFailure)(err, \'mcp session\', () => d.secrets(a.id), \'Could not resume the session.\')', to: '(0, ipcerror_1.failText)(err, \'mcp session\')', dies: 'opsSplitHidden: resume' },
   { name: 'opUnread sign-in', file: 'mcpsignin', from: 'signInErrorText(err, () => d.secrets(a.id), \'Could not start the sign-in.\')', to: '(0, ipcerror_1.failText)(err, \'x\')', dies: 'opsSplitHidden: sign-in' },
   { name: 'opUnread idle sign-in', file: 'mcpsignin', from: 'signInErrorText(err, () => d.secrets(a.id), NOT_RUNNING)', to: '(0, ipcerror_1.failText)(err, \'x\')', dies: 'opsSplitHidden: idle sign-in' },
-  { name: 'startHideBeforeSplit startSplitResume', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [', to: 'require(\'./heldvalues\').hideHeld(err.message, [', dies: 'startSplitResume' },
-  { name: 'startHideBeforeSplit startSplitSignIn', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [', to: 'require(\'./heldvalues\').hideHeld(err.message, [', dies: 'startSplitSignIn' },
-  { name: 'startHideBeforeSplit startSplitPlain', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [', to: 'require(\'./heldvalues\').hideHeld(err.message, [', dies: 'startSplitPlain' },
+  { name: 'startHideBeforeSplit startSplitResume', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [...(0, heldvalues_1.heldOfServers)', to: 'require(\'./heldvalues\').hideHeld(err.message, [...(0, heldvalues_1.heldOfServers)', dies: 'startSplitResume' },
+  { name: 'startHideBeforeSplit startSplitSignIn', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [...(0, heldvalues_1.heldOfServers)', to: 'require(\'./heldvalues\').hideHeld(err.message, [...(0, heldvalues_1.heldOfServers)', dies: 'startSplitSignIn' },
+  { name: 'startHideBeforeSplit startSplitPlain', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, [...(0, heldvalues_1.heldOfServers)', to: 'require(\'./heldvalues\').hideHeld(err.message, [...(0, heldvalues_1.heldOfServers)', dies: 'startSplitPlain' },
   { name: 'hideTextAlwaysWhole', file: 'mcpshown', from: '(0, exports.newSplitBudget)()) === heldvalues_1.HELD_MARK)', to: '(0, exports.newSplitBudget)()) !== \'\')', dies: 'startOnlyValue' },
   { name: 'failTextHideBeforeSplit failTextSplitHidden', file: 'ipcerror', from: '(0, mcpshown_1.hideHeldText)(err.message, (0, heldvalues_1.heldNow)())', to: 'require(\'./heldvalues\').hideHeld(err.message, (0, heldvalues_1.heldNow)())', dies: 'failTextSplitHidden' },
   { name: 'hideTextUncapped', file: 'mcpshown', from: 'if (text.length > exports.HIDE_TEXT_READ)', to: 'if (false)', dies: 'failTextBig: past the cap' },
@@ -1849,7 +1894,8 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'mcpUnreadForgotten', file: 'mcpstore', from: 's.value === undefined && s.unread ? { unread: true } : {}', to: '{}', dies: 'refusedStaysKnown' },
   { name: 'mcpUnreadLostInEdit', file: 'mcpstore', from: '...(o?.unread ? { unread: true } : {})', to: '', dies: 'refusedStaysKnown' },
   // the ops' errors: shown raw, or the neutral sentence in place of the op's own; an unknown agent open
-  { name: 'mcpOpsErrorNotHidden', file: SH, from: 'const t = shownError(text, values)?.trim();', to: "const t = typeof values === 'function' && (() => { try { values(); } catch { return true; } return false; })() ? undefined : String(text);", dies: 'opsErrorHeldHidden' },
+  { name: 'mcpOpsErrorRaw', file: 'ipcerror', from: 'return (0, mcpshown_1.shownOpError)(shape(failText(source, where)), values, own);', to: 'return String(err.message);', dies: 'opsErrorHeldHidden' },
+  { name: 'mcpOpsErrorNotHidden', file: SH, from: 'const t = shownError(text, values)?.trim();', to: "const t = typeof values === 'function' && (() => { try { values(); } catch { return true; } return false; })() ? undefined : String(text);", dies: 'overlapSinks: op error' },
   { name: 'mcpOpsNeutral', file: SH, from: 't === heldvalues_1.HELD_UNCHECKED_NEUTRAL', to: 'false', dies: 'opsOwnSentence' },
   { name: 'mcpUnknownOpen', file: 'heldvalues', from: 'return { v: read(id), locked: true };', to: 'return { v: read(id), locked: false };', dies: 'unknownAgentClosed' },
   { name: 'mcpUnknownHistoryOpen', file: 'heldvalues', from: 'd.folderKeyOf(id) === undefined || lockedNow(id, true)', to: 'lockedNow(id, true)', dies: 'unknownAgentClosed' },
@@ -2003,8 +2049,8 @@ async function main(): Promise<void> {
     } finally { cleanup(files); }
   }
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 181);
-  assert.strictEqual(mutants.length, 214);
+  assert.strictEqual(checks.length, 191);
+  assert.strictEqual(mutants.length, 226);
   console.log(`test-mcp-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }
 

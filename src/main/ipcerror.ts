@@ -10,8 +10,8 @@
 import { maskHomePaths, redact } from '../shared/redact';
 import { errorFacts } from '../shared/errorfacts';
 import { ShownError } from '../shared/shownerror';
-import { HELD_MARK, HELD_UNCHECKED, HELD_UNCHECKED_NEUTRAL, heldNow, heldOfServers } from './heldvalues';
-import { hideHeldText, shownError, shownOpError } from './mcpshown';
+import { HELD_UNCHECKED, HELD_UNCHECKED_NEUTRAL, heldNow, heldOfServers } from './heldvalues';
+import { hideHeldText, shownOpError } from './mcpshown';
 import type { StartOptions } from '../adapters/types';
 
 /** What the window gets for any error that is not a `ShownError`. Fixed: nothing of the thrown value. */
@@ -29,13 +29,21 @@ export function failText(err: unknown, where: string, fallback: string = IPC_FAI
 }
 
 /**
- * The error of an operation on a server (restart, end, resume, sign in): `failText`'s text, then `shownOpError` with the session's `values`. `failText` hides the values it knows,
- * which can break a longer one only `values` holds (issue #2443), so the message is asked first as it was caught. It takes the error, never a text, so no caller can hand it a raw
- * message; `shape` may change `failText`'s text (sign-in hides addresses). `own`: the op's fixed sentence.
+ * The error of an operation on a server (restart, end, resume, sign in): `failText`'s text, then `shownOpError` with the session's `values`. `failText` hides only the values it
+ * knows, which can break a longer one only `values` holds (issue #2443), so the whole message, as it was caught, is hidden first with both lists together. It takes the error,
+ * never a text, so no caller can hand it a raw message; `shape` may change `failText`'s text (sign-in hides addresses). `own`: the op's fixed sentence, also when a list cannot be read.
  */
 export function shownFailure(err: unknown, where: 'mcp session' | 'mcp sign-in', values: readonly string[] | (() => readonly string[]), own: string, shape: (t: string) => string = (t) => t): string {
-  const text = shape(failText(err, where));
-  return err instanceof ShownError && shownError(err.message, values) === HELD_MARK ? HELD_MARK : shownOpError(text, values, own);
+  let source = err;
+  if (err instanceof ShownError) {
+    try {
+      const vs = typeof values === 'function' ? values() : values;
+      source = new ShownError(hideHeldText(err.message, [...vs, ...heldNow()]));
+    } catch {
+      source = new ShownError(HELD_UNCHECKED_NEUTRAL); // `shownOpError` gives `own` for it
+    }
+  }
+  return shownOpError(shape(failText(source, where)), values, own); // `failText` logs the class and code only, the same for the copy
 }
 
 /**
@@ -50,7 +58,8 @@ export function logFailed(line: string, err: unknown): void {
 export function hideStartError(err: unknown, opts: StartOptions, held?: () => readonly string[]): unknown {
   if (!(err instanceof ShownError)) return err; // any other error reaches the window as a fixed text (`failText`)
   try {
-    return new ShownError(hideHeldText(err.message, [...heldOfServers(opts.mcpServers), ...(held?.() ?? [])])); // FR-449: what this start sent, and the user's lists; the split check is made here, on the message as thrown (issue #2443)
+    const t = hideHeldText(err.message, [...heldOfServers(opts.mcpServers), ...(held?.() ?? [])]);
+    return new ShownError(t === HELD_UNCHECKED_NEUTRAL ? HELD_UNCHECKED : t); // too long to check: the same sentence as below; FR-449: what this start sent, and the user's lists; the split check is made here, on the message as thrown (issue #2443)
   } catch {
     return new ShownError(HELD_UNCHECKED);
   }
