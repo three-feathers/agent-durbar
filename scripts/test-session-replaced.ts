@@ -219,10 +219,16 @@ async function notWritten(m: Mods): Promise<void> {
   const r = await rig(m);
   assert.ok(r.store.setSessionName(r.ws, 'codex', r.sid, 'Mine', { inApp: true }));
   assert.ok(r.store.recordFirstSent(r.ws, r.sid, 'general', GENERAL));
+  assert.ok(r.store.setSessionMode(r.ws, r.sid, 'ask'));
+  assert.ok(r.store.setSessionMcpOff(r.ws, r.sid, ['echo']));
+  assert.ok(r.store.addOpenSession(r.ws, r.sid, 'codex'));
   (r.store as unknown as { save(): boolean }).save = () => false;
   assert.strictEqual(r.store.followSessionId(r.ws, 'codex', r.sid, 'thr_9'), undefined);
   assert.strictEqual(r.store.sessionNameOf(r.ws, 'codex', r.sid)?.name, 'Mine', 'a failed write leaves the old records');
   assert.strictEqual(r.store.firstSentOf(r.ws, 'thr_9'), undefined);
+  assert.deepStrictEqual(r.store.get(r.ws)?.sessionModes, [{ id: r.sid, mode: 'ask' }], 'a failed write leaves the saved mode');
+  assert.deepStrictEqual(r.store.sessionMcpOff(r.ws, r.sid), ['echo'], 'a failed write leaves the saved MCP switches');
+  assert.ok(r.store.get(r.ws)?.openSessions?.some((x) => x.id === r.sid), 'a failed write leaves the open session');
   await r.ad.dispose();
 }
 
@@ -270,6 +276,9 @@ async function main(): Promise<void> {
   await killed(F, 'FolderStore', 'if (sent && !newer?.parts.length)', 'if (sent && !newer)', skipDuringSend, /the rules that went are on the record/);
   await killed(S, 'follow', '.reverse()', '', twice, /the latest name wins/);
   await killed(F, 'FolderStore', 'Object.assign(cur, before);', '', notWritten, /a failed write leaves the old records/);
+  await killed(F, 'FolderStore', ', sessionModes: cur.sessionModes', '', notWritten, /a failed write leaves the saved mode/);
+  await killed(F, 'FolderStore', ', sessionMcpOff: cur.sessionMcpOff', '', notWritten, /a failed write leaves the saved MCP switches/);
+  await killed(F, 'FolderStore', ', openSessions: cur.openSessions', '', notWritten, /a failed write leaves the open session/);
   // only a replaced thread is one
   await killed('adapters/codex', 'CodexAdapter', 'if (emptied !== undefined)', 'if ((emptied ??= this.threadOf.get(live.sid)) !== undefined && emptied !== live.threadId)', otherThread, /is not a replacement/);
   // main calls it after every send that went (typed, scheduled and automatic sends all end in `noteLastSession`), the memory note's key as the chain builds it
