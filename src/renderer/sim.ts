@@ -1549,7 +1549,7 @@ const planMcpSignInRefresh = (i: SignInPlanInput): SignInPlan => {
       for (const k of Object.keys(o)) if (typeof o[k] === 'string') return k;
       return undefined;
     };
-    /* spec 005 FR-438: main's rule for the window's copy of a tool call (`toolArgs.ts`, `toolArgCopies.see`), since the simulator's events skip
+    /* spec 005 FR-438: main's rule for the window's copy of a tool call (`toolargs.ts`, and `toolArgCopies.see` of `toolargcopy.ts`), since the simulator's events skip
        main: a text argument longer than main's ARGS_STRING_MAX arrives empty, and when the argument the chip shows (the window's `toolArg` choice, on the
        emptied copy) is one of them, `argsLong` carries its length; a caller's own `argsLong` is dropped (main's word only) */
     const simLongArgs = (e: Extract<AgentEvent, { type: 'toolCall' }>): AgentEvent => {

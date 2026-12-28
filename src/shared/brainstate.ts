@@ -65,6 +65,8 @@ export const TRAIL_MAX = 24;
 export const HISTORY_MAX = 20;
 export const RUNS_MAX = 40;
 export const PREVIEW_MAX = 200;
+/** A path or URL argument longer than this is not given to the masks (they run in the window's thread; spec 120 T560 slice 6 sends up to 100,000 characters). */
+export const TARGET_INPUT_MAX = 12288;
 export const WHY_MAX = 140;
 const BUF_MAX = 600;
 const NAME_MAX = 40;
@@ -245,6 +247,8 @@ function pickString(args: unknown, keys: readonly string[]): string | string[] {
   return '';
 }
 const asText = (v: string | string[], mask: BrainMask): string => (Array.isArray(v) ? safe(() => mask.maskSecretArgs(v).join(' ')) : v);
+/** Cut to the mark, never to a head: a head of a token could pass the masks. */
+const capTarget = (s: string): string => (s.length > TARGET_INPUT_MAX ? '[redacted]' : s);
 
 /** The program of a masked command: its first word without leading `VAR=value`, a path or quotes. Letters, digits and `._+-[]` only. */
 export function programOf(maskedCommand: string): string {
@@ -293,10 +297,10 @@ function targetOf(ev: Ev, glyph: GlyphId, mask: BrainMask): Target {
     return { targetKind: 'command', target: mc, program: programOf(m), files };
   }
   if (glyph === 'web') {
-    const u = asText(pickString(args, URL_KEYS), mask);
+    const u = capTarget(asText(pickString(args, URL_KEYS), mask));
     if (u) return { targetKind: 'url', target: contKept(mask, u, () => brainMaskText(mask, safe(() => mask.maskSecretUrl(u))))[1], program: '', files };
   }
-  const p = asText(pickString(args, PATH_KEYS), mask);
+  const p = capTarget(asText(pickString(args, PATH_KEYS), mask));
   if (p && glyph !== 'web') return { targetKind: 'file', target: cutTo(brainMaskText(mask, p), PREVIEW_MAX), program: '', files };
   const q = asText(pickString(args, QUERY_KEYS), mask);
   // F5: a query or an Other tool's target can hold `password=…` or a flag: the command mask runs on it too

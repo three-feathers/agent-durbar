@@ -15,6 +15,9 @@ import { randomBytes } from 'crypto';
 import { heldOfServers, HELD_MARK, HELD_UNCHECKED_NEUTRAL } from '../src/main/heldvalues';
 import { splitWork, SPLIT_STEPS_MAX } from '../src/main/mcpshown';
 import { createToolArgCopies } from '../src/main/toolargcopy';
+import * as R from '../src/shared/redact';
+import { TARGET_INPUT_MAX, brainState, currentStep, initBrain, type BrainMask } from '../src/shared/brainstate';
+import './safetext-shared';
 import * as Real from '../src/main/toolargs';
 import type { AgentEvent } from '../src/adapters/types';
 
@@ -73,11 +76,60 @@ const checks: [string, (m: Mod) => void][] = [
     }
   }],
   ['HELD', (m) => {
-    for (const v of [ENV, HEADER]) for (const a of shapes(`curl -H 'x: ${v}' tail`)) for (const phase of ['start', 'update'] as const) {
+    for (const v of [ENV, HEADER]) for (const a of shapes(`curl -H 'x: ${v}' tail`)) for (const phase of ['start', 'update', 'complete', 'failed'] as const) {
       const out = JSON.stringify((m.argsAsSentEvent(ev(phase, a, { mcpServer: 'srv' }), () => HELD) as Ev).args);
       assert.ok(!out.includes(v), `HELD no held value arrives (${phase})`);
       assert.ok(out.includes(`curl -H 'x: ${HELD_MARK}' tail`), `HELD the text around it is unchanged: ${out.slice(0, 120)}`);
     }
+  }],
+  ['FOUR', (m) => {
+    assert.deepStrictEqual(m.toolArgsAsSent({ command: 'echo Qz7k now' }, ['Qz7k']), { command: `echo ${HELD_MARK} now` }, 'FOUR a held value of 4 characters is hidden');
+  }],
+  ['LIST', (m) => {
+    const comma = `abcd${hex(3)},efgh${hex(3)}`, blank = `Ra7${hex(3)} Mn8${hex(3)}`;
+    const [c1, c2] = comma.split(','), [b1, b2] = blank.split(' ');
+    const P = windowFns();
+    const R0 = { ...R } as unknown as BrainMask;
+    for (const [value, list] of [[comma, ['run', c1, c2]], [comma, [['run', c1], c2]], [comma, [[c1, c2]]], [blank, ['run', b1, b2]], [blank, [b1, b2]]] as const) {
+      for (const args of [{ command: list }, list]) {
+        const out = (m.argsAsSentEvent(ev('start', args), [value]) as Ev).args;
+        const shown = (out as { command?: unknown }).command ?? out;
+        const chip = P.chipArg('bash', String(shown));
+        const step = currentStep(brainState(initBrain('Ada', R0), ev('start', out), 1_000, R0));
+        for (const t of [chip.label, chip.full, JSON.stringify(out), step ? step.target : '', (shown as unknown[]).join(' ')]) assert.ok(!t.includes(value), `LIST a held value across the words of a list does not reach the window: ${JSON.stringify(list).slice(0, 60)}`);
+        assert.ok(JSON.stringify(out).includes(HELD_MARK), 'LIST the words are marked');
+      }
+    }
+    const plainList = { command: ['git', 'log', '--oneline'], nested: [['a', 'b'], ['c', 3, null]] };
+    assert.deepStrictEqual(m.toolArgsAsSent(plainList, HELD), plainList, 'LIST lists with nothing held are unchanged');
+  }],
+  ['SHARED', (m) => {
+    /* each word alone stays within the split budget, all of them together do not: one budget per event hides the last and stops counting */
+    const value = 'a'.repeat(16) + 'b';
+    const words = Array.from({ length: 12 }, () => 'a\u200b'.repeat(4_000));
+    const args = Object.fromEntries(words.map((w, i) => [`k${i}`, w]));
+    splitWork.steps = 0;
+    m.toolArgsAsSent({ k: words[0] }, [value]);
+    const one = splitWork.steps;
+    assert.ok(one < SPLIT_STEPS_MAX && one * words.length > SPLIT_STEPS_MAX * 1.5, `SHARED the words are sized for the test: ${one}`);
+    splitWork.steps = 0;
+    const out = m.toolArgsAsSent(args, [value]) as Record<string, string>;
+    assert.ok(splitWork.steps <= SPLIT_STEPS_MAX * 1.05, `SHARED one split budget for the event: ${splitWork.steps}`);
+    assert.strictEqual(out.k11, HELD_MARK, 'SHARED with the budget spent a word with junk is hidden whole');
+  }],
+  ['STRIPPED', (m) => {
+    const value = 'abcd\x1b[0mefgh1234';
+    assert.deepStrictEqual(m.toolArgsAsSent({ command: '\x1b[1mabcdefgh1234' }, [value]), { command: HELD_MARK }, 'STRIPPED a value that only the stripped form holds hides the string');
+  }],
+  ['BRAIN', () => {
+    let longest = 0;
+    const seen = <T>(f: (t: unknown, ...a: never[]) => T) => (t: unknown, ...a: never[]): T => { if (typeof t === 'string') longest = Math.max(longest, t.length); return f(t, ...a); };
+    const mask = { ...R, redact: seen(R.redact as never), maskSecretUrl: seen(R.maskSecretUrl as never) } as unknown as BrainMask;
+    for (const [tool, args] of [['view', { path: 'p/'.repeat(50_000) }], ['web_fetch', { url: 'https://example.invalid/' + 'q'.repeat(99_000) }]] as const) {
+      const step = currentStep(brainState(initBrain('Ada', mask), { ...ev('start', args), tool }, 1_000, mask));
+      assert.strictEqual(step?.target, '[redacted]', `BRAIN an over-long ${tool} target is the mark`);
+    }
+    assert.ok(longest <= TARGET_INPUT_MAX, `BRAIN the masks are not given a long argument: ${longest}`);
   }],
   ['SEQUENCE', (m) => {
     const P = windowFns();
@@ -186,7 +238,7 @@ const checks: [string, (m: Mod) => void][] = [
   }],
 ];
 
-const mutants: { name: string; from: string; to: string; dies: string }[] = [
+const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies: string }[] = [
   { name: 'argsNotHidden', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir)', to: 's', dies: 'HELD' },
   { name: 'argsSplitCheckSkipped', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir)', to: "require('./heldvalues').hideHeld(s, vs)", dies: 'SPLIT' },
   { name: 'argsUnheldChanged', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir)', to: '(0, mcpshown_1.shownMcp)(s, vs, Infinity, Infinity, budget, baseDir)', dies: 'UNCHANGED' },
@@ -194,18 +246,28 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'argsBudgetOff', from: 'if (w[key] + k > max)', to: 'if (false)', dies: 'BUDGET' },
   { name: 'argsGetterOpen', from: 'catch {\n        return heldvalues_1.HELD_UNCHECKED_NEUTRAL;', to: 'catch {\n        return args;', dies: 'CLOSED' },
   { name: 'argsLimitCut', from: "return overLimit(v) ? '' :", to: 'return overLimit(v) ? v.slice(0, exports.ARGS_STRING_MAX) :', dies: 'LIMIT' },
+  { name: 'argsJoinUnchecked', from: 'return inList ? list : checkJoined(list, hide);', to: 'return list;', dies: 'LIST' },
+  { name: 'argsBlankJoinUnchecked', from: "? [out.join(' ')] : []", to: '? [] : []', dies: 'LIST' },
+  { name: 'argsBudgetPerString', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir)', to: '(0, mcpshown_1.heldAsSent)(s, vs, (0, mcpshown_1.newSplitBudget)(), baseDir)', dies: 'SHARED' },
+  { name: 'argsFourSkipped', from: 'v.length >= 4', to: 'v.length >= 5', dies: 'FOUR' },
+  { name: 'argsStartOnly', from: 'e.args === undefined)', to: "e.args === undefined || e.phase === 'complete' || e.phase === 'failed')", dies: 'HELD' },
+  { name: 'argsStrippedUnchecked', file: 'mcpshown', from: '(md.stripTerminal(asSent) === asSent || nothingMore(false))', to: 'true', dies: 'STRIPPED' },
 ];
 
 for (const [, fn] of checks) fn(Real);
-const src = fs.readFileSync(path.join(DIR, 'toolargs.js'), 'utf8').replace(/\r\n/g, '\n');
+const compiled = (name: string): string => fs.readFileSync(path.join(DIR, `${name}.js`), 'utf8').replace(/\r\n/g, '\n');
 for (const mu of mutants) {
+  const src = compiled(mu.file ?? 'toolargs');
   assert.strictEqual(src.split(mu.from).length, 2, `anchor of the mutant ${mu.name} must be there exactly once`);
-  const file = path.join(DIR, `toolargs.mutant-${process.pid}.js`);
-  fs.writeFileSync(file, src.replace(mu.from, () => mu.to));
+  const tag = `.mutant-${process.pid}`;
+  const file = path.join(DIR, `toolargs${tag}.js`), shown = path.join(DIR, `mcpshown${tag}.js`);
+  const changed = src.replace(mu.from, () => mu.to);
+  if (mu.file) fs.writeFileSync(shown, changed);
+  fs.writeFileSync(file, mu.file ? compiled('toolargs').replace('require("./mcpshown")', `require("./mcpshown${tag}")`) : changed);
   try {
     const m = require(file) as Mod;
     const check = checks.find(([n]) => n === mu.dies) as (typeof checks)[number];
     assert.throws(() => check[1](m), (e: unknown) => e instanceof assert.AssertionError && e.message.startsWith(mu.dies), `mutant ${mu.name} must die at ${mu.dies}`);
-  } finally { fs.rmSync(file, { force: true }); delete require.cache[file]; }
+  } finally { for (const f of [file, shown]) { fs.rmSync(f, { force: true }); delete require.cache[f]; } }
 }
 console.log(`test-toolargs-as-sent: ${checks.length} checks passed, ${mutants.length} mutants killed, each at its own assert`);

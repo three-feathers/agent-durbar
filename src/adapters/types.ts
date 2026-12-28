@@ -283,9 +283,9 @@ export interface ToolCallEvent extends BaseEvent {
   mcpAuth?: true;
   /** Spec 058 FR-193 (issue #841): set by `maskMcpEvent` (never by an adapter) on a failed MCP call whose masked output reads like an organization access policy refusal. A word only. */
   mcpCall?: 'policy';
-  /** Spec 005 FR-411: set by main (never by an adapter) on the window's copy of an event with `args`: whether main's masking changed the argument the chip shows. A yes/no only. */
+  /** Spec 005 FR-411: set by main (never by an adapter) on the window's copy of an event with `args`: whether main changed the argument the chip shows (a held value hidden) or could not offer it. A yes/no only. */
   argsMasked?: boolean;
-  /** Spec 005 FR-438: set by main (never by an adapter) on the window's copy of an event with `args` when main sent the argument the chip shows empty because it is longer than the masks take (`MASK_INPUT_MAX`): that argument's length in characters. A number only, never text. */
+  /** Spec 005 FR-438: set by main (never by an adapter) on the window's copy of an event with `args` when main sent the argument the chip shows empty because it is longer than `ARGS_STRING_MAX` (`src/main/toolargs.ts`): that argument's length in characters. A number only, never text. */
   argsLong?: number;
 }
 

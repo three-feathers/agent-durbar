@@ -4,7 +4,7 @@
  * only plain objects and arrays are walked, and depth, nodes, strings and characters are bounded. Pure: no Electron, so it is unit tested.
  */
 import type { AgentEvent } from '../adapters/types';
-import { HELD_UNCHECKED_NEUTRAL } from './heldvalues';
+import { HELD_MARK, HELD_UNCHECKED_NEUTRAL } from './heldvalues';
 import { heldAsSent, newSplitBudget, type SplitBudget } from './mcpshown';
 
 /** the longest argument string the window gets (as `TOOL_COPY_MAX_CHARS` and `MCP_EDIT_READ`); a longer one is sent empty */
@@ -47,11 +47,33 @@ function scanArgs(v: unknown, depth: number, w: Work): void {
   }
 }
 
-function walk(v: unknown, depth: number, hide: (s: string) => string): unknown {
+/** A list as the window shows it (`String(list)`: commas, nested lists flattened). */
+const joined = (list: readonly unknown[]): string => list.map((x) => (x === null || x === undefined ? '' : Array.isArray(x) ? joined(x) : typeof x === 'object' ? '[object Object]' : String(x))).join(',');
+/** Every text and number of a list, nested lists too, replaced by `mark`. */
+const markList = (list: readonly unknown[], mark: string): unknown[] => list.map((x) => (typeof x === 'string' || typeof x === 'number' ? mark : Array.isArray(x) ? markList(x, mark) : x));
+/**
+ * A held value can sit across the words of a list (`a,b` as `a` and `b`): the joined text is checked too, as the chip shows it (commas) and, for a list of words only, as
+ * the Brain dock joins it (blanks). When it holds more than the words showed, all the list's words are hidden (with the neutral sentence when the check failed).
+ */
+function checkJoined(out: unknown[], hide: (s: string) => string): unknown[] {
+  if (out.length === 1 && !Array.isArray(out[0])) return out; // the joined text is the one word, already read
+  const texts = [joined(out), ...(out.every((x) => typeof x === 'string') ? [out.join(' ')] : [])];
+  for (const t of texts) {
+    const h = hide(t);
+    if (h !== t) return markList(out, h === HELD_UNCHECKED_NEUTRAL ? h : HELD_MARK);
+  }
+  return out;
+}
+
+/** `inList`: this value is an element of a list, whose joined text already holds it. */
+function walk(v: unknown, depth: number, hide: (s: string) => string, inList = false): unknown {
   if (typeof v === 'string') return overLimit(v) ? '' : hide(v);
   if (v === null || typeof v !== 'object') return v;
   if (depth >= ARGS_DEPTH) return HELD_UNCHECKED_NEUTRAL;
-  if (Array.isArray(v)) return v.map((x) => walk(x, depth + 1, hide));
+  if (Array.isArray(v)) {
+    const list = v.map((x) => walk(x, depth + 1, hide, true));
+    return inList ? list : checkJoined(list, hide);
+  }
   if (!plainObject(v)) return HELD_UNCHECKED_NEUTRAL;
   const out: Record<string, unknown> = {};
   const o = v as Record<string, unknown>;
