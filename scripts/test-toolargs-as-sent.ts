@@ -173,6 +173,8 @@ const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
     const reader = { of: () => HELD, ofMcp: (): string[] => { throw new Error('locked'); }, ofError: () => HELD };
     const e = ev('start', { command: 'curl https://bob:pw@h.example.invalid', query: 73519264 });
     assert.deepStrictEqual((m.createOutward(reader)(e) as Ev).args, { command: HELD_UNCHECKED_NEUTRAL, query: HELD_UNCHECKED_NEUTRAL }, 'OUTWARD the arguments close when the MCP texts\' reader does');
+    const card = m.createOutward(reader)(ev('failed', undefined, { mcpServer: 'srv', mcpTool: 't', output: 'raw output', edit: { files: [{ path: 'raw/a.ts', kind: 'edit', diff: '+raw', added: 1, removed: 0 }] } } as unknown as Partial<Ev>)) as unknown as { output: string; edit: { files: { path: string; diff: string }[] } };
+    assert.deepStrictEqual([card.output, card.edit.files[0].path, card.edit.files[0].diff], [HELD_UNCHECKED_NEUTRAL, HELD_UNCHECKED_NEUTRAL, HELD_UNCHECKED_NEUTRAL], 'OUTWARD a failed MCP call\'s output and an edit close with the same reader');
   }],
   ['OBJECT', (m) => {
     assert.deepStrictEqual(m.toolArgsAsSent(['abcd1', 'efgh2', { c: `echo ${ENV}`, k: 'plain' }], ['abcd1,efgh2', ENV]), [HELD_MARK, HELD_MARK, { c: `echo ${HELD_MARK}`, k: 'plain' }], 'OBJECT an object in a hidden list is hidden by its own texts');
@@ -350,6 +352,12 @@ const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
     for (const f of end) f();
     outward(e);
     assert.strictEqual(made, before + 3, 'MEMO nothing is kept after the event\'s listeners');
+    held = [];
+    const none = ev('start', { command: 'as sent' });
+    assert.strictEqual(text(outward(none)), '{"command":"as sent"}', 'MEMO with nothing held the text is as sent');
+    fail = true;
+    assert.strictEqual(text(outward(none)), JSON.stringify({ command: HELD_UNCHECKED_NEUTRAL }), 'MEMO a reader that fails after it gave no values is not taken for one that still gives none');
+    fail = false;
     const plain = { type: 'status', sessionId: 's1', status: 'idle' } as unknown as AgentEvent;
     assert.strictEqual(outward(plain), plain, 'MEMO another event passes through');
   }],
@@ -393,6 +401,8 @@ const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies
   { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitHeld(own[i], o.split', to: 'splitHeld((0, heldvalues_1.hideForms)(text, call.asSent), o.split', dies: 'OVERLAP no part of a longer value stays' },
   { name: 'argsOverlapContainedOnly', file: 'mcpshown', from: ' || meets(x, y) || meets(y, x)', to: '', dies: 'OVERLAP a longer value split by' },
   { name: 'memoStaleValues', from: 'last.reads.every(', to: '[].every(', dies: 'MEMO a value held since' },
+  { name: 'memoFailureAsEmpty', from: 'catch {\n        return undefined;', to: 'catch {\n        return [];', dies: 'MEMO a reader that fails after it gave no values' },
+  { name: 'mcpTextsLenientReader', from: 'v.mcp(e.sessionId)), v.mcp)', to: 'v.mcp(e.sessionId)), v.text)', dies: 'OUTWARD a failed MCP call' },
   { name: 'memoStaleFields', from: 'sameFields(last.fields, e) &&', to: '', dies: 'MEMO an event whose arguments were replaced' },
   { name: 'memoOff', from: 'last && last.e === e &&', to: 'false &&', dies: 'MEMO the second listener' },
   { name: 'memoAnyEvent', from: 'last && last.e === e && sameFields(last.fields, e) &&', to: 'last &&', dies: 'MEMO an event whose' },
