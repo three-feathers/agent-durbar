@@ -983,3 +983,10 @@ Request (owner Vikram, 2026-11-04, Telegram): "in the main chat, sub agent panel
 - `[KNOWN GAP]` Windows is not run: the fix is shown on macOS only, where the blur is honoured; on Windows a refused forced blur prints a skip line (`H.forceBlur`) and the step relies on `needFocus` alone.
 
 - **2026-12-26 (spec 120 T560 slice 5): FR-024 changes.** A file edit's paths and diffs leave main as the adapter sent them, with only the held values `••••••` (a value split by a control or hidden character hides the text; the form the window shows, `shownText`); the adapter's own `redact()` stays until the adapters' slice (`[KNOWN GAP]`). `test:edits`, `test:mcp-as-sent`.
+
+## Changes 2026-12-28: a tool call's arguments as sent (spec 120 T560 slice 6; FR-342 main half superseded, FR-438 limit, FR-411 flag)
+
+- **FR-342, main half, superseded.** Main no longer masks a tool call's arguments: they leave main as the adapter sent them, with only the exact held values `••••••` (a value split by a control or hidden character hides its whole string; spec 120 FR-449, `src/main/toolargs.ts`). File content next to its path is still sent empty, and only plain data within the depth and size bounds is walked; past them the arguments are the neutral sentence.
+- **FR-438's limit.** "Over 12,288 characters" now reads "over 100,000" (`ARGS_STRING_MAX`), 200,000 for all the strings of one call. Such an argument is still sent empty and named by its length. Between 20,001 and 100,000 the open box holds 20,000 and the note counts the rest. `[KNOWN GAP]` Part B (text past the limit) is still not built; Q40 (mask longer arguments) no longer applies to main, which masks none.
+- **FR-411's flag.** `argsMasked` now means main hid a held value in what the chip shows (or could not offer it), so Copy asks first; Copy still writes the raw argument.
+- **Evidence:** `test:` `test:toolargs-as-sent`, `test:toolargcopy`; `sim:` `check-005-long-args`, `check-005-chip-copy`, `check-toolchip-as-sent`. No real agent run.

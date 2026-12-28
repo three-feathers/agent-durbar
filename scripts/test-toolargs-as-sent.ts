@@ -1,0 +1,211 @@
+/**
+ * Spec 120 T560 slice 6 (FR-441, FR-442, FR-449; Changes 2026-12-28): a tool call's arguments reach the window as the agent app sent them, with only the exact held values
+ * `••••••`; the old secret masks of the arguments are gone. Kept and not masks: file content next to its path is empty, an argument string over `ARGS_STRING_MAX` is empty
+ * (never cut), and depth, nodes, strings and characters are bounded. Work is counted, never timed. `npm run test:toolargs-as-sent`. No credits, no Electron, no network.
+ *
+ * Each assert has a name. Each MUTANT is a text replacement on the compiled `toolargs.js` (written beside it as a temporary copy) and must fail at its own named assert.
+ * Held values and token-shaped data are built at run time.
+ */
+import './mcpshown-base';
+import assert from 'assert';
+import fs from 'fs';
+import path from 'path';
+import * as vm from 'vm';
+import { randomBytes } from 'crypto';
+import { heldOfServers, HELD_MARK, HELD_UNCHECKED_NEUTRAL } from '../src/main/heldvalues';
+import { splitWork, SPLIT_STEPS_MAX } from '../src/main/mcpshown';
+import { createToolArgCopies } from '../src/main/toolargcopy';
+import * as Real from '../src/main/toolargs';
+import type { AgentEvent } from '../src/adapters/types';
+
+type Mod = typeof Real;
+const ROOT = path.join(__dirname, '..', '..');
+const DIR = path.join(__dirname, '..', 'src', 'main');
+const hex = (n: number): string => randomBytes(n).toString('hex');
+
+/** held values as a start sends them: an env value and a header of an extra */
+const ENV = 'env-' + hex(8), HEADER = 'hdr-' + hex(8);
+const HELD = heldOfServers({ extra: { env: { API_KEY: ENV }, headers: { Authorization: HEADER } } });
+/** text shaped like secrets, none of it held */
+const TK = 'ghp' + '_' + 'A1b2C3d4E5f6G7h8I9j0K1l2M3n4P5q6R7s8T9u0';
+const PASS = 'plain' + hex(4);
+const SHAPED = [`echo ${TK}`, `mysql --password ${PASS} -u root`, `curl https://bob:${PASS}@h.example.invalid/x?token=${TK}`];
+const HIDDEN = 'a\u200bb \x1b[31mred\x1b[0m end\r\nnext\tline \u202e';
+
+type Ev = Extract<AgentEvent, { type: 'toolCall' }>;
+const ev = (phase: Ev['phase'], args: unknown, extra: Partial<Ev> = {}): Ev => ({ type: 'toolCall', sessionId: 's1', callId: 'c1', tool: 'bash', phase, timestamp: 1, args, ...extra } as Ev);
+const shapes = (s: string): unknown[] => [{ command: s }, { command: ['run', s, '--x'] }, { a: { b: [{ c: s }] } }, s];
+
+/* the window's own chip and task line, cut out of app.js */
+const APP = fs.readFileSync(path.join(ROOT, 'src', 'renderer', 'app.js'), 'utf8').split(/\r?\n/);
+const one = (head: string): string => { const ls = APP.filter((l) => l.startsWith(head)); assert.strictEqual(ls.length, 1, `app.js has one line ${head}`); return ls[0]; };
+const upto = (head: string, end: (l: string) => boolean): string => { const i = APP.findIndex((l) => l.startsWith(head)); assert.ok(i >= 0, head); let j = i; while (!end(APP[j])) j++; return APP.slice(i, j + 1).join('\n'); };
+const MD = require(path.join(ROOT, 'src', 'renderer', 'mdplain.js')) as unknown;
+function windowFns(): { chipArg(t: string, r: unknown): { label: string; full: string }; toolTask(e: unknown, f: string, max: number): string } {
+  const page = [one('const marksClosed='), one('const MDP='), one('const SHORT='), one('const labelText='), one('const toolArg='), one('function toolLabel('),
+    upto('const toolKind=', (l) => l.endsWith("return 'tool';};")), one('const OUT_SHOWN='), upto('function chipArg(', (l) => l === '}'), one('const editLabel='), one('const shownTool='),
+    upto('function toolTask(', (l) => l.includes('return shownTool(e.tool)'))].join('\n');
+  const win = vm.createContext({ window: { DurbarMdPlain: MD, DurbarLiveAct: { toolName: (t: string) => t } }, DurbarCutText: { cutText: (v: string, n: number) => v.slice(0, n) }, EV: { displayPath: (p: string) => ({ name: p }) } });
+  vm.runInContext(page + '\nthis.P={chipArg,toolTask};', win);
+  return (win as unknown as { P: ReturnType<typeof windowFns> }).P;
+}
+
+const checks: [string, (m: Mod) => void][] = [
+  ['GONE', () => {
+    const names = [['toolargs', 'mask'], ['maskTool', 'Args'], ['createToolArgs', 'Masker'], ['maskEvent', 'Args']].map((p) => p.join(''));
+    const bad: string[] = [];
+    const walk = (d: string): void => {
+      for (const f of fs.readdirSync(d, { withFileTypes: true })) {
+        const p = path.join(d, f.name);
+        if (f.isDirectory()) { if (f.name !== 'node_modules') walk(p); continue; }
+        if (f.name.includes(names[0])) bad.push(p);
+        const t = fs.readFileSync(p, 'utf8');
+        for (const n of names) if (t.includes(n)) bad.push(`${p}: ${n}`);
+      }
+    };
+    walk(path.join(ROOT, 'src')); walk(path.join(ROOT, 'scripts'));
+    assert.deepStrictEqual(bad, [], 'GONE the old mask is named nowhere in src or scripts');
+  }],
+  ['SHAPED', (m) => {
+    for (const s of SHAPED) for (const a of shapes(s)) for (const phase of ['start', 'update'] as const) for (const mcp of [{}, { mcpServer: 'srv', mcpTool: 't' }]) {
+      const out = m.argsAsSentEvent(ev(phase, a, mcp), HELD);
+      assert.strictEqual(JSON.stringify((out as Ev).args), JSON.stringify(a), `SHAPED secret-shaped text that is not held arrives byte for byte (${phase})`);
+    }
+  }],
+  ['HELD', (m) => {
+    for (const v of [ENV, HEADER]) for (const a of shapes(`curl -H 'x: ${v}' tail`)) for (const phase of ['start', 'update'] as const) {
+      const out = JSON.stringify((m.argsAsSentEvent(ev(phase, a, { mcpServer: 'srv' }), () => HELD) as Ev).args);
+      assert.ok(!out.includes(v), `HELD no held value arrives (${phase})`);
+      assert.ok(out.includes(`curl -H 'x: ${HELD_MARK}' tail`), `HELD the text around it is unchanged: ${out.slice(0, 120)}`);
+    }
+  }],
+  ['SEQUENCE', (m) => {
+    const P = windowFns();
+    const v = ENV, split = v.slice(0, 5) + '\u200b' + v.slice(5);
+    const texts = [`\x1b]0;${v}\x07done`, `\x1b]8;;https://example.invalid/${v}\x07link`, `\x1bP${v}\x1b\\tail`, `\x1b]0;${v}\x07${HELD_MARK}`, `\x1b]0;${split}\x07done`, `\x1b]0;${split}\x07${HELD_MARK}`, `\x1b[31m${v}\x1b[0m`];
+    for (const t of texts) {
+      const out = (m.argsAsSentEvent(ev('start', { command: t }), HELD) as Ev).args as { command: string };
+      const c = P.chipArg('bash', out.command);
+      for (const shown of [out.command, c.label, c.full, P.toolTask({ tool: 'bash', args: out }, '/w', 400)]) {
+        assert.ok(!shown.replace(/\u27e6[^\u27e7]*\u27e7/g, '').includes(v) && !shown.includes(v.slice(5)), `SEQUENCE a value inside a terminal sequence does not reach the window: ${JSON.stringify(t).slice(0, 40)}`);
+      }
+    }
+  }],
+  ['SPLIT', (m) => {
+    const P = windowFns();
+    for (const junk of ['\u200b', '\x1b', '\x1b[31m']) for (const v of [ENV, HEADER]) {
+      const split = v.slice(0, 5) + junk + v.slice(5);
+      for (const a of [{ command: `echo ${split} end` }, { command: ['echo', split] }, { a: { command: split } }]) {
+        const out = (m.argsAsSentEvent(ev('start', a), HELD) as Ev).args as Record<string, unknown>;
+        const chip = P.chipArg('bash', String(out.command ?? (out.a as Record<string, unknown>).command));
+        const task = P.toolTask({ tool: 'bash', args: out.a ?? out }, '/w', 400);
+        for (const [what, text] of [['chip line', chip.label], ['open command', chip.full], ['task line', task], ['sent', JSON.stringify(out)]]) {
+          assert.ok(!text.replace(/\u27e6[^\u27e7]*\u27e7/g, '').includes(v), `SPLIT ${what} does not read the value split by ${JSON.stringify(junk)}`);
+          assert.ok(!text.includes(v.slice(5)), `SPLIT ${what} does not show the value's tail: ${JSON.stringify(junk)}`);
+        }
+      }
+    }
+  }],
+  ['UNCHANGED', (m) => {
+    const args = [{ command: HIDDEN, path: 'src/a.ts' }, { command: ['x', HIDDEN], n: 3, b: false, z: null }, { url: 'https://example.invalid/?a=1' }, HIDDEN, JSON.parse('{"__proto__":{"command":"echo"},"a":1}') as unknown];
+    for (const a of args) for (const values of [[], HELD, ['abc'], () => HELD]) {
+      const out = m.toolArgsAsSent(a, values);
+      assert.deepStrictEqual(out, a, `UNCHANGED arguments are the adapter's: ${JSON.stringify(a).slice(0, 80)}`);
+      assert.strictEqual(JSON.stringify(out), JSON.stringify(a), 'UNCHANGED byte for byte');
+    }
+    const p = m.toolArgsAsSent(JSON.parse('{"__proto__":{"command":"echo"},"a":1}'), HELD) as object;
+    assert.deepStrictEqual(Object.keys(p), ['__proto__', 'a'], 'UNCHANGED an own __proto__ key stays a key');
+    assert.strictEqual(Object.getPrototypeOf(p), Object.prototype, 'UNCHANGED the copy is a plain object');
+    const read = splitWork.read;
+    m.toolArgsAsSent({ command: HIDDEN }, ['abc', '']);
+    assert.strictEqual(splitWork.read, read, 'UNCHANGED with no value of 4+ characters no string is read');
+  }],
+  ['CLOSED', (m) => {
+    const a = { command: `echo ${ENV}`, list: ['one', ENV], n: 2 };
+    const bad = m.toolArgsAsSent(a, () => { throw new Error('vault'); });
+    assert.deepStrictEqual(bad, { command: HELD_UNCHECKED_NEUTRAL, list: [HELD_UNCHECKED_NEUTRAL, HELD_UNCHECKED_NEUTRAL], n: 2 }, 'CLOSED an unreadable held reader leaves no raw string');
+    const noMd = m.toolArgsAsSent(a, HELD, path.join(__dirname, 'no-such-folder'));
+    assert.deepStrictEqual(noMd, bad, 'CLOSED a marker that cannot load leaves no raw string');
+    const evil = { command: `echo ${ENV}`, get boom(): string { throw new Error('boom'); } };
+    assert.strictEqual(m.toolArgsAsSent(evil, HELD), HELD_UNCHECKED_NEUTRAL, 'CLOSED a throwing argument gives the neutral sentence, not the arguments');
+  }],
+  ['CONTENT', (m) => {
+    for (const values of [[], HELD]) {
+      assert.deepStrictEqual(m.toolArgsAsSent({ file_path: 'src/a.ts', content: 'x = 1' }, values), { file_path: 'src/a.ts', content: '' }, 'CONTENT next to a path is empty');
+      assert.deepStrictEqual(m.toolArgsAsSent({ path: 'b', old_string: 'a', new_string: 'b' }, values), { path: 'b', old_string: '', new_string: '' }, 'CONTENT an edit\'s texts are empty');
+      assert.deepStrictEqual(m.toolArgsAsSent({ content: 'no path' }, values), { content: 'no path' }, 'CONTENT without a path it is kept');
+    }
+  }],
+  ['LIMIT', (m) => {
+    assert.strictEqual(m.ARGS_STRING_MAX, 100_000, 'LIMIT per string');
+    assert.strictEqual(m.ARGS_CHARS_MAX, 200_000, 'LIMIT in total');
+    for (const values of [[], HELD]) {
+      const whole = 'w '.repeat(50_000);
+      assert.deepStrictEqual(m.toolArgsAsSent({ command: whole }, values), { command: whole }, 'LIMIT a string at the limit is whole');
+      assert.deepStrictEqual(m.toolArgsAsSent({ command: whole + 'x', d: 'k' }, values), { command: '', d: 'k' }, 'LIMIT a longer one is empty, never cut');
+    }
+    const e = ev('start', { command: 'w '.repeat(50_000) + 'x' });
+    const store = createToolArgCopies({ write: () => undefined });
+    const out = store.see(e, m.argsAsSentEvent(e, HELD)) as Ev & { argsLong?: number };
+    assert.strictEqual(out.argsLong, 100_001, 'LIMIT the event carries the length');
+    for (const [file, pin] of [['src/renderer/app.js', 'const ARGS_MAX=100000;'], ['src/renderer/sim.ts', 'const lim = 100_000;']]) assert.ok(fs.readFileSync(path.join(ROOT, file), 'utf8').includes(pin), `LIMIT ${file} uses the same number`);
+  }],
+  ['BUDGET', (m) => {
+    const nest = (k: number, leaf: unknown): unknown => (k ? { x: nest(k - 1, leaf) } : leaf);
+    const dig = (v: unknown, k: number): unknown => (k ? dig((v as { x: unknown }).x, k - 1) : v);
+    for (const values of [[], HELD]) {
+      const nodes = (n: number): unknown => ({ a: Array.from({ length: n - 1 }, (_, i) => i) });
+      assert.deepStrictEqual(m.toolArgsAsSent(nodes(m.ARGS_NODES_MAX), values), nodes(m.ARGS_NODES_MAX), 'BUDGET nodes at the limit are kept');
+      assert.strictEqual(m.toolArgsAsSent(nodes(m.ARGS_NODES_MAX + 1), values), HELD_UNCHECKED_NEUTRAL, 'BUDGET one node more is the neutral sentence');
+      const strs = (n: number): unknown => ({ a: Array.from({ length: n }, () => 's') });
+      assert.deepStrictEqual(m.toolArgsAsSent(strs(m.ARGS_STRINGS_MAX), values), strs(m.ARGS_STRINGS_MAX), 'BUDGET strings at the limit are kept');
+      assert.strictEqual(m.toolArgsAsSent(strs(m.ARGS_STRINGS_MAX + 1), values), HELD_UNCHECKED_NEUTRAL, 'BUDGET one string more is the neutral sentence');
+      const big = 'b'.repeat(m.ARGS_STRING_MAX);
+      assert.deepStrictEqual(m.toolArgsAsSent({ a: big, b: big }, values), { a: big, b: big }, 'BUDGET characters at the limit are kept');
+      assert.strictEqual(m.toolArgsAsSent({ a: big, b: big, c: 'z' }, values), HELD_UNCHECKED_NEUTRAL, 'BUDGET one character more is the neutral sentence');
+      assert.deepStrictEqual(m.toolArgsAsSent(nest(7, { y: 'w' }), values), nest(7, { y: 'w' }), 'BUDGET depth 7 is kept');
+      assert.strictEqual(dig(m.toolArgsAsSent(nest(9, { y: 'w' }), values), 8), HELD_UNCHECKED_NEUTRAL, 'BUDGET the object at depth 8 is the neutral sentence');
+      assert.strictEqual((m.toolArgsAsSent({ x: new Map([['k', 'v']]) }, values) as { x: unknown }).x, HELD_UNCHECKED_NEUTRAL, 'BUDGET a non-plain object is the neutral sentence');
+    }
+  }],
+  ['ORDINARY', (m) => {
+    const values = Array.from({ length: 20 }, (_, i) => `kv${i}-${hex(10)}`);
+    let cmd = '';
+    for (let i = 0; cmd.length < 99_900; i++) cmd += `for f in src/*.ts; do\n\techo "file $f ${i}"  # kv note\n    wc -l "$f" | sort\ndone\r\n`;
+    splitWork.steps = 0;
+    assert.deepStrictEqual(m.toolArgsAsSent({ command: cmd }, values), { command: cmd }, 'ORDINARY a long multi-line command is shown unchanged');
+    assert.ok(splitWork.steps < SPLIT_STEPS_MAX, `ORDINARY within the split budget: ${splitWork.steps}`);
+  }],
+  ['WIRE', (m) => {
+    const done = ev('complete', undefined);
+    assert.strictEqual(m.argsAsSentEvent(done, HELD), done, 'WIRE an event with no arguments is the same object');
+    const other = { type: 'status', sessionId: 's1', status: 'idle' } as unknown as AgentEvent;
+    assert.strictEqual(m.argsAsSentEvent(other, HELD), other, 'WIRE another event is the same object');
+    const main = fs.readFileSync(path.join(ROOT, 'src', 'main', 'main.ts'), 'utf8');
+    assert.ok(main.includes('hideMcpEvent(argsAsSentEvent(e, () => mcp.maskValuesFor(e.sessionId)),'), 'WIRE main\'s outward runs the arguments\' step');
+  }],
+];
+
+const mutants: { name: string; from: string; to: string; dies: string }[] = [
+  { name: 'argsNotHidden', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir)', to: 's', dies: 'HELD' },
+  { name: 'argsSplitCheckSkipped', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir)', to: "require('./heldvalues').hideHeld(s, vs)", dies: 'SPLIT' },
+  { name: 'argsUnheldChanged', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir)', to: '(0, mcpshown_1.shownMcp)(s, vs, Infinity, Infinity, budget, baseDir)', dies: 'UNCHANGED' },
+  { name: 'argsContentKept', from: "skippedContent(o, k) ? '' :", to: 'skippedContent(o, k) ? o[k] :', dies: 'CONTENT' },
+  { name: 'argsBudgetOff', from: 'if (w[key] + k > max)', to: 'if (false)', dies: 'BUDGET' },
+  { name: 'argsGetterOpen', from: 'catch {\n        return heldvalues_1.HELD_UNCHECKED_NEUTRAL;', to: 'catch {\n        return args;', dies: 'CLOSED' },
+  { name: 'argsLimitCut', from: "return overLimit(v) ? '' :", to: 'return overLimit(v) ? v.slice(0, exports.ARGS_STRING_MAX) :', dies: 'LIMIT' },
+];
+
+for (const [, fn] of checks) fn(Real);
+const src = fs.readFileSync(path.join(DIR, 'toolargs.js'), 'utf8').replace(/\r\n/g, '\n');
+for (const mu of mutants) {
+  assert.strictEqual(src.split(mu.from).length, 2, `anchor of the mutant ${mu.name} must be there exactly once`);
+  const file = path.join(DIR, `toolargs.mutant-${process.pid}.js`);
+  fs.writeFileSync(file, src.replace(mu.from, () => mu.to));
+  try {
+    const m = require(file) as Mod;
+    const check = checks.find(([n]) => n === mu.dies) as (typeof checks)[number];
+    assert.throws(() => check[1](m), (e: unknown) => e instanceof assert.AssertionError && e.message.startsWith(mu.dies), `mutant ${mu.name} must die at ${mu.dies}`);
+  } finally { fs.rmSync(file, { force: true }); delete require.cache[file]; }
+}
+console.log(`test-toolargs-as-sent: ${checks.length} checks passed, ${mutants.length} mutants killed, each at its own assert`);

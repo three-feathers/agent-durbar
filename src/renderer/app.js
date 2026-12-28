@@ -7303,13 +7303,12 @@ function chipArg(tool,raw){
   const flat=s.replace(/\s+/g,' ');
   return {label:flat.slice(0,400),full:s.slice(0,OUT_SHOWN),more:Math.max(0,Math.min(flat.length,OUT_SHOWN)-400),cut:Math.max(0,flat.length-OUT_SHOWN)};
 }
-/* the chip's label and command for a toolCall event: an edit names its file (main masked the edit, FR-024, until spec 120 stage 3) */
-/* main's limit for the arguments it sends (MASK_INPUT_MAX of src/shared/redact.ts, read through the page's `exports`): a number, not a mask; until spec 120 stage 4 */
-const ARGS_MAX=()=>{const E=window.exports;return (E&&Number(E.MASK_INPUT_MAX))||12288;};
-/* spec 005 FR-411: `ask`, Copy asks first when main says its own mask changed the argument (`argsMasked`, until spec 120 stage 3). FR-438: `more` (the line
-   leaves out that many characters of the argument; not for an edit's file label) and `long` (main sent the argument empty because its masks do not take
-   its length: main's `argsLong`, a number only) */
-const chipArgs=e=>{const a=chipArg(e.tool,toolArg(e.args)),f=editLabel(e),n=e.argsLong,lg=Number.isSafeInteger(n)&&n>ARGS_MAX()?n:0;return {label:f?chipArg(e.tool,f).label:a.label,full:a.full,more:f?0:a.more||0,cut:f?0:a.cut||0,long:f||a.label?0:lg,ask:e.argsMasked===true};}; /* FR-438: argsLong only as a finite integer over MASK_INPUT_MAX, else ignored */
+/* the chip's label and command for a toolCall event: an edit names its file (main hid the held values in the edit, FR-024) */
+/* main's limit for an argument string it sends (ARGS_STRING_MAX of src/main/toolargs.ts; `test:toolargs-as-sent` pins the two) */
+const ARGS_MAX=100000;
+/* spec 005 FR-411: `ask`, Copy asks first when main says it changed the argument (`argsMasked`: a held value hidden). FR-438: `more` (the line
+   leaves out that many characters of the argument; not for an edit's file label) and `long` (main sent the argument empty because it is over ARGS_MAX: main's `argsLong`, a number only) */
+const chipArgs=e=>{const a=chipArg(e.tool,toolArg(e.args)),f=editLabel(e),n=e.argsLong,lg=Number.isSafeInteger(n)&&n>ARGS_MAX?n:0;return {label:f?chipArg(e.tool,f).label:a.label,full:a.full,more:f?0:a.more||0,cut:f?0:a.cut||0,long:f||a.label?0:lg,ask:e.argsMasked===true};}; /* FR-438: argsLong only as a finite integer over ARGS_MAX, else ignored */
 /* ---------------- AI-credit cap: chip, dialog, limit reached (spec 011) ---------------- */
 let APP_SETTINGS={};
 function capChipHTML(a){

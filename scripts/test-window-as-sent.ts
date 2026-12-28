@@ -36,10 +36,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import * as vm from 'vm';
 import { withoutComments } from './marker-scan';
-import { createToolArgsMasker, maskEventArgs } from '../src/main/toolargsmask';
+import './mcpshown-base';
+import { argsAsSentEvent } from '../src/main/toolargs';
 import { createToolArgCopies } from '../src/main/toolargcopy';
 import * as shared from '../src/shared/redact';
-const outward = (e: Parameters<typeof maskEventArgs>[0]) => maskEventArgs(e, [], createToolArgsMasker());
+const outward = <E extends Parameters<typeof argsAsSentEvent>[0]>(e: E, values: string[] = []): E => argsAsSentEvent(e, values);
 
 const ROOT = path.join(__dirname, '..', '..');
 const R = path.join(ROOT, 'src', 'renderer');
@@ -317,19 +318,20 @@ const pending: Array<Promise<void>> = [];
     same(copied, RAWT, 'RAW-NOTE: the Notes drawer Copy puts the note text on the clipboard byte-equal');
     ok(String((win as unknown as { deskText(t: string): string }).deskText(note.text)).includes('⟦U+202E⟧'), 'RAW-NOTE: the same note still shows its marks on the screen');
   }
-  // (c) the tool chip's Copy: main's real store (after main's own outward mask) and the window's copyChipArg handler
+  // (c) the tool chip's Copy: main's real store (after main's own outward step, with a held value in the argument so that Copy asks) and the window's copyChipArg handler
   {
     const writes: string[] = [];
+    const HELD_V = 'held-' + rnd(12);
     const store = createToolArgCopies({ write: (t) => { writes.push(t); } });
-    const e = { type: 'toolCall', sessionId: 's1', callId: 'c1', tool: 'bash', phase: 'start', timestamp: 1, args: { command: RAWT } } as unknown as Parameters<typeof outward>[0];
-    const out = store.see(e as never, outward(e) as never);
+    const e = { type: 'toolCall', sessionId: 's1', callId: 'c1', tool: 'bash', phase: 'start', timestamp: 1, args: { command: RAWT + ' ' + HELD_V } } as unknown as Parameters<typeof outward>[0];
+    const out = store.see(e as never, outward(e, [HELD_V]) as never);
     const page = [one('const marksClosed='), one('const MDP='), one('const OUT_SHOWN='), one('const SHORT='), upto('function chipArg(', (l) => l === '}'), one('const CHIP_COPY_FAIL='), upto('async function copyChipArg(', (l) => l === '}')].join('\n');
     const win = vm.createContext({ window: { DurbarMdPlain: MP }, esc: (x: string) => String(x), toast: () => ({ classList: { add: () => undefined } }), copiedLabel: () => undefined,
       askDialog: async () => ({ value: 'copy' }), bridge: { copyToolArg: async (sid: string, cid: string, ok: boolean) => store.copy(sid, cid, ok) } });
     vm.runInContext(page + '\nthis.go=copyChipArg;this.chipArg=chipArg;', win);
     const b = { isConnected: true };
     const done = (win as unknown as { go(b: unknown, cp: unknown): Promise<void> }).go(b, { sid: 's1', callId: 'c1', ask: (out as { argsMasked?: boolean }).argsMasked === true, rec: null });
-    pending.push(done.then(() => { same(writes[writes.length - 1], RAWT, 'RAW-CHIP: the tool chip Copy writes the argument byte-equal'); }));
+    pending.push(done.then(() => { same(writes[writes.length - 1], RAWT + ' ' + HELD_V, 'RAW-CHIP: the tool chip Copy writes the argument byte-equal'); }));
     const c = (win as unknown as { chipArg(t: string, r: string): { full: string; label: string } }).chipArg('bash', RAWT);
     ok(c.full.includes('⟦U+202E⟧'), 'RAW-CHIP: the same chip still shows the marks on the screen');
   }

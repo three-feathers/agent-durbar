@@ -4,7 +4,7 @@
 group: 046
 title: Remove masking as app functionality (proposal 2026-11-24, accepted 2026-12-01): the screen shows what the agent sent; Durbar keeps agent text out of its own logs, saved state and anything that leaves the machine by structure, not by masking; options A, B, C, inventory, the principle III clarification and a staged deletion plan
 status: building
-note: accepted; stages 0 to 2 merged but `safetext.js`; stage 3: T560 slices 1-5 merged, `maskToolArgs`, notes and adapters left, T562 waits on them
+note: accepted; stages 0 to 2 merged but `safetext.js`; stage 3: T560 slices 1-5 merged, slice 6 (tool arguments) built, notes and adapters left, T562 waits on them
 -->
 
 **Feature Branch**: `120-remove-masking` (spec, plan and tasks only).
@@ -927,7 +927,7 @@ Checked on `origin/main` at `5c8507381` (#2424 merged, `mcpmask.ts` gone) before
 |---|---|---|---|
 | `test-convmask.ts` | gone (T560 slice 2) | (its value-collection and search checks live in `test-convshown.ts`) | done |
 | `test-mcp-errormask.ts` | rewritten by T560 slice 5 (#2424): no shape asserts left | FR-449's held-value hide of MCP status errors, card output and history (`mcpshown.ts` `shownError`, `hideMcpEvent`, `hideMcpHistory`; `heldvalues.ts` `mcpSecretValues`), the cut after the hide, the same-object rules, `outward`'s and `maskHistory`'s wiring | stays (FR-449 is kept, section 5 "tests that must stay"); its name says "mask" for history's sake: other specs' dated entries (005, 019, 058) cite it, so it is not renamed |
-| `test-toolargs-mask.ts` | present | `maskToolArgs` through main's `outward` (`main.ts` `createToolArgsMasker`, `maskEventArgs`) | T560's `maskToolArgs` slice |
+| `test-toolargs-mask.ts` | gone (T560 slice 6) | (its asserts that are not about secret shapes live in `test-toolargs-as-sent.ts`) | done |
 | `test-notesmask.ts` | present | `maskNoteText` before a note is stored (`notesstore.ts`, `notesfile.ts`) | T560's notes slice ("notes store what is saved") |
 | `test-mask-paths.ts` | present | the shared masks' path contexts (`redact`, `maskSecretCommand`, `maskOutgoing`, `maskNoteText`), still called by main and the adapters (`redact()` on console lines, `hardening.ts`, `harnesssetup.ts`, `ipcerror.ts`, the adapters; `maskOutgoing` in `firstmessage.ts`; the notes; `toolargsmask.ts`) | the last of those callers (T560's remaining slices, then T564 with `redact.ts`) |
 | `test-overmask.ts` | present | FR-196's word lists on the same shared masks, and `safetext.js` `maskLabel` | as `test-mask-paths.ts`, and the card check below |
@@ -975,3 +975,10 @@ Written before the code. No new FR, task or question number. Within FR-441, FR-4
   10. `npm run typecheck`, `npm run build`, `npm test`; `check:ui` for `check-005-long-args`, `check-005-chip-copy` and `check-toolchip-as-sent`; screenshots of a long-argument chip at 1440x900 and 1280x800.
 - **`[KNOWN GAP]`**: a held value that itself holds a comma, split at it across two words of a list, reads whole where the window joins the list; values under 4 characters and other encodings (as the 2026-12-07 entry); a resumed chat's arguments are checked against the values Durbar knows (round 5 of PR 2424); how the window copes with several 100,000-character arguments is not measured; no real agent run.
 - **Questions for the owners (none blocks; the answer above stands until then)**: (a) Copy of an argument that holds a held value writes it to the person's clipboard after the question, as today; is that right under FR-449? (b) Is 100,000 characters per argument string the wanted limit?
+
+### 2026-12-28: T560 slice 6 built
+
+- **Built** as the entry above says: `src/main/toolargs.ts` (`toolArgsAsSent`, `argsAsSentEvent`), `heldAsSent` in `mcpshown.ts`, `toolargsmask.ts` and its suite deleted, `test:toolargs-as-sent`.
+- **Caps (decided by the coordinator under Ruben's delegation, open to the owners)**: 100,000 characters per argument string and 200,000 for all the strings of one call.
+- **Found while building, closed**: hiding only the form with terminal sequences stripped (`shownText`'s) let a held value inside a sequence (an OSC title or link) pass as "nothing held", and the chip does not strip sequences. `heldAsSent` hides the exact values in the text as sent first, then asks `shownText` in the form with sequences kept, and also in the stripped one for a text that has them.
+- **Measured** (one Linux server, 4 cores, loaded; not a promise): main, two 100,000-character multi-line strings with 20 held values, about 0.2 to 0.6 s per event; no held values, 0 ms. Window (simulator, `check-005-long-args`), a 100,000-character argument from the event to the second frame: 27 to 212 ms (five calls in a row, both sizes). Several calls in flight at once, a real session and Windows or macOS are `[KNOWN GAP]`.

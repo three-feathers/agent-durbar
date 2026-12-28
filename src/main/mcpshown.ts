@@ -314,6 +314,24 @@ export function shownText(md: MdPlainApi, text: string, values: readonly string[
 }
 
 
+/**
+ * Spec 120 T560 slice 6 (FR-441, FR-449): a tool call's argument string as it was sent, only the held values `••••••`: no mark is added and nothing is stripped (the
+ * window makes its own). The exact values are hidden in the text as sent (`asSent`, also inside a terminal sequence: the chip does not strip one). `shownText` must then
+ * account for nothing more, in the marked form the chip shows (sequences kept) and, for a text with sequences, in the stripped form too; otherwise (a value split by junk,
+ * or one only a shown form holds) the whole string is `••••••`. Fails closed: `HELD_UNCHECKED_NEUTRAL`.
+ */
+export function heldAsSent(text: string, values: readonly string[], budget: SplitBudget, baseDir?: string): string {
+  try {
+    const md = shownMd(baseDir);
+    const asSent = hideForms(text, callForms(md, values, budget).asSent);
+    const nothingMore = (keep: boolean): boolean =>
+      shownText(md, text, values, Infinity, Infinity, budget, keep) === md.markHidden(keep ? asSent : md.stripTerminal(asSent)).replace(TRUNCATED_END, '');
+    return nothingMore(true) && (md.stripTerminal(asSent) === asSent || nothingMore(false)) ? asSent : HELD_MARK;
+  } catch {
+    return HELD_UNCHECKED_NEUTRAL;
+  }
+}
+
 /** The window's own marker (`mdplain.js`, through `rendererScript`: the built tree by default; `baseDir` is a test's source tree). Throws when it cannot be loaded (callers fail closed). */
 export const shownMd = (baseDir?: string): MdPlainApi => rendererScript<MdPlainApi>('mdplain.js', baseDir);
 
