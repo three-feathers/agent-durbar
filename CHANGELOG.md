@@ -2,11 +2,16 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.46 tag)
+## Unreleased (on `main`, after the v0.1.47 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.47 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.47), 2026-12-29)
+
+- **A new Codex chat takes a mode or MCP server switch before its first message** (spec 012 FR-523): Durbar now starts a new thread with your choices instead of reopening one Codex has not saved yet, which would likely have failed the send. Read from the Codex source and checked with a fake Codex; not run against a real one.
+- **A tool chip shows a call's arguments as the agent sent them**: Durbar no longer masks text that looks like a secret in them; only the exact values you entered for MCP servers show as `••••••` (spec 120). An argument of up to 100,000 characters now shows on the chip and a longer one is named by its length (before: 12,288). While Durbar cannot read all MCP values of a chat (a locked value, too much server text to check, or some resumed chats), its tool chips show *Details were hidden because they could not be checked.* instead of the arguments. Checked with tests and the simulator; no real agent run.
 
 ## v0.1.46 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.46), 2026-12-28)
 
