@@ -33,7 +33,7 @@ export type ReportedStats = VendorStats & { source: string };
 export type SessionSummary = { ok: true; ms: number; git: SessionNoGit | SessionGit; reported?: ReportedStats } | { ok: false; error: string };
 
 /** Git said the folder is not a repository (its own message); anything else (timeout, size, git missing, another locale's words) is "could not read". */
-export const isNotRepo = (e: unknown): boolean => /not a git repository/i.test(String((e as { message?: unknown } | undefined)?.message ?? e));
+export const isNotRepo = (e: unknown): boolean => /not a git repository/i.test(String((e as { message?: unknown } | undefined)?.message ?? e)); // FR-066: read, not shown (a classification)
 /** `rev-parse --verify -q HEAD` exits 1 with no output when there is no commit yet. */
 const isNoHead = (e: unknown): boolean => (e as { code?: unknown } | undefined)?.code === 1;
 const NOT_REPO: SessionNoGit = { repo: false };

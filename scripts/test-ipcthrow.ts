@@ -154,10 +154,11 @@ async function main(): Promise<void> {
       [/\bString\((?:e|err|error|ex)\)/, 'String(err)'],
       [/\$\{\s*(?:e|err|error|ex)\s*\}/, 'a caught error in a template'],
       [/(?:\+\s*(?:e|err|error|ex)\b(?![.\w(\[])|(?<![.\w])(?:e|err|error|ex)\s*\+)/, 'a caught error joined with +'],
+      [/\((?:e|err|error|ex) as [^()]*\)\??\.message\b/, 'a cast caught error .message'],
     ];
     const scan = (text: string): string[] => text.split('\n').flatMap((l, i) => (MARK.test(l) ? [] : RAW.filter(([re]) => re.test(l)).map(([, what]) => `${i + 1}: ${what}`)));
     // everywhere in src/ (adapters, shared, preload, main): an `error:` value built from a caught error, raw or through a function that is not a known mask
-    const SAFE = new Set(['failText', 'windowText', 'errCode', 'listReason', 'cleanRemoteError', 'shortReason', 'safeGenerateError', 'signInErrorText', 'fromApp', 'fromAppFrame']); // masks, fixed classifications, and the IPC event's sender check
+    const SAFE = new Set(['failText', 'windowText', 'errCode', 'listReason', 'cleanRemoteError', 'shortReason', 'safeGenerateError', 'signInErrorText', 'shownFailure', 'fromApp', 'fromAppFrame']); // masks (`shownFailure` takes the error and a fixed place name and calls `failText` itself), fixed classifications, and the IPC event's sender check
     const errorValue = (l: string): boolean => {
       if (!/\berror\s*:/.test(l)) return false;
       if (RAW.slice(1).some(([re]) => re.test(l))) return true;
@@ -184,6 +185,7 @@ async function main(): Promise<void> {
       assert.ok(RAW[n]?.[0].test(sample) === true && scan(sample).length > 0, `the scan catches: ${sample}`);
     }
     for (const sample of ["return { ok: false, error: 'x: ' + err };", "return { ok: false, error: 'Remote: ' + e };", "return { ok: false, error: err + ' (remote)' };", "return { ok: false, error: cleanUp(e) };", "      return { ok: false, error: `x ${e.message}` };", "error: `failed: ${err}`,", "r = { ok: false, error: reasonOf(err, 300) };"]) assert.ok(scanAll(sample).length > 0, `the error-value scan catches: ${sample}`);
+    for (const sample of ['return { ok: false, error: (err as Error).message };', 'const why = String((e as { message?: string }).message);', "error: shownFailure(err, String((err as Error).message), v, 'x')"]) assert.ok(scan(sample).length > 0, `the scan catches a cast: ${sample}`);
     assert.deepStrictEqual(scan("const t = err.message; // FR-066: read, not shown"), [], 'the marker exempts a line');
     assert.deepStrictEqual(scan("const t = err.message; // FR-066: shown masked (redact)"), [], 'the shown-masked marker exempts a line');
     assert.ok(scan("const t = err.message; // FR-066 read").length > 0, 'a wrong marker does not exempt');

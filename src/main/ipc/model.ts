@@ -13,6 +13,7 @@ import type { OrgVerdict } from '../../shared/orgpolicy';
 import type { FolderStore } from '../folders';
 import { failText } from '../ipcerror';
 import { hideHeldNow } from '../heldvalues';
+import { hideHeldText } from '../mcpshown';
 
 export interface ModelIpcDeps {
   agents: Map<string, AgentInfo>;
@@ -82,7 +83,7 @@ export async function setModelOp(d: SetModelDeps, id: unknown, raw: unknown): Pr
     if (org?.refuse) return { ok: false, error: `${org.why}: pick another model.` };
     // Not started (or ended) yet: nothing is running to switch. The choice is saved and the first start (create or resume) uses it (FR-013).
     const result: ModelSwitchResult = ad.isLive(a.id) ? await ad.setModel(a.id, req) : { status: 'applied', model: req.model, message: 'Used from the first message: this agent has not started yet.' };
-    if (typeof result.message === 'string') result.message = hideHeldNow(result.message); // spec 120 FR-449: the runtime's own reason can quote a held value
+    if (typeof result.message === 'string') result.message = hideHeldNow(result.message, hideHeldText); // spec 120 FR-449: the runtime's own reason can quote a held value
     if (result.status === 'applied') {
       // Saved only in this app's own folder file; never in Copilot's settings (no repoScope / modelChangeScope / pickerPersistence is ever sent).
       a.model = req.model;

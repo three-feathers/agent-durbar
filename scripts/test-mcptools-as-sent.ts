@@ -233,8 +233,8 @@ const checks: [string, (op: Op) => Promise<void>][] = [
     const r = await list(op, [{ name: 'n', description: 'returns nu\u200bll' }], undefined, BASE, ['null', ...SECRETS]);
     assert.strictEqual(r.tools?.[0].description, 'returns nu⟦U+200B⟧ll', 'neverSecretShown');
   }],
-  // a text that looks cut (200+ characters as sent) whose shown form is short: a value's start at its end, split by a terminal sequence, is hidden
-  ['descCutRawHidden', async (op) => assert.strictEqual((await one(op, { name: 'cr', description: '\x1b[0m'.repeat(50) + 'x ' + HELD.slice(0, 3) + '\x1b[0m' + HELD.slice(3, 9) })).description, 'x ' + HELD_MARK, 'descCutRawHidden')],
+  // a text that looks cut (200+ characters as sent) whose shown form is short: a value's start at its end, split by a terminal sequence, hides the text whole (issue #2443)
+  ['descCutRawHidden', async (op) => assert.strictEqual((await one(op, { name: 'cr', description: '\x1b[0m'.repeat(50) + 'x ' + HELD.slice(0, 3) + '\x1b[0m' + HELD.slice(3, 9) })).description, HELD_MARK, 'descCutRawHidden')],
   // a description is read from its first non-blank character: 5,000 line ends before it do not use up the read
   ['descLeadingBlankSkipped', async (op) => assert.strictEqual((await one(op, { name: 'lb', description: '\n'.repeat(5000) + 'Real text' })).description, 'Real text', 'descLeadingBlankSkipped')],
   // a name is read for MCP_NAME_READ characters (a value past the shown 128 is still read)
@@ -351,6 +351,16 @@ const checks: [string, (op: Op) => Promise<void>][] = [
   ['encTailLong', async (op) => assert.deepStrictEqual(['x%e2%80%8', 'x%e3%80%8', 'x\\\\u300'].map((t) => op.encTail(t)), [8, 8, 6], 'encTailLong')],
   // Ruben's round-5 delta: in any case (`%C2%A`, `\\u00A`)
   ['encTailCase', async (op) => assert.deepStrictEqual(['x%C2%A', 'x\\u00A', 'x%E'].map((t) => op.encTail(t)), [5, 5, 2], 'encTailCase')],
+  // issue #2443: a held value that holds a shorter held one, split: name, description and the tool list's own error
+  ['descOverlapHidden', async (op) => {
+    for (const junk of ['\x1b', '\u200b']) {
+      const t = `use Bearer ${BEARER_TOK}${junk},${HELD_SHORT} tail`, v = [HELD_BEARER, `${HELD_BEARER},${HELD_SHORT}`, BEARER_TOK];
+      const r = await list(op, [{ name: t, description: t }], undefined, BASE, v);
+      assert.ok(r.ok && !JSON.stringify(r).includes(HELD_SHORT), 'descOverlapHidden');
+      const e = await list(op, [], t, BASE, v);
+      assert.ok(!JSON.stringify(e).includes(HELD_SHORT), 'descOverlapHidden error');
+    }
+  }],
 ];
 
 async function firstFailure(op: Op): Promise<string | undefined> {
@@ -369,12 +379,11 @@ const OP = path.join(__dirname, '..', 'src', 'main', 'mcptoolsop.js');
 const SHOWN = path.join(__dirname, '..', 'src', 'main', 'mcpshown.js');
 const DESC = '(0, mcpshown_1.shownText)(md, t.description.slice(Math.max(0, t.description.search(/\\S/))), secrets, Infinity, exports.MCP_DESC_READ, budget)';
 const NAME = '(0, mcpshown_1.shownText)(md, String(t.name), secrets, exports.MCP_TOOL_NAME_MAX, exports.MCP_NAME_READ, budget, true)';
-const ERR_MD = "(0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)";
-const ERR_SOURCE = "const source = msg !== undefined ? new shownerror_1.ShownError((0, heldvalues_1.hideHeld)(msg, secrets)) : err;";
-const ERR_OWN = "const own = msg !== undefined && (0, mcpshown_1.shownText)(md, msg, secrets, Infinity, mcpshown_1.MCP_ERROR_READ, budget) === heldvalues_1.HELD_MARK;";
+const ERR_MD = "(0, mcpshown_1.shownText)(md, (0, ipcerror_1.failTextWith)(err, 'mcp tools', () => secrets, ipcerror_1.IPC_FAILED, d.baseDir), secrets, mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)";
+const ERR_TEXT = "(0, ipcerror_1.failTextWith)(err, 'mcp tools', () => secrets, ipcerror_1.IPC_FAILED, d.baseDir)";
 const MAP = 'const tools = all.slice(0, exports.MCP_TOOLS_MAX).map((t, i) => {';
 const LAST = 'const out = (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });';
-const CHECK = 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))';
+const CHECK = 'if (splitAt(md, asSent, forms.split, forms.asSent, budget, end))';
 const ODD_PUSH = 'if (o)\n        out.push(o[0].length);';
 const WORDS_FILTER = ".filter((w) => w.length >= 4 && !heldvalues_1.NEVER_SECRET.test(w))";
 const CONTROL_PUSH = 'if (CONTROL_ONE.test(t))\n        out.push(1);';
@@ -408,13 +417,13 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // no work bound on the split search
   { name: 'splitUnbounded', from: 'budget.left -= k; return budget.left < 0;', to: 'budget.left -= k; return false;', dies: 'splitBudgetClosed' },
   // one budget per text again (the first version): a list of many such texts does many budgets of work
-  { name: 'perTextBudget', from: CHECK, to: 'if (splitHeld(asSent, forms.split, md.TERMINAL, (0, exports.newSplitBudget)(), cutTail))', dies: 'callBudgetShared' },
+  { name: 'perTextBudget', from: CHECK, to: 'if (splitAt(md, asSent, forms.split, forms.asSent, (0, exports.newSplitBudget)(), end))', dies: 'callBudgetShared' },
   // a spent budget shows the text instead of hiding it
   { name: 'budgetOutShown', from: 'if (budget.left <= 0)\n        return true;', to: 'if (budget.left <= 0)\n        return false;', dies: 'budgetOutHidden' },
   // the whole 64 KiB read again
   { name: 'descReadFull', from: 'exports.MCP_DESC_READ = 4096;', to: 'exports.MCP_DESC_READ = 65536;', dies: 'readBounded' },
   // a cut read not treated as cut: a value's start before the cut, in junk, shows
-  { name: 'cutEndIgnored', from: CHECK, to: 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, false))', dies: 'descCutSplitHidden' },
+  { name: 'cutEndIgnored', from: CHECK, to: 'if (splitAt(md, asSent, forms.split, forms.asSent, budget, false))', dies: 'descCutSplitHidden' },
   // a whole terminal sequence not junk: a value split by `\x1b[0m` in a name (kept as marks there) shows in pieces
   { name: 'junkNoTerminal', from: TERM_PUSH, to: 'if (false) out.push(0);', dies: 'nameEscHeldHidden' },
   // hidden characters not junk: a value split by a zero-width space
@@ -435,11 +444,11 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // the same in the name and error cut
   { name: 'halfMarkKeptError', from: "return (0, redact_1.cut)(out, max).replace(exports.TRUNCATED_END, '');", to: 'return (0, redact_1.cut)(out, max);', dies: 'errorWholeMark' },
   // the held values not hidden in the error (no held source is set here, so `failText` hides none)
-  { name: 'errorHeldSkipped', from: `${ERR_SOURCE}\n            error = own ? heldvalues_1.HELD_MARK : ${ERR_MD}`, to: "const source = err;\n            error = own ? heldvalues_1.HELD_MARK : (0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, 'mcp tools'), [], mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorHeldHidden' },
+  { name: 'errorHeldSkipped', from: ERR_MD, to: "(0, mcpshown_1.shownText)(md, (0, ipcerror_1.failTextWith)(err, 'mcp tools', () => []), [], mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorHeldHidden' },
   // the error not marked
-  { name: 'errorNoMarks', from: ERR_MD, to: "(0, mcpshown_1.shownText)({ ...md, markHidden: (t) => String(t) }, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorMarked' },
+  { name: 'errorNoMarks', from: ERR_MD, to: "(0, mcpshown_1.shownText)({ ...md, markHidden: (t) => String(t) }, (0, ipcerror_1.failTextWith)(err, 'mcp tools', () => secrets, ipcerror_1.IPC_FAILED, d.baseDir), secrets, mcpshown_1.MCP_ERROR_MAX_CHARS, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorMarked' },
   // the error not cut
-  { name: 'errorUncut', from: ERR_MD, to: "(0, mcpshown_1.shownText)(md, (0, ipcerror_1.failText)(source, 'mcp tools'), secrets, 1e9, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorCut' },
+  { name: 'errorUncut', from: ERR_MD, to: "(0, mcpshown_1.shownText)(md, (0, ipcerror_1.failTextWith)(err, 'mcp tools', () => secrets, ipcerror_1.IPC_FAILED, d.baseDir), secrets, 1e9, mcpshown_1.MCP_ERROR_READ, budget)", dies: 'errorCut' },
   // the first version's fallback: only for no text at all (`??`)
   { name: 'errorFallbackNullish', from: FALLBACK, to: "error ?? 'Could not list the tools.'", dies: 'errorEmptyFallback' },
   // the fallback for an empty text but not a blank one (`||`)
@@ -474,10 +483,10 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   { name: 'junkUnmemoized', from: 'if (ks)\n            return ks;', to: 'if (false)\n            return ks;', dies: 'junkReadOnce' },
   // the first version's half-mark rule: any `⟦` to the cut
   { name: 'anyBracketCut', from: 'exports.TRUNCATED_END = /⟦(?:E(?:SC?)?|L(?:F)?|C(?:R)?|T(?:AB?)?|U(?:\\+[0-9A-F]{0,6})?)?(?= \\[truncated\\]$)/;', to: 'exports.TRUNCATED_END = /⟦[^⟧]*(?= \\[truncated\\]$)/;', dies: 'serverBracketKept' },
-  // the error checked only after failText's masks
-  { name: 'errorCheckedAfter', from: ERR_OWN, to: 'const own = false;', dies: 'errorPathSplitHidden' },
-  // the error's message given to failText as it came
-  { name: 'errorSourceRaw', from: ERR_SOURCE, to: 'const source = err;', dies: 'errorPathExactHidden' },
+  // the error hidden before its split check (then checked only after failText's masks)
+  { name: 'errorCheckedAfter', from: ERR_TEXT, to: "(0, ipcerror_1.failTextWith)(new shownerror_1.ShownError(require('./heldvalues').hideHeld(err.message, secrets)), 'mcp tools', () => [])", dies: 'errorPathSplitHidden' },
+  // the error's message given to failText as it came, with only the split check made
+  { name: 'errorSourceRaw', from: ERR_TEXT, to: "((0, mcpshown_1.hideHeldText)(err.message, secrets, d.baseDir) === '••••••' ? '••••••' : (0, ipcerror_1.failTextWith)(err, 'mcp tools', () => []))", dies: 'errorPathExactHidden' },
   // review of PR 2419: an encoded blank not a blank in the text
   { name: 'encNotBlank', from: 'ENC_ONE.lastIndex = p;', to: 'ENC_ONE.lastIndex = t.length + 1;', dies: 'encBlankHidden' },
   // an encoded blank not a blank in the split words
@@ -491,7 +500,7 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // an ESC at the read's end taken as a finished terminator
   { name: 'lastEscStops', from: "t.lastIndexOf('\\x1b', t.length - 2)", to: "t.lastIndexOf('\\x1b')", dies: 'descCutOpenC1Hidden' },
   // the cut read's end before a value's blank not counted
-  { name: 'blankCutIgnored', from: "if (cutEnd && j >= 4 && states.has(t.length))\n                    return true; // the value runs past the cut read right before its blank (Ruben's review of PR 2419, round 3)", to: 'if (false) return true;', dies: 'blankCutOpenHidden' },
+  { name: 'blankCutIgnored', from: "if (cutEnd && j >= 4 && states.has(t.length) && !hiddenEnd(q - k))\n                    return true; // the value runs past the cut read right before its blank (Ruben's review of PR 2419, round 3)", to: 'if (false) return true;', dies: 'blankCutOpenHidden' },
   // `%E3%80%80` (U+3000 URL-encoded) not an encoded blank
   { name: 'encNoIdeoUrl', from: '|[eE]3%80%80)', to: ')', dies: 'encBlankHidden' },
   // `\\u3000` not an encoded blank
@@ -523,11 +532,11 @@ const mutants: { name: string; from: string; to: string; dies: string }[] = [
   // line ends alone no split (state 3 not an answer)
   { name: 'lineAloneShown', from: 'return new Set([...from, ...seen[2], ...seen[3]]);', to: 'return new Set([...from, ...seen[2]]);', dies: 'descFirstLineSplitHidden' },
   // a cut inside an encoded blank not checked
-  { name: 'encCutIgnored', from: 'const tail = cutRaw ? encTail(asSent) : 0;', to: 'const tail = 0;', dies: 'encCutHidden' },
+  { name: 'encCutIgnored', from: 'const tail = cutRaw ? encTail(body(asSent)) : 0;', to: 'const tail = 0;', dies: 'encCutHidden' },
   // the gate's position not reset
   { name: 'encGateNoReset', from: 'ENC_ANY.lastIndex = 0;\n    if (!JUNK_ANY.test(t)', to: 'if (!JUNK_ANY.test(t)', dies: 'encGateReset' },
   // the shown form made before the split check
-  { name: 'viewFirst', from: 'if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;', to: 'exports.splitWork.views++;\n    (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });\n    if (splitHeld(asSent, forms.split, md.TERMINAL, budget, cutTail))\n        return heldvalues_1.HELD_MARK;', dies: 'hiddenNoView' },
+  { name: 'viewFirst', from: 'if (splitAt(md, asSent, forms.split, forms.asSent, budget, end))\n        return heldvalues_1.HELD_MARK;', to: 'exports.splitWork.views++;\n    (0, heldvalues_1.hideForms)(view(asSent), last, { cut: cutRaw });\n    if (splitAt(md, asSent, forms.split, forms.asSent, budget, end))\n        return heldvalues_1.HELD_MARK;', dies: 'hiddenNoView' },
   // a mask called on every name and its result dropped: no verdict changes while it works, the list fails when it throws
   { name: 'maskCalled', from: MAP, to: `${MAP} ${RD}.redact(String(t.name));`, dies: 'noMaskCalled' },
   // no fail-closed check of the shared list (the marker's own fallback list marks instead)
@@ -547,13 +556,20 @@ async function main(): Promise<void> {
     assert.ok(inOp !== inShown, `mutant ${m.name}: its anchor must be in mcptoolsop.js or mcpshown.js exactly once (op ${inOp}, shown ${inShown})`);
     const file = OP.replace(/\.js$/, `.mutant-${process.pid}.js`);
     const shownFile = SHOWN.replace(/\.js$/, `.mutant-${process.pid}.js`);
-    const outOp = inOp ? text.split(m.from).join(m.to) : text.split('require("./mcpshown")').join(`require("./mcpshown.mutant-${process.pid}")`);
+    // the op hides an error through `ipcerror.js` (`failTextWith`), so a mutant of `mcpshown.js` is loaded by a copy of that one too
+    const errFile = OP.replace(/mcptoolsop\.js$/, `ipcerror.mutant-${process.pid}.js`);
+    const toMutant = (src: string): string => ['mcpshown', 'ipcerror'].reduce((t, n) => t.split(`require("./${n}")`).join(`require("./${n}.mutant-${process.pid}")`), src);
+    const outOp = inOp ? text.split(m.from).join(m.to) : toMutant(text);
     assert.notStrictEqual(outOp, text, `mutant ${m.name}: did not apply`);
-    if (inShown) fs.writeFileSync(shownFile, shownSrc.split(m.from).join(m.to));
+    if (inShown) {
+      fs.writeFileSync(shownFile, shownSrc.split(m.from).join(m.to));
+      fs.writeFileSync(errFile, toMutant(fs.readFileSync(path.join(path.dirname(OP), 'ipcerror.js'), 'utf8')));
+    }
     fs.writeFileSync(file, outOp);
     try {
       delete require.cache[file];
       delete require.cache[shownFile];
+      delete require.cache[errFile];
       // eslint-disable-next-line @typescript-eslint/no-var-requires
       const op = require(file) as Op;
       // the mutant still works on a plain list: it is killed by its fixture, not by a crash
@@ -564,13 +580,15 @@ async function main(): Promise<void> {
     } finally {
       fs.rmSync(file, { force: true });
       fs.rmSync(shownFile, { force: true });
+      fs.rmSync(errFile, { force: true });
       delete require.cache[file];
       delete require.cache[shownFile];
+      delete require.cache[errFile];
     }
   }
   assert.strictEqual(killed, 73);
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 65);
+  assert.strictEqual(checks.length, 66);
   fs.rmSync(BARE_TREE, { recursive: true, force: true });
   console.log(`test-mcptools-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }

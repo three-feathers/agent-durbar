@@ -134,6 +134,16 @@ const checks: [string, (m: Mod, work: typeof splitWork) => void][] = [
       const env = `Password=${pw}${sep}tail-${tail}`, values = [...heldOfServers({ a: { env: { DB_PASSWORD: env } } }), pw];
       for (const at of [`Password=${pw}`.length, `Password=${pw}${sep}`.length - 1, `Password=${pw}${sep}`.length]) assert.ok(!(m.toolArgsAsSent(`x ${env.slice(0, at)}\u200b${env.slice(at)} y`, values) as string).includes(tail), `OVERLAP an env value split beside its separator ${JSON.stringify(sep)}`);
     }
+    assert.ok(!(m.toolArgsAsSent(`${header} then Bearer ${tok}\u200b,${suf} y`, both) as string).includes(suf), 'OVERLAP a value written whole and split');
+    /* two strings of one call, each with its own pair: the searched-together words are kept by which values they are */
+    const other = `oth${hex(4)}`, rest = `rst-${hex(5)}`;
+    const pairs = [...both, `Bearer ${other}`, `Bearer ${other},${rest}`, other];
+    const two = JSON.stringify(m.toolArgsAsSent({ a: `x Bearer ${tok}\u200b,${suf} y`, b: `x Bearer ${other}\u200b,${rest} y` }, pairs));
+    assert.ok(!two.includes(suf) && !two.includes(rest), 'OVERLAP two pairs of values in one call');
+    /* the read is cut inside an encoded blank after the longer value */
+    assert.strictEqual(m.toolArgsAsSent(`${'word '.repeat(60)}${tok}\u200b${suf}%2`, [tok, `${tok}+${suf} ${other}`]), HELD_MARK, 'OVERLAP a text cut inside an encoded blank');
+    /* a blank of the shorter value is a tab inside the longer one, which has none there */
+    assert.strictEqual(m.toolArgsAsSent('x PREtokfoo\tbarSUFsufZ y', ['foo bar', 'PREtokfoobarSUFsufZ']), HELD_MARK, 'OVERLAP a blank of one value inside the other'); // fixed values: a random end `f` met the start of `foo` 1 time in 16
     const near = { command: `a\u200bb ${tok}\x1b[0m ${tok}\u200b${tok}\nend` };
     assert.deepStrictEqual(m.toolArgsAsSent(near, [tok]), { command: near.command.split(tok).join(HELD_MARK) }, 'OVERLAP junk beside a hidden value alone hides nothing more');
     assert.deepStrictEqual(m.toolArgsAsSent(['run', `Bearer ${tok}`, 'end'], both), ['run', HELD_MARK, 'end'], 'OVERLAP a value inside one word hides that word only');
@@ -382,7 +392,7 @@ const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies
   { name: 'argsJoinUnchecked', from: 'inList ? undefined : acrossWords(v, h)', to: 'undefined', dies: 'LIST a held value across' },
   { name: 'argsBlankJoinUnchecked', from: "[',', ' ']", to: "[',']", dies: 'LIST a held value across' },
   { name: 'argsBudgetPerString', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: '(0, mcpshown_1.heldAsSent)(s, vs, (0, mcpshown_1.newSplitBudget)(), baseDir)', dies: 'SHARED one split budget' },
-  { name: 'argsFourSkipped', from: 'v.length >= 4', to: 'v.length >= 5', dies: 'FOUR a held value of 4' },
+  { name: 'argsFourSkipped', from: '(0, heldvalues_1.holdsNothing)((0, heldvalues_1.heldForms)(vs))', to: '!vs.some((v) => v.length >= 5)', dies: 'FOUR a held value of 4' },
   { name: 'argsStartOnly', from: 'e.args === undefined)', to: "e.args === undefined || e.phase === 'complete' || e.phase === 'failed')", dies: 'HELD no held value arrives (complete)' },
   { name: 'argsJoinOfHidden', from: 'const t = joined(list, sep);', to: 'const t = joined(list, sep, (s) => h.hide(s, true));', dies: 'OVERLAP no part of a longer value' },
   { name: 'argsJoinCut', from: 'const hidden = h.hide(t, true);', to: 'const hidden = h.hide(t);', dies: 'CUTLIST an ordinary list' },
@@ -397,8 +407,12 @@ const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies
   { name: 'argsListObjectOpen', from: 'markList(x, mark, h) : hideIn(x, h)', to: 'markList(x, mark, h) : x', dies: 'OBJECT an object in a hidden list' },
   { name: 'argsJoinAlwaysRead', from: '!h.crosses(t, sep) &&', to: 'false &&', dies: 'READS a joined text is not read' },
   { name: 'argsCrossJunkSkipped', file: 'mcpshown', from: 'return JUNK_ANY.test(text) || [', to: 'return [', dies: 'READS with junk' },
-  { name: 'argsOverlapUnchecked', file: 'mcpshown', from: 'asSent !== text && splitOverlap(', to: 'false && splitOverlap(', dies: 'OVERLAP no part of a longer value stays' },
-  { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitHeld(own[i], o.split', to: 'splitHeld((0, heldvalues_1.hideForms)(text, call.asSent), o.split', dies: 'OVERLAP no part of a longer value stays' },
+  { name: 'argsOverlapUnchecked', file: 'mcpshown', from: 'if (asSent !== raw && splitOverlap(', to: 'if (false && splitOverlap(', dies: 'OVERLAP no part of a longer value stays' },
+  { name: 'argsOverlapAllHidden', file: 'mcpshown', from: 'splitAt(md, text, union', to: 'splitAt(md, (0, heldvalues_1.hideForms)(text, call.asSent), union', dies: 'OVERLAP no part of a longer value stays' },
+  { name: 'argsOverlapWholeAndSplit', file: 'mcpshown', from: 'else if (splitAt(md, own[i]', to: 'else if (false && splitAt(md, own[i]', dies: 'OVERLAP a value written whole and split' },
+  { name: 'argsOverlapOneUnion', file: 'mcpshown', from: 'const key = rest.map((o) => ones.indexOf(o)).join();', to: "const key = '';", dies: 'OVERLAP two pairs of values' },
+  { name: 'argsOverlapTailUnchecked', file: 'mcpshown', from: '|| (asSent !== raw && splitOverlap(md, body(raw).slice(0, -tail)', to: '|| (false && splitOverlap(md, body(raw).slice(0, -tail)', dies: 'OVERLAP a text cut inside' },
+  { name: 'argsOverlapBlanksKept', file: 'mcpshown', from: "w.replace(/ /g, '')", to: 'w', dies: 'OVERLAP a blank of one value' },
   { name: 'argsOverlapContainedOnly', file: 'mcpshown', from: ' || meets(x, y) || meets(y, x)', to: '', dies: 'OVERLAP a longer value split by' },
   { name: 'memoStaleValues', from: 'last.reads.every(', to: '[].every(', dies: 'MEMO a value held since' },
   { name: 'memoFailureAsEmpty', from: 'catch {\n        return undefined;', to: 'catch {\n        return [];', dies: 'MEMO a reader that fails after it gave no values' },
@@ -429,4 +443,6 @@ for (const mu of mutants) {
     assert.ok(died.startsWith(mu.dies), `mutant ${mu.name} must die at "${mu.dies}", died at: ${died.slice(0, 200)}`);
   } finally { for (const f of [file, shown]) { fs.rmSync(f, { force: true }); delete require.cache[f]; } }
 }
+assert.strictEqual(checks.length, 26);
+assert.strictEqual(mutants.length, 40);
 console.log(`test-toolargs-as-sent: ${checks.length} checks passed, ${mutants.length} mutants killed, each at its own assert`);
