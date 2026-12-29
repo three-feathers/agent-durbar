@@ -392,7 +392,7 @@ const mutants: { name: string; file?: 'mcpshown'; from: string; to: string; dies
   { name: 'argsJoinUnchecked', from: 'inList ? undefined : acrossWords(v, h)', to: 'undefined', dies: 'LIST a held value across' },
   { name: 'argsBlankJoinUnchecked', from: "[',', ' ']", to: "[',']", dies: 'LIST a held value across' },
   { name: 'argsBudgetPerString', from: '(0, mcpshown_1.heldAsSent)(s, vs, budget, baseDir, whole)', to: '(0, mcpshown_1.heldAsSent)(s, vs, (0, mcpshown_1.newSplitBudget)(), baseDir)', dies: 'SHARED one split budget' },
-  { name: 'argsFourSkipped', from: 'v.length >= 4', to: 'v.length >= 5', dies: 'FOUR a held value of 4' },
+  { name: 'argsFourSkipped', from: '(0, heldvalues_1.holdsNothing)((0, heldvalues_1.heldForms)(vs))', to: '!vs.some((v) => v.length >= 5)', dies: 'FOUR a held value of 4' },
   { name: 'argsStartOnly', from: 'e.args === undefined)', to: "e.args === undefined || e.phase === 'complete' || e.phase === 'failed')", dies: 'HELD no held value arrives (complete)' },
   { name: 'argsJoinOfHidden', from: 'const t = joined(list, sep);', to: 'const t = joined(list, sep, (s) => h.hide(s, true));', dies: 'OVERLAP no part of a longer value' },
   { name: 'argsJoinCut', from: 'const hidden = h.hide(t, true);', to: 'const hidden = h.hide(t);', dies: 'CUTLIST an ordinary list' },

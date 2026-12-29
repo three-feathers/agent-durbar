@@ -172,10 +172,13 @@ export function heldForms(values: readonly string[]): HeldForms {
   return { blank: [...blank], exact: [...exact], tables: new Map() };
 }
 
+/** Whether there is nothing to look for: no value, or only ones too short or never secret (`true`, `null`). The one gate for "no value is held". */
+export const holdsNothing = (held: HeldForms): boolean => !held.blank.length && !held.exact.length;
+
 /** `hideHeld` with the forms of `heldForms`. */
 export function hideForms(text: string, held: HeldForms, opts: { cut?: boolean } = {}): string {
   const forms = held.blank;
-  if ((!forms.length && !held.exact.length) || !text) return text;
+  if (holdsNothing(held) || !text) return text;
   const tableOf = (f: string): Int32Array => {
     let t = held.tables.get(f);
     if (!t) { t = failure(f); held.tables.set(f, t); }

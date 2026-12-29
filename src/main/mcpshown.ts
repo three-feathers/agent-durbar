@@ -9,7 +9,7 @@ import type { AgentEvent } from '../adapters/types';
 import { classifyMcpCall } from '../shared/mcpcall';
 import type { EditInfo } from '../shared/edits';
 import { HIDDEN_CHARS, cut } from '../shared/redact';
-import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, NEVER_SECRET, echoForms, heldForms, hideForms, hideHeld, cutEndOf, looksCut, shownForms, type HeldForms } from './heldvalues';
+import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, NEVER_SECRET, echoForms, heldForms, hideForms, holdsNothing, cutEndOf, looksCut, shownForms, type HeldForms } from './heldvalues';
 import { rendererScript } from './convsearch';
 
 /** the 300 characters an error shows (spec 019 FR-021) */
@@ -407,12 +407,13 @@ export function heldOverlap(text: string, md: MdPlainApi, values: readonly strin
  * window's marker cannot be loaded (callers fail closed).
  */
 export function hideHeldText(text: string, values: readonly string[], baseDir?: string, cap = HIDE_TEXT_READ): string {
-  if (!values.some((v) => typeof v === 'string' && v.length >= 4)) return hideHeld(text, values); // nothing to look for: as sent, however long
+  const forms = heldForms(values);
+  if (holdsNothing(forms)) return text; // nothing to look for: as sent, however long
   if (text.length > cap) return HELD_UNCHECKED_NEUTRAL;
   ENC_ANY.lastIndex = 0;
   const maySplit = JUNK_ANY.test(text) || ENC_ANY.test(text) || encTail(text.slice(0, cutEndOf(text).end)) > 0;
   if (maySplit && shownText(shownMd(baseDir), text, values, Infinity, Infinity, newSplitBudget()) === HELD_MARK) return HELD_MARK;
-  return hideHeld(text, values);
+  return hideForms(text, forms);
 }
 
 /**
@@ -485,7 +486,7 @@ export function shownEdit(edit: EditInfo, values: readonly string[] | (() => rea
   if (!edit || !Array.isArray(edit.files)) return edit;
   let vals: readonly string[] | undefined;
   try { vals = typeof values === 'function' ? values() : values; } catch { vals = undefined; }
-  if (vals && !vals.some((v) => typeof v === 'string' && v.length >= 4)) return edit;
+  if (vals && holdsNothing(heldForms(vals))) return edit;
   const m = (s: string): string => (vals ? shownMcp(s, vals, Infinity, MCP_EDIT_READ, budget, baseDir) : HELD_UNCHECKED_NEUTRAL);
   return { ...edit, files: edit.files.map((f) => ({ ...f, path: m(String(f.path)), ...(typeof f.diff === 'string' ? { diff: m(f.diff) } : {}), ...(typeof f.movedTo === 'string' ? { movedTo: m(f.movedTo) } : {}) })) };
 }

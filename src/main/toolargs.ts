@@ -4,7 +4,7 @@
  * only plain objects and arrays are walked, and depth, nodes, strings and characters are bounded. Pure: no Electron, so it is unit tested.
  */
 import type { AgentEvent } from '../adapters/types';
-import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, hideHeldInEvent } from './heldvalues';
+import { HELD_MARK, HELD_UNCHECKED_NEUTRAL, heldForms, hideHeldInEvent, holdsNothing } from './heldvalues';
 import { canCross, heldAsSent, hideHeldText, hideMcpEvent, newSplitBudget, type SplitBudget } from './mcpshown';
 
 /** the longest argument string the window gets (as `TOOL_COPY_MAX_CHARS` and `MCP_EDIT_READ`); a longer one is sent empty */
@@ -147,7 +147,7 @@ export function toolArgsAsSent(args: unknown, values: HeldValues = [], baseDir?:
     let h: Hider;
     try {
       const vs = typeof values === 'function' ? values() : values;
-      if (!vs.some((v) => typeof v === 'string' && v.length >= 4)) return plain;
+      if (holdsNothing(heldForms(vs))) return plain;
       const budget: SplitBudget = newSplitBudget();
       h = { hide: (s, whole) => heldAsSent(s, vs, budget, baseDir, whole), crosses: (t, sep) => canCross(t, sep, vs, budget, baseDir), numbers: vs.some((v) => typeof v === 'string' && inNumber(v)) };
     } catch {

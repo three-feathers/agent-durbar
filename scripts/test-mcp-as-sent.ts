@@ -1354,14 +1354,21 @@ const checks: [string, (m: Mods) => Promise<void> | void][] = [
     assert.strictEqual(m.err.failText(new ShownError(plain + 'x'), 'agents'), HELD_UNCHECKED_NEUTRAL, 'failTextBig: plain past the cap');
     assert.strictEqual(m.err.shownFailure(new ShownError(plain + 'x'), 'mcp session', [tok], 'own'), 'own', 'failTextBig: own sentence past the cap');
   })],
-  // no value held (or only one too short to hide): nothing to look for, so a text past the cap is shown as sent
-  ['failTextNoValues', (m) => {
+  // no value held, or only ones that are never looked for (too short, `true`, `null`): a text past the cap is shown as sent, by each reader
+  ...(['failTextNoValues', 'opNoValues', 'eventNoValues', 'editNeverSecret'] as const).map((name): [string, (m: Mods) => void] => [name, (m) => {
     const long = 'word\n'.repeat(m.shown.HIDE_TEXT_READ / 5) + 'end';
-    for (const values of [[], ['abc']]) {
+    for (const values of [[], ['abc'], ['true'], ['NULL', 'none', 'False']]) {
       m.held.setHeldSource(() => values);
-      try { assert.ok(m.err.failText(new ShownError(long), 'agents') === long, 'failTextNoValues'); } finally { m.held.setHeldSource(undefined); }
+      try {
+        const err = new ShownError(long);
+        const same = name === 'failTextNoValues' ? m.err.failText(err, 'agents') === long
+          : name === 'opNoValues' ? m.err.shownFailure(err, 'mcp session', values, 'own').startsWith('word')
+            : name === 'eventNoValues' ? Object.values(EVENT_TEXTS).every((make) => JSON.stringify(outwardOf(m, values)(make(long))).includes(JSON.stringify(long)))
+              : m.shown.shownEdit({ files: [{ path: 'a', diff: long }] } as never, values).files[0].diff === long;
+        assert.ok(same, name);
+      } finally { m.held.setHeldSource(undefined); }
     }
-  }],
+  }]),
   // the error texts of events, each field
   ...Object.entries(EVENT_TEXTS).map(([name, make]): [string, (m: Mods) => void] => [name, (m) => {
     const { tok, suf, values } = overlapping();
@@ -1804,7 +1811,11 @@ const mutants: { name: string; file: (typeof NAMES)[number]; from: string; to: s
   { name: 'hideTextUncapped', file: 'mcpshown', from: 'if (text.length > cap)', to: 'if (false)', dies: 'failTextBig: past the cap' },
   { name: 'hideTextCapsJunkOnly', file: 'mcpshown', from: 'if (text.length > cap)', to: 'if (text.length > cap && JUNK_ANY.test(text))', dies: 'failTextBig: plain past the cap' },
   { name: 'opNeutralShown', file: 'mcpshown', from: '!t || t === heldvalues_1.HELD_UNCHECKED_NEUTRAL ? own : t', to: '!t ? own : t', dies: 'failTextBig: own sentence past the cap' },
-  { name: 'hideTextCapsNoValues', file: 'mcpshown', from: 'return (0, heldvalues_1.hideHeld)(text, values); // nothing to look for', to: 'void 0; // nothing to look for', dies: 'failTextNoValues' },
+  { name: 'capCountsNeverSecret failTextNoValues', file: 'mcpshown', from: 'if ((0, heldvalues_1.holdsNothing)(forms))', to: 'if (!values.some((v) => typeof v === \'string\' && v.length >= 4))', dies: 'failTextNoValues' },
+  { name: 'capCountsNeverSecret opNoValues', file: 'mcpshown', from: 'if ((0, heldvalues_1.holdsNothing)(forms))', to: 'if (!values.some((v) => typeof v === \'string\' && v.length >= 4))', dies: 'opNoValues' },
+  { name: 'capCountsNeverSecret eventNoValues', file: 'mcpshown', from: 'if ((0, heldvalues_1.holdsNothing)(forms))', to: 'if (!values.some((v) => typeof v === \'string\' && v.length >= 4))', dies: 'eventNoValues' },
+  { name: 'hideTextCapsNoValues', file: 'mcpshown', from: 'if ((0, heldvalues_1.holdsNothing)(forms))', to: 'if (false)', dies: 'failTextNoValues' },
+  { name: 'editCountsNeverSecret', file: 'mcpshown', from: '(0, heldvalues_1.holdsNothing)((0, heldvalues_1.heldForms)(vals))', to: '!vals.some((v) => typeof v === \'string\' && v.length >= 4)', dies: 'editNeverSecret' },
   { name: 'switchReplyRaw', file: 'agentops', from: '(0, ipcerror_1.failText)(err, \'mcp toggle\', \'it was not accepted\')', to: 'String(err.message)', dies: 'switchReplySplit' },
   { name: 'eventHideBeforeSplit', file: 'toolargs', from: 'v.text, v.error, mcpshown_1.hideHeldText)', to: 'v.text, v.error)', dies: 'eventStatusSplit' },
   { name: 'eventSubagentRaw', file: 'heldvalues', from: 'x.type === \'subagent\' ? \'error\'', to: 'x.type === \'subagent\' ? undefined', dies: 'eventSubagentSplit' },
@@ -2093,8 +2104,8 @@ async function main(): Promise<void> {
     } finally { cleanup(files); }
   }
   assert.strictEqual(killed, mutants.length);
-  assert.strictEqual(checks.length, 197);
-  assert.strictEqual(mutants.length, 233);
+  assert.strictEqual(checks.length, 200);
+  assert.strictEqual(mutants.length, 237);
   console.log(`test-mcp-as-sent: ${checks.length} checks passed, ${killed} mutants killed, each at its own assert`);
 }
 
