@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.47": {
+      "breaking": false,
+      "notes": "Daily release: a tool chip shows a call's arguments as the agent sent them, with held MCP secrets still as dots and long arguments up to 100,000 characters; a new Codex chat takes a mode or MCP server switch before its first message. Nothing to do before or after you update.",
+      "action": ""
+    },
     "0.1.46": {
       "breaking": false,
       "notes": "Daily release: a new or resumed session starts with your MCP servers and switched-off servers and tools, a refused keychain no longer costs you saved MCP secrets, and MCP errors, tool results and file edits are shown as the server sent them, with held MCP secrets still as dots. Nothing to do before or after you update.",
