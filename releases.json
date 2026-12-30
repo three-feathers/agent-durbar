@@ -1,6 +1,11 @@
 {
   "schema": 1,
   "versions": {
+    "0.1.48": {
+      "breaking": false,
+      "notes": "Daily release: when one saved MCP value contains a shorter one and arrives split by an invisible character, the whole text now shows as dots in errors, tool cards, file edits and tool lists. Nothing to do before or after you update.",
+      "action": ""
+    },
     "0.1.47": {
       "breaking": false,
       "notes": "Daily release: a tool chip shows a call's arguments as the agent sent them, with held MCP secrets still as dots and long arguments up to 100,000 characters; a new Codex chat takes a mode or MCP server switch before its first message. Nothing to do before or after you update.",
