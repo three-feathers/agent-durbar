@@ -2,11 +2,15 @@
 
 Agent Durbar `v0.1.0` is the first stable release. Builds are unsigned and not notarized (see "Honest limits" in the README for where each OS has been run). Each entry names the spec that describes the behavior and how it was checked.
 
-## Unreleased (on `main`, after the v0.1.47 tag)
+## Unreleased (on `main`, after the v0.1.48 tag)
 
 Not released yet: each change is a file in [`changelog.d/`](changelog.d/) until the next release folds them in (`npm run changelog:preview` lists them).
 
 <!-- changelog.d: fragments only; a bullet here fails npm run changelog:check -->
+
+## v0.1.48 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.48), 2026-12-30)
+
+- **A saved value inside another no longer leaves the rest readable** (spec 120): in MCP server errors, start and other error messages, tool cards, file edits, tool lists and context server names, when one saved MCP value contains a shorter one and arrives split by an invisible or control character (also in a message the agent app cut short), the whole text now shows as `••••••` instead of the part outside the shorter value. While a saved value that would be hidden exists, an error over 100,000 characters is not shown; a short sentence says so instead. Checked with tests; no real agent run.
 
 ## v0.1.47 ([release](https://github.com/three-feathers/agent-durbar/releases/tag/v0.1.47), 2026-12-29)
 

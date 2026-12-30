@@ -17,7 +17,7 @@ The graphs, the split and the total are in **The numbers so far** below (generat
 <!-- build-cost-detail:begin (written by `npm run usage:readme`) -->
 ## The numbers so far
 
-**About US$11,982** (API list-price estimate, not billing), tracked since 2026-10-25, as of 2026-12-29 (release `v0.1.47`).
+**About US$12,117** (API list-price estimate, not billing), tracked since 2026-10-25, as of 2026-12-30 (release `v0.1.48`).
 
 ![Cumulative build cost by model over releases (API list-price estimate, not billing)](build-cost.svg)
 
@@ -25,9 +25,9 @@ The graphs, the split and the total are in **The numbers so far** below (generat
 
 Estimated, not measured: US$3,666 of the total, spent before telemetry could count it per day, is spread over 13 days (2026-10-25 to 2026-11-06) by 50% lines changed and 50% merged PRs of each day (git history); the faded, dashed bars are those estimates, the solid bars are measured. Per-model split of an estimated day: the same mix as the original lump (an assumption).
 
-- By model: Opus 5.5 65% (US$7,835), Sonnet 5.5 28% (US$3,326), Fable 5.2 4% (US$491), Opus 5.6 2% (US$289), Sonnet 5.6 0% (US$28), Haiku 5.5 0% (US$13).
-- By machine or team: linux 82% (US$9,842), ruben-server 16% (US$1,903), mac 2% (US$236).
-- Not counted yet: work before 2026-10-25, Copilot and Codex, and machines that publish no usage file yet (Paco's server has none yet; the Mac's file ends 2026-11-09 for now; Ruben's server file ends on 2026-12-27, and the Linux file on 2026-12-29, a partial day, so those totals may be a little higher).
+- By model: Opus 5.5 65% (US$7,846), Sonnet 5.5 27% (US$3,329), Fable 5.2 4% (US$491), Opus 5.6 3% (US$370), Sonnet 5.6 1% (US$69), Haiku 5.5 0% (US$13).
+- By machine or team: linux 81% (US$9,855), ruben-server 17% (US$2,025), mac 2% (US$236).
+- Not counted yet: work before 2026-10-25, Copilot and Codex, and machines that publish no usage file yet (Paco's server has none yet; the Mac's file ends 2026-11-09 for now; Ruben's server file ends on 2026-12-29, and the Linux file on 2026-12-30, a partial day, so those totals may be a little higher).
 <!-- build-cost-detail:end -->
 
 ## 1. Point Claude Code at the receiver

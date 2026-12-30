@@ -3163,19 +3163,123 @@
     "2026-12-29": {
       "models": {
         "claude-sonnet-5-5": {
-          "input": 182,
-          "output": 19045,
-          "cacheRead": 10579078,
-          "cacheCreation": 50834,
-          "costUsd": 1.4520578000000004,
+          "input": 2570,
+          "output": 51548,
+          "cacheRead": 23594817,
+          "cacheCreation": 310017,
+          "costUsd": 3.9391796999999995,
           "bySource": {
             "main": {
-              "tokens": 10649139,
-              "costUsd": 1.4520578000000004
+              "tokens": 23314124,
+              "costUsd": 3.4662153999999994
+            },
+            "subagent": {
+              "tokens": 396793,
+              "costUsd": 0.3691911
+            },
+            "auxiliary": {
+              "tokens": 248035,
+              "costUsd": 0.10377320000000001
+            },
+            "other": {
+              "tokens": 0,
+              "costUsd": 0
+            }
+          }
+        },
+        "claude-haiku-5-5": {
+          "input": 202470,
+          "output": 30586,
+          "cacheRead": 447864,
+          "cacheCreation": 0,
+          "costUsd": 0.04001864000000001,
+          "bySource": {
+            "main": {
+              "tokens": 0,
+              "costUsd": 0
             },
             "subagent": {
               "tokens": 0,
               "costUsd": 0
+            },
+            "auxiliary": {
+              "tokens": 680920,
+              "costUsd": 0.04001864000000001
+            },
+            "other": {
+              "tokens": 0,
+              "costUsd": 0
+            }
+          }
+        },
+        "claude-opus-5-5": {
+          "input": 466,
+          "output": 102791,
+          "cacheRead": 23026036,
+          "cacheCreation": 1807138,
+          "costUsd": 15.698581200000007,
+          "bySource": {
+            "main": {
+              "tokens": 0,
+              "costUsd": 0
+            },
+            "subagent": {
+              "tokens": 24936431,
+              "costUsd": 15.698581200000007
+            },
+            "auxiliary": {
+              "tokens": 0,
+              "costUsd": 0
+            },
+            "other": {
+              "tokens": 0,
+              "costUsd": 0
+            }
+          }
+        }
+      }
+    },
+    "2026-12-30": {
+      "models": {
+        "claude-sonnet-5-5": {
+          "input": 36,
+          "output": 4074,
+          "cacheRead": 1630485,
+          "cacheCreation": 11875,
+          "costUsd": 0.25136050000000004,
+          "bySource": {
+            "main": {
+              "tokens": 1646470,
+              "costUsd": 0.25136050000000004
+            },
+            "subagent": {
+              "tokens": 0,
+              "costUsd": 0
+            },
+            "auxiliary": {
+              "tokens": 0,
+              "costUsd": 0
+            },
+            "other": {
+              "tokens": 0,
+              "costUsd": 0
+            }
+          }
+        },
+        "claude-opus-5-5": {
+          "input": 84,
+          "output": 12785,
+          "cacheRead": 3096445,
+          "cacheCreation": 174787,
+          "costUsd": 1.7492599999999998,
+          "bySource": {
+            "main": {
+              "tokens": 0,
+              "costUsd": 0
+            },
+            "subagent": {
+              "tokens": 3284101,
+              "costUsd": 1.7492599999999998
             },
             "auxiliary": {
               "tokens": 0,
@@ -3188,11 +3292,11 @@
           }
         },
         "claude-haiku-5-5": {
-          "input": 80316,
-          "output": 12722,
-          "cacheRead": 230554,
+          "input": 70929,
+          "output": 4765,
+          "cacheRead": 35050,
           "cacheCreation": 0,
-          "costUsd": 0.016698140000000004,
+          "costUsd": 0.009825899999999999,
           "bySource": {
             "main": {
               "tokens": 0,
@@ -3203,33 +3307,8 @@
               "costUsd": 0
             },
             "auxiliary": {
-              "tokens": 323592,
-              "costUsd": 0.016698140000000004
-            },
-            "other": {
-              "tokens": 0,
-              "costUsd": 0
-            }
-          }
-        },
-        "claude-opus-5-5": {
-          "input": 220,
-          "output": 43729,
-          "cacheRead": 8275600,
-          "cacheCreation": 889615,
-          "costUsd": 6.978655000000002,
-          "bySource": {
-            "main": {
-              "tokens": 0,
-              "costUsd": 0
-            },
-            "subagent": {
-              "tokens": 9209164,
-              "costUsd": 6.978655000000002
-            },
-            "auxiliary": {
-              "tokens": 0,
-              "costUsd": 0
+              "tokens": 110744,
+              "costUsd": 0.009825899999999999
             },
             "other": {
               "tokens": 0,
